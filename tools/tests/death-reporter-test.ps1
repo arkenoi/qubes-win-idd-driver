@@ -723,6 +723,15 @@ $st = Invoke-QwtDeathReport $noTime
 Check 'shutdown teardown: a record with no usable timestamp is reported even with a shutdown near "now"' ($st -eq 'send' -and $script:launched.Count -eq 1 -and (Get-DeathLog) -match 'the shutdown probe could not answer') "status=$st"
 $script:QwtShutdownNearProbe = { param([datetime]$t) return $false }   # the suite's default again for what follows
 
+# 6i. THE FIRST LINE NAMES THE FALLBACK (docs/ADR-logging.md 1): when log.ps1 answered with a note, the run's first line in
+#     qwt-deaths.log is that note under log.c's marker, and only once.
+Reset-World
+$script:QwtDeathLogDirNote = "LogDir 'Q:\Qubes Logs' cannot be used (error 3) - logging to 'C:\Qubes Logs'"; $script:QwtDeathLogDirNoted = $false
+Write-QwtDeathLog 'ERROR' 'first'; Write-QwtDeathLog 'ERROR' 'second'
+$nl = @((Get-DeathLog) -split "`r`n" | Where-Object { $_ })
+Check 'log: log.ps1''s fallback note is the run''s first line, once' ($nl.Count -eq 3 -and $nl[0] -match '^\S+ \S+ \[WARN\] QWTLOGDIRFALLBACK LogDir ''Q:\\Qubes Logs'' cannot be used \(error 3\)' -and $nl[1] -match '\[ERROR\] first$' -and $nl[2] -match '\[ERROR\] second$') "lines: $($nl -join ' | ')"
+$script:QwtDeathLogDirNote = $null; $script:QwtDeathLogDirNoted = $false
+
 # 7. no boot token: an ERROR, nothing counted, nothing sent, no exception to the caller
 Reset-World
 $script:QwtNotifyBootStamp = $null; $script:QwtNotifyBootCached = $null

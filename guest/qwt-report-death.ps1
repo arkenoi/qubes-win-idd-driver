@@ -436,6 +436,9 @@ function Get-QwtDeathLogDir {
         try { [Console]::Error.WriteLine("qwt-report-death: no log directory - $sink answered none") } catch { }
         return $null
     }
+    # ITS NOTE TOO (docs/ADR-logging.md 1): '' when LogDir held, else every step that failed and where the log goes - the
+    # line Write-QwtDeathLog puts first. log.ps1 leaves it in $global:QwtLogDirNote, the answer it documents for that.
+    $script:QwtDeathLogDirNote = [string](Get-Variable -Name QwtLogDirNote -Scope Global -ValueOnly -ErrorAction SilentlyContinue)
     $script:QwtDeathLogDir = $dir
     return $dir
 }
@@ -486,7 +489,8 @@ function Format-QwtDeathCodePoints {
 function Write-QwtDeathLog {
     param([string]$Level, [string]$Message)
     $Message = ConvertTo-QwtDeathPrintable $Message
-    $line = '{0} [{1}] {2}' -f ([DateTime]::UtcNow.ToString('yyyy-MM-dd HH:mm:ss')), $Level, $Message
+    $ts = [DateTime]::UtcNow.ToString('yyyy-MM-dd HH:mm:ss')
+    $line = '{0} [{1}] {2}' -f $ts, $Level, $Message
     try { Write-Host $line } catch { }
     # ONE DESTINATION, the one rule's (Get-QwtDeathLogDir), created when it is missing. There was a second one,
     # %ProgramData%\Qubes, for a line the first directory refused - a second rule. A folder that cannot be made or
@@ -500,7 +504,17 @@ function Write-QwtDeathLog {
             # -ErrorAction Stop: without it the failure is non-terminating and the append throws
             # instead, which still reaches the catch but makes the reason unreadable.
             if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir -Force -ErrorAction Stop | Out-Null }
-            [IO.File]::AppendAllText((Join-Path $dir 'qwt-deaths.log'), $line + "`r`n", [Text.Encoding]::UTF8)
+            $file = Join-Path $dir 'qwt-deaths.log'
+            # THE FIRST LINE NAMES THE STEP THAT FAILED (docs/ADR-logging.md 1). When log.ps1 answered with a fallback, the
+            # first line this run writes here is its note, under the marker log.c and log.ps1 write it with and at their
+            # WARN, once per run as log.ps1 writes it once per process. Marked written before the append: a note that
+            # cannot be appended fails this line too, and the next line is not held back by a second try.
+            if ($script:QwtDeathLogDirNote -and -not $script:QwtDeathLogDirNoted) {
+                $script:QwtDeathLogDirNoted = $true
+                $note = '{0} [WARN] QWTLOGDIRFALLBACK {1}' -f $ts, (ConvertTo-QwtDeathPrintable $script:QwtDeathLogDirNote)
+                [IO.File]::AppendAllText($file, $note + "`r`n", [Text.Encoding]::UTF8)
+            }
+            [IO.File]::AppendAllText($file, $line + "`r`n", [Text.Encoding]::UTF8)
             return
         } catch { $why = "$dir could not be written: $($_.Exception.Message)" }
     }
