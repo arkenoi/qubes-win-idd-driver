@@ -29,8 +29,10 @@
 #               or a log file or the volume path is missing. Missing data is never a pass.
 #   PASS        P's end observed, no such ERROR.
 # Exit: 0 both windows PASS and the sweep clean; 1 a FAIL or sweep findings; 4 INCOMPLETE; 2 usage / lock.
-# The subject is left HALTED (it forwards nothing to dom0 from there) with LogDir still naming the volume: it is
-# a churn guest, recreated by the next quick-upgrade run, and is not reused for anything else.
+# A run that reaches its last pull leaves the subject HALTED (it forwards nothing to dom0 from there). A FAIL or
+# INCOMPLETE before that - a failed upgrade, a guest that would not halt, missing data - leaves it RUNNING as
+# evidence, said in a [WARN] line. Either way LogDir still names the volume: it is a churn guest, recreated by the
+# next quick-upgrade run, and is not reused for anything else.
 #
 # Evidence: $BEP_OUT (outside the repo; internal never enters it).
 set -uo pipefail
@@ -48,12 +50,19 @@ source mgmt/harness/shutdown-lib.sh
 source mgmt/harness/vmlock.sh; vm_lock "$SUBJ" || { echo "FAIL  the rig lock for $SUBJ is held by a live job" >&2; exit 2; }
 source mgmt/harness/logvol-lib.sh
 source mgmt/harness/e2e-wait.sh   # w_session, w_screen, w_state
-# The subject comes down however this stops - politely, never a kill (a kill needs the owner): a guest left up
-# keeps forwarding toasts to dom0. A signal is never a pass: it exits 4 (INCOMPLETE), not the last command's 0.
+# A FAILED OR INCOMPLETE RUN LEAVES THE SUBJECT RUNNING AS EVIDENCE (quick-upgrade.sh's rule, H3.5): its state
+# is what a reader needs, and a shutdown would rewrite it. The subject is shut down here only on a PASS or once the
+# last pull is in (COLLECTED=1) - politely, never a kill (a kill needs the owner). A signal is never a pass: it
+# exits 4 (INCOMPLETE), not the last command's 0.
+COLLECTED=0
 _teardown(){ local rc=${1:-$?}; trap - EXIT INT TERM
   if [ "$(w_state "$SUBJ")" = Running ]; then
-    log "stopping the subject on exit (qwt_shutdown: it asks and polls, it never kills)"
-    qwt_shutdown "$SUBJ" 900 >/dev/null 2>&1
+    if [ "$rc" = 0 ] || [ "$COLLECTED" = 1 ]; then
+      log "stopping the subject on exit (qwt_shutdown: it asks and polls, it never kills)"
+      qwt_shutdown "$SUBJ" 900 >/dev/null 2>&1
+    else
+      log "[WARN] $SUBJ LEFT RUNNING as evidence (exit $rc) - it may still forward toasts to dom0; shut it down with qwt_shutdown once read"
+    fi
   fi
   exit "$rc"; }
 trap _teardown EXIT
@@ -144,7 +153,7 @@ q run "logoff $SID" > "$OUT/logoff.out"
 bep_gone "$P1" 180; GONE1=$?
 log "post-sign-out screen: $(w_screen "$SUBJ" post-logoff "$OUT")"
 qwt_shutdown "$SUBJ" 900 > "$OUT/shutdown-1.out" 2>&1; s=$?
-[ "$s" = 0 ] || { log "FAIL the guest did not halt after the sign-out (qwt_shutdown rc=$s: $(tail -1 "$OUT/shutdown-1.out" | cut -c1-160)) - the exit trap asks once more, never a kill"; exit 1; }
+[ "$s" = 0 ] || { log "FAIL the guest did not halt after the sign-out (qwt_shutdown rc=$s: $(tail -1 "$OUT/shutdown-1.out" | cut -c1-160)) - left as evidence"; exit 1; }
 logvol_pull "$LOGVOL_IMG" "$OUT/pull-logoff" >> "$OUT/pull.out" 2>&1 || { log "INCOMPLETE the volume could not be read after the halt"; exit 4; }
 V_LOGOFF=$(bep_grade logoff "$OUT/pull-logoff" "$OUT/sizes-logoff.txt" "$P1")
 [ "$GONE1" = 2 ] && log "  logoff: NOTE bridge pid $P1 outlived the sign-out by 180 s; the window still runs to the halt"
@@ -158,8 +167,9 @@ bep_sizes "$OUT/sizes-shutdown.txt" || { log "INCOMPLETE the LogDir sizes could 
 log "pre-shutdown screen: $(w_screen "$SUBJ" pre-shutdown "$OUT")"
 log "SHUTDOWN with the session live (bridge pid $P2)"
 qwt_shutdown "$SUBJ" 900 > "$OUT/shutdown-2.out" 2>&1; s=$?
-[ "$s" = 0 ] || { log "FAIL the guest did not halt (qwt_shutdown rc=$s: $(tail -1 "$OUT/shutdown-2.out" | cut -c1-160)) - the exit trap asks once more, never a kill"; exit 1; }
+[ "$s" = 0 ] || { log "FAIL the guest did not halt (qwt_shutdown rc=$s: $(tail -1 "$OUT/shutdown-2.out" | cut -c1-160)) - left as evidence"; exit 1; }
 logvol_pull "$LOGVOL_IMG" "$OUT/pull-shutdown" >> "$OUT/pull.out" 2>&1 || { log "INCOMPLETE the volume could not be read after the halt"; exit 4; }
+COLLECTED=1   # the last pull is in: from here the exit trap may shut the subject down whatever the verdict
 V_SHUT=$(bep_grade shutdown "$OUT/pull-shutdown" "$OUT/sizes-shutdown.txt" "$P2")
 
 # ---- 4. the error log, read from the halted guest's volume ----------------------------------------------------
