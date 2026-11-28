@@ -138,7 +138,27 @@ cap post  || { echo "WITNESS=capture-failed(post)"; exit 1; }
 # terminal churns where the terminal is. Two earlier discriminators failed on real bubbles: whole
 # screen density (ambient 32352 vs a real bubble 30727 on a busy desktop) and persistence (a bubble
 # AUTO-DISMISSES, so its region changes again moments later - measured settled_after=30257).
-read -r TRG_AREA AMB_IN_R FILL AT <<EOF
+# NEW, NOT ALREADY THERE (2026-11-28, drid3-contend-20261128T115734Z): a bubble from an EARLIER step still on screen is
+# translucent, so the terminal repainting behind it changes pixels inside it; that scored densest=17622 in a quiet
+# corner and read RENDERED for a step that killed nothing. A bubble that arrives changes its whole surface; one already
+# there leaves its own pixels (icon, text, frame) as they were.
+# THE SHAPE IS ONE PIECE (W1): LCC is the largest 4-connected component of changed pixels, grown over the WHOLE screen
+# from the densest block (stopped at 400000 pixels); SOLID is the changed share of that component's bounding box, in
+# percent. A bubble that arrives is one solid piece the size of a bubble (57741-73082 pixels; 123553-148306 for the
+# wider light-theme bubbles of the three r54 runs; SOLID 88-100 over the 29 stored runs where one arrived); the stale
+# bubble's repaint is text fragments (largest 185 pixels), and a window switch on the operator's screen is one piece
+# the growth stops at 400000 (relaypid-D-20261128T135559Z, read RENDERED before this). RENDERED needs LCC >= the floor,
+# LCC < 400000 (the piece ended before the stop) and SOLID >= 50. It replaces the first SOLID, over the
+# bounding box of EVERY changed pixel in the block, which a second piece in the block pulled down (64 on drid3-kill1).
+# IT ARRIVED, NOT LEFT (W2). DIR compares the block's changed pixels with the ambient capture taken before the step: a
+# bubble that arrives was not there, so PRE matches the ambient and POST does not ('arrived'); something that was on
+# screen at pre and is gone at post is the reverse ('left') - measured, relaypid-A-20261128T132028Z, an overlay on the
+# operator's screen that came after the ambient pair and was gone at post, densest 75600, read RENDERED. RENDERED
+# needs DIR=arrived: at least half the changed pixels match the ambient in pre, and fewer than half in post.
+# NOT CAUGHT: a bubble that was ALREADY on screen during the ambient pair and leaves between pre and post reads as
+# arriving (pre and the ambient both show it); a change on the operator's screen that came after the ambient pair, is
+# one piece between the floor and 400000 pixels and is still there at post.
+read -r TRG_AREA AMB_IN_R FILL AT SOLID LCC DIR <<EOF
 $(python3 - "$OUT/pre.tar" "$OUT/post.tar" "$OUT/amb0.tar" "$OUT/amb1.tar" <<'PY'
 import sys, tarfile, io
 import numpy as np
@@ -152,9 +172,9 @@ def big(p):
 try:
     a,b,e0,e1 = (np.asarray(big(x), dtype=np.int16) for x in sys.argv[1:5])
 except Exception:
-    print("-1 -1 0 none"); raise SystemExit
+    print("-1 -1 0 none 0 0 none"); raise SystemExit
 if not (a.shape == b.shape == e0.shape == e1.shape):
-    print("-1 -1 0 none"); raise SystemExit
+    print("-1 -1 0 none 0 0 none"); raise SystemExit
 d1=(np.abs(a-b).sum(axis=2)>30)            # pre  -> post : the bubble arriving
 d2=(np.abs(e0-e1).sum(axis=2)>30)          # ambient pair: what this desktop does with NO trigger
 H,W=d1.shape; bh,bw=180,420; best=(0,0,0)
@@ -164,11 +184,31 @@ for y in range(0,max(1,H-bh),60):
         if v>best[0]: best=(v,x,y)
 v,x,y=best
 still=int(d2[y:y+bh,x:x+bw].sum())       # AMBIENT change in THAT SAME region
-print(f"{v} {still} {v/(bw*bh):.2f} {x},{y}")
+r=d1[y:y+bh,x:x+bw]; solid=0.0; lcc=0; direction='none'
+if v > 0:
+    # LCC (see above): grow every component the block's changed pixels touch, over the whole screen; keep the largest
+    ys,xs=np.nonzero(r); seen=np.zeros(d1.shape,dtype=bool); box=None
+    for sy,sx in zip((ys+y).tolist(),(xs+x).tolist()):
+        if seen[sy,sx]: continue
+        seen[sy,sx]=True; st=[(sy,sx)]; c=0; y0=y1=sy; x0=x1=sx
+        while st and c < 400000:
+            py,px=st.pop(); c+=1
+            y0=min(y0,py); y1=max(y1,py); x0=min(x0,px); x1=max(x1,px)
+            for qy,qx in ((py-1,px),(py+1,px),(py,px-1),(py,px+1)):
+                if 0<=qy<H and 0<=qx<W and d1[qy,qx] and not seen[qy,qx]:
+                    seen[qy,qx]=True; st.append((qy,qx))
+        if c > lcc: lcc=c; box=(y0,y1+1,x0,x1+1)
+    solid=d1[box[0]:box[1],box[2]:box[3]].sum()/float((box[1]-box[0])*(box[3]-box[2]))
+    # DIR (see above): do the block's changed pixels match the ambient capture in pre, in post?
+    pe=e1[y:y+bh,x:x+bw]
+    pre_amb=(np.abs(a[y:y+bh,x:x+bw]-pe).sum(axis=2)<=30)[r].mean()
+    post_amb=(np.abs(b[y:y+bh,x:x+bw]-pe).sum(axis=2)<=30)[r].mean()
+    direction='arrived' if (pre_amb>=0.5 and post_amb<0.5) else ('left' if (post_amb>=0.5 and pre_amb<0.5) else 'unclear')
+print(f"{v} {still} {v/(bw*bh):.2f} {x},{y} {int(round(solid*100))} {lcc} {direction}")
 PY
 )
 EOF
-say "triggered: densest=$TRG_AREA fill=$FILL at=$AT ; ambient in that same region=$AMB_IN_R"
+say "triggered: densest=$TRG_AREA fill=$FILL at=$AT solid=$SOLID lcc=$LCC dir=$DIR ; ambient in that same region=$AMB_IN_R"
 
 # ---- verdict ------------------------------------------------------------------------------------
 # Graded on DENSITY, still against the ambient control: the triggered capture must contain a
@@ -186,8 +226,10 @@ FLOOR=15000
 # can legitimately be as large as a bubble.
 # RENDERED: a bubble-sized block appeared where the desktop is ambiently QUIET. A busy region cannot
 # qualify however much it changed, and a quiet corner that changed only when we triggered can.
-if [ "$TRG_AREA" -ge "$FLOOR" ] && [ "$AMB_IN_R" -ge 0 ] && [ "$AMB_IN_R" -lt $(( TRG_AREA / 3 )) ]; then
-  echo "WITNESS=RENDERED densest=$TRG_AREA fill=$FILL at=$AT ambient_here=$AMB_IN_R evidence=$OUT"; exit 0
+: "${SOLID:=0}"; : "${LCC:=0}"; : "${DIR:=none}"
+if [ "$TRG_AREA" -ge "$FLOOR" ] && [ "$AMB_IN_R" -ge 0 ] && [ "$AMB_IN_R" -lt $(( TRG_AREA / 3 )) ] && [ "$SOLID" -ge 50 ] \
+   && [ "$LCC" -ge "$FLOOR" ] && [ "$LCC" -lt 400000 ] && [ "$DIR" = arrived ]; then
+  echo "WITNESS=RENDERED densest=$TRG_AREA fill=$FILL at=$AT solid=$SOLID lcc=$LCC dir=$DIR ambient_here=$AMB_IN_R evidence=$OUT"; exit 0
 fi
-echo "WITNESS=NOT-RENDERED densest=$TRG_AREA fill=$FILL at=$AT ambient_here=$AMB_IN_R floor=$FLOOR evidence=$OUT"
+echo "WITNESS=NOT-RENDERED densest=$TRG_AREA fill=$FILL at=$AT solid=$SOLID lcc=$LCC dir=$DIR ambient_here=$AMB_IN_R floor=$FLOOR evidence=$OUT"
 exit 1
