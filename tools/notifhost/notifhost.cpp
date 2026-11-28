@@ -3896,6 +3896,93 @@ static bool WriteSmallForSession(std::wstring const& path, const void* data, DWO
     return ok;
 }
 
+// THE ROW A NOTICE IS, CARRIED IN FILE NAMES (E3, the bridge-stopped notice's delivery). The agent names its notify file
+// out-<n>@<component>.<id>.txt (notifyerr.c); each hop of the one-shot writes the tag into the name of the file it hands
+// on: the handoff's, and a deferral's, which adds @<utc>@<boot> - the failure's wall-clock seconds (UTC, shown only:
+// the guest clock steps) and the QERR_BOOT_KEY token of the boot it failed in, set at the FIRST deferral and carried by
+// every re-deferral after it. The kind suffix stays last, so DeferredKind and the names from before the tag read as
+// they did. Anything that does not parse, to the character, is no tag: what every notice was before.
+struct NotifyTag
+{
+    std::string component, id;
+    unsigned long long utc = 0, boot = 0;   // 0 = not deferred yet
+    bool ok = false;
+};
+
+static NotifyTag NotifyTagOf(std::wstring const& path)
+{
+    NotifyTag t;
+    // The handoff hands its child the 8.3 short path, which has no tag in it.
+    std::wstring p = path;
+    wchar_t longp[MAX_PATH * 2];
+    const DWORD ln = GetLongPathNameW(path.c_str(), longp, RTL_NUMBER_OF(longp));
+    if (ln && ln < RTL_NUMBER_OF(longp)) p = longp;
+    const size_t sl = p.find_last_of(L"\\/");
+    std::wstring name = (sl == std::wstring::npos) ? p : p.substr(sl + 1);
+    const size_t at = name.find(L'@');
+    if (at == std::wstring::npos) return t;
+    std::wstring rest = name.substr(at + 1);
+    const size_t dot = rest.find_last_of(L'.');   // the extension
+    if (dot == std::wstring::npos) return t;
+    rest = rest.substr(0, dot);
+    // A deferral's name ends -<kind> after the tag: cut it.
+    const size_t lastAt = rest.find_last_of(L'@');
+    const size_t dash = rest.find_last_of(L'-');
+    if (dash != std::wstring::npos && (lastAt == std::wstring::npos || dash > lastAt))
+    {
+        const std::wstring k = rest.substr(dash + 1);
+        if (k == L"error" || k == L"warning" || k == L"info") rest = rest.substr(0, dash);
+    }
+    std::vector<std::wstring> f;
+    for (size_t s = 0;;)
+    {
+        const size_t e = rest.find(L'@', s);
+        f.push_back(rest.substr(s, e == std::wstring::npos ? std::wstring::npos : e - s));
+        if (e == std::wstring::npos) break;
+        s = e + 1;
+    }
+    if (f.size() != 1 && f.size() != 3) return t;
+    const size_t cd = f[0].find(L'.');
+    if (cd == std::wstring::npos || cd == 0 || cd + 1 >= f[0].size()) return t;
+    auto nameOk = [](std::wstring const& s) {
+        if (s.empty() || s.size() > QERR_MAX_ID) return false;
+        for (wchar_t c : s) if (!((c >= L'a' && c <= L'z') || (c >= L'0' && c <= L'9') || c == L'-')) return false;
+        return true;
+    };
+    auto numOf = [](std::wstring const& s, unsigned long long* out) {
+        if (s.empty() || s.size() > 20) return false;
+        unsigned long long v = 0;
+        for (wchar_t c : s) { if (c < L'0' || c > L'9') return false; v = v * 10 + (unsigned)(c - L'0'); }
+        *out = v; return v != 0;
+    };
+    const std::wstring c = f[0].substr(0, cd), i = f[0].substr(cd + 1);
+    if (!nameOk(c) || !nameOk(i)) return t;
+    if (f.size() == 3 && (!numOf(f[1], &t.utc) || !numOf(f[2], &t.boot))) return t;
+    t.component = Utf8(c); t.id = Utf8(i); t.ok = true;
+    return t;
+}
+
+// "@<component>.<id>[@<utc>@<boot>]", or "" for no tag.
+static std::wstring NotifyTagName(NotifyTag const& t)
+{
+    if (!t.ok) return L"";
+    std::wstring s = L"@" + std::wstring(t.component.begin(), t.component.end()) + L"." + std::wstring(t.id.begin(), t.id.end());
+    if (t.utc && t.boot) s += L"@" + std::to_wstring(t.utc) + L"@" + std::to_wstring(t.boot);
+    return s;
+}
+
+// This boot's QERR_BOOT_KEY token, READ ONLY (the agent mints it at its start, notifyerr.c QerrInit; this process may be
+// the interactive user, who cannot create it). 0 = unreadable: the caller may not guess which boot it is.
+static unsigned long long BootTokenRead()
+{
+    HKEY key = nullptr;
+    if (RegOpenKeyExA(HKEY_LOCAL_MACHINE, QERR_BOOT_KEY, 0, KEY_READ | KEY_WOW64_64KEY, &key) != ERROR_SUCCESS) return 0;
+    ULONGLONG v = 0; DWORD type = 0, cb = sizeof(v);
+    const LONG r = RegQueryValueExA(key, "Token", nullptr, &type, (LPBYTE)&v, &cb);
+    RegCloseKey(key);
+    return (r == ERROR_SUCCESS && type == REG_QWORD && cb == sizeof(v)) ? (unsigned long long)v : 0;
+}
+
 // THE CONSOLE USER HOLDS TWO TOKENS WHILE UAC IS ON, AND THE RELAY IS STARTED ON THE FILTERED ONE.
 // An administrator's logon is split: the session runs on the filtered token, and a process started "as administrator" -
 // the installer run by hand, and every notice it sends - holds the elevated one. Same name, same session, so the
@@ -3929,7 +4016,7 @@ static bool TokenIsElevatedHalf()
 // *why: on every false return, the reason this process did not hand the notice off - the deferral line quotes it, so a
 // deferred notice says which of these left it without a route rather than assuming the first.
 static bool NotifyHandoffToSession(std::wstring const& summary, std::wstring const& body, NotifyKind kind,
-                                   const wchar_t** why)
+                                   const wchar_t** why, NotifyTag const& tag = NotifyTag())
 {
     DWORD mySession = 0;
     ProcessIdToSessionId(GetCurrentProcessId(), &mySession);
@@ -3977,7 +4064,7 @@ static bool NotifyHandoffToSession(std::wstring const& summary, std::wstring con
     // the pid separates them. The delivery verdict below is only as sound as this name.
     std::wstring dir = StateDir();
     std::wstring file = dir + L"\\handoff-" + std::to_wstring(GetTickCount64())
-                      + L"-" + std::to_wstring(GetCurrentProcessId()) + L".txt";
+                      + L"-" + std::to_wstring(GetCurrentProcessId()) + NotifyTagName(tag) + L".txt";   // the row rides on (E3)
     std::wstring text = summary; if (!body.empty()) { text += L"\n"; text += body; }
     std::vector<BYTE> raw; raw.push_back(0xFF); raw.push_back(0xFE);
     raw.insert(raw.end(), (const BYTE*)text.data(), (const BYTE*)text.data() + text.size() * sizeof(wchar_t));
@@ -4123,10 +4210,12 @@ static bool NotifyHandoffToSession(std::wstring const& summary, std::wstring con
 // THE KIND RIDES IN THE NAME (deferred-<tick>-<pid>-<kind>.txt), because the drain relaunches the one-shot from the name
 // alone and the file's text is ReadNotifyFile's summary/body shape, which has no room for it. A name from before the
 // suffix existed drains as an error, which is what it was sent as then.
-static bool NotifyDeferWrite(std::wstring const& summary, std::wstring const& body, NotifyKind kind, const wchar_t* why)
+static bool NotifyDeferWrite(std::wstring const& summary, std::wstring const& body, NotifyKind kind, const wchar_t* why,
+                             NotifyTag const& tag = NotifyTag())
 {
+    // The row, and for a row with a past-tense line its failure's time and boot, ride in the name (NotifyTagOf, E3).
     std::wstring file = StateDir() + L"\\deferred-" + std::to_wstring(GetTickCount64())
-                      + L"-" + std::to_wstring(GetCurrentProcessId()) + L"-" + KindName(kind) + L".txt";
+                      + L"-" + std::to_wstring(GetCurrentProcessId()) + NotifyTagName(tag) + L"-" + KindName(kind) + L".txt";
     std::wstring text = summary; if (!body.empty()) { text += L"\n"; text += body; }
     std::vector<BYTE> raw; raw.push_back(0xFF); raw.push_back(0xFE);
     raw.insert(raw.end(), (const BYTE*)text.data(), (const BYTE*)text.data() + text.size() * sizeof(wchar_t));
@@ -4217,11 +4306,67 @@ static DWORD WINAPI DeferDrainThread(LPVOID)
     return 0;
 }
 
-static int NotifyOnceMain(std::wstring const& summary, std::wstring const& body, NotifyKind kind)
+// tag: the row this notice is, read from its file's name (NotifyTagOf); none for a notice given on the command line.
+static int NotifyOnceMain(std::wstring const& summaryIn, std::wstring const& bodyIn, NotifyKind kind,
+                          NotifyTag const& tag = NotifyTag())
 {
+    std::wstring summary = summaryIn, body = bodyIn;
+    // A ROW WHOSE NOTICE IS FALSE ONCE A LATER BOOT SENDS IT (E3, the bridge-stopped notice; owner's choice of delivery:
+    // both a guest window at once and a later copy re-worded). Only a row with a past-tense line (notifytexts.h `past`)
+    // reads the boot; every other notice is sent as written, as before.
+    const QerrText* past = tag.ok ? QerrTextPastFind(tag.component.c_str(), tag.id.c_str()) : nullptr;
+    const unsigned long long bootNow = past ? BootTokenRead() : 0;
+    const std::wstring rowName = past ? std::wstring(tag.component.begin(), tag.component.end()) + L"." +
+                                        std::wstring(tag.id.begin(), tag.id.end()) : std::wstring();
+    std::wstring pastMarker;
+    if (past && tag.boot)   // a queued copy of such a row: its boot decides the tense
+    {
+        if (!bootNow)
+        {
+            // Which boot this is cannot be told, so neither text can be called true: kept queued, and said.
+            BLogW(L"NOTIFY one-shot: %s from boot %llu - this boot's token (QERR_BOOT_KEY) is unreadable, so whether it is "
+                  L"still true cannot be told; left queued", rowName.c_str(), tag.boot);
+            return NotifyDeferWrite(summaryIn, bodyIn, kind, L"this boot's token is unreadable", tag) ? 5 : 3;
+        }
+        if (bootNow != tag.boot)
+        {
+            // ONE PAST-TENSE COPY PER FAILED BOOT: a marker per row and boot, written once that copy is sent.
+            pastMarker = StateDir() + L"\\past-" + rowName + L"." + std::to_wstring(tag.boot);
+            if (GetFileAttributesW(pastMarker.c_str()) != INVALID_FILE_ATTRIBUTES)
+            {
+                BLog(L"NOTIFY one-shot: %s from boot %llu was already sent in the past tense - this copy is dropped",
+                     rowName.c_str(), tag.boot);
+                return 0;
+            }
+            // The failure's time, for the reader only (UTC; the guest clock steps, so it decides nothing).
+            char when[48] = "an unknown time";
+            ULARGE_INTEGER u; u.QuadPart = (tag.utc + 11644473600ULL) * 10000000ULL;
+            FILETIME ft; ft.dwLowDateTime = u.LowPart; ft.dwHighDateTime = u.HighPart;
+            SYSTEMTIME st;
+            if (FileTimeToSystemTime(&ft, &st))
+                _snprintf_s(when, sizeof(when), _TRUNCATE, "%04u-%02u-%02u %02u:%02u UTC",
+                            st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute);
+            char line[QERR_MAX_TEXT];
+            if (!QerrFormatHeader(line, sizeof(line), past->past, when))
+            {
+                BLogE(L"NOTIFY one-shot: %s past-tense line did not render - left queued", rowName.c_str());
+                return NotifyDeferWrite(summaryIn, bodyIn, kind, L"the past-tense line did not render", tag) ? 5 : 3;
+            }
+            std::wstring wline;
+            const int wn = MultiByteToWideChar(CP_UTF8, 0, line, -1, nullptr, 0);
+            if (wn > 1) { wline.resize(wn - 1); MultiByteToWideChar(CP_UTF8, 0, line, -1, &wline[0], wn); }
+            // Line 1 (the effect and the action) was this boot's; the technical line stays: the pid and build of then.
+            std::wstring rest = bodyIn;
+            while (!rest.empty() && (rest.back() == L'\r' || rest.back() == L'\n')) rest.pop_back();
+            const size_t nl = rest.find_last_of(L"\r\n");
+            body = wline + (nl == std::wstring::npos ? std::wstring() : L"\r\n" + rest.substr(nl + 1));
+            BLog(L"NOTIFY one-shot: %s queued at boot %llu, sent at boot %llu in the past tense", rowName.c_str(), tag.boot, bootNow);
+        }
+    }
+
     // SESSION 0 CANNOT DELIVER. Hand off to the interactive session rather than failing there.
     const wchar_t* why = L"no reason recorded";
-    if (NotifyHandoffToSession(summary, body, kind, &why)) return 0;
+    if (NotifyHandoffToSession(summary, body, kind, &why, tag)) return 0;
 
     ProcessIdToSessionId(GetCurrentProcessId(), &g_mySession);
     InitializeCriticalSection(&g_corrLock);
@@ -4243,11 +4388,39 @@ static int NotifyOnceMain(std::wstring const& summary, std::wstring const& body,
     // ERROR line stays for the case where even the queue cannot be written, because that IS a loss.
     if (!ConnUp())
     {
-        if (NotifyDeferWrite(summary, body, kind, why)) return 5;   // queued; the session bridge will send it
+        // Queued AS IT CAME, with the row's failure time and boot set at the first deferral and carried after it, so a
+        // later start re-decides the tense from what was true when it failed.
+        NotifyTag dt = tag;
+        if (past && !dt.boot && bootNow)
+        {
+            FILETIME ft; GetSystemTimeAsFileTime(&ft);
+            ULARGE_INTEGER u; u.LowPart = ft.dwLowDateTime; u.HighPart = ft.dwHighDateTime;
+            dt.utc = u.QuadPart / 10000000ULL - 11644473600ULL;
+            dt.boot = bootNow;
+        }
+        const bool queued = NotifyDeferWrite(summaryIn, bodyIn, kind, why, dt);
+        // THE GUEST WINDOW NOW, for such a row's FIRST deferral (dom0 cannot be told this boot): once per row and boot, by a
+        // marker written before the box. A later boot's queued copy shows none - its own boot has its own notice.
+        if (past && !tag.boot && bootNow)
+        {
+            const std::wstring boxMarker = StateDir() + L"\\errbox-" + rowName + L"." + std::to_wstring(bootNow);
+            if (GetFileAttributesW(boxMarker.c_str()) == INVALID_FILE_ATTRIBUTES && WriteSmallForSession(boxMarker, "1", 1))
+            {
+                DWORD err = 0;
+                // The box's text is the whole notice, header first, as the agent's and ReportErrorSelf's are.
+                if (QerrShowErrorBox(Utf8(summary).c_str(), Utf8(summary + L"\r\n" + body).c_str(), &err))
+                    BLog(L"QGAERRBOX %s shown as an error window on the console session (dom0 unreachable, the notice is queued)", rowName.c_str());
+                else
+                    BLogW(L"QGAERRBOX %s could NOT be shown as an error window (error %lu); the notice is queued", rowName.c_str(), err);
+            }
+        }
+        if (queued) return 5;   // queued; the session bridge will send it
         BLogE(L"NOTIFY one-shot: no connection to dom0 (policy refusal? no dom0 session?) - notification LOST summary=%s", summary.c_str());
         return 3;
     }
     bool ok = ForwardText(summary, body, 0, kind);   // an error stays until dismissed; --severity warning/info expire
+    if (ok && !pastMarker.empty() && !WriteSmallForSession(pastMarker, "1", 1))
+        BLogW(L"NOTIFY one-shot: %s past-tense marker not written - a second copy of that boot could be sent", rowName.c_str());
     // A DELIVERED LINE DECLARES WHAT IT DELIVERED, not whether the send worked. This logged INFO for
     // every successful send, including the ones that put a FAILURE in front of the user - so
     // `[INFO] NOTIFY one-shot: sent ok=1 summary=The PV NIC setup task failed` was, to any
@@ -5843,9 +6016,11 @@ int wmain(int argc, wchar_t** argv)
     if (notifyFile)
     {
         std::wstring fs, fb;
+        // The tag first: a read deletes the file, and the handoff's 8.3 short name resolves to the tagged one only while it exists.
+        const NotifyTag tag = NotifyTagOf(notifyFile);
         if (!ReadNotifyFile(notifyFile, fs, fb))
         { BLogE(L"NOTIFY one-shot: unreadable/empty %s - notification LOST", notifyFile); return 3; }
-        return NotifyOnceMain(fs, fb, notifyKind);
+        return NotifyOnceMain(fs, fb, notifyKind, tag);
     }
     if (!notifySummary.empty()) return NotifyOnceMain(notifySummary, notifyBody, notifyKind);
     if (dumpdb) return DumpWpnDbMain(dumpdbN);
