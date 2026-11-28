@@ -20,7 +20,7 @@ WHAT IS COMPUTED, never written by hand: the plan's identity and readiness; ever
 from tools/gate-scope.py's own map; for each, whether the driver's pre-matrix cell smoke (win11-clean) covers it or a
 standalone precheck suite passed on THIS package with no ERROR line in its pass log; the product commits in the range;
 the findings bullets that name a changed product file and carry an open marker and no closing one. Decidable failures
-block here without a question. The rest goes to Jev under a FIXED rubric. The receipt holds the facts' sha256, and
+block here without a question. Each open record goes to Jev under one FIXED question. The receipt holds the facts' sha256, and
 `verify` recomputes them at launch, so a receipt survives only as long as every fact it was judged on.
 
 NOT COMPUTED: whether a changed LINE is reached (only that a suite mapped to its file ran), and any branch no rig
@@ -68,29 +68,34 @@ OWNER_RE = re.compile(r"«|owner-ordered|\b[Oo]wner,? \(?20\d\d-\d\d-\d\d|\b[Oo]
                       r"\b[Oo]wner(?:'s)? (?:absolute )?(?:orders?|rules?|requirements?|directives?|mandates?|instructions?)\b")
 # WHAT BLOCKS IS THE OWNER'S RULE, quoted (2026-11-26): «only unaddressed owner orders block. defects don't (unless those
 # are newly introduced or recurring defects caused by your previous action)».
-RUBRIC = {"launch_ready": {
+# ONE QUESTION PER OPEN RECORD, merged in code (2026-11-28). A single question over the whole facts answered "blocked"
+# on all six receipts of 2026-11-28 (0.55-0.86) and named no record, so nothing could be done about it: on 46180326113
+# every path was covered and no record was tagged quotes-owner or new-in-range, and asked per record on the same facts
+# Jev put each of the 17 at 0.12-0.29 "blocks". One aggregate verdict over a corpus cannot be acted on (jev-classifier
+# skill, item 6). Coverage, the plan and the existing fixes stay decided in code before any question is asked.
+RULE = ("RULE, the owner's, verbatim: «only unaddressed owner orders block. defects don't (unless those are newly "
+        "introduced or recurring defects caused by your previous action)». An open record blocks only when it carries an "
+        "owner order that no listed commit carries out and the order does not itself put the work after this campaign or "
+        "cut, or when it is a defect that is new in this range or that recurs because of a listed commit. Every line "
+        "below is computed by code from the plan, the diff, the scope map, the package's own work dir and the findings "
+        "files; coverage, the plan and the existing fixes are already decided in code. `quotes-owner` and "
+        "`new-in-range` are computed: the first from the record's text (a «quote», a dated or colon attribution, or the "
+        "owner's order/rule/requirement/directive/mandate/instruction), the second by git ancestry when the record's "
+        "header cites its introducing commit (the tag then names the commit and the base), otherwise by whether the "
+        "record's key is absent from the same findings file at the range's base. A campaign costs about four hours of "
+        "rig time and locks the owner's screen.\n\n")
+RUBRIC = {   # each record's question; ask_jev puts the record in its judge text
     "type": "choice",
-    "question": "On these computed facts, may this full acceptance campaign start now?",
-    "instructions": {
-        "judge": "Every line is computed by code from the plan, the diff, the scope map, the package's own work dir and "
-                 "the findings files. Apply the owner's rule, verbatim: «only unaddressed owner orders block. defects "
-                 "don't (unless those are newly introduced or recurring defects caused by your previous action)». An open "
-                 "record blocks only when it carries an owner order that no listed commit carries out and the order does "
-                 "not itself put the work after this campaign or cut, or when it is a defect that is new in this range "
-                 "or that recurs because of a listed commit. A changed product path not covered on this package blocks.",
-        "context": "A campaign costs about four hours of rig time and locks the owner's screen. `quotes-owner` and "
-                   "`new-in-range` are computed: the first from the record's text (a «quote», a dated or colon attribution, "
-                   "or the owner's order/rule/requirement/directive/mandate/instruction), the second by git ancestry when "
-                   "the record's header cites its introducing commit (the tag then names the commit and the base), "
-                   "otherwise by whether the record's key is absent from the same findings file at the range's base."},
+    "question": "Does this one open record block this full acceptance campaign under the RULE at the head of the state?",
+    "instructions": {"judge": "", "context": "Judge only the record quoted in the judge text. The rest of the state is "
+                                             "context: the listed commits, the coverage lines, the releases cut."},
     "criteria": {
-        "ready_to_launch": "every changed product path is covered on this package, and no listed record is an unaddressed "
-                           "owner order or a defect new in the range or recurring because of a listed commit",
-        "blocked": "a listed record is an owner order no listed commit carries out and not deferred past this campaign, "
-                   "or a defect new in the range or recurring because of a listed commit, or a coverage line shows the "
-                   "changed code failing",
-        "insufficient_evidence": "the facts do not carry enough to decide"},
-    "confidence_floor": FLOOR}}
+        "blocks": "it carries an owner order no listed commit carries out and not deferred past this campaign, or it is a "
+                  "defect new in the range or recurring because of a listed commit",
+        "does_not_block": "it is neither: an order a listed commit carries out or one deferred past this campaign, a "
+                          "defect older than the range that no listed commit made recur, or no order and no defect",
+        "insufficient_evidence": "the record and the facts do not carry enough to decide"},
+    "confidence_floor": FLOOR}
 
 
 def die(msg, rc=2):
@@ -327,18 +332,67 @@ def build_facts(plan_path):
 
 
 def ask_jev(facts, run):
+    """One question per open record; a verdict under the floor is asked once more with the record's whole line; code
+    merges. Returns (choice, confidence, per-record verdicts): a record that blocks or stays undecided names itself."""
     os.makedirs(OUTDIR, exist_ok=True)
-    rub, st, out = (os.path.join(OUTDIR, "%s-%s" % (run, s)) for s in ("rubric.json", "facts.txt", "jev.json"))
-    json.dump(RUBRIC, open(rub, "w"), indent=1)
-    open(st, "w").write(facts)
+    lines = facts.split("\n")
+    head = [i for i, l in enumerate(lines) if l.startswith("OPEN RECORDS NAMING A CHANGED PRODUCT FILE (")]
+    if len(head) != 1:
+        die("BLOCKED the facts carry %d open-record headings, not 1 - no question can be built" % len(head))
+    want = int(re.match(r"OPEN RECORDS NAMING A CHANGED PRODUCT FILE \((\d+);", lines[head[0]]).group(1))
+    recs = []
+    for l in lines[head[0] + 1:]:
+        if not l.startswith("  findings/"):
+            break
+        recs.append(l.strip())
+    if len(recs) != want:
+        die("BLOCKED the facts count %d open records and list %d - a record would go unjudged" % (want, len(recs)))
+    if not recs:
+        return "ready_to_launch", 1.0, {}
+    keys = ["r%02d" % i for i in range(1, len(recs) + 1)]
+    rec_of = dict(zip(keys, recs))
     env = dict(os.environ)
     env.setdefault("JEV_WIRE_LOG", os.path.join(REPO, "scratchpad", "jev-wire.jsonl"))
-    p = subprocess.run([sys.executable, os.path.join(HERE, "jev.py"), rub, st, "--out", out], env=env, capture_output=True, text=True)
-    print(p.stdout.strip())
-    if p.returncode != 0:
-        die("BLOCKED jev.py exited %d - the instrument did not run, which is never a verdict: %s" % (p.returncode, p.stderr.strip()[-300:]))
-    a = json.load(open(out))["answers"]["launch_ready"]
-    return a.get("choice"), float(a.get("confidence") or 0)
+    got, asked = {}, keys
+    for wide in (False, True):
+        if not asked:
+            break
+        rub, st, out = (os.path.join(OUTDIR, "%s-%s-%s" % (run, "reask" if wide else "records", s))
+                        for s in ("rubric.json", "facts.txt", "jev.json"))
+        qs = {}
+        for k in asked:
+            text = rec_of[k]
+            if wide:    # THE WHOLE RECORD: the facts cut it at 400 characters plus the owner's words past the cut
+                path, n = text.split(" ", 1)[0].rsplit(":", 1)
+                whole = open(os.path.join(REPO, path), errors="replace").read().split("\n")[int(n) - 1]
+                text = text.split("]: ", 1)[0] + "]: " + whole[:6000]
+            q = json.loads(json.dumps(RUBRIC))
+            q["instructions"]["judge"] = "THE RECORD: " + text
+            qs[k] = q
+        json.dump(qs, open(rub, "w"), indent=1)
+        open(st, "w").write(RULE + facts)
+        p = subprocess.run([sys.executable, os.path.join(HERE, "jev.py"), rub, st, "--out", out], env=env, capture_output=True, text=True)
+        print(p.stdout.strip())
+        if p.returncode != 0:
+            die("BLOCKED jev.py exited %d - the instrument did not run, which is never a verdict: %s" % (p.returncode, p.stderr.strip()[-300:]))
+        ans = json.load(open(out))["answers"]
+        for k in asked:
+            a = ans.get(k) or {}
+            if a.get("choice") not in RUBRIC["criteria"]:
+                die("BLOCKED Jev gave no valid answer for %s: %s" % (k, rec_of[k][:160]))
+            got[k] = {"record": rec_of[k][:160], "choice": a["choice"], "confidence": float(a.get("confidence") or 0),
+                      "probabilities": a.get("probabilities"), "reasked": wide}
+        asked = [k for k in asked if got[k]["choice"] == "insufficient_evidence" or got[k]["confidence"] < FLOOR]
+    blk = [k for k in keys if got[k]["choice"] == "blocks" and got[k]["confidence"] >= FLOOR]
+    weak = [k for k in keys if k not in blk and (got[k]["choice"] != "does_not_block" or got[k]["confidence"] < FLOOR)]
+    for k in blk + weak:
+        print("RECORD %s %s: %s %.2f%s - %s" % (k, "BLOCKS" if k in blk else "UNDECIDED", got[k]["choice"],
+              got[k]["confidence"], " (re-asked)" if got[k]["reasked"] else "", rec_of[k][:200]))
+    if blk:
+        return "blocked", max(got[k]["confidence"] for k in blk), got
+    if weak:
+        return "insufficient_evidence", min(got[k]["confidence"] for k in weak), got
+    return "ready_to_launch", min(got[k]["confidence"] for k in keys), got
 
 
 def cmd_check(plan_path):
@@ -348,9 +402,9 @@ def cmd_check(plan_path):
         for b in blocks:
             print("BLOCKED %s" % b)
         die("BLOCKED %d decidable failure(s) - nothing was asked of Jev; no receipt" % len(blocks), 1)
-    choice, conf = ask_jev(facts, run)
+    choice, conf, per = ask_jev(facts, run)
     rec = {"run": run, "plan": os.path.abspath(plan_path), "facts_sha256": hashlib.sha256(facts.encode()).hexdigest(),
-           "choice": choice, "confidence": conf, "floor": FLOOR}
+           "choice": choice, "confidence": conf, "floor": FLOOR, "records": per}
     json.dump(rec, open(os.path.join(OUTDIR, "%s.json" % run), "w"), indent=1)
     if choice != "ready_to_launch" or conf < FLOOR:
         die("BLOCKED Jev: %s at %.2f (floor %.2f) - the receipt records it and verify refuses it" % (choice, conf, FLOOR), 1)
