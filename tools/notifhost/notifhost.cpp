@@ -4723,17 +4723,21 @@ static int BridgeMain()
         const ULONGLONG waitFrom = GetTickCount64();
         for (;;)
         {
+            // THE AGENT FIRST (connect audit E3): WaitForMultipleObjects reports the lowest signalled index, so when the
+            // agent ends as the holder leaves, this instance leaves as agent-gone instead of taking the singleton and
+            // publishing a fresh pid that the next agent life could adopt.
             HANDLE hs[3]; DWORD m = 0;
-            hs[m++] = mtx;
             const DWORD iAlive = g_agentAlive ? m : MAXDWORD; if (g_agentAlive) hs[m++] = g_agentAlive;
+            const DWORD iMtx = m;                             hs[m++] = mtx;
             const DWORD iStop = chg ? m : MAXDWORD;           if (chg) hs[m++] = chg;
             w = WaitForMultipleObjects(m, hs, FALSE, INFINITE);
             const DWORD k = (w >= WAIT_ABANDONED_0 && w < WAIT_ABANDONED_0 + m) ? (w - WAIT_ABANDONED_0)
                           : (w < WAIT_OBJECT_0 + m) ? (w - WAIT_OBJECT_0) : MAXDWORD;
-            if (k == 0)
+            if (k == iMtx)
             {
-                BLog(L"SINGLETON taken after %llu ms - the previous instance %s", (unsigned long long)(GetTickCount64() - waitFrom),
-                     w == WAIT_ABANDONED_0 ? L"ended holding it" : L"released it");
+                // No instance calls ReleaseMutex, so every end of the holder abandons the singleton: a clean exit, a
+                // crash and a kill read alike here (connect audit E1).
+                BLog(L"SINGLETON taken after %llu ms - its holder ended", (unsigned long long)(GetTickCount64() - waitFrom));
                 break;
             }
             if (k == iAlive)
