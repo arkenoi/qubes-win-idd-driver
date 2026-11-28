@@ -4421,8 +4421,10 @@ static int NotifyOnceMain(std::wstring const& summaryIn, std::wstring const& bod
                         BLog(L"QGAERRBOX %s shown as an error window on the console session (dom0 unreachable, the notice is queued)", rowName.c_str());
                     else
                     {
-                        // Here the marker is this process's (claimed, or created and left short) or absent.
-                        DeleteFileW(boxMarker.c_str());
+                        // Given back only if this process claimed it (second bridge audit, notifhost-5): a claim that
+                        // failed may have met another process's marker, and a short write's file is gone already
+                        // (WriteSmallA).
+                        if (claimed) DeleteFileW(boxMarker.c_str());
                         BLogW(L"QGAERRBOX %s could NOT be shown as an error window (error %lu); the notice is queued", rowName.c_str(), err);
                     }
                 }
@@ -4494,7 +4496,7 @@ static int NotifyOnceMain(std::wstring const& summaryIn, std::wstring const& bod
                   L"life could be sent too", rowName.c_str(), claimErr);
     }
     bool ok = ForwardText(summary, body, 0, kind);   // an error stays until dismissed; --severity warning/info expire
-    if (!ok && !pastMarker.empty()) DeleteFileW(pastMarker.c_str());   // this process's, or absent: given back
+    if (!ok && pastClaimed) DeleteFileW(pastMarker.c_str());   // given back, and only by its claimant (notifhost-5)
     // A DELIVERED LINE DECLARES WHAT IT DELIVERED, not whether the send worked. This logged INFO for
     // every successful send, including the ones that put a FAILURE in front of the user - so
     // `[INFO] NOTIFY one-shot: sent ok=1 summary=The PV NIC setup task failed` was, to any
@@ -4571,8 +4573,15 @@ static bool WriteSmallA(std::wstring const& path, const void* data, DWORD len, S
     if (h == INVALID_HANDLE_VALUE) return false;
     DWORD wr = 0;
     BOOL ok = WriteFile(h, data, len, &wr, nullptr);
+    const DWORD e = ok ? ERROR_WRITE_FAULT : GetLastError();   // a short write sets no code of its own
     CloseHandle(h);
-    return ok && wr == len;
+    if (ok && wr == len) return true;
+    // A CLAIM THAT DID NOT COMPLETE IS GIVEN BACK BY ITS CLAIMANT (second bridge audit, notifhost-5): the file CREATE_NEW
+    // made is this process's, and left behind it would read as claimed to every later one-shot. The caller deletes only
+    // a marker it claimed, so nobody else may delete this one.
+    if (disposition == CREATE_NEW) DeleteFileW(path.c_str());
+    SetLastError(e);
+    return false;
 }
 
 // key = a row of notifytexts.h ("listener-denied", "listener-init"): the text is rendered the way
