@@ -473,16 +473,28 @@ def cmd_record(a):
 
     IN THE ORDER IT WAS LOADED: `sort_keys=True` reformatted 86 lines for a 1-line change the first
     time this ran. The sweep's own writer uses sort_keys=False (tools/log-sweep.py:5371), so sorting
-    here churns a file whose every line gets reviewed, while a campaign is reading it."""
+    here churns a file whose every line gets reviewed, while a campaign is reading it.
+
+    AS THE SHA --at RESOLVES TO, NEVER AS TYPED. check's REFUSE line says `record --at HEAD`, and the
+    word itself was stored: 2026-11-28 the next check read the range HEAD..HEAD, found 0 literals and
+    passed, as every later check would have, whatever the product added after it. The name is resolved
+    in the tree this tool lives in, the one check diffs by default. A name that is no commit there is
+    refused, and the baseline is left as it was."""
+    out = subprocess.run(["git", "-C", ROOT, "rev-parse", "--verify", "--quiet", a.at + "^{commit}"],
+                         capture_output=True, text=True)
+    sha = out.stdout.strip()
+    if out.returncode != 0 or not sha:
+        print("PREACCOUNT INSTRUMENT: --at %s names no commit in %s, so nothing was recorded" % (a.at, ROOT))
+        return 2
     with open(a.baseline, encoding="utf-8") as f:
         baseline = json.load(f)
-    baseline["preaccounted_at"] = a.at
+    baseline["preaccounted_at"] = sha
     tmp = a.baseline + ".preaccount.tmp"
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(baseline, f, indent=1)
         f.write("\n")
     os.replace(tmp, a.baseline)
-    print("PREACCOUNT recorded: %s accounts for the product at %s" % (a.baseline, a.at[:12]))
+    print("PREACCOUNT recorded: %s accounts for the product at %s" % (a.baseline, sha[:12]))
     return 0
 
 
