@@ -22,17 +22,21 @@
 #      with the session live. Halted -> pull -> grade.
 #   4. The offline sweep (tools/log-sweep.py analyze, collect-failure.sh's invocation) over the last pull.
 #
-# GRADE, per window (agent gui-agent*.log and bridge.log past the recorded sizes; a file new since then whole):
+# GRADE, per window (agent gui-agent*.log past the recorded sizes, a file new since then whole; bridge.log past the
+# recorded SEAM - the last bytes it ended with before the action - in bridge.log, or in bridge.log.old and then
+# bridge.log whole when the logger rotated it once in the window, tools/notifhost/qtb_shared.h at ~1 MB):
 #   FAIL        any agent line declared E that names QGANOTIF or NOTIFBRIDGE, or any bridge.log [ERROR] line -
 #               each is printed. An ordinary end must not say "cannot forward".
 #   INCOMPLETE  no agent line names the bridge pid P (the end was not observed, so nothing about it is proved),
-#               the volume path is missing, a log file the guest listed is missing from the pull or shorter than
-#               it was before the action, no bridge.log is there at all, or (sign-out) pid P was still running
-#               180 s after the logoff. Missing data is never a pass.
+#               the volume path is missing, the pull said it kept a partial copy, a log file the guest listed is
+#               missing from the pull or shorter than it was before the action, a size is not a number, no seam
+#               was recorded or neither bridge file holds it (rotated twice, or cut), or (sign-out) pid P was still
+#               running 180 s after the logoff. Missing data is never a pass.
 #   PASS        P's end observed, no such ERROR.
-# Exit: 0 both windows PASS and the sweep clean; 1 a FAIL or sweep findings (and only a measured upgrade FAIL or a
-# guest that ignored its shutdown, rc 1 of either); 4 INCOMPLETE, including their rc 2-4 (the rig's or unknown);
-# 2 usage / lock / a subject that is already up at the start (refused untouched).
+# Exit: 0 both windows exactly PASS and the sweep clean; 1 a FAIL or sweep findings (and an upgrade that failed - rc 1
+# - or whose sweep gate found findings - rc 4 with the gate's findings arm; a guest that ignored its shutdown); 4
+# INCOMPLETE, including the upgrade's other codes and a gate that did not judge; 2 usage / lock / a subject that is
+# already up, or whose state cannot be read, at the start (refused untouched).
 # A run that reaches its last pull leaves the subject HALTED (it forwards nothing to dom0 from there). A FAIL or
 # INCOMPLETE before that - a failed upgrade, a guest that would not halt, missing data - leaves it RUNNING as
 # evidence, said in a [WARN] line. Either way LogDir still names the volume: it is a churn guest, recreated by the
@@ -54,12 +58,18 @@ source mgmt/harness/shutdown-lib.sh
 source mgmt/harness/vmlock.sh; vm_lock "$SUBJ" || { echo "FAIL  the rig lock for $SUBJ is held by a live job" >&2; exit 2; }
 source mgmt/harness/logvol-lib.sh
 source mgmt/harness/e2e-wait.sh   # w_session, w_screen, w_state
+source mgmt/harness/run-lib.sh    # sweep_gate_rc: the upgrade's rc 4, read as quick-upgrade.sh reads it
 # A SUBJECT THAT IS UP IS A PREVIOUS RUN'S SPECIMEN (left running as evidence, below): quick-upgrade.sh would qvm-kill
 # it as a leftover, and every qvm-kill needs the owner. Refused before anything touches it; absent or Halted is fine.
-st0=$(w_state "$SUBJ")
-case "$st0" in
-  ''|Halted) ;;
-  *) echo "REFUSED  $SUBJ is $st0 - a previous run's specimen? Read it, then shut it down with qwt_shutdown (quick-upgrade.sh would qvm-kill it)" >&2; exit 2 ;;
+# ABSENT IS NOT UNREADABLE (connect audit B4): w_state prints '' for both, and an unreadable state must never reach
+# that leftover kill, whose own state read may have recovered by then. qvm-ls's exit code tells them apart - 2 is its
+# argument parser's "no such domain", 1 an Admin API failure (qubesadmin/tools/__init__.py VmNameAction, qvm_ls.py
+# main; read from the source) - so only 2 with no output is absent, and anything that is neither is refused.
+st0=$(qvm-ls --raw-data --fields state "$SUBJ" 2>"$OUT/state-0.err"); st0rc=$?
+case "$st0rc:$st0" in
+  2:|0:Halted) ;;
+  0:?*) echo "REFUSED  $SUBJ is $st0 - a previous run's specimen? Read it, then shut it down with qwt_shutdown (quick-upgrade.sh would qvm-kill it)" >&2; exit 2 ;;
+  *) echo "REFUSED  the state of $SUBJ could not be read (qvm-ls rc=$st0rc: $(tail -1 "$OUT/state-0.err" | cut -c1-160)) - nothing is touched while it is unknown" >&2; exit 2 ;;
 esac
 # A FAILED OR INCOMPLETE RUN LEAVES THE SUBJECT RUNNING AS EVIDENCE (quick-upgrade.sh's rule, H3.5): its state
 # is what a reader needs, and a shutdown would rewrite it. The subject is shut down here only on a PASS or once the
@@ -82,8 +92,10 @@ trap '_teardown 4' INT TERM
 q(){ QTEST_VM="$SUBJ" timeout -k 5 "${QT_T:-90}" ./tools/qtest "$@" 2>/dev/null | tr -d '\r'; }
 LDKEY="HKLM:\\SOFTWARE\\Invisible Things Lab\\Qubes Tools"
 
-bep_sizes(){ # $1=file <- LD|<LogDir> and SZ|<name>|<bytes> for every *.log in LogDir, as the guest sees them now
-  q ps "\$d=(Get-ItemProperty -LiteralPath '$LDKEY').LogDir; 'LD|'+\$d; Get-ChildItem -LiteralPath \$d -File -Filter *.log | ForEach-Object { 'SZ|'+\$_.Name+'|'+\$_.Length }; 'END|ok'" > "$1"
+bep_sizes(){ # $1=file <- LD|<LogDir>, SZ|<name>|<bytes> for every *.log in LogDir, and TL|bridge.log|<bytes>|<hex of its
+  # last <=32 bytes> - the SEAM bep_bridge_window finds again in bridge.log or, rotated, in bridge.log.old (connect
+  # audit B3). Read through one handle that shares write and delete, so the bridge's appends and its rotation go on.
+  q ps "\$d=(Get-ItemProperty -LiteralPath '$LDKEY').LogDir; 'LD|'+\$d; Get-ChildItem -LiteralPath \$d -File -Filter *.log | ForEach-Object { 'SZ|'+\$_.Name+'|'+\$_.Length }; \$b=Join-Path \$d 'bridge.log'; if (Test-Path -LiteralPath \$b) { \$s=[IO.File]::Open(\$b,'Open','Read','ReadWrite,Delete'); try { \$n=\$s.Length; \$k=[int][Math]::Min(32,\$n); [void]\$s.Seek(\$n-\$k,'Begin'); \$buf=New-Object byte[] \$k; \$r=0; while (\$r -lt \$k) { \$x=\$s.Read(\$buf,\$r,\$k-\$r); if (\$x -le 0) { break }; \$r+=\$x }; if (\$r -eq \$k) { 'TL|bridge.log|'+\$n+'|'+[BitConverter]::ToString(\$buf,0,\$r).Replace('-','').ToLower() } } finally { \$s.Close() } }; 'END|ok'" > "$1"
   grep -q '^END|ok' "$1" && grep -q '^LD|.' "$1"
 }
 
@@ -138,6 +150,9 @@ bep_window(){ # $1=pull dir $2=sizes file $3=basename regex -> the bytes each ma
     listed=$((listed+1))
     [ -f "$dir/$n" ] || { echo "BEP-MISSING $n was $off bytes before the action and is not in the pull" >&2; return 1; }
     sz=$(stat -c %s "$dir/$n")
+    # SAID, NOT LEFT TO A BASH ERROR: a size that is not a number made the -ge test below error out, and only that error
+    # sent it to the INCOMPLETE branch.
+    case "${off:-x}${sz:-x}" in *[!0-9]*) echo "BEP-BADSIZE $n: '$off' before the action, '$sz' in the pull - not both byte counts" >&2; return 1 ;; esac
     [ "$sz" -ge "$off" ] || { echo "BEP-SHORT $n is $sz bytes in the pull, $off before the action (a partial copy, or rotated)" >&2; return 1; }
   done < "$2"
   for f in "$dir"/*; do
@@ -149,10 +164,56 @@ bep_window(){ # $1=pull dir $2=sizes file $3=basename regex -> the bytes each ma
   [ "$seen" -gt 0 ] || { echo "BEP-MISSING no file matching $3 in the pull ($listed listed before the action)" >&2; return 1; }
 }
 
+bep_hex(){ # $1=file $2=offset $3=count -> those bytes as lowercase hex, no separators
+  tail -c +$(( $2 + 1 )) "$1" | head -c "$3" | od -An -v -tx1 | tr -d ' \n'
+}
+
+bep_bridge_window(){ # $1=pull dir $2=sizes file -> bridge.log's bytes past the seam recorded by bep_sizes
+  # THE LOGGER ROTATES bridge.log TO bridge.log.old AT ~1 MB (connect audit B3). A size alone cannot say which file the
+  # window starts in: the new bridge.log may already be longer than the old offset. The seam - the bytes bridge.log
+  # ended with when the sizes were read - says it. In bridge.log: no rotation, the window is bridge.log past it. In
+  # bridge.log.old: one rotation, the window is .old past it and then bridge.log whole. In neither (two rotations, or a
+  # copy cut short before it): the window is not on the host - INCOMPLETE.
+  local ld rel dir tl len hex k f
+  ld=$(sed -n 's/^LD|//p' "$2" | head -1)
+  rel=$(printf '%s' "$ld" | sed 's/^[A-Za-z]://; s#\\#/#g; s#^/##')
+  dir="$1/files/$rel"
+  [ -d "$dir" ] || { echo "BEP-MISSING the volume holds no $rel" >&2; return 1; }
+  tl=$(grep -a '^TL|bridge\.log|' "$2" | tail -1)
+  IFS='|' read -r _ _ len hex <<< "$tl"
+  case "$len" in ''|0|*[!0-9]*) echo "BEP-MISSING no seam was recorded for bridge.log before the action ('${len}' bytes)" >&2; return 1 ;; esac
+  case "$hex" in ''|*[!0-9a-f]*) echo "BEP-BADSEAM bridge.log's recorded seam is not hex: '$hex'" >&2; return 1 ;; esac
+  k=$(( ${#hex} / 2 ))
+  [ $(( k * 2 )) = "${#hex}" ] && [ "$k" -le "$len" ] || { echo "BEP-BADSEAM bridge.log's seam is ${#hex} hex digits for $len bytes" >&2; return 1; }
+  for f in bridge.log bridge.log.old; do
+    [ -f "$dir/$f" ] && [ "$(stat -c %s "$dir/$f")" -ge "$len" ] || continue
+    [ "$(bep_hex "$dir/$f" $(( len - k )) "$k")" = "$hex" ] || continue
+    tail -c +$(( len + 1 )) "$dir/$f"
+    if [ "$f" = bridge.log.old ]; then
+      echo "BEP-ROTATED bridge.log rotated once in the window: read bridge.log.old past byte $len, then bridge.log whole" >&2
+      [ -f "$dir/bridge.log" ] && cat "$dir/bridge.log"
+    fi
+    return 0
+  done
+  echo "BEP-SEAM neither bridge.log nor bridge.log.old holds the $k bytes bridge.log ended with at $len before the action (rotated twice, or cut short)" >&2
+  return 1
+}
+
+bep_pull(){ # $1=label -> the volume read into $OUT/pull-<label>; rc 1 (logged INCOMPLETE) when it is not whole
+  # A PARTIAL COPY IS NOT A PULL (connect audit B3): logvol_pull keeps what mcopy copied and returns 0, saying only
+  # "[WARN] mcopy reported a problem (partial copy kept)" (mgmt/harness/logvol-lib.sh logvol_pull). A file cut short
+  # past its recorded size still passes every size and seam check, so that line is the only witness.
+  logvol_pull "$LOGVOL_IMG" "$OUT/pull-$1" > "$OUT/pull-$1.out" 2>&1 || { log "INCOMPLETE the volume could not be read after the halt ($1, $OUT/pull-$1.out)"; return 1; }
+  if grep -qF 'partial copy kept' "$OUT/pull-$1.out"; then
+    log "INCOMPLETE the pull after the halt ($1) kept a partial copy: $(grep -aF 'partial copy kept' "$OUT/pull-$1.out" | tail -1 | cut -c1-200)"
+    return 1
+  fi
+}
+
 bep_grade(){ # $1=label $2=pull dir $3=sizes file $4=bridge pid -> PASS | FAIL | INCOMPLETE on stdout
   local a="$OUT/$1-agent.txt" b="$OUT/$1-bridge.txt" ea eb wit
   bep_window "$2" "$3" '^gui-agent.*\.log$' > "$a" 2>>"$R" || { log "  $1: INCOMPLETE - the agent log window could not be read"; echo INCOMPLETE; return; }
-  bep_window "$2" "$3" '^bridge\.log$' > "$b" 2>>"$R" || { log "  $1: INCOMPLETE - the bridge log window could not be read"; echo INCOMPLETE; return; }
+  bep_bridge_window "$2" "$3" > "$b" 2>>"$R" || { log "  $1: INCOMPLETE - the bridge log window could not be read"; echo INCOMPLETE; return; }
   ea=$(tr -d '\r' < "$a" | grep -aE '^\[[0-9.]+-[0-9]+(:[0-9]+)?-E\]' | grep -aE 'QGANOTIF|NOTIFBRIDGE')
   eb=$(tr -d '\r' < "$b" | grep -aF '[ERROR]')
   wit=$(tr -d '\r' < "$a" | grep -aE "pid $4([^0-9]|$)")
@@ -171,11 +232,26 @@ bep_grade(){ # $1=label $2=pull dir $3=sizes file $4=bridge pid -> PASS | FAIL |
 log "start iso=$(sha256sum "$ISO" | cut -c1-12) os=$OS out=$OUT"
 QU_OUT="$OUT/qu" mgmt/harness/quick-upgrade.sh "$ISO" "$SUBJ" "$OS" > "$OUT/upgrade.out" 2>&1; qu=$?
 if [ "$qu" != 0 ]; then
-  # Only its rc 1 is a measured FAIL of the package. 2 (a deadline, the log volume not attached or bound) and 3 (refused:
-  # no golden, another guest up) are the rig's, and say nothing about the product: INCOMPLETE.
+  # quick-upgrade.sh's codes are COARSE, in both directions (connect audit B2): rc 1 is mostly the package (a check that
+  # failed) but also a few host-side failures (a refused qvm-start, a failed volume clone, a tag that could not be set);
+  # rc 2 is mostly the rig (a deadline, the log volume not attached or bound) but also two of the package's own outcomes
+  # (no session at a cold boot after the upgrade, no install conclusion); rc 3 is refused (no golden, another guest
+  # up). So 1 is graded FAIL and 2 and 3 INCOMPLETE, and quick-upgrade.sh's own lines in upgrade.out say which it was.
   why=$(grep -aE '^(FAIL|TERMINAL|DEADLINE|REFUSED)' "$OUT/upgrade.out" | tail -1 | cut -c1-200)
   if [ "$qu" = 1 ]; then log "FAIL the upgrade did not verify (rc 1): $why - nothing is graded on it"; exit 1; fi
-  log "INCOMPLETE the upgrade did not run to a verdict (rc $qu, the rig's): $why - nothing is graded on it"; exit 4
+  # rc 4 IS A CELL THAT INSTALLED AND PASSED ITS OWN CHECKS, AND THEN ITS SWEEP GATE SPOKE (connect audit B1): findings
+  # in its or the guest's logs are a FAIL, as the exit table above says; a gate that did not judge is INCOMPLETE. Which
+  # arm it was is read as quick-upgrade.sh read it - sweep_gate_rc on its sweep-gate.out - never from its wording.
+  if [ "$qu" = 4 ]; then
+    shopt -s nullglob; qd=( "$OUT/qu/$SUBJ"-*/ ); shopt -u nullglob
+    sg=9; [ "${#qd[@]}" = 1 ] && { sweep_gate_rc "${qd[0]}sweep-gate.out" 2>>"$R"; sg=$?; }
+    case "$sg" in
+      1) log "FAIL the upgrade verified, but its sweep gate found findings in the logs (rc 4, ${qd[0]}sweep-gate.out) - nothing is graded on it"; exit 1 ;;
+      2) log "INCOMPLETE the upgrade verified, but its sweep gate did not judge (rc 4, ${qd[0]}sweep-gate.out) - nothing is graded on it"; exit 4 ;;
+      *) log "INCOMPLETE the upgrade exited 4 and its sweep gate's verdict could not be read (${#qd[@]} run dir(s) under $OUT/qu) - nothing is graded on it"; exit 4 ;;
+    esac
+  fi
+  log "INCOMPLETE the upgrade did not run to a verdict (rc $qu): $why - nothing is graded on it"; exit 4
 fi
 log "upgraded and verified; LogDir is on the log volume"
 LOGVOL_IMG=$(logvol_image "$SUBJ")
@@ -193,7 +269,7 @@ bep_gone "$P1" 180; GONE1=$?
 log "post-sign-out screen: $(w_screen "$SUBJ" post-logoff "$OUT")"
 qwt_shutdown "$SUBJ" 900 > "$OUT/shutdown-1.out" 2>&1; s=$?
 bep_halted 1 "$s" "$OUT/shutdown-1.out" "after the sign-out" || exit $?
-logvol_pull "$LOGVOL_IMG" "$OUT/pull-logoff" >> "$OUT/pull.out" 2>&1 || { log "INCOMPLETE the volume could not be read after the halt"; exit 4; }
+bep_pull logoff || exit 4
 V_LOGOFF=$(bep_grade logoff "$OUT/pull-logoff" "$OUT/sizes-logoff.txt" "$P1")
 # A SIGN-OUT THAT DID NOT END THE BRIDGE PROVES NOTHING ABOUT A SIGN-OUT: the window then runs on to the halt, so the end
 # it grades is the shutdown's. Not a PASS; a FAIL stands (its ERROR lines are printed above), the rest is INCOMPLETE.
@@ -212,7 +288,7 @@ log "pre-shutdown screen: $(w_screen "$SUBJ" pre-shutdown "$OUT")"
 log "SHUTDOWN with the session live (bridge pid $P2)"
 qwt_shutdown "$SUBJ" 900 > "$OUT/shutdown-2.out" 2>&1; s=$?
 bep_halted 2 "$s" "$OUT/shutdown-2.out" "with the session live" || exit $?
-logvol_pull "$LOGVOL_IMG" "$OUT/pull-shutdown" >> "$OUT/pull.out" 2>&1 || { log "INCOMPLETE the volume could not be read after the halt"; exit 4; }
+bep_pull shutdown || exit 4
 COLLECTED=1   # the last pull is in: from here the exit trap may shut the subject down whatever the verdict
 V_SHUT=$(bep_grade shutdown "$OUT/pull-shutdown" "$OUT/sizes-shutdown.txt" "$P2")
 
@@ -226,8 +302,10 @@ SWS=$(python3 -c "import json,sys; print(json.load(open(sys.argv[1])).get('statu
 log "offline sweep of the volume: rc=$SW status=$SWS ($OUT/sweep-offline/summary.txt)"
 
 log "RESULT sign-out=$V_LOGOFF shutdown=$V_SHUT sweep=$SWS"
+# ONLY "PASS PASS" PASSES (connect audit B5): an empty or unexpected verdict is not a pass, it is INCOMPLETE.
 case "$V_LOGOFF $V_SHUT" in
   *FAIL*) exit 1 ;;
-  *INCOMPLETE*) exit 4 ;;
+  "PASS PASS") ;;
+  *) exit 4 ;;
 esac
 case "$SW" in 0) exit 0 ;; 1) exit 1 ;; *) exit 4 ;; esac
