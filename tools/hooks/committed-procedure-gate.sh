@@ -131,8 +131,11 @@ for line in open(wire, errors="replace"):
         # THE VERDICT IS READ. Until 2026-11-26 a line carrying the marker counted whatever Jev answered - a
         # `short_cycle_would_do` or `invented_procedure` reply was a permit too. It counts now only when an answer
         # chose the committed procedure at or above the floor.
+        # jev.py writes `response` as an OBJECT; decoding it again as a string raised, the except made it {}, and from
+        # b1318989 (2026-11-26) until 2026-11-28 no permit could pass - a committed_procedure 0.87 was refused.
         try:
-            ans = json.loads(json.loads(line).get("response") or "{}").get("answers") or {}
+            resp = json.loads(line).get("response") or {}
+            ans = (resp if isinstance(resp, dict) else json.loads(resp)).get("answers") or {}
         except Exception:
             ans = {}
         if not any(a.get("choice") in ("committed_procedure", "use_committed") and float(a.get("confidence") or 0) >= 0.70
