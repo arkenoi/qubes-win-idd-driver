@@ -1601,9 +1601,11 @@ function Register-QwtDeathReporter {
             if (-not (Test-Path -LiteralPath (Join-Path $Root $f))) { throw "$f is not in the payload" }
         }
         # ...and the PowerShell log sink the scripts of ours in bin dot-source (docs/ADR-logging.md): the PV NIC
-        # payload and the reboot-cause recorder. Their own installers place it before they write those scripts;
-        # the reporter does not use it, so its absence - or a copy that throws, under this script's Stop - is
-        # said here and does not fail the reporter: the enclosing catch would leave the whole route unregistered.
+        # payload and the reboot-cause recorder. Their own installers place it before they write those scripts.
+        # The reporter resolves its log directory through it (Get-QwtLogDir); its absence - or a copy that throws,
+        # under this script's Stop - is said here and does not fail the reporter's registration (the enclosing catch
+        # would leave the whole route unregistered): the reporter then keeps no log file and says so for each line on
+        # stderr.
         $sinkSrc = Join-Path $Root 'log.ps1'
         if (Test-Path -LiteralPath $sinkSrc) {
             try { Copy-Item -LiteralPath $sinkSrc -Destination (Join-Path $script:DefaultBinDir 'log.ps1') -Force }

@@ -419,23 +419,23 @@ if (-not (Get-Command Format-QwtNotifyTechLine -ErrorAction SilentlyContinue)) {
 # --- our own log: ERROR for every death, before anything else --------------------------------
 function Get-QwtDeathLogDir {
     if ($script:QwtDeathLogDir) { return $script:QwtDeathLogDir }   # a test hook, or a previous call, already decided
+    # THE ONE RULE, ASKED, NOT COPIED (docs/ADR-logging.md 1): log.ps1's Get-QwtLogDir, installed beside this script, which
+    # asks windows-utils' LogGetDirectory - log.c's LogResolveDir: the configured LogDir, else Q:\Qubes Logs (made when
+    # missing), else <SystemDrive>\Qubes Logs. The system drive is for a qube with no private volume (owner 2026-11-28:
+    # «the fallback to C: exists not for qubes without log dir but for qubes without private volume»). This used to be the
+    # reporter's own copy - LogDir, else %ProgramData%\Qubes - and then LogDir, else Q:\Qubes Logs with no last step.
+    # A child scope, the way the scripts that need only the directory ask it (guest/wu-*.ps1); the scripts that log
+    # through log.ps1 dot-source it whole. Its functions do not land in this script.
     $dir = $null
-    try {
-        $v = (Get-ItemProperty -Path 'HKLM:\SOFTWARE\Invisible Things Lab\Qubes Tools' -Name 'LogDir' -ErrorAction SilentlyContinue).LogDir
-        # NO Test-Path GATE. It used to demand that the configured directory already EXIST, and
-        # diverted to %ProgramData%\Qubes when it did not - which the writer then creates one line
-        # later. So the one case the gate existed for was the case the writer handled for free, and
-        # its only effect was to prefer a second directory over the one common location. LogDir is on
-        # the private volume and this reporter has a BOOT trigger for its catch-up pass, so
-        # "configured but not there yet" is the normal case: the result was a SPLIT RECORD, in two
-        # directories on one guest, with the user-facing notification embedding whichever it got and
-        # the watermark moving with it. The writer creates it (Write-QwtDeathLog).
-        if ($v) { $dir = $v }
-    } catch { }
-    # NOT SET: the private volume's log folder, the step log.c's LogResolveDir takes next (LOG_PRIVATE_DIR,
-    # winutils/include/log.h) - NEVER the system volume (owner: «we never log to system volume»; «if there is no log
-    # folder on Q, create it»). This used to be %ProgramData%\Qubes, on C:.
-    if (-not $dir) { $dir = 'Q:\Qubes Logs' }
+    $sink = Join-Path (Split-Path -Parent $script:QwtDeathHelper) 'log.ps1'   # bin, beside the route ($PSScriptRoot is $null in a function)
+    try { $dir = [string](& { param($p) . $p; Get-QwtLogDir } $sink) } catch {
+        try { [Console]::Error.WriteLine("qwt-report-death: no log directory - $sink could not be asked: $($_.Exception.Message)") } catch { }
+        return $null
+    }
+    if (-not $dir) {
+        try { [Console]::Error.WriteLine("qwt-report-death: no log directory - $sink answered none") } catch { }
+        return $null
+    }
     $script:QwtDeathLogDir = $dir
     return $dir
 }
@@ -488,21 +488,24 @@ function Write-QwtDeathLog {
     $Message = ConvertTo-QwtDeathPrintable $Message
     $line = '{0} [{1}] {2}' -f ([DateTime]::UtcNow.ToString('yyyy-MM-dd HH:mm:ss')), $Level, $Message
     try { Write-Host $line } catch { }
-    # ONE DESTINATION, created when it is missing. There was a second one, %ProgramData%\Qubes, for a line the
-    # configured directory refused - a log on the system volume, which this product never writes (owner: «we never log
-    # to system volume»). A folder that cannot be made or written leaves the line in Windows' own record of the death
-    # only, and the stderr line below says so.
+    # ONE DESTINATION, the one rule's (Get-QwtDeathLogDir), created when it is missing. There was a second one,
+    # %ProgramData%\Qubes, for a line the first directory refused - a second rule. A folder that cannot be made or
+    # written, or no directory at all, leaves the line in Windows' own record of the death only, and the stderr line
+    # below says so.
     $dir = Get-QwtDeathLogDir
-    try {
-        # -ErrorAction Stop: without it the failure is non-terminating and the append throws
-        # instead, which still reaches the catch but makes the reason unreadable.
-        if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir -Force -ErrorAction Stop | Out-Null }
-        [IO.File]::AppendAllText((Join-Path $dir 'qwt-deaths.log'), $line + "`r`n", [Text.Encoding]::UTF8)
-        return
-    } catch {
-        # The only remaining exit, and it says the line was LOST rather than dropping it in silence.
-        try { [Console]::Error.WriteLine("qwt-report-death: line LOST ($dir could not be written: $($_.Exception.Message)): $line") } catch { }
+    if (-not $dir) {
+        $why = 'no log directory - the stderr line before this one says why'
+    } else {
+        try {
+            # -ErrorAction Stop: without it the failure is non-terminating and the append throws
+            # instead, which still reaches the catch but makes the reason unreadable.
+            if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir -Force -ErrorAction Stop | Out-Null }
+            [IO.File]::AppendAllText((Join-Path $dir 'qwt-deaths.log'), $line + "`r`n", [Text.Encoding]::UTF8)
+            return
+        } catch { $why = "$dir could not be written: $($_.Exception.Message)" }
     }
+    # The only remaining exit, and it says the line was LOST rather than dropping it in silence.
+    try { [Console]::Error.WriteLine("qwt-report-death: line LOST ($why): $line") } catch { }
 }
 
 # --- parsing helpers -----------------------------------------------------------------------------
@@ -1306,6 +1309,9 @@ function Format-QwtDeathNotice {
     param([Parameter(Mandatory)]$Death, [Parameter(Mandatory)][int]$Number)
     $human = Get-QwtDeathHuman $Death
     $logDir = Get-QwtDeathLogDir
+    # NO DIRECTORY (log.ps1 missing from bin, throwing, or answering none - Get-QwtDeathLogDir said which on stderr): the
+    # notice says so where the directory stands, never a blank.
+    if (-not $logDir) { $logDir = '<the log directory: unknown, log.ps1 did not answer>' }
     $what = ''; $next = ''; $cause = ''; $codeText = ''; $detail = ''; $subject = $Death.exe
     $ran = Format-QwtDeathRun $Death.ranMs
     $procId = 0
