@@ -4253,22 +4253,30 @@ static void NotifyDeferDrain()
         return;
     }
     std::wstring pat = StateDir() + L"\\deferred-*.txt";
-    WIN32_FIND_DATAW fd = {};
-    HANDLE h = FindFirstFileW(pat.c_str(), &fd);
-    if (h == INVALID_HANDLE_VALUE) return;
+    // THE QUEUE AS IT STOOD AT THIS START, listed once. A child that cannot send takes its file and re-queues it under a
+    // NEW name (a later tick), and an enumeration still open can return that name in the same pass: the child is
+    // spawned again on its own re-deferral, for as long as it keeps failing. A connect failure took ~25 s per lap; the
+    // one-shot's instant re-deferrals (an unreadable boot token, E3) would spin. What is re-queued waits for the next start.
+    std::vector<std::wstring> queued;
+    {
+        WIN32_FIND_DATAW fd = {};
+        HANDLE h = FindFirstFileW(pat.c_str(), &fd);
+        if (h == INVALID_HANDLE_VALUE) return;
+        do { if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) queued.push_back(fd.cFileName); } while (FindNextFileW(h, &fd));
+        FindClose(h);
+    }
     wchar_t self[MAX_PATH] = { 0 };
     GetModuleFileNameW(nullptr, self, RTL_NUMBER_OF(self));
     int n = 0;
-    do {
-        if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
+    for (std::wstring const& name : queued) {
         if (g_drainStop && WaitForSingleObject(g_drainStop, 0) == WAIT_OBJECT_0)
         {
-            BLog(L"NOTIFY defer-drain: stopped with the bridge's end - %s and any after it stay queued for the next bridge start", fd.cFileName);
+            BLog(L"NOTIFY defer-drain: stopped with the bridge's end - %s and any after it stay queued for the next bridge start", name.c_str());
             break;
         }
-        std::wstring f = StateDir() + L"\\" + fd.cFileName;
+        std::wstring f = StateDir() + L"\\" + name.c_str();
         wchar_t cmd[MAX_PATH * 2 + 96];
-        swprintf(cmd, RTL_NUMBER_OF(cmd), L"\"%s\" --notify-file \"%s\"%s", self, f.c_str(), SeverityArg(DeferredKind(fd.cFileName)));
+        swprintf(cmd, RTL_NUMBER_OF(cmd), L"\"%s\" --notify-file \"%s\"%s", self, f.c_str(), SeverityArg(DeferredKind(name.c_str())));
         STARTUPINFOW si = { sizeof(si) }; PROCESS_INFORMATION pi = {};
         if (CreateProcessW(nullptr, cmd, nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi))
         {
@@ -4277,7 +4285,7 @@ static void NotifyDeferDrain()
             {
                 CloseHandle(pi.hThread); CloseHandle(pi.hProcess);
                 BLog(L"NOTIFY defer-drain: stopped with the bridge's end while %s was being sent - its own child finishes it "
-                     L"(and deletes it once sent); any after it stay queued for the next bridge start", fd.cFileName);
+                     L"(and deletes it once sent); any after it stay queued for the next bridge start", name.c_str());
                 ++n;
                 break;
             }
@@ -4287,13 +4295,12 @@ static void NotifyDeferDrain()
             // exit is left alone deliberately: the next bridge start tries it again, which is the
             // whole point of deferring. It is said out loud either way - a queue that drains
             // silently is indistinguishable from one that loses.
-            BLog(L"NOTIFY defer-drain: %s sent rc=%lu%s", fd.cFileName, rc,
+            BLog(L"NOTIFY defer-drain: %s sent rc=%lu%s", name.c_str(), rc,
                  rc == 0 ? L"" : L" - left queued for the next bridge start");
         }
-        else BLogE(L"NOTIFY defer-drain: CreateProcess for %s failed %lu - still queued", fd.cFileName, GetLastError());
+        else BLogE(L"NOTIFY defer-drain: CreateProcess for %s failed %lu - still queued", name.c_str(), GetLastError());
         ++n;
-    } while (FindNextFileW(h, &fd));
-    FindClose(h);
+    }
     if (n) BLogW(L"NOTIFY defer-drain: %d deferred notification(s) found at bridge start", n);
 }
 
