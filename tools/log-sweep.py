@@ -59,6 +59,7 @@ import argparse
 import base64
 import datetime as dt
 import hashlib
+import heapq
 import json
 import os
 import re
@@ -5225,6 +5226,33 @@ def cmd_analyze(a):
 # ----------------------------------------------------------------------------------------------- decode
 PULL_RE = re.compile(r"^PULL name=(\S+) lines=(\d+) bytes=(\d+) sha256=([0-9a-f]{64}) b64lines=(\d+)$")
 PULLEND_RE = re.compile(r"^PULLEND name=(\S+) b64lines=(\d+)$")
+FORK_STAMP_RE = re.compile(r"^\[?(\d{8}\.\d{6}(?:\.\d{3})?|\d{4}-\d\d-\d\d[ T]\d\d:\d\d:\d\d(?:\.\d+)?)")
+
+
+def merge_forked_copy(keep, other):
+    """(text, common_bytes) for two pulled copies of one log that share whole stamped lines and then
+    diverge - the shared lines once, then both tails interleaved by line stamp - or None when they are
+    not provably one history forked by a copy (see the caller)."""
+    for c in (keep, other):
+        fe = c["fe"]
+        if str(fe.get("partial", "0")) == "1" or str(fe.get("total_lines", fe.get("lines"))) != str(fe.get("lines")):
+            return None
+    a, b = keep["text"], other["text"]
+    common = a.rfind("\n", 0, len(os.path.commonprefix([a, b]))) + 1
+    if common == 0 or not FORK_STAMP_RE.match(a):
+        return None
+    tails = []
+    for src, tail in enumerate((a[common:], b[common:])):
+        stamp, rows = None, []
+        for i, line in enumerate(tail.split("\n")):
+            m = FORK_STAMP_RE.match(line)
+            if m:
+                stamp = m.group(1)
+            elif stamp is None:
+                return None
+            rows.append((stamp, src, i, line))
+        tails.append(rows)
+    return a[:common] + "\n".join(r[3] for r in heapq.merge(*tails)), common
 
 
 def cmd_decode(a):
@@ -5378,6 +5406,48 @@ def cmd_decode(a):
                                          "kept_bytes": len(longest["text"])})
             print("DECODE DEDUP %s: dropped %s (%d bytes, %s) - a strict prefix of %s (%d bytes, %s)"
                   % (base, c["local"], len(c["text"]), c["path"], longest["local"], len(longest["text"]), longest["path"]))
+        # A COPY THAT FORKED IS ONE HISTORY, NOT TWO FILES. The guest binder copies the old LogDir
+        # across and points LogDir at the volume, but a module already running keeps its handle on
+        # the OLD file until it exits: what it writes after the copy lands only there, and the next
+        # process start writes only to the new directory. The copies then share every line up to the
+        # copy and diverge after it, neither a prefix of the other, and keeping both counted the
+        # shared part twice.
+        # MEASURED 2026-11-29, win11-clean cell smoke of run 46180326113: gui-agent-20261129.log
+        # shared 265 lines between Z: and Q:, then Q: held pid 4532's last 25 lines (to its stop at
+        # 00:17:54) and Z: the next three boots - agent_instances_per_boot read 2,
+        # agent_instances_per_shutdown 2 and agent_ends_unrecorded 1 on a guest whose agent started
+        # once per boot. 22f602a5 moved the bind after the user session, so it now lands while the
+        # agent writes; before, it landed before the agent started and the old copy was a prefix.
+        # The merge needs whole shared lines starting with a stamped one (two files that were never
+        # one share none - the divergent pair above stays KEPT), two complete pulls, and a stamp on
+        # each tail's first line; anything else keeps both copies, as before.
+        for c in copies:
+            if c is longest or "local" not in c["fe"] or "local" not in longest["fe"]:
+                continue
+            merged = merge_forked_copy(longest, c)
+            if merged is None:
+                continue
+            text, common = merged
+            try:
+                with open(os.path.join(a.out, "files", longest["local"]), "w", encoding="utf-8") as f:
+                    f.write(text + "\n")
+                os.remove(os.path.join(a.out, "files", c["local"]))
+            except OSError as e:
+                print("DECODE DEDUP %s: forked copies could not be merged (%s)" % (base, e)); rc = 1
+                continue
+            n = str(len(text.split("\n")))
+            longest["fe"]["lines"] = n
+            if "total_lines" in longest["fe"]:
+                longest["fe"]["total_lines"] = n
+            c["fe"].pop("local", None)
+            c["fe"]["superseded_by"] = longest["id"]
+            meta["decode_dedup"].append({"dropped": c["local"], "dropped_id": c["id"], "dropped_path": c["path"],
+                                         "dropped_bytes": len(c["text"]), "kept": longest["local"],
+                                         "kept_id": longest["id"], "kept_path": longest["path"],
+                                         "kept_bytes": len(text), "merged_fork_at": common})
+            print("DECODE DEDUP %s: merged %s (%d bytes, %s) into %s (%s) - one history forked after %d shared bytes, both tails kept in stamp order, now %s lines"
+                  % (base, c["local"], len(c["text"]), c["path"], longest["local"], longest["path"], common, n))
+            longest["text"] = text
         # THE SURVIVOR TAKES THE PLAIN NAME. Which copy got `<base>` and which got `<base>.<id>`
         # depends only on the order the collector happened to list the directories, so without this
         # the kept file keeps a `.fNN` suffix whenever the SHORTER copy was pulled first - which is
