@@ -182,6 +182,10 @@ static DWORD  g_mySession = 0;
 // due. The agent's liveness and our readiness travel by kernel objects the agent creates (main.c NotifIpcEnsure):
 static HANDLE g_agentAlive = nullptr;   // --alive: a mutex the agent's main thread owns for its life - ABANDONED = died
 static HANDLE g_readyEvt = nullptr;     // --ready: set once our pid is published, so the agent takes it on that wake
+// 1 once the heartbeat holds our pid (BridgeMain). Before that the agent has no process to watch, so an end is told
+// by this process itself: a throw by wmain's guard, a crash by BridgeStartCrashFilter (second bridge audit, notifhost-1).
+static volatile LONG g_pidPublished = 0;
+static wchar_t g_crashRecordPath[MAX_PATH] = {};   // the exit-reason file, resolved before any crash can need it
 static HANDLE g_mainWake = nullptr;     // auto-reset: the reader / shadow threads queued work for the main loop
 // THE TOAST-HOLD RECORDS (docs/ADR-toasts.md 10). --hold: a section the SYSTEM agent created and this bridge
 // writes (one record per listed notification: content identity hashes + verdict + arrival tick, toastident.h),
@@ -4672,14 +4676,47 @@ static void WriteExitReason(const wchar_t* reason)
     BLog(L"exit-reason recorded: %s (pid %lu) - an intended departure, not a death", reason, GetCurrentProcessId());
 }
 
+// A CRASH BEFORE THE PID IS PUBLISHED IS RECORDED, because nothing else can see it (second bridge audit, notifhost-1).
+// The agent watches a bridge's exit only from the pid it publishes. Before that, a crash left bridge.log's CRASH line
+// and nothing the agent reads: its 60 s check took it for a bridge that never published, and dom0 heard nothing. The
+// record is crash-<code> (qtb_shared.h). It is written before the CRASH line, from the path BridgeMain resolved at its
+// start and a buffer on the stack. Once the pid is published nothing is written here: the agent sees that exit, with
+// this code, and reports it as any death. A fail-fast (__fastfail, a heap-corruption stop) bypasses every filter, and
+// for it the 60 s ERROR is still the only report.
+static LONG WINAPI BridgeStartCrashFilter(EXCEPTION_POINTERS* ep)
+{
+    if (!g_pidPublished && g_crashRecordPath[0] && ep && ep->ExceptionRecord)
+    {
+        HANDLE h = CreateFileW(g_crashRecordPath, GENERIC_WRITE, FILE_SHARE_READ, nullptr, CREATE_ALWAYS,
+                               FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (h != INVALID_HANDLE_VALUE)
+        {
+            char line[96];
+            const int n = _snprintf_s(line, sizeof(line), _TRUNCATE, "%lu %ls%08lx %llu\n", GetCurrentProcessId(),
+                                      QTB_REASON_CRASH_PREFIX, (unsigned long)ep->ExceptionRecord->ExceptionCode,
+                                      (unsigned long long)GetTickCount64());
+            DWORD wr = 0;
+            if (n > 0) WriteFile(h, line, (DWORD)n, &wr, nullptr);
+            CloseHandle(h);
+        }
+    }
+    return BridgeCrashFilter(ep);
+}
+
 static int BridgeMain()
 {
     NameThisThread(L"notifhost: bridge-main");
-    SetUnhandledExceptionFilter(BridgeCrashFilter);   // crash breadcrumb (see BridgeCrashFilter)
+    SetUnhandledExceptionFilter(BridgeStartCrashFilter);   // crash breadcrumb (BridgeCrashFilter), recorded until the pid is published
     // THE APARTMENT FIRST (bridge-death census P9): init_apartment throws when this thread already has a different
     // one, and it ran after the deferred drain and the first BLog had loaded other libraries into this process. Here it
     // is the first thing the thread does. A throw is caught by wmain's guard around BridgeMain.
     init_apartment(apartment_type::multi_threaded);
+    {
+        // The crash record's path, resolved once so BridgeStartCrashFilter builds none. A path that does not fit leaves
+        // it empty, and a crash then writes no record.
+        const std::wstring rp = StateDir() + QTB_EXITREASON_FILE;
+        if (rp.size() < RTL_NUMBER_OF(g_crashRecordPath)) wcscpy_s(g_crashRecordPath, rp.c_str());
+    }
     // ALREADY RUNNING IS NOT "FINISHED". Returning 0 here made a second instance indistinguishable
     // from one that did its work and exited, and the GUI agent reports an unasked clean exit as a
     // death: FIELD-REPORTED by GWeck on 4.3.35 (forum 42717 post 175, screenshot) - "a lot of
@@ -5012,6 +5049,7 @@ static int BridgeMain()
             EtwTierStop();
             return 0;
         }
+        InterlockedExchange(&g_pidPublished, 1);   // from here the agent watches this pid, and an end is its to report
         if (g_readyEvt) SetEvent(g_readyEvt);
         else BLog(L"BRIDGE no --ready from the agent (mixed install?) - it will find our pid only on its own wakes");
     }
@@ -6115,12 +6153,20 @@ int wmain(int argc, wchar_t** argv)
     if (probePush) return ProbePushMain(probeSecs, probeSub);
     // THE PROLOGUE'S THROW IS SAID (census P9): BridgeMain's loop has its own guard, and nothing caught a C++ throw
     // before it (the apartment, a container's bad_alloc) or after it - std::terminate, exit 3, no line. It still
-    // leaves, with exit 3 as the listener-init failure does; the agent reports that exit as it does any other.
+    // leaves, with exit 3 as the listener-init failure does. AFTER the pid is published the agent sees that exit and
+    // reports it as any death. BEFORE it, the agent has no process to watch (second bridge audit, notifhost-1), so this
+    // process tells dom0 itself, as the listener's own throw does: the listener-init row ("exit code 3" is this
+    // return) and that row's key recorded, which the agent's 60 s check reads as this bridge's word and excuses.
     if (bridge)
     {
         try { return BridgeMain(); }
         catch (winrt::hresult_error const& e) { try { BLogE(L"FATAL bridge outside its loop threw 0x%08lX - exiting 3", (unsigned long)e.code().value); } catch (...) {} }
         catch (...) { try { BLogE(L"FATAL bridge outside its loop threw (not an HRESULT) - exiting 3"); } catch (...) {} }
+        if (!g_pidPublished)
+        {
+            try { ReportErrorSelf("listener-init"); } catch (...) {}
+            try { WriteExitReason(L"listener-init"); } catch (...) {}
+        }
         return 3;
     }
 

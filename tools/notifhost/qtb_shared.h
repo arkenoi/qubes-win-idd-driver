@@ -167,7 +167,11 @@ inline std::wstring QwtLogDir(std::wstring* note = nullptr)
 // departure with no pid to match: a stand-down on an explicit Deny (listener-denied-device or -user,
 // docs/ADR-toasts.md 12) leaves before it publishes one, and the agent accepts it at its 60 s check
 // only when the tick is no earlier than the launch it awaits. An older agent reads the first two fields.
+// ONE RECORD IS NOT A DEPARTURE AT ALL: crash-<code, 8 hex digits>, which notifhost's crash filter writes when the bridge
+// crashes before it publishes its pid (BridgeStartCrashFilter). The agent has no process to see exit then; its 60 s
+// check reports the record as the death it is, with that code (second bridge audit, notifhost-1).
 #define QTB_EXITREASON_FILE   L"\\exit-reason"
+#define QTB_REASON_CRASH_PREFIX L"crash-"
 #define QTB_REASON_AGENT_GONE     L"agent-gone"
 #define QTB_REASON_SESSION_CHANGED L"session-changed"
 #define QTB_REASON_STOP_REQUESTED L"stop-requested"

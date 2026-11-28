@@ -344,6 +344,11 @@
    "reason": "NEVER OBSERVED, AND DELIBERATELY NOT SILENCED. The bridge launch had not finished 20 s into the agent's exit, and the task disarm below may race its registration. Row is for the census; unsettled keeps the gate armed. MEASURED 0 across 6 boots. Jev anomaly_keep_armed 1.00."
   },
   {
+   "status": "unsettled",
+   "regex": "^agent\\|E\\|[^|]*: QGANOTIFBRIDGEEXIT notification bridge CRASHED before it published its pid \\(pid ",
+   "reason": "NEVER OBSERVED (new), AND DELIBERATELY NOT SILENCED. agent gui-agent/main.c NotifBridgeSupervise (agent 4a6b087, second bridge audit notifhost-1): at the 60 s not-ready check the bridge's exit-reason file held crash-<code>, which notifhost's crash filter writes when the bridge crashes before it publishes its pid (tools/notifhost/notifhost.cpp BridgeStartCrashFilter). A death of ours, reported in place of QGANOTIFNOTREADY with one Event Log death record; helper_deaths counts the same tag. The row stops before the first specifier, so the older 'QGANOTIFBRIDGEEXIT notification bridge pid N EXITED' line keeps no row, as before. Row is for the census; unsettled keeps the gate armed. Jev unsettled_keep_armed 0.90."
+  },
+  {
    "status": "expected",
    "max_per_boot": 40,
    "regex": "^qrexec\\|I\\|[^|]*: client [^ ]* departed before sending its request header",
@@ -4905,5 +4910,5 @@
   }
  },
  "version": 1,
- "preaccounted_at": "e92ae099"
+ "preaccounted_at": "56c57434b58312238de029e049cdee6b68d5548c"
 }
