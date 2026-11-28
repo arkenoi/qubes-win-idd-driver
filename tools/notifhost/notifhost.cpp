@@ -177,6 +177,10 @@ using WinUserNotification = winrt::Windows::UI::Notifications::UserNotification;
 
 static HANDLE g_agent = nullptr;
 static DWORD  g_agentPid = 0;
+// The launching agent life's token (--life, main.c QerrLifeToken): the fourth field of every exit-reason record, so the
+// agent's 60 s check takes a record only from a bridge its own life launched (second bridge audit, notifhost-8). 0 when
+// the bridge was started without it.
+static unsigned long long g_agentLife = 0;
 static DWORD  g_mySession = 0;
 // REST-ZERO S4c (docs/DESIGN-rest-zero-capture.md C): the bridge sleeps without a timeout unless something it armed is
 // due. The agent's liveness and our readiness travel by kernel objects the agent creates (main.c NotifIpcEnsure):
@@ -4692,8 +4696,8 @@ static void WriteExitReason(const wchar_t* reason)
                            CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (h == INVALID_HANDLE_VALUE) { BLog(L"exit-reason: cannot write %s (%lu)", path.c_str(), GetLastError()); return; }
     char line[128];
-    const int n = _snprintf_s(line, sizeof(line), _TRUNCATE, "%lu %ls %llu\n",
-                              GetCurrentProcessId(), reason, (unsigned long long)GetTickCount64());
+    const int n = _snprintf_s(line, sizeof(line), _TRUNCATE, "%lu %ls %llu %llx\n",
+                              GetCurrentProcessId(), reason, (unsigned long long)GetTickCount64(), g_agentLife);
     DWORD wr = 0;
     if (n > 0) WriteFile(h, line, (DWORD)n, &wr, nullptr);
     CloseHandle(h);
@@ -4719,9 +4723,9 @@ static LONG WINAPI BridgeStartCrashFilter(EXCEPTION_POINTERS* ep)
         if (h != INVALID_HANDLE_VALUE)
         {
             char line[96];
-            const int n = _snprintf_s(line, sizeof(line), _TRUNCATE, "%lu %ls%08lx %llu\n", GetCurrentProcessId(),
+            const int n = _snprintf_s(line, sizeof(line), _TRUNCATE, "%lu %ls%08lx %llu %llx\n", GetCurrentProcessId(),
                                       QTB_REASON_CRASH_PREFIX, (unsigned long)ep->ExceptionRecord->ExceptionCode,
-                                      (unsigned long long)GetTickCount64());
+                                      (unsigned long long)GetTickCount64(), g_agentLife);
             DWORD wr = 0;
             if (n > 0) WriteFile(h, line, (DWORD)n, &wr, nullptr);
             CloseHandle(h);
@@ -6043,6 +6047,7 @@ int wmain(int argc, wchar_t** argv)
             // for AgentGone()'s snapshot fallback either way.
             if (pid) { g_agentPid = pid; g_agent = OpenProcess(SYNCHRONIZE, FALSE, pid); }
         }
+        else if (_wcsicmp(argv[i], L"--life") == 0 && i + 1 < argc) g_agentLife = wcstoull(argv[++i], nullptr, 16);
         else if (_wcsicmp(argv[i], L"--relay") == 0 && i + 1 < argc) relayPipe = argv[++i];
         else if (_wcsicmp(argv[i], L"--bridge") == 0) bridge = true;
         else if (_wcsicmp(argv[i], L"--bridge-stop") == 0) stop = true;
