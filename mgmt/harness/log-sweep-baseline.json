@@ -875,6 +875,41 @@
    "status": "unsettled",
    "max_per_boot": null,
    "reason": "NEVER OBSERVED (agent b3193da, not yet built), AND DELIBERATELY NOT SILENCED. agent/gui-agent/main.c UpdateWindowData: a held window reached CROP_BEFORE_SHOW_TIMEOUT_MS with no slice content and was mapped; the line carries visible/iconic/seen/copies/refused to tell WIN10STARTMAPSAFTERCROPTIMEOUT's three candidate causes apart. Under the old 'mapped uncropped' text the condition fired on every Windows 10 Start opening with a tracked Search window (four runs, 2026-11-25). The old form keeps no row. Jev (scratchpad/jev-preaccb3193-*, floor 0.5): insufficient-evidence 0.48; keep_armed 0.86."
+  },
+  {
+   "regex": "^qrexec\\|E\\|WatchForEvents: trigger pipe not opened: ResumeThread failed \\(error ",
+   "status": "unsettled",
+   "reason": "NEVER OBSERVED. core-agent c2c6316, qrexec-agent.c:1671 at ea2d6c0 (:1694 at fdcb824), WatchForEvents: the trigger pipe's accept thread, created suspended, could not be resumed after the hello, so the pipe never exists and calls made inside the qube keep failing. 0 in the 4729 qrexec logs captured on the rig since 2026-11-27 23:24, where its success sibling 'hello sent to the daemon: the trigger pipe is open' appears 271 times. If it fires, error_lines_undeclared still breaches. Jev defect 0.84 (scratchpad/jev-census1128-out.json)."
+  },
+  {
+   "regex": "^qrexec\\|E\\|WatchForEvents: trigger pipe not opened: its accept loop ended \\(its error is logged above\\)",
+   "status": "unsettled",
+   "reason": "OBSERVED ONCE, UNDER A DELIBERATE SQUAT, NEVER OTHERWISE. core-agent c2c6316, qrexec-agent.c:1684 at ea2d6c0 (:1707 at fdcb824), WatchForEvents: the accept loop ended before the pipe existed (its own error is the line before it), so calls made inside the qube keep failing. The one occurrence in the 4729 qrexec logs captured on the rig since 2026-11-27 23:24 followed QpsServerIsTrusted refusing a pipe name a standard account had created first - a proof that made that squat on purpose and required this ERROR; a run that applies it declares it. Absent from the 271 other agent starts. If it fires, error_lines_undeclared still breaches. Jev defect 0.73."
+  },
+  {
+   "regex": "^qrexec\\|E\\|WatchForEvents: the wait for the trigger pipe failed \\(wait result ",
+   "status": "unsettled",
+   "reason": "NEVER OBSERVED. core-agent c2c6316, qrexec-agent.c:1688 at ea2d6c0 (:1711 at fdcb824), WatchForEvents: the wait for the trigger pipe returned none of its three handles; advertise-tools is started anyway. 0 in the 4729 qrexec logs captured on the rig since 2026-11-27 23:24. If it fires, error_lines_undeclared still breaches. Jev defect 0.76."
+  },
+  {
+   "regex": "^qrexec\\|E\\|[A-Za-z0-9_]+: create trigger pipe event",
+   "status": "unsettled",
+   "reason": "NEVER OBSERVED. core-agent c2c6316, qrexec-agent.c:2208 at ea2d6c0 (:2232 at fdcb824), ServiceExecutionThread: CreateEvent for the trigger pipe's listening event failed; win_perror2 logs it and the service thread returns. Anchored on the function-name class, as the other win_perror rows are; the rendered line goes on ' failed with error 0x...'. 0 in the 4729 qrexec logs captured on the rig since 2026-11-27 23:24. If it fires, error_lines_undeclared still breaches. Jev defect 0.84."
+  },
+  {
+   "regex": "^qrexec\\|E\\|InitVchan: the wait for the data client failed \\(domain ",
+   "status": "unsettled",
+   "reason": "NEVER OBSERVED. core-agent 68af562, qrexec-wrapper.c:2006, InitVchan: the server's wait for its data client returned neither the client nor the stop (AUDIT-qrexec #8), and the call is abandoned. 0 in the 22694 qrexec-wrapper logs captured on the rig, all dates. If it fires, error_lines_undeclared still breaches. Jev defect 0.89."
+  },
+  {
+   "regex": "^qrexec\\|E\\|EventLoop: i/o threads did not finish within ",
+   "status": "unsettled",
+   "reason": "NEVER OBSERVED, IN EITHER WORDING. core-agent ea2d6c0, qrexec-wrapper.c:2378, EventLoop: the post-exit drain expired with no output moving, so the transfer is TRUNCATED (AUDIT-qrexec #4). The row stops at 'within ', so it also matches the wording before ea2d6c0 ('within N ms: the peer will close the vchan'), which no row carried either. Neither wording is in the 22694 qrexec-wrapper logs captured on the rig, all dates. If it fires, error_lines_undeclared still breaches. Jev defect 0.84."
+  },
+  {
+   "regex": "^[^|]+\\|W\\|.*QWTLOGDIRFALLBACK ",
+   "status": "unsettled",
+   "reason": "ARMED BY DECISION; ON A QUBE WITH A PRIVATE VOLUME THIS IS NOT A JEV VERDICT. The first line a writer puts in the directory it landed in, naming every step of the log-directory rule that failed (ADR-logging 1). Three writers carry the one tag, all at WARNING, so one row: tools/notifhost/qtb_shared.h:207 (8e70be5c; bridge.log, etw-proxy.log), winutils log.c LogInitDefault (every native module) and core-agent log.ps1 (scripts). Owner: 'we never log to system volume' (2026-11-27) and 'the fallback to C: exists not for qubes without log dir but for qubes without private volume' (2026-11-28). Decided 2026-11-28 from those two rules: expected only on a qube with no private volume; on a qube that has one, a defect. Every subject this sweep grades has one (Q:\\Qubes Logs is in use on them) and the sweep has no per-qube context for the other case, so the row stays armed: if it fires, signatures_unclassified breaches. Jev: the system-drive form on a qube with no private volume, expected 0.65; the line on a qube with one, expected 0.39, under the 0.5 floor, so no verdict. 0 in the 13815 rig logs captured since 2026-11-27 17:42 - but a line written into the directory a writer fell back to may not reach a capture at all (mgmt/harness/log-sweep-collect.ps1 reads LogDir and a fixed list)."
   }
  ],
  "signatures": {
@@ -4910,5 +4945,5 @@
   }
  },
  "version": 1,
- "preaccounted_at": "56c57434b58312238de029e049cdee6b68d5548c"
+ "preaccounted_at": "357b8fe4b1b38cce6c40dccd894bd0fe1dda0310"
 }
