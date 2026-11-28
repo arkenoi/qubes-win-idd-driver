@@ -535,6 +535,19 @@ logvol_bind_guest(){ # <vm> <id> - push the binder and run it; the LOGVOL-BIND l
   local vm="${1:?[ERROR] logvol_bind_guest <vm> <id>}" id="${2:?[ERROR] logvol_bind_guest <vm> <id>}" mode="${LOGVOL_BIND_MODE:-registry}" out line
   [ -f "$LOGVOL_BIND_PS1" ] || { _lv_say "[ERROR] REFUSED: $LOGVOL_BIND_PS1 is missing"; return 2; }
   case "$mode" in registry|junction) ;; *) _lv_say "[ERROR] REFUSED: LOGVOL_BIND_MODE must be registry or junction (got '$mode')"; return 2 ;; esac
+  local bindlog="${LOGVOL_BIND_OUT:-${LOGVOL_DIR:-scratchpad}/logvol-bind-$vm.transcript}"
+  mkdir -p "$(dirname "$bindlog")" 2>/dev/null
+  # THE BINDER ARRIVES BY pushrun, AND pushrun NEEDS THE USER'S SESSION: qubes.Filecopy lands in the logged-on
+  # user's Documents, while every wait before a bind (the smoke's echo, w_session's probe) is qrexec answering as
+  # SYSTEM, which it does before autologon. pushrun's old three attempts 5 s apart hid that; c8917dc5 (2026-11-27)
+  # removed them, and on 2026-11-28 both arms of the campaign's logvol smoke failed delivery 13 s after "up"
+  # (QTPUSHRUN-ABSENT) - the refutation arm graded that PASS. So the bind waits for the session itself, with the
+  # primitive that proves Filecopy delivers.
+  type w_usersession >/dev/null 2>&1 \
+    || { _lv_say "[ERROR] REFUSED: w_usersession is not loaded (source mgmt/harness/e2e-wait.sh) - the bind cannot know the binder can be delivered"; return 2; }
+  if ! w_usersession "$vm" 600 "logvol-bind-$vm" "$(dirname "$bindlog")" _lv_say; then
+    _lv_say "[ERROR] REFUSED: no user session on $vm within 600 s - the binder cannot be delivered, nothing was bound"; return 2
+  fi
   out=$(QTEST_VM="$vm" timeout -k 10 240 "$LOGVOL_QTEST" pushrun "$LOGVOL_BIND_PS1" -Id "$id" -Mode "$mode" 2>&1 | tr -d '\r')
   # KEEP THE WHOLE TRANSCRIPT. This used to report only `tail -2` of it, and on 2026-10-14 both
   # upgrade cells of a full campaign failed here with the entire diagnosis reduced to
@@ -542,8 +555,6 @@ logvol_bind_guest(){ # <vm> <id> - push the binder and run it; the LOGVOL-BIND l
   # kept logging to C:, and the ONE thing that could say why had been thrown away before anyone
   # read it (findings/issues.md LOGVOLBINDUPGRADE). LOGVOL_BIND_OUT names the file; otherwise it
   # goes beside the volume so it is never nowhere.
-  local bindlog="${LOGVOL_BIND_OUT:-${LOGVOL_DIR:-scratchpad}/logvol-bind-$vm.transcript}"
-  mkdir -p "$(dirname "$bindlog")" 2>/dev/null
   printf '%s\n' "$out" > "$bindlog" 2>/dev/null
   line=$(printf '%s\n' "$out" | grep -a '^LOGVOL-BIND ' | tail -1)
   if [ -z "$line" ]; then
