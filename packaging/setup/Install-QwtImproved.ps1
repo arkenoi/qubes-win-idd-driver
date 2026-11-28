@@ -1601,9 +1601,11 @@ function Register-QwtDeathReporter {
             if (-not (Test-Path -LiteralPath (Join-Path $Root $f))) { throw "$f is not in the payload" }
         }
         # ...and the PowerShell log sink the scripts of ours in bin dot-source (docs/ADR-logging.md): the PV NIC
-        # payload and the reboot-cause recorder. Their own installers place it before they write those scripts;
-        # the reporter does not use it, so its absence - or a copy that throws, under this script's Stop - is
-        # said here and does not fail the reporter: the enclosing catch would leave the whole route unregistered.
+        # payload and the reboot-cause recorder. Their own installers place it before they write those scripts.
+        # The reporter resolves its log directory through it (Get-QwtLogDir); its absence - or a copy that throws,
+        # under this script's Stop - is said here and does not fail the reporter's registration (the enclosing catch
+        # would leave the whole route unregistered): the reporter then keeps no log file and says so for each line on
+        # stderr and in the Application log, event 4031 of 'Qubes Windows Tools' (the source Register-QwtEventSource makes).
         $sinkSrc = Join-Path $Root 'log.ps1'
         if (Test-Path -LiteralPath $sinkSrc) {
             try { Copy-Item -LiteralPath $sinkSrc -Destination (Join-Path $script:DefaultBinDir 'log.ps1') -Force }
@@ -3735,10 +3737,19 @@ function Invoke-Stage2 {
     # Restart Manager.
     # CORRECTED 2026-10-07: this comment used to say "a clean stop exits 0, so the recovery actions armed
     # after the MSI do not fire" - wrong twice. On a reinstall or an upgrade the recovery actions are armed
-    # by the PREVIOUS install, i.e. right now; and a requested stop did NOT exit 0 for QdbDaemon, whose
-    # worker returns an error on its stop path, so the SCM restarted it ~5 s later, behind this very step
-    # (measured on WIN10-reinstall, 2026-10-06; the MSI was innocent). Recovery is therefore DISARMED
-    # before each stop below and re-armed by Set-QubesServiceRecovery at the end of the stage.
+    # by the PREVIOUS install, i.e. right now; and the SCM restarted QdbDaemon ~5 s after this very step
+    # stopped it (measured on WIN10-reinstall, 2026-10-06; the MSI was innocent).
+    # CORRECTED AGAIN 2026-11-28, the CAUSE, from the source: a requested stop DOES report exit 0. The daemon's
+    # stop branch (qubes-core-qubesdb v4.3.1 daemon/db-daemon.c mainloop, "service stopped, exiting") returns
+    # success, its worker NO_ERROR, and SvcMain (windows-utils service.c) reports SERVICE_STOPPED with
+    # dwWin32ExitCode 0. What the SCM acted on was the PROCESS DYING inside its own stop, before SERVICE_STOPPED:
+    # the daemon's per-client threads are never joined, and one that woke after QpsDestroy freed the pipe server
+    # faulted in it (c0000005, measured 2026-10-26; fixed in windows-utils by QPSDESTROYED, pipe-server.c). A
+    # death before SERVICE_STOPPED is a crash to the SCM, so armed recovery restarts the service (restart/5000 -
+    # the ~5 s); disarmed, the same death is event 7034 and nothing restarts it - win11r-thold 2026-11-24, the
+    # 4.3.35 daemon this upgrade replaced, the one such death in 509 upgrade runs. A daemon whose windows-utils
+    # predates QPSDESTROYED can still die here. Recovery is therefore DISARMED before each stop below, and
+    # re-armed by Set-QubesServiceRecovery at the end of the stage.
     # A wait that runs out is an ERROR-CLASS detail (vchan_prestop), graded by the harness - never a
     # quiet fall-back to the bulk teardown.
     $prestop = [ordered]@{}

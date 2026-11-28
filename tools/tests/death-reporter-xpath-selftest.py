@@ -114,6 +114,9 @@ def matrix(selects) -> list[tuple[str, bool, bool]]:
         # 4011-4014 (deathevent.h, agent cd73a56): the same children ended by the system with their session - recorded, not a
         # death. A select on the provider alone launched the reporter for them (and for anything else our source ever writes).
         ('4013 our source (a session teardown record: not subscribed)', ours(4013), False),
+        # 4031: the reporter's own "line LOST" record (qwt-report-death.ps1 Write-QwtDeathLog). Matching it would launch the
+        # reporter again for every line it failed to write - a loop for as long as the log stays unwritable.
+        ('4031 our source (the reporter\'s own line-LOST record: not subscribed)', ours(4031), False),
         ('Application Error 1002 (a hang: not subscribed)', ev('Application Error', 1002, 'Application', ['gui-agent.exe']), False),
         ('7031 Qubes RPC agent',                        scm(7031, 'Qubes RPC agent'), True),
         ('7034 QubesDB daemon',                         scm(7034, 'QubesDB daemon'), True),

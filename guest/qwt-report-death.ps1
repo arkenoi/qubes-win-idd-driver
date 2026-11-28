@@ -80,10 +80,6 @@ if (-not $script:QwtDeathLogDir) { $script:QwtDeathLogDir = $null }   # $null = 
 if (-not $script:QwtDeathWatermarkDir) {
     if ($env:ProgramData) { $script:QwtDeathWatermarkDir = Join-Path $env:ProgramData 'Qubes' } else { $script:QwtDeathWatermarkDir = $null }
 }
-# Where the record was MEANT to go, and whether we have already said it did not get there. Both
-# feed the one-per-process fallback marker in Write-QwtDeathLog.
-if (-not $script:QwtDeathLogDirConfigured) { $script:QwtDeathLogDirConfigured = $null }
-if (-not $script:QwtDeathLogDirSaid) { $script:QwtDeathLogDirSaid = $false }
 if (-not $script:QwtDeathWindowSec) { $script:QwtDeathWindowSec = 600 }
 if (-not $script:QwtDeathAdoptSec) { $script:QwtDeathAdoptSec = 30 }
 # OUR INSTALL DIRECTORY - where a crash record's faulting path must be for the crash to be ours. Resolved like the installer's
@@ -422,28 +418,35 @@ if (-not (Get-Command Format-QwtNotifyTechLine -ErrorAction SilentlyContinue)) {
 
 # --- our own log: ERROR for every death, before anything else --------------------------------
 function Get-QwtDeathLogDir {
-    if ($script:QwtDeathLogDir) {
-        # A test hook (or a previous call) already decided. Record it as the CONFIGURED location too,
-        # so the offline suites - which set this hook - never trip the fallback marker below.
-        if (-not $script:QwtDeathLogDirConfigured) { $script:QwtDeathLogDirConfigured = $script:QwtDeathLogDir }
-        return $script:QwtDeathLogDir
-    }
+    if ($script:QwtDeathLogDir) { return $script:QwtDeathLogDir }   # a test hook, or a previous call, already decided
+    # THE ONE RULE, ASKED, NOT COPIED (docs/ADR-logging.md 1): log.ps1's Get-QwtLogDir, installed beside this script, which
+    # asks windows-utils' LogGetDirectory - log.c's LogResolveDir: the configured LogDir, else Q:\Qubes Logs (made when
+    # missing), else <SystemDrive>\Qubes Logs. The system drive is for a qube with no private volume (owner 2026-11-28:
+    # «the fallback to C: exists not for qubes without log dir but for qubes without private volume»). This used to be the
+    # reporter's own copy - LogDir, else %ProgramData%\Qubes - and then LogDir, else Q:\Qubes Logs with no last step.
+    # A child scope, the way the scripts that need only the directory ask it (guest/wu-*.ps1); the scripts that log
+    # through log.ps1 dot-source it whole. Its functions do not land in this script.
+    # NO ANSWER IS AN ERROR, NEVER A FALLBACK: there is no rule of this script's own behind log.ps1's. A log.ps1 missing
+    # from bin is a PACKAGING FAILURE - Register-QwtDeathReporter copies it there from the payload - and one that throws or
+    # answers none is as broken. Each is said at ERROR on stderr, and kept as the reason Write-QwtDeathLog gives for every
+    # line this run then loses, so the copy of that line in the Application log (event 4031) names it too.
     $dir = $null
-    try {
-        $v = (Get-ItemProperty -Path 'HKLM:\SOFTWARE\Invisible Things Lab\Qubes Tools' -Name 'LogDir' -ErrorAction SilentlyContinue).LogDir
-        # NO Test-Path GATE. It used to demand that the configured directory already EXIST, and
-        # diverted to %ProgramData%\Qubes when it did not - which the writer then creates one line
-        # later. So the one case the gate existed for was the case the writer handled for free, and
-        # its only effect was to prefer a second directory over the one common location. LogDir is on
-        # the private volume and this reporter has a BOOT trigger for its catch-up pass, so
-        # "configured but not there yet" is the normal case: the result was a SPLIT RECORD, in two
-        # directories on one guest, with the user-facing notification embedding whichever it got and
-        # the watermark moving with it. The writer falls back if it truly cannot write (below).
-        if ($v) { $dir = $v; $script:QwtDeathLogDirConfigured = $v }
-    } catch { }
-    if (-not $dir) {
-        if ($env:ProgramData) { $dir = Join-Path $env:ProgramData 'Qubes' } else { $dir = '/tmp' }
+    $why = $null
+    $sink = Join-Path (Split-Path -Parent $script:QwtDeathHelper) 'log.ps1'   # bin, beside the route ($PSScriptRoot is $null in a function)
+    if (-not (Test-Path -LiteralPath $sink -PathType Leaf)) {
+        $why = "log.ps1 is MISSING from $(Split-Path -Parent $sink) - a packaging failure: the installer copies it there, beside this script"
+    } else {
+        try { $dir = [string](& { param($p) . $p; Get-QwtLogDir } $sink) } catch { $why = "log.ps1 ($sink) threw when asked: $($_.Exception.Message)" }
+        if (-not $why -and -not $dir) { $why = "log.ps1 ($sink) answered no directory" }
     }
+    if ($why) {
+        $script:QwtDeathLogDirWhy = "no log directory, ERROR: $why"
+        try { [Console]::Error.WriteLine("qwt-report-death: ERROR no log directory - $why") } catch { }
+        return $null
+    }
+    # ITS NOTE TOO (docs/ADR-logging.md 1): '' when LogDir held, else every step that failed and where the log goes - the
+    # line Write-QwtDeathLog puts first. log.ps1 leaves it in $global:QwtLogDirNote, the answer it documents for that.
+    $script:QwtDeathLogDirNote = [string](Get-Variable -Name QwtLogDirNote -Scope Global -ValueOnly -ErrorAction SilentlyContinue)
     $script:QwtDeathLogDir = $dir
     return $dir
 }
@@ -494,41 +497,43 @@ function Format-QwtDeathCodePoints {
 function Write-QwtDeathLog {
     param([string]$Level, [string]$Message)
     $Message = ConvertTo-QwtDeathPrintable $Message
-    $line = '{0} [{1}] {2}' -f ([DateTime]::UtcNow.ToString('yyyy-MM-dd HH:mm:ss')), $Level, $Message
+    $ts = [DateTime]::UtcNow.ToString('yyyy-MM-dd HH:mm:ss')
+    $line = '{0} [{1}] {2}' -f $ts, $Level, $Message
     try { Write-Host $line } catch { }
-    # TWO DESTINATIONS, TRIED IN ORDER, because the old single `try { } catch { }` wrapped the
-    # directory creation and the append together: with the Test-Path gate gone, a configured
-    # directory that cannot be created would have thrown into that empty catch and SWALLOWED THE
-    # DEATH RECORD - trading a split record for a lost one. Missing data FAILS.
-    $pd = '/tmp'
-    if ($env:ProgramData) { $pd = Join-Path $env:ProgramData 'Qubes' }
-    $dirs = @(Get-QwtDeathLogDir)
-    if ($dirs[0] -ne $pd) { $dirs += $pd }
-    foreach ($dir in $dirs) {
+    # ONE DESTINATION, the one rule's (Get-QwtDeathLogDir), created when it is missing. There was a second one,
+    # %ProgramData%\Qubes, for a line the first directory refused - a second rule. A folder that cannot be made or
+    # written, or no directory at all, leaves the line in Windows' own record of the death only, and the stderr line
+    # below says so.
+    $dir = Get-QwtDeathLogDir
+    if (-not $dir) {
+        $why = $script:QwtDeathLogDirWhy   # what log.ps1 did not do - Get-QwtDeathLogDir keeps it on every path that returns none
+    } else {
         try {
             # -ErrorAction Stop: without it the failure is non-terminating and the append throws
             # instead, which still reaches the catch but makes the reason unreadable.
             if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir -Force -ErrorAction Stop | Out-Null }
-            $p = Join-Path $dir 'qwt-deaths.log'
-            # SAY IT IN THE RECORD, once per process. A stderr-only warning would be invisible on the
-            # path that matters: the shipped vehicle is the SYSTEM task QwtDeathReporter, whose Exec
-            # action carries no redirection, so Task Scheduler discards stdout and stderr both.
-            # AppendAllText directly, never Write-QwtDeathLog - that would recurse through
-            # Get-QwtDeathLogDir for ever. One test covers both causes: an unreadable registry value
-            # (Configured stays $null) and a configured directory that could not be used.
-            if ($dir -ne $script:QwtDeathLogDirConfigured -and -not $script:QwtDeathLogDirSaid) {
-                $script:QwtDeathLogDirSaid = $true
-                $meant = if ($script:QwtDeathLogDirConfigured) { $script:QwtDeathLogDirConfigured } else { '<LogDir unreadable>' }
-                $w = '{0} [WARN] the deaths log fell back to {1} - the configured location {2} could not be used, so this record is NOT in the one common log location' -f ([DateTime]::UtcNow.ToString('yyyy-MM-dd HH:mm:ss')), $dir, $meant
-                try { Write-Host $w } catch { }
-                [IO.File]::AppendAllText($p, $w + "`r`n", [Text.Encoding]::UTF8)
+            $file = Join-Path $dir 'qwt-deaths.log'
+            # THE FIRST LINE NAMES THE STEP THAT FAILED (docs/ADR-logging.md 1). When log.ps1 answered with a fallback, the
+            # first line this run writes here is its note, under the marker log.c and log.ps1 write it with and at their
+            # WARN, once per run as log.ps1 writes it once per process. Marked written before the append: a note that
+            # cannot be appended fails this line too, and the next line is not held back by a second try.
+            if ($script:QwtDeathLogDirNote -and -not $script:QwtDeathLogDirNoted) {
+                $script:QwtDeathLogDirNoted = $true
+                $note = '{0} [WARN] QWTLOGDIRFALLBACK {1}' -f $ts, (ConvertTo-QwtDeathPrintable $script:QwtDeathLogDirNote)
+                [IO.File]::AppendAllText($file, $note + "`r`n", [Text.Encoding]::UTF8)
             }
-            [IO.File]::AppendAllText($p, $line + "`r`n", [Text.Encoding]::UTF8)
+            [IO.File]::AppendAllText($file, $line + "`r`n", [Text.Encoding]::UTF8)
             return
-        } catch { }
+        } catch { $why = "$dir could not be written: $($_.Exception.Message)" }
     }
-    # The only remaining exit, and it says the line was LOST rather than dropping it in silence.
-    try { [Console]::Error.WriteLine("qwt-report-death: line LOST (no writable log directory among $($dirs -join ', ')): $line") } catch { }
+    # The only remaining exit, and it says the line was LOST rather than dropping it in silence. stderr alone reaches
+    # nobody: the SYSTEM task's action has no redirection and Task Scheduler discards both streams. So the line also goes
+    # to the Application log, under the source the installer registers (Register-QwtEventSource), as event 4031 - outside
+    # every id the reporter subscribes to (4001-4004, 4021-4022), so it is never read back as a death and a reporter that
+    # cannot write its log cannot launch itself.
+    $lost = "qwt-report-death: line LOST ($why): $line"
+    try { [Console]::Error.WriteLine($lost) } catch { }
+    try { [Diagnostics.EventLog]::WriteEntry('Qubes Windows Tools', $lost, [Diagnostics.EventLogEntryType]::Error, 4031) } catch { }
 }
 
 # --- parsing helpers -----------------------------------------------------------------------------
@@ -1167,6 +1172,13 @@ function Read-QwtDeathLedger {
     param([long]$Boot)
     $path = Join-Path $script:QwtDeathStateDir 'deaths.ledger'
     $deaths = New-Object System.Collections.ArrayList
+    # NO LEDGER BUT A BACKUP: a replace moved the old ledger aside and then failed (Set-QwtDeathFileReplaced, 1177). The
+    # backup is read: it is the last ledger this reporter ACTED ON. The temporary file is not: it holds the death whose
+    # write failed, and the ledger is written BEFORE the DEATH line and the notice (Invoke-QwtDeathReportOne), so that death
+    # was never logged or sent. Counted from the temporary file, the next record of that death would join it and come
+    # back 'enriched' - recorded, watermark stepped, not sent - as if the user had been told. A .bak beside a ledger is
+    # normal (every replace leaves one).
+    if (-not (Test-Path -LiteralPath $path) -and (Test-Path -LiteralPath "$path.bak")) { $path = "$path.bak" }
     if (-not (Test-Path -LiteralPath $path)) { return ,$deaths }   # the comma keeps an empty list a list
     $lines = @([IO.File]::ReadAllLines($path))
     if ($lines.Count -eq 0 -or $lines[0] -ne "boot=$Boot") { return ,$deaths }   # another boot's ledger: start afresh
@@ -1194,11 +1206,34 @@ function Write-QwtDeathLedger {
         [void]$out.Add(('D|{0}|{1}|{2}|{3}|{4}|{5}|{6}' -f $d.n, $d.t, $d.exe, $p, $d.kind, $d.origin, $d.recs))
     }
     if ($Append) { [void]$out.Add($Append) }
-    [IO.File]::WriteAllText($path, (($out -join "`n") + "`n"), [Text.Encoding]::ASCII)
+    # REPLACED, NEVER REWRITTEN IN PLACE. WriteAllText truncates first, so a reporter ended inside it (its PT5M limit, a
+    # shutdown) left the ledger empty or cut short: the count started again below it, and the next death took a number
+    # the route had already sent this boot - suppressed:duplicate, a death nobody heard of. A finished temporary file put
+    # in place in one step (Set-QwtDeathFileReplaced) leaves either the old ledger or the new one.
+    $tmp = "$path.tmp"
+    [IO.File]::WriteAllText($tmp, (($out -join "`n") + "`n"), [Text.Encoding]::ASCII)
+    Set-QwtDeathFileReplaced -Temp $tmp -Path $path
+}
+# ONE STEP, NOT Move-Item -Force. Move-Item onto an existing file deletes the target and then moves the temporary file,
+# so a process ended between the two leaves NO file (measured: 1 of 250 SIGKILLs of a ledger-rewriting loop left the
+# ledger gone, which reads as a fresh ledger - the same restart of the count). File.Replace is one ReplaceFileW on
+# Windows (renames on .NET on Linux); it needs the target to exist, so the first write is a File.Move. Throws on failure.
+# WITH A BACKUP NAME, "<path>.bak": ReplaceFileW without one can fail with 1176 (ERROR_UNABLE_TO_MOVE_REPLACEMENT) and
+# leave the replaced file gone and the replacement under its own name. With one, 1176 leaves both under their own names
+# and 1177 leaves the old file as <path>.bak and the new one as the temporary file - the old content always has a name.
+# Read-QwtDeathLedger reads the backup when the ledger is missing. The watermark's reader does not, on purpose: its
+# backup is one step behind, and the record of that step, when only the watermark marks it handled - one that joined a
+# death already told ('enriched') or was held by the per-boot cap - would be read again by the next boot's catch-up as
+# NEW and shown. A watermark lost this way reads as a fresh install instead: that catch-up pass reports nothing and
+# starts from the end of each channel - a loss, not a double.
+function Set-QwtDeathFileReplaced {
+    param([Parameter(Mandatory)][string]$Temp, [Parameter(Mandatory)][string]$Path)
+    if ([IO.File]::Exists($Path)) { [IO.File]::Replace($Temp, $Path, "$Path.bak") } else { [IO.File]::Move($Temp, $Path) }
 }
 function ConvertTo-QwtDeathEpoch { param([DateTime]$T) return [long](($T.ToUniversalTime() - [DateTime]::new(1970, 1, 1, 0, 0, 0, [DateTimeKind]::Utc)).TotalSeconds) }
 
-# Decides NEW vs. another record of a counted death; returns @{ new; number }. Never throws.
+# Decides NEW vs. another record of a counted death; returns @{ new; number }. THROWS when the ledger cannot be written
+# (Write-QwtDeathLedger): the caller's catch then ends the reporter ('reporter failed', exit 1) before the DEATH line.
 function Register-QwtDeath {
     param([Parameter(Mandatory)]$Death, [Parameter(Mandatory)][long]$Boot)
     $deaths = Read-QwtDeathLedger -Boot $Boot
@@ -1317,6 +1352,9 @@ function Format-QwtDeathNotice {
     param([Parameter(Mandatory)]$Death, [Parameter(Mandatory)][int]$Number)
     $human = Get-QwtDeathHuman $Death
     $logDir = Get-QwtDeathLogDir
+    # NO DIRECTORY (log.ps1 missing from bin, throwing, or answering none - Get-QwtDeathLogDir said which on stderr): the
+    # notice says so where the directory stands, never a blank.
+    if (-not $logDir) { $logDir = '<the log directory: unknown, log.ps1 did not answer>' }
     $what = ''; $next = ''; $cause = ''; $codeText = ''; $detail = ''; $subject = $Death.exe
     $ran = Format-QwtDeathRun $Death.ranMs
     $procId = 0
@@ -1492,8 +1530,14 @@ function Format-QwtDeathNotice {
 # hold that name too: the privilege check on Global\ names covers file mappings and symbolic links, not mutexes. A
 # process that holds it makes every death record wait 60 s and then be refused, so no death notice goes out while it
 # holds it; one that creates it shut to SYSTEM makes every open fail, the same refusal. Each is an ERROR line below.
-# THE WAIT IS BOUNDED AND ITS END IS A HARD FAILURE. The holder does one record's work, all of it local - the route
-# hands the notice to notifhost with a Start-Process that does not wait - so the lock held for 60 s means a wedged
+# THE WAIT IS BOUNDED AND ITS END IS A HARD FAILURE. The holder does one record's work: files, the registry, the event
+# log, and the route's hand-off to notifhost - a Start-Process that does not wait - or, on the gated and failed paths,
+# its message box (WTSSendMessage, not waiting). ONE CALL IS NOT LOCAL: the route's notify-errors gate, read from
+# qubesdb once per process inside Send-QwtError (qdb_open/qdb_read, no bound of their own). It comes AFTER the DEATH
+# line, on purpose: read before the lock it would come before that line, and a read that never returned would leave a
+# death with no line at all (fdf7fbfe did that; its audit F1). A qubesdb that does not answer holds this lock up to
+# the holder's PT5M limit; that has never been seen (an OPEN item in the register), and the holder's record then has
+# its DEATH line and is the killed-holder case under ABANDONED below. Otherwise the lock held for 60 s means a wedged
 # holder or a foreign one. Refusing at once instead would turn every overlap into a lost record. Not free in time, or
 # not openable, is logged at ERROR and THROWN as a TimeoutException, never skipped:
 #   - the live trigger logs 'reporter failed' and exits 1; the record is next read by the next boot's catch-up, whose
@@ -1506,8 +1550,10 @@ function Format-QwtDeathNotice {
 # The reporter's own tasks are not in QwtDeathTaskNames, so their failed result is no notice; the ERROR line is the trace.
 # ABANDONED IS NOT REFUSED. A holder ended at its PT5M limit or by a shutdown while this process waits hands the mutex
 # over abandoned (Microsoft: the next acquirer of a system-wide mutex whose holder was terminated). The waiter owns it
-# then, and the already-reported check under it still runs, so going on loses nothing; the dead holder's own record is
-# the kill-between-send-and-notified-line case. Logged at ERROR, and the work goes on.
+# then, and the already-reported check under it still runs, so going on loses nothing. The dead holder's own record has
+# its DEATH line and no notified line, so its next reader tells it under a new number (GUARD:pidreuse): once when the
+# holder ended before notifhost was started (in the gate read, say), TWICE when it ended between that Start-Process and
+# its notified line - milliseconds wide, and the one double this design keeps. Logged at ERROR, and the work goes on.
 $script:QwtDeathLockName = 'Global\QubesQwtDeathReporter'
 $script:QwtDeathLockWaitMs = 60000
 function Enter-QwtDeathLock {
@@ -1552,13 +1598,12 @@ function Invoke-QwtDeathReportOne {
     }
     # A DEGRADED STATE IS NOT A DEATH (QwtDeathDegradedIds): no death number, no ledger, no join, and none of the 'death n
     # this boot' count. Logged first, then sent under its constant id. ONLY ITS OWN TRIGGER SENDS IT, which fires for a
-    # record as it is written. The catch-up cannot tell this boot's record from an earlier boot's: the pass that scans
-    # (an unseeded one, after a live report stamped the watermark) starts at the previous boot's mark, and in an AppVM
-    # the log, the watermark and the route's markers on C: are its template's at every boot. Both states belong to the
-    # boot that met them, and a restart is what point 1 asks for.
-    # NOT RECORDED IN THE WATERMARK: the watermark exists for a death across a shutdown, which these are not, and a write
-    # of it stamps this boot's token over the previous boot's marks - early in a boot that lets the catch-up read the
-    # previous boot's whole backlog (Invoke-QwtDeathCatchUp, $seed).
+    # record as it is written. The catch-up judges a record without the live context, and in an AppVM the log, the
+    # watermark and the route's markers on C: are its template's at every boot. Both states belong to the boot that met
+    # them, and a restart is what point 1 asks for.
+    # NOT RECORDED IN THE WATERMARK: the watermark exists for a death across a shutdown, which these are not. (A write of
+    # it also used to stamp this boot over the previous boot's marks; only the catch-up's pass claims a boot now -
+    # Write-QwtDeathWatermark -ClaimBoot.)
     # AHEAD OF THE ALREADY-REPORTED CHECK BELOW: that check knows deaths only. A degraded record is never put in the
     # notified set nor written as a DEATH line, so there it could only match another boot's death at the same record id -
     # an AppVM's Application log restarts from its template's at every boot, so its ids repeat. A second record of one
@@ -1764,7 +1809,7 @@ function Read-QwtDeathWatermark {
     }
 }
 function Write-QwtDeathWatermark {
-    param([Parameter(Mandatory)][hashtable]$Marks)
+    param([Parameter(Mandatory)][hashtable]$Marks, [switch]$ClaimBoot)
     [void](Get-QwtDeathWatermarkReadPath)   # the move above happens before a first WRITE too
     $p = Get-QwtDeathWatermarkPath
     if (-not $p) { return $false }
@@ -1773,13 +1818,19 @@ function Write-QwtDeathWatermark {
         # which is what let the catch-up read the PREVIOUS boot's backlog; the token is the volatile
         # registry key qwt-notify-error.ps1 mints per boot, so a watermark from another boot is
         # recognisable without a clock or a log. See Invoke-QwtDeathCatchUp.
-        if (Get-Command Get-QwtNotifyBootStamp -ErrorAction SilentlyContinue) {
+        # ONLY A WRITER THAT MADE EVERY CHANNEL MARK THIS BOOT'S CLAIMS IT (-ClaimBoot): the catch-up's own pass. Any other
+        # write keeps the boot the file already names, or none. The live path's Step-QwtDeathWatermark adds a record to
+        # the notified set and touches no mark, and it used to stamp the running boot as well: a live report before this
+        # boot's pass (PT90S - QubesAutologonGuard's PT30S, say) left the previous boot's marks claiming THIS boot, so the
+        # pass did not re-seed and read the previous boot's whole backlog, records the live path had ignored judged
+        # without their context among them.
+        if ($ClaimBoot -and (Get-Command Get-QwtNotifyBootStamp -ErrorAction SilentlyContinue)) {
             $bt = Get-QwtNotifyBootStamp
             if ($null -ne $bt) { $Marks[$script:QwtDeathBootKey] = [long]$bt }
         }
         $tmp = "$p.tmp"
         ($Marks | ConvertTo-Json -Compress) | Set-Content -LiteralPath $tmp -Encoding UTF8 -ErrorAction Stop
-        Move-Item -LiteralPath $tmp -Destination $p -Force -ErrorAction Stop   # replace, never a half-written file
+        Set-QwtDeathFileReplaced -Temp $tmp -Path $p   # replace in one step, never a half-written file or none
         if ($script:QwtDeathWatermarkOld) {
             Remove-Item -LiteralPath $script:QwtDeathWatermarkOld -Force -ErrorAction SilentlyContinue
             $script:QwtDeathWatermarkOld = $null
@@ -1807,8 +1858,10 @@ function Write-QwtDeathWatermark {
 # would never be told. A silently dropped death is the defect this whole route exists to prevent,
 # so the notified ids are kept exactly, as a set ABOVE the mark, and the catch-up skips them. The
 # catch-up prunes them when its own mark passes them, so the set stays small by construction.
+# AND IT CLAIMS NO BOOT: the file keeps the boot it names (Write-QwtDeathWatermark without -ClaimBoot), because the
+# channel marks beside the set are still the pass's that wrote them.
 $script:QwtDeathNotifiedKey = 'notified'
-$script:QwtDeathBootKey = 'boot'        # the per-boot token the watermark was written under
+$script:QwtDeathBootKey = 'boot'        # the per-boot token of the catch-up pass that wrote the marks
 function Step-QwtDeathWatermark {
     param([Parameter(Mandatory)][string]$Channel, [Parameter(Mandatory)][string]$RecordId)
     if (-not $Channel -or $RecordId -notmatch '^\d+$') { return $false }
@@ -1862,8 +1915,7 @@ function Test-QwtDeathLoggedRecord {
     # death reached the user from neither path. Only a notified line tells.
     # A RECORD ID IS NOT A RECORD, AND A DEATH NUMBER IS NO JOIN (DEATHRECORDIDREPEATSINAPPVM). An AppVM's Application log
     # is its template's again at every boot, so ids repeat, while this log on the private volume keeps every boot's
-    # lines; and the death number restarts every boot and can repeat within one (Register-QwtDeath's ledger is not
-    # locked against the catch-up and a live instance at once). So the notified line names the record itself -
+    # lines; and the death number restarts every boot. So the notified line names the record itself -
     # `DEATH #<n> notified to dom0 as <tag> for <channel>/<event>#<rid> created <FileTimeUtc>`, TimeCreated being an
     # identity, not a freshness comparison - and TOLD means exactly that a whole line naming THIS record exists. A
     # notified line without `for ... created` (written before this rule) names no record: the death is reported again -
@@ -1871,9 +1923,10 @@ function Test-QwtDeathLoggedRecord {
     param([Parameter(Mandatory)][string]$Channel, [Parameter(Mandatory)][long]$RecordId, [string]$Created = '')
     if ($Created -cnotmatch '^[0-9]{1,20}\z') { return $false }
     try {
-        # THE SAME DIRECTORIES Write-QwtDeathLog APPENDS TO - Get-QwtDeathLogDir, then its %ProgramData%\Qubes fallback
-        # for a line the configured directory refused - not $global:qwtLogPath, which is the shared PS sink's own file.
-        # Reading the wrong variable made this predicate answer $false everywhere, including in its own test.
+        # THE DIRECTORY Write-QwtDeathLog APPENDS TO (Get-QwtDeathLogDir) - not $global:qwtLogPath, which is the shared
+        # PS sink's own file; reading the wrong variable made this predicate answer $false everywhere, including in its
+        # own test - AND %ProgramData%\Qubes, READ ONLY: an earlier build wrote there when LogDir was unset or refused a
+        # line, and a record told there is still told.
         $dirs = @(Get-QwtDeathLogDir)
         if ($env:ProgramData) { $pd = Join-Path $env:ProgramData 'Qubes'; if ($dirs -notcontains $pd) { $dirs += $pd } }
         if (-not $dirs -or $dirs.Count -eq 0) { return $false }
@@ -1917,6 +1970,10 @@ function Invoke-QwtDeathCatchUp {
     # mid-boot, so any timestamp comparison across a boot is unsound here by measurement.
     $seed = ($fresh -or -not (Test-QwtDeathMarkIsThisBoot $marks))   # GUARD:bootbacklog
     $next = @{}
+    # THE PASS CLAIMS THIS BOOT ONLY FOR MARKS IT MADE THIS BOOT'S (Write-QwtDeathWatermark -ClaimBoot). Two marks a seeding
+    # pass writes are still the previous boot's: a channel it could not read keeps its old mark, and the Application mark
+    # held below an earlier boot's record the lock refused. Claimed, a second pass in this boot would read on from them.
+    $claim = $true
     foreach ($ch in @('Application', 'System', 'Microsoft-Windows-TaskScheduler/Operational')) {
         $from = if ($marks.ContainsKey($ch) -and -not $seed) { [long]$marks[$ch] } else { -1 }
         $newest = $from
@@ -1935,7 +1992,7 @@ function Invoke-QwtDeathCatchUp {
             else { $evs = @(Get-WinEvent -LogName $ch -FilterXPath "*[System[EventRecordID>$from]]" -ErrorAction Stop) }
         } catch {
             Write-QwtDeathLog 'WARN' "catch-up: $ch could not be read ($($_.Exception.Message))"
-            if ($marks.ContainsKey($ch)) { $next[$ch] = $marks[$ch] }
+            if ($marks.ContainsKey($ch)) { $next[$ch] = $marks[$ch]; if ($seed) { $claim = $false } }
             continue
         }
         # THE MARK ONLY MOVES PAST RECORDS THAT WERE ACTUALLY HANDLED. It used to advance for every
@@ -1963,7 +2020,7 @@ function Invoke-QwtDeathCatchUp {
                 }
                 $newest = $rid      # handled: the mark may pass it
             } catch {
-                Write-QwtDeathLog 'WARN' "catch-up: $ch record $rid could not be read ($(Format-QwtDeathForeign $_.Exception.Message 1024)) - this channel's watermark stays at $newest and the next pass retries from there"
+                Write-QwtDeathLog 'WARN' "catch-up: $ch record $rid could not be read ($(Format-QwtDeathForeign $_.Exception.Message 1024)) - this channel's watermark stays at $newest; past it the next boot's pass reads only Application 4001-4004"
                 break               # do NOT advance past a record we could not read
             }
         }
@@ -2033,7 +2090,7 @@ function Invoke-QwtDeathCatchUp {
                 }
             }
         }
-        if ($null -ne $held -and $held -lt $newest) { $newest = $held }
+        if ($null -ne $held -and $held -lt $newest) { $newest = $held; $claim = $false }
         if ($newest -ge 0) { $next[$ch] = $newest }
         $r.channels[$ch] = @{ from = $from; to = $newest }
     }
@@ -2067,7 +2124,7 @@ function Invoke-QwtDeathCatchUp {
                 $keep = @(@($ids[$k]) | ForEach-Object { [long]$_ } | Where-Object { $_ -gt $mark } | Sort-Object -Unique)
                 if ($keep.Count -gt 0) { $next[$k] = $keep }
             }
-            [void](Write-QwtDeathWatermark -Marks $next)
+            [void](Write-QwtDeathWatermark -Marks $next -ClaimBoot:$claim)
         } finally { Exit-QwtDeathLock -Mutex $lk }
     }
     if ($fresh) {
