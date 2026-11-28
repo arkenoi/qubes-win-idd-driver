@@ -17,7 +17,7 @@
    "regex": "^bridge\\|W\\|.*NOTIFY one-shot: .* the running life's token \\(QERR_BOOT_KEY .*\\) is unreadable",
    "status": "unsettled",
    "max_per_boot": null,
-   "reason": "NEVER OBSERVED. tools/notifhost/notifhost.cpp NotifyOnceMain (c4d124e0, E3-F2/F7): a bridge-stopped copy met an unreadable running-life token (the agent publishes it at every start, notifyerr.c QerrInit), so whether it is of the running agent life cannot be told; it is sent in the past tense, which holds either way, and shows no guest window. Logged by the SYSTEM one-shot and again by its user child, so up to two per copy."
+   "reason": "NEVER OBSERVED. tools/notifhost/notifhost.cpp NotifyOnceMain (c4d124e0, E3-F2/F7): a bridge-stopped copy met an unreadable running-life token (the agent publishes it at every start, notifyerr.c QerrInit), so whether it is of the running agent life cannot be told; it is sent in the past tense, which holds either way, and shows no guest window. Logged where the one-shot reads the running life, right before the guest window or right before the send (second bridge audit, notifhost-2): once by each one-shot that reaches either, so twice for a copy whose first attempt queues it and whose drain sends it, and never by a SYSTEM one-shot that hands its copy off."
   },
   {
    "regex": "^bridge\\|E\\|.*NOTIFY one-shot: .* past-tense line did not render - left queued",

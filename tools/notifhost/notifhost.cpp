@@ -4347,50 +4347,13 @@ static int NotifyOnceMain(std::wstring const& summaryIn, std::wstring const& bod
     // decides, not the boot (E3-F2): with the boot, an agent restart had the next bridge's drain send "show as windows.
     // Restart the qube." while that bridge forwarded. Only a row with a past-tense line (notifytexts.h `past`) whose tag
     // carries its life reads the running one; every other notice is sent as written, as before.
+    // THE RUNNING LIFE IS READ WHERE IT IS USED (second bridge audit, notifhost-2): right before the guest window and right
+    // before the send, below. It was read once here, and the connect attempts between take up to ~55 s: a life that ended
+    // inside them still had its window shown, or its line 1 sent to dom0 as written, while the next life's bridge
+    // forwarded. A session handoff carries the notice as it came, and the instance it starts decides the same way.
     const QerrText* past = (tag.ok && tag.life) ? QerrTextPastFind(tag.component.c_str(), tag.id.c_str()) : nullptr;
     const std::wstring rowName = past ? std::wstring(tag.component.begin(), tag.component.end()) + L"." +
                                         std::wstring(tag.id.begin(), tag.id.end()) : std::wstring();
-    bool current = false;      // of the running life: sent as written, and its guest window may show
-    std::wstring pastMarker;   // of an ended life: claimed right before the send (below)
-    if (past)
-    {
-        const unsigned long long lifeNow = LifeTokenRead();
-        current = (lifeNow != 0 && lifeNow == tag.life);
-        // Which life is running cannot be told: line 1 may be false, the past-tense line holds either way (E3-F3).
-        if (!lifeNow)
-            BLogW(L"NOTIFY one-shot: %s of agent life %llu - the running life's token (QERR_BOOT_KEY %S) is unreadable, "
-                  L"so it is sent in the past tense, which holds either way, and shows no guest window",
-                  rowName.c_str(), tag.life, QERR_LIFE_VALUE);
-        if (!current)
-        {
-            // ONE PAST-TENSE COPY PER ENDED LIFE: a marker per row and life.
-            pastMarker = StateDir() + L"\\past-" + rowName + L"." + std::to_wstring(tag.life);
-            // The report's time, for the reader only (UTC; the guest clock steps, so it decides nothing).
-            char when[48] = "an unknown time";
-            ULARGE_INTEGER u; u.QuadPart = (tag.utc + 11644473600ULL) * 10000000ULL;
-            FILETIME ft; ft.dwLowDateTime = u.LowPart; ft.dwHighDateTime = u.HighPart;
-            SYSTEMTIME st;
-            if (FileTimeToSystemTime(&ft, &st))
-                _snprintf_s(when, sizeof(when), _TRUNCATE, "%04u-%02u-%02u %02u:%02u UTC",
-                            st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute);
-            char line[QERR_MAX_TEXT];
-            if (!QerrFormatHeader(line, sizeof(line), past->past, when))
-            {
-                BLogE(L"NOTIFY one-shot: %s past-tense line did not render - left queued", rowName.c_str());
-                return NotifyDeferWrite(summaryIn, bodyIn, kind, L"the past-tense line did not render", tag) ? 5 : 3;
-            }
-            std::wstring wline;
-            const int wn = MultiByteToWideChar(CP_UTF8, 0, line, -1, nullptr, 0);
-            if (wn > 1) { wline.resize(wn - 1); MultiByteToWideChar(CP_UTF8, 0, line, -1, &wline[0], wn); }
-            // Line 1 (the effect and the action) was that life's; the technical line stays: the pid and build of then.
-            std::wstring rest = bodyIn;
-            while (!rest.empty() && (rest.back() == L'\r' || rest.back() == L'\n')) rest.pop_back();
-            const size_t nl = rest.find_last_of(L"\r\n");
-            body = wline + (nl == std::wstring::npos ? std::wstring() : L"\r\n" + rest.substr(nl + 1));
-            BLog(L"NOTIFY one-shot: %s of agent life %llu is sent in the past tense (running life %llu)",
-                 rowName.c_str(), tag.life, lifeNow);
-        }
-    }
 
     // SESSION 0 CANNOT DELIVER. Hand off to the interactive session rather than failing there.
     const wchar_t* why = L"no reason recorded";
@@ -4419,8 +4382,18 @@ static int NotifyOnceMain(std::wstring const& summaryIn, std::wstring const& bod
         // Queued AS IT CAME: its tag carries the life and time it was reported in, so a later start re-decides the tense.
         const bool queued = NotifyDeferWrite(summaryIn, bodyIn, kind, why, tag);
         // THE GUEST WINDOW NOW, for a notice of the running life that dom0 cannot be told: once per row and life. A notice of
-        // an ended life shows none - line 1 would be false, and the window is for what is true now.
-        if (current)
+        // an ended life shows none - line 1 would be false, and the window is for what is true now. Which life runs is read
+        // here, after the connect attempts (notifhost-2).
+        const unsigned long long lifeAtWindow = past ? LifeTokenRead() : 0;
+        if (past && !lifeAtWindow)
+            // Which life is running cannot be told: line 1 may be false, the past-tense line holds either way (E3-F3).
+            BLogW(L"NOTIFY one-shot: %s of agent life %llu - the running life's token (QERR_BOOT_KEY %S) is unreadable, "
+                  L"so it is sent in the past tense, which holds either way, and shows no guest window",
+                  rowName.c_str(), tag.life, QERR_LIFE_VALUE);
+        else if (past && lifeAtWindow != tag.life)
+            BLog(L"QGAERRBOX %s not shown: agent life %llu has ended (running life %llu) - the notice is queued",
+                 rowName.c_str(), tag.life, lifeAtWindow);
+        else if (past)
         {
             // SEAMLESS MODE, SESSION GOING DOWN (docs/ADR-supervision.md item 2b, by mode; E3-F6), read from the agent's
             // hold header (--hold) RIGHT BEFORE the window: the connect attempts above take up to ~55 s, and an end can
@@ -4458,6 +4431,48 @@ static int NotifyOnceMain(std::wstring const& summaryIn, std::wstring const& bod
         if (queued) return 5;   // queued; the session bridge will send it
         BLogE(L"NOTIFY one-shot: no connection to dom0 (policy refusal? no dom0 session?) - notification LOST summary=%s", summary.c_str());
         return 3;
+    }
+    // WHICH LIFE RUNS, READ RIGHT BEFORE THE SEND (notifhost-2): a notice of the running life is sent as written; one of an
+    // ended life, or of a life that cannot be told, is re-worded to its past-tense line and claims its marker below.
+    std::wstring pastMarker;   // of an ended life: claimed right before the send (below)
+    if (past)
+    {
+        const unsigned long long lifeNow = LifeTokenRead();
+        // Which life is running cannot be told: line 1 may be false, the past-tense line holds either way (E3-F3).
+        if (!lifeNow)
+            BLogW(L"NOTIFY one-shot: %s of agent life %llu - the running life's token (QERR_BOOT_KEY %S) is unreadable, "
+                  L"so it is sent in the past tense, which holds either way, and shows no guest window",
+                  rowName.c_str(), tag.life, QERR_LIFE_VALUE);
+        if (!(lifeNow != 0 && lifeNow == tag.life))
+        {
+            // ONE PAST-TENSE COPY PER ENDED LIFE: a marker per row and life.
+            pastMarker = StateDir() + L"\\past-" + rowName + L"." + std::to_wstring(tag.life);
+            // The report's time, for the reader only (UTC; the guest clock steps, so it decides nothing).
+            char when[48] = "an unknown time";
+            ULARGE_INTEGER u; u.QuadPart = (tag.utc + 11644473600ULL) * 10000000ULL;
+            FILETIME ft; ft.dwLowDateTime = u.LowPart; ft.dwHighDateTime = u.HighPart;
+            SYSTEMTIME st;
+            if (FileTimeToSystemTime(&ft, &st))
+                _snprintf_s(when, sizeof(when), _TRUNCATE, "%04u-%02u-%02u %02u:%02u UTC",
+                            st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute);
+            char line[QERR_MAX_TEXT];
+            if (!QerrFormatHeader(line, sizeof(line), past->past, when))
+            {
+                BLogE(L"NOTIFY one-shot: %s past-tense line did not render - left queued", rowName.c_str());
+                ConnDown();
+                return NotifyDeferWrite(summaryIn, bodyIn, kind, L"the past-tense line did not render", tag) ? 5 : 3;
+            }
+            std::wstring wline;
+            const int wn = MultiByteToWideChar(CP_UTF8, 0, line, -1, nullptr, 0);
+            if (wn > 1) { wline.resize(wn - 1); MultiByteToWideChar(CP_UTF8, 0, line, -1, &wline[0], wn); }
+            // Line 1 (the effect and the action) was that life's; the technical line stays: the pid and build of then.
+            std::wstring rest = bodyIn;
+            while (!rest.empty() && (rest.back() == L'\r' || rest.back() == L'\n')) rest.pop_back();
+            const size_t nl = rest.find_last_of(L"\r\n");
+            body = wline + (nl == std::wstring::npos ? std::wstring() : L"\r\n" + rest.substr(nl + 1));
+            BLog(L"NOTIFY one-shot: %s of agent life %llu is sent in the past tense (running life %llu)",
+                 rowName.c_str(), tag.life, lifeNow);
+        }
     }
     // ONE PAST-TENSE COPY PER ENDED LIFE, CLAIMED RIGHT BEFORE THE SEND (E3-F8): CREATE_NEW, so two copies of one life - a
     // SYSTEM parent and its slow child both deferring, or the agent's per-boot record lost to a token mint race - cannot
