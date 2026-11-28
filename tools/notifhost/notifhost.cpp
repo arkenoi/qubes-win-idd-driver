@@ -4697,7 +4697,10 @@ static void WriteExitReason(const wchar_t* reason)
     DWORD wr = 0;
     if (n > 0) WriteFile(h, line, (DWORD)n, &wr, nullptr);
     CloseHandle(h);
-    BLog(L"exit-reason recorded: %s (pid %lu) - an intended departure, not a death", reason, GetCurrentProcessId());
+    // WHAT WAS RECORDED, NOT WHAT IT IS (second bridge audit, notifhost-6): this said "an intended departure, not a
+    // death" for every record, and a listener that threw at start (wmain, listener-init) or a stand-down row is the
+    // end of the bridge. The agent decides what a record excuses.
+    BLog(L"exit-reason recorded: %s (pid %lu)", reason, GetCurrentProcessId());
 }
 
 // A CRASH BEFORE THE PID IS PUBLISHED IS RECORDED, because nothing else can see it (second bridge audit, notifhost-1).
