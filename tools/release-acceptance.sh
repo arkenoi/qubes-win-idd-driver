@@ -412,6 +412,18 @@ _ra_rotate_inherited "$ACCEPT_ATTEMPT" "$CAMP/matrix/matrix-result.json" >/dev/n
 # died at second 0 - "contaminated subject: .../logvol-smoke-refutation holds attempt 20261128T214535Z-2814164".
 for _d in "$CAMP/logvol-smoke-refutation" "$CAMP/logvol-smoke-bind"; do _ra_rotate_inherited_dir "$ACCEPT_ATTEMPT" "$_d" >/dev/null; done
 _ra_stamp_inherited "$ACCEPT_ATTEMPT" "$CAMP/logvol-smoke.log" >/dev/null
+# AND THE TWO MATRIX DIRECTORIES, the fifth and sixth: matrix.sh runs attempt_dir on MATRIX_OUT too, so the relaunch
+# after the 2026-11-29 cell-smoke FAIL would have died the same way at smoke-win11-clean (it holds ATTEMPT-20261128T220348Z-2826652).
+# Rotated only when they hold ANOTHER attempt's marker: ACCEPT_ATTEMPT=<same id> resumes the matrix, whose completed
+# cells complete_once skips, and an unconditional move would throw that resume away.
+for _d in "$CAMP/smoke-win11-clean" "$CAMP/matrix"; do
+  for _m in "$_d"/ATTEMPT-*; do   # attempt_dir's own test, marker by marker
+    if [ -e "$_m" ] && [ "${_m##*/ATTEMPT-}" != "$ACCEPT_ATTEMPT" ]; then
+      _ra_rotate_inherited_dir "$ACCEPT_ATTEMPT" "$_d" >/dev/null; break
+    fi
+  done
+done
+_ra_stamp_inherited "$ACCEPT_ATTEMPT" "$CAMP/smoke-win11-clean.log" >/dev/null
 ACC_PHASE=logvol-smoke; _acc_json running
 
 # ---- 3c. THE BIND IS SMOKE-TESTED BEFORE THE EIGHT CELLS THAT COST HOURS ------------------------
