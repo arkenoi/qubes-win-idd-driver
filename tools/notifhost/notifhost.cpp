@@ -547,11 +547,14 @@ static void HoldOpen(const wchar_t* name)
 
 static void HoldSignal() { if (g_holdVerdictEvt) SetEvent(g_holdVerdictEvt); }
 
+static LONG g_holdSeqFloor = 0;   // the ring's last sequence at HoldStart: records above it are this instance's
+
 // No --hold means an older agent (a mixed install?): nothing is held for this bridge's verdicts.
 static void HoldStart()
 {
     if (!g_hold) { BLog(L"HOLD no --hold section from the agent, banners are not held this run"); return; }
     g_hold->BridgeStartTick = GetTickCount64();
+    g_holdSeqFloor = TI_LOAD32(&g_hold->NextSeq);   // a record at or below it is an earlier instance's (HoldBridgeRecords)
     TI_STORE32(&g_hold->BridgeAlive, 1);
     HoldSignal();
     BLog(L"HOLD records live (%d slots) - the agent holds each toast's banner until its record's verdict", (int)TH_IPC_RECORDS);
@@ -593,13 +596,15 @@ static bool HoldSeamlessGoingDown()
 // word on a record it owns (forwarded on dom0's ack, window when the forward is given up). Returns the verdict the record
 // holds after the call - TH_VERDICT_NONE without a section or when the record left the ring. *seqOut (optional): its
 // sequence, for the agent-mark read-back (ADR-toasts 11).
-static LONG HoldVerdictSeq(uint32_t id, LONG verdict, bool onlyIfPending, LONG* seqOut)
+static LONG HoldVerdictSeq(uint32_t id, LONG verdict, bool onlyIfPending, LONG* seqOut, bool* wroteOut = nullptr)
 {
     LONG seq = 0, held = TH_VERDICT_NONE;
     if (seqOut) *seqOut = 0;
+    if (wroteOut) *wroteOut = false;
     if (!g_hold) return TH_VERDICT_NONE;
     const bool wrote = ThIpcSetVerdictSeq(g_hold, id, verdict, onlyIfPending ? TRUE : FALSE, &seq, &held) != FALSE;
     if (seqOut) *seqOut = seq;
+    if (wroteOut) *wroteOut = wrote;   // this call made the move
     if (held == TH_VERDICT_NONE) return TH_VERDICT_NONE;
     if (wrote) HoldSignal();
     BLog(L"HOLD id=%u verdict=%s%s", id, HoldVerdictName(held),
@@ -627,21 +632,43 @@ static LONG HoldAgentState(LONG seq)
 // banner left to show, and this side cannot tell it from one still up: each `bridge` record settled is named at WARN by
 // id (the end's one ERROR is the cannot-forward line), so a toast shown nowhere can be traced. Returns the `bridge`
 // count read, or the count settled.
+// ONLY THIS INSTANCE'S LIVE RECORDS (Opus audit of 6b680299, N5): HoldStart does not wipe the ring, so a record at or
+// below g_holdSeqFloor is an earlier instance's (the agent reads those as window already), one flagged GONE left the
+// listing, and one past TH_RECORD_TTL_MS outlived any hold - none of them is a toast waiting for this bridge.
 static unsigned HoldBridgeRecords(bool settle)
 {
     unsigned n = 0;
     if (!g_hold) return 0;
+    const ULONGLONG now = GetTickCount64();
     for (int i = 0; i < TH_IPC_RECORDS; i++)
     {
         TH_IPC_RECORD r;
         if (!ThIpcRead(g_hold, i, &r)) continue;
+        if (r.Seq <= g_holdSeqFloor || (r.Flags & TH_REC_FLAG_GONE) ||
+            (r.ArrivalTick <= now && now - r.ArrivalTick >= TH_RECORD_TTL_MS)) continue;
         if (r.Verdict != TH_VERDICT_BRIDGE && !(settle && r.Verdict == TH_VERDICT_PENDING)) continue;
         if (!settle) { ++n; continue; }
+        // A lost compare-exchange is the agent's move in between (pending -> bridge at a banner's end): retried once from
+        // the verdict it returned, and said, so no record is left `bridge` unnamed (N6).
+        LONG from = r.Verdict;
         BOOL won = FALSE;
-        (void)ThIpcClaimSeq(g_hold, r.Seq, r.Verdict, TH_VERDICT_WINDOW, &won);
-        if (!won) continue;
+        LONG held = ThIpcClaimSeq(g_hold, r.Seq, from, TH_VERDICT_WINDOW, &won);
+        if (!won && held == TH_VERDICT_BRIDGE && from == TH_VERDICT_PENDING)
+        {
+            BLog(L"HOLD id=%u settle lost to the agent's pending->bridge claim - retried from bridge", r.NotifId);
+            from = held;
+            held = ThIpcClaimSeq(g_hold, r.Seq, from, TH_VERDICT_WINDOW, &won);
+        }
+        if (!won)
+        {
+            // window, forwarded or gone: decided, nothing held for dom0. Only a record still `bridge` is unshown here.
+            if (held == TH_VERDICT_BRIDGE)
+                BLogW(L"HOLD id=%u not settled at a cannot-forward end: the record still reads bridge after the retry - "
+                      L"the agent's exit-time rule reads it window, its banner shows if it is still up", r.NotifId);
+            continue;
+        }
         ++n;
-        if (r.Verdict == TH_VERDICT_BRIDGE)
+        if (from == TH_VERDICT_BRIDGE)
             BLogW(L"HOLD id=%u verdict=window (settled at a cannot-forward end, was bridge: its banner shows if it is still "
                   L"up; one the agent claimed after its banner ended is shown nowhere)", r.NotifId);
         else
@@ -2165,10 +2192,15 @@ static void VerdictStorePut(uint32_t id, int route, ToastActPlan const& plan, st
     // The agent is holding this toast's banner on the record published at listing: it learns the verdict NOW, from this
     // thread, not after a re-listing. `bridge` only when the listing would forward it (ToastActListingDecide: route
     // bridge AND plan ok) and dom0 is reachable - nobody would forward it otherwise, so the banner must show.
-    HoldVerdictSeq(id, (route == ToastRouteBridge && plan.ok && !g_connDead) ? TH_VERDICT_BRIDGE : TH_VERDICT_WINDOW, true, nullptr);
+    const bool forDom0 = route == ToastRouteBridge && plan.ok;
+    const bool dead = g_connDead != 0;   // read once: the verdict and the need below follow the same reading
+    bool wrote = false;
+    HoldVerdictSeq(id, (forDom0 && !dead) ? TH_VERDICT_BRIDGE : TH_VERDICT_WINDOW, true, nullptr, &wrote);
     // A toast the bridge would forward but for the connection is a NEED for one (Opus audit F3): without it a bridge that
     // lost its connection stays up, disconnected and silent while every classifier-routed toast takes the window path.
-    if (route == ToastRouteBridge && plan.ok && g_connDead) InterlockedExchange(&g_needConnX, 1);
+    // Only where forwarding exists (seamless mode: the hold) and only when THIS claim turned the record window for want
+    // of the connection (Opus audit of 6b680299, N4): a record already decided needs nothing from here.
+    if (forDom0 && dead && wrote && HoldSeamless()) InterlockedExchange(&g_needConnX, 1);
     InterlockedExchange(&g_listWanted, 1);
     if (g_mainWake) SetEvent(g_mainWake);   // a toast may be waiting for this verdict: re-list now, not on a tick
 }
@@ -3532,7 +3564,9 @@ static DWORD WINAPI ConnectThread(LPVOID)
     NameThisThread(L"notifhost: connect");
     bool ok = false;
     try { ok = ConnUp(true); }
-    catch (...) { try { BLogE(L"CONNECT thread threw - this attempt failed"); ConnDown(); } catch (...) {} }
+    // A throw may come after the connection read as up, while the main thread forwards on the pipe: this thread only
+    // marks it dead, and the main thread's reap closes it (Opus audit of 6b680299, N8).
+    catch (...) { try { MarkConnDead(); BLogE(L"CONNECT thread threw - this attempt failed"); } catch (...) {} }
     InterlockedExchange(&g_connOk, ok ? 1 : 0);
     if (g_mainWake) SetEvent(g_mainWake);   // a failure set it too (ConnDown -> MarkConnDead); success says so here
     return 0;
@@ -4853,11 +4887,12 @@ static int BridgeMain()
                 // copies on this qube, copies overlapping: 23 of 4671 runs failed their first connect and 11 of those
                 // connected on the old retry): the next need's attempt decides, and no clock re-tries it.
                 const unsigned waiting = HoldBridgeRecords(false) + (unsigned)owned.size();
-                if (!departing && (attemptForNeed || waiting))
+                // A need raised while this attempt ran is a toast that needed it too (N3): not "no toast waits".
+                if (!departing && (attemptForNeed || needConn || waiting))
                 {
                     BLogE(L"BRIDGE cannot forward: the dom0 connection could not be %s (bridge.log above names the step; %s) "
                           L"- shutting down, guest toasts take the window path", everConnected ? L"re-made" : L"made",
-                          waiting ? L"a toast was waiting for dom0" : L"the attempt was made for a toast that needed dom0");
+                          waiting ? L"a toast was waiting for dom0" : L"a toast needed dom0 before or while it was tried");
                     // F2: every record held for dom0 is the agent's to show from here, and it learns it now, not at exit.
                     HoldBridgeRecords(true);
                     WriteExitReason(QTB_REASON_CANNOT_FORWARD);
@@ -4875,7 +4910,10 @@ static int BridgeMain()
         }
         if (g_connDead && !g_connThread)
         {
-            ConnDown();   // reap the reader/pipe of a connection that died mid-flight
+            // Reap the reader/pipe of a connection that died mid-flight - only when one is there: ConnDown ends in
+            // MarkConnDead, which wakes this loop, so a reap of nothing on every pass was a listing busy loop for as long
+            // as no attempt is wanted (Opus audit of 6b680299, N1: 32 "LIST trig=wake" in one second, measured).
+            if (g_reader || g_pipe != INVALID_HANDLE_VALUE) ConnDown();
             // A BRIDGE THAT CANNOT FORWARD SHUTS DOWN. Owner 2026-11-28: «if bridge cannot forward, it shold emit an error
             // and shut down, then we go for normal guest toasts indeed.» The connection used to be re-made on a backoff
             // (5 s .. 5 min, forever) while toasts took the window path. Now:
@@ -5477,12 +5515,16 @@ static int BridgeMain()
             if (!(pushArmed || g_etw.state == ETW_STATE_LIVE)) dueAt(nextFloorList);
             if (walRetryAt) dueAt(walRetryAt);
             if (actDue) dueAt(actDue);
-            HANDLE hs[5 + kToastActInflightMax]; DWORD n = 0;
+            HANDLE hs[6 + kToastActInflightMax]; DWORD n = 0;
             const DWORD iToast = n; if (toastEvt) hs[n++] = toastEvt;
             const DWORD iWake = n;  if (g_mainWake) hs[n++] = g_mainWake;
             const DWORD iStop = n;  if (stopChg) hs[n++] = stopChg;
             const DWORD iCons = n;  if (consentEvt) hs[n++] = consentEvt;
             if (g_agentAlive) hs[n++] = g_agentAlive;   // abandoned = the agent died; checked at the loop top
+            // The attempt in flight ENDING, read at the loop top (Opus audit of 6b680299, N2): its g_mainWake comes
+            // before its exit, so a pass that ran on that wake could find the handle not yet signalled and sleep on.
+            // Closed and cleared by the pass it wakes, so it never wakes a second one.
+            if (g_connThread) hs[n++] = g_connThread;
             n += ActChildHandles(hs + n, kToastActInflightMax);   // a click's child exiting wakes the loop (ActPump reaps it)
             const DWORD w = n ? MsgWaitForMultipleObjects(n, hs, FALSE, timeout, QS_ALLINPUT)
                               : (Sleep(timeout == INFINITE ? 2000 : timeout), WAIT_TIMEOUT);
