@@ -8,6 +8,12 @@
  "note": "normalized SIGNATURE patterns + a reason each; never captured log content. status: expected | benign | known-defect | unsettled. max_per_boot is the rise ceiling (rise = > max(ceiling*rise_factor, ceiling+rise_min_delta)). Newly-seen signatures whose Jev verdict was below the 0.5 floor are deliberately NOT recorded here: they must keep surfacing as new until a human judges them, or the refresh would turn unjudged lines into silent ones. | 2026-10-21: the two A6LEAK signature entries were REPLACED by one level-agnostic pattern. They were keyed at level W while the product has emitted Info since fc94490 (2026-10-10), and one of them carried a wording that exists nowhere in the source - so both matched nothing and the line was judged fresh every campaign.",
  "patterns": [
   {
+   "regex": "^agent\\|W\\|PlatLog: QGANOTIFYERR no per-boot token \\(HKLM",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEVER OBSERVED. agent gui-agent/notifyerr.c QerrInit (bfa5bb7, E3): the agent could not mint the volatile QERR_BOOT_KEY token at its start, so notifhost's one-shot cannot tell a queued bridge-stopped copy's boot from this one (it leaves such a copy queued and says so). Once per agent life. Emitted through PlatLog (LogWarning \"%S\"), which tools/sweep-preaccount.py does not see, so this row was added by hand."
+  },
+  {
    "regex": "^bridge\\|W\\|.*NOTIFY one-shot: .* this boot's token \\(QERR_BOOT_KEY\\) is unreadable",
    "status": "unsettled",
    "max_per_boot": null,
