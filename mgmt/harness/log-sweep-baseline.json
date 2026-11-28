@@ -8,6 +8,84 @@
  "note": "normalized SIGNATURE patterns + a reason each; never captured log content. status: expected | benign | known-defect | unsettled. max_per_boot is the rise ceiling (rise = > max(ceiling*rise_factor, ceiling+rise_min_delta)). Newly-seen signatures whose Jev verdict was below the 0.5 floor are deliberately NOT recorded here: they must keep surfacing as new until a human judges them, or the refresh would turn unjudged lines into silent ones. | 2026-10-21: the two A6LEAK signature entries were REPLACED by one level-agnostic pattern. They were keyed at level W while the product has emitted Info since fc94490 (2026-10-10), and one of them carried a wording that exists nowhere in the source - so both matched nothing and the line was judged fresh every campaign.",
  "patterns": [
   {
+   "regex": "^agent\\|W\\|PlatLog: QGANOTIFYERR no per-life token \\(HKLM.*\\) at start",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEVER OBSERVED. agent gui-agent/notifyerr.c QerrInit (89ec73a, E3-F2): the agent could not publish its life token (QERR_LIFE_VALUE in the volatile QERR_BOOT_KEY), so notifhost's one-shot cannot tell this agent life's bridge-stopped notice from an earlier life's: it is sent in the past tense and shows no guest window. Once per agent life. Emitted through PlatLog (LogWarning \"%S\"), which tools/sweep-preaccount.py does not see, so this row was added by hand. Anchored on ') at start' (E3-F10): the per-boot row it replaces, whose line is gone, also matched QerrReport's 'QGANOTIFYERR no per-boot token (HKLM...): dedupe and the per-boot cap cannot be honoured' line and gave it this reason."
+  },
+  {
+   "regex": "^bridge\\|W\\|.*NOTIFY one-shot: .* the running life's token \\(QERR_BOOT_KEY .*\\) is unreadable",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEVER OBSERVED. tools/notifhost/notifhost.cpp NotifyOnceMain (c4d124e0, E3-F2/F7): a bridge-stopped copy met an unreadable running-life token (the agent publishes it at every start, notifyerr.c QerrInit), so whether it is of the running agent life cannot be told; it is sent in the past tense, which holds either way, and shows no guest window. Logged where the one-shot reads the running life, right before the guest window or right before the send (second bridge audit, notifhost-2): once by each one-shot that reaches either, so twice for a copy whose first attempt queues it and whose drain sends it, and never by a SYSTEM one-shot that hands its copy off."
+  },
+  {
+   "regex": "^bridge\\|E\\|.*NOTIFY one-shot: .* past-tense line did not render - left queued",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEVER OBSERVED, AND DELIBERATELY NOT SILENCED. tools/notifhost/notifhost.cpp NotifyOnceMain (fbf0e872, E3): the row's static past-tense line with the report's time did not fit QERR_MAX_TEXT - a defect in notifytexts.h, not in the run. The copy stays queued."
+  },
+  {
+   "regex": "^bridge\\|W\\|.*QGAERRBOX .* could NOT be shown as an error window \\(error .*\\); the notice is queued",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "tools/notifhost/notifhost.cpp NotifyOnceMain (fbf0e872, E3; c4d124e0): a bridge-stopped notice of the running agent life that dom0 could not be told could not put up the guest error window - WTSSendMessage refused, or no console session. The notice is still queued for a later bridge start; the user saw no window. The window marker is given back, so a later copy of the same life may try again: at most one per copy."
+  },
+  {
+   "regex": "^bridge\\|W\\|.*QGAERRBOX .* window marker not written \\(error .*\\) - the window is shown anyway",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEVER OBSERVED. tools/notifhost/notifhost.cpp NotifyOnceMain (c4d124e0, E3-F7/F8): the once-per-agent-life window marker could not be claimed for a reason other than its existing (the state directory not writable, the descriptor not built), so the window is shown anyway and another copy of that life could show one too. At most one per copy."
+  },
+  {
+   "regex": "^bridge\\|W\\|.*NOTIFY one-shot: .* past-tense marker not written",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEVER OBSERVED. tools/notifhost/notifhost.cpp NotifyOnceMain (fbf0e872, E3; c4d124e0, E3-F8): the once-per-ended-agent-life past-tense marker could not be claimed before the send for a reason other than its existing, so the copy is sent anyway and a second copy of that life, if one is queued, would be sent too."
+  },
+  {
+   "regex": "^bridge\\|W\\|.*BRIDGE the dom0 connection could not be .*and no toast waits for it",
+   "status": "known-defect",
+   "max_per_boot": null,
+   "reason": "tools/notifhost/notifhost.cpp BridgeMain (6b680299, Opus audit F1): an attempt at the dom0 connection failed - the bridge's start attempt, made before any toast asked - with no toast waiting for dom0, so it is NOT 'cannot forward': every toast took the window path and the next toast that needs dom0 decides. The cause measured on old builds (23 of 4671 runs failed their first connect) is guest-side: qrexec-agent's pipe server (core-agent) logs 'pipe has been ended 0x6d' / 'client departed before sending its request header' while qrexec-client-vm exits 0. Known defect until that fix; at most one per agent life by construction (only a need starts the next attempt)."
+  },
+  {
+   "regex": "^bridge\\|W\\|.*BRIDGE connect thread not started \\(",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEVER OBSERVED. tools/notifhost/notifhost.cpp BridgeMain (6b680299): CreateThread for the dom0 connect failed, so no attempt was made; taken like a failed attempt with nothing waiting - the next toast that needs dom0 decides."
+  },
+  {
+   "regex": "^bridge\\|E\\|.*CONNECT thread threw - this attempt failed",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEVER OBSERVED, AND DELIBERATELY NOT SILENCED. tools/notifhost/notifhost.cpp ConnectThread (6b680299, 71fd6d42): a C++ throw on the connect thread; the connection is marked dead and the main thread reaps and judges it."
+  },
+  {
+   "regex": "^bridge\\|W\\|.*HOLD id=.*verdict=window \\(settled at a cannot-forward end, was bridge",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "tools/notifhost/notifhost.cpp HoldBridgeRecords (6b680299): at a cannot-forward end (its one ERROR is the 'BRIDGE cannot forward' line) each record held for dom0 is turned window and named here by id, so a toast the agent claimed after its banner ended - shown nowhere - can be traced. One per such record, only at that end."
+  },
+  {
+   "regex": "^bridge\\|W\\|.*HOLD id=.*not settled at a cannot-forward end",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEVER OBSERVED. tools/notifhost/notifhost.cpp HoldBridgeRecords (71fd6d42, Opus audit N6): a record still read bridge after the settle's retry; the agent's exit-time rule reads it window."
+  },
+  {
+   "regex": "^bridge\\|W\\|.*SINGLETON stop-dir watch failed",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEVER OBSERVED. tools/notifhost/notifhost.cpp BridgeMain (ed9d5b15, Opus audit F4): the wait on a held singleton could not watch the state directory, so a stop file for this instance is not seen while it waits; the agent's task delete still ends it."
+  },
+  {
+   "regex": "^bridge\\|E\\|.*SINGLETON the wait for the previous instance failed \\(",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEVER OBSERVED, AND DELIBERATELY NOT SILENCED. tools/notifhost/notifhost.cpp BridgeMain (ed9d5b15, Opus audit F4): the event wait on the singleton, the agent's liveness mutex and the stop-dir watch failed; this instance cannot forward and exits 4."
+  },
+  {
    "regex": "^winutils\\|E\\|[A-Za-z0-9_]+: qrexec-client-vm \\(qubes\\.NotifyTools\\) did not return within",
    "status": "unsettled",
    "reason": "NEVER OBSERVED. core-agent/src/advertise-tools/advertise-tools.c:194, NotifyDom0's wait on qrexec-client-vm returning anything but WAIT_OBJECT_0. 0 of the 52 advertise-tools logs under /home/user/qwt-accept (2026-11-25) carry it. If it fires, error_lines_undeclared still breaches. Jev never-observed-failure-path 0.98 (scratchpad/jev-advtools-classes-out.json)."
@@ -264,6 +342,11 @@
    "status": "unsettled",
    "regex": "^agent\\|E\\|[^|]*: QGANOTIFLAUNCHTHREAD the bridge launch had not finished N s into the exit \\(wait ",
    "reason": "NEVER OBSERVED, AND DELIBERATELY NOT SILENCED. The bridge launch had not finished 20 s into the agent's exit, and the task disarm below may race its registration. Row is for the census; unsettled keeps the gate armed. MEASURED 0 across 6 boots. Jev anomaly_keep_armed 1.00."
+  },
+  {
+   "status": "unsettled",
+   "regex": "^agent\\|E\\|[^|]*: QGANOTIFBRIDGEEXIT notification bridge CRASHED before it published its pid \\(pid ",
+   "reason": "NEVER OBSERVED (new), AND DELIBERATELY NOT SILENCED. agent gui-agent/main.c NotifBridgeSupervise (agent 4a6b087, second bridge audit notifhost-1): at the 60 s not-ready check the bridge's exit-reason file held crash-<code>, which notifhost's crash filter writes when the bridge crashes before it publishes its pid (tools/notifhost/notifhost.cpp BridgeStartCrashFilter). A death of ours, reported in place of QGANOTIFNOTREADY with one Event Log death record; helper_deaths counts the same tag. The row stops before the first specifier, so the older 'QGANOTIFBRIDGEEXIT notification bridge pid N EXITED' line keeps no row, as before. Row is for the census; unsettled keeps the gate armed. Jev unsettled_keep_armed 0.90."
   },
   {
    "status": "expected",
@@ -4827,5 +4910,5 @@
   }
  },
  "version": 1,
- "preaccounted_at": "75dd79c384597c26d0eb9ac12cefd8c804ab3408"
+ "preaccounted_at": "56c57434b58312238de029e049cdee6b68d5548c"
 }
