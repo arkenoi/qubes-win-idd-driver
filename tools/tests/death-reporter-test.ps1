@@ -332,7 +332,7 @@ Remove-Item -LiteralPath $wmp -Force -ErrorAction SilentlyContinue
 # ledger's own "a new boot restarts the count" checks 200 lines further down.
 $_bsSave = $script:QwtNotifyBootStamp; $_bcSave = $script:QwtNotifyBootCached
 $script:QwtNotifyBootStamp = 4242; $script:QwtNotifyBootCached = $null
-[void](Write-QwtDeathWatermark -Marks @{ $CH = 100 })
+[void](Write-QwtDeathWatermark -Marks @{ $CH = 100 } -ClaimBoot)
 $m = Read-QwtDeathWatermark
 Check 'boot boundary: the watermark records the boot it was written under' `
       ([long]$m[$script:QwtDeathBootKey] -eq 4242) "boot=$($m[$script:QwtDeathBootKey])"
@@ -762,10 +762,11 @@ function Get-WinEvent { param([hashtable]$FilterHashtable, [string]$LogName, [st
 $wmp2 = Get-QwtDeathWatermarkPath
 # A WATERMARK WRITTEN BY THE PREVIOUS BOOT'S OWN PASS, with its mark BELOW both records. It is
 # written WHILE that boot's token is current, because that is the only way one is ever produced -
-# Write-QwtDeathWatermark stamps the running boot, so a mark cannot be forged with a foreign token.
+# the pass's write (Write-QwtDeathWatermark -ClaimBoot) stamps the running boot, so a mark cannot be forged with a
+# foreign token.
 Remove-Item -LiteralPath $wmp2 -Force -ErrorAction SilentlyContinue
 $script:QwtNotifyBootStamp = 4242; $script:QwtNotifyBootCached = $null
-[void](Write-QwtDeathWatermark -Marks @{ $CHB = 500 })
+[void](Write-QwtDeathWatermark -Marks @{ $CHB = 500 } -ClaimBoot)
 $script:QwtNotifyBootStamp = 7777; $script:QwtNotifyBootCached = $null   # and then the guest rebooted
 $cu = Invoke-QwtDeathCatchUp
 Check 'catch-up: a watermark from another boot reports NOTHING' ($cu.reported -eq 0) "reported=$($cu.reported)"
@@ -778,9 +779,21 @@ Check 'catch-up: and it re-seeds to the end of the channel, so the next pass sta
 Reset-World
 $script:QwtNotifyBootStamp = 7777; $script:QwtNotifyBootCached = $null
 Remove-Item -LiteralPath $wmp2 -Force -ErrorAction SilentlyContinue
-[void](Write-QwtDeathWatermark -Marks @{ $CHB = 500 })   # stamped 7777: the boot that is running
+[void](Write-QwtDeathWatermark -Marks @{ $CHB = 500 } -ClaimBoot)   # stamped 7777: the boot that is running
 $cu2 = Invoke-QwtDeathCatchUp
 Check 'catch-up: a watermark from THIS boot is read - the pass is not inert' ($cu2.scanned -eq 2) "scanned=$($cu2.scanned)"
+# A LIVE REPORT BEFORE THIS BOOT'S PASS DOES NOT MAKE THE PREVIOUS BOOT'S MARKS THIS BOOT'S. The live path records the
+# record it handled (Step-QwtDeathWatermark) and used to stamp the running boot over the marks: the pass then did not
+# re-seed, and read the previous boot's backlog - 501 and 502 here.
+Reset-World
+Remove-Item -LiteralPath $wmp2 -Force -ErrorAction SilentlyContinue
+$script:QwtNotifyBootStamp = 4242; $script:QwtNotifyBootCached = $null
+[void](Write-QwtDeathWatermark -Marks @{ $CHB = 500 } -ClaimBoot)       # the previous boot's own pass
+$script:QwtNotifyBootStamp = 7777; $script:QwtNotifyBootCached = $null   # rebooted; a live report comes first
+[void](Step-QwtDeathWatermark -Channel 'Application' -RecordId '77')
+$cuLive = Invoke-QwtDeathCatchUp
+Check 'catch-up: a live report early in a boot leaves the previous boot''s backlog unread' `
+      ($cuLive.scanned -eq 0 -and $cuLive.reported -eq 0 -and $script:launched.Count -eq 0) "scanned=$($cuLive.scanned) reported=$($cuLive.reported)"
 Remove-Item -LiteralPath $wmp2 -Force -ErrorAction SilentlyContinue
 
 # ---- OUR OWN DEATH RECORDS CROSS THE BOOT BOUNDARY ---------------------------------------------
@@ -810,7 +823,7 @@ function Get-WinEvent { param([hashtable]$FilterHashtable, [string]$LogName, [st
 }
 Remove-Item -LiteralPath $wmp2 -Force -ErrorAction SilentlyContinue
 $script:QwtNotifyBootStamp = 4242; $script:QwtNotifyBootCached = $null
-[void](Write-QwtDeathWatermark -Marks @{ $CHA = 600 })                 # the previous boot's own mark
+[void](Write-QwtDeathWatermark -Marks @{ $CHA = 600 } -ClaimBoot)      # the previous boot's own mark
 $script:QwtNotifyBootStamp = 7777; $script:QwtNotifyBootCached = $null # and then the guest rebooted
 $cu3 = Invoke-QwtDeathCatchUp
 Check 'catch-up: OUR 4002 from before this boot IS reported - the pre-shutdown death is not lost' `
@@ -826,7 +839,7 @@ Check 'catch-up: the user is actually told' ($script:launched.Count -ge 1) "sent
 Reset-World
 Remove-Item -LiteralPath $wmp2 -Force -ErrorAction SilentlyContinue
 $script:QwtNotifyBootStamp = 4242; $script:QwtNotifyBootCached = $null
-[void](Write-QwtDeathWatermark -Marks @{ $CHA = 9999 })                 # a mark ABOVE the newest record
+[void](Write-QwtDeathWatermark -Marks @{ $CHA = 9999 } -ClaimBoot)      # a mark ABOVE the newest record
 $script:QwtNotifyBootStamp = 7777; $script:QwtNotifyBootCached = $null
 $cu4 = Invoke-QwtDeathCatchUp
 Check 'catch-up roll guard: a channel whose newest id is BELOW the mark claims no backlog' `
@@ -843,7 +856,7 @@ Check 'catch-up roll guard: nothing was sent to the user' ($script:launched.Coun
 Reset-World
 Remove-Item -LiteralPath $wmp2 -Force -ErrorAction SilentlyContinue
 $script:QwtNotifyBootStamp = 4242; $script:QwtNotifyBootCached = $null
-[void](Write-QwtDeathWatermark -Marks @{ $CHA = 600 })
+[void](Write-QwtDeathWatermark -Marks @{ $CHA = 600 } -ClaimBoot)
 $script:QwtNotifyBootStamp = 7777; $script:QwtNotifyBootCached = $null
 Write-QwtDeathLog 'ERROR' 'DEATH #1 NEW Application/4002#601: opened, and then the machine went down'
 $cu6 = Invoke-QwtDeathCatchUp

@@ -1549,13 +1549,12 @@ function Invoke-QwtDeathReportOne {
     }
     # A DEGRADED STATE IS NOT A DEATH (QwtDeathDegradedIds): no death number, no ledger, no join, and none of the 'death n
     # this boot' count. Logged first, then sent under its constant id. ONLY ITS OWN TRIGGER SENDS IT, which fires for a
-    # record as it is written. The catch-up cannot tell this boot's record from an earlier boot's: the pass that scans
-    # (an unseeded one, after a live report stamped the watermark) starts at the previous boot's mark, and in an AppVM
-    # the log, the watermark and the route's markers on C: are its template's at every boot. Both states belong to the
-    # boot that met them, and a restart is what point 1 asks for.
-    # NOT RECORDED IN THE WATERMARK: the watermark exists for a death across a shutdown, which these are not, and a write
-    # of it stamps this boot's token over the previous boot's marks - early in a boot that lets the catch-up read the
-    # previous boot's whole backlog (Invoke-QwtDeathCatchUp, $seed).
+    # record as it is written. The catch-up judges a record without the live context, and in an AppVM the log, the
+    # watermark and the route's markers on C: are its template's at every boot. Both states belong to the boot that met
+    # them, and a restart is what point 1 asks for.
+    # NOT RECORDED IN THE WATERMARK: the watermark exists for a death across a shutdown, which these are not. (A write of
+    # it also used to stamp this boot over the previous boot's marks; only the catch-up's pass claims a boot now -
+    # Write-QwtDeathWatermark -ClaimBoot.)
     # AHEAD OF THE ALREADY-REPORTED CHECK BELOW: that check knows deaths only. A degraded record is never put in the
     # notified set nor written as a DEATH line, so there it could only match another boot's death at the same record id -
     # an AppVM's Application log restarts from its template's at every boot, so its ids repeat. A second record of one
@@ -1761,7 +1760,7 @@ function Read-QwtDeathWatermark {
     }
 }
 function Write-QwtDeathWatermark {
-    param([Parameter(Mandatory)][hashtable]$Marks)
+    param([Parameter(Mandatory)][hashtable]$Marks, [switch]$ClaimBoot)
     [void](Get-QwtDeathWatermarkReadPath)   # the move above happens before a first WRITE too
     $p = Get-QwtDeathWatermarkPath
     if (-not $p) { return $false }
@@ -1770,7 +1769,13 @@ function Write-QwtDeathWatermark {
         # which is what let the catch-up read the PREVIOUS boot's backlog; the token is the volatile
         # registry key qwt-notify-error.ps1 mints per boot, so a watermark from another boot is
         # recognisable without a clock or a log. See Invoke-QwtDeathCatchUp.
-        if (Get-Command Get-QwtNotifyBootStamp -ErrorAction SilentlyContinue) {
+        # ONLY A WRITER THAT MADE EVERY CHANNEL MARK THIS BOOT'S CLAIMS IT (-ClaimBoot): the catch-up's own pass. Any other
+        # write keeps the boot the file already names, or none. The live path's Step-QwtDeathWatermark adds a record to
+        # the notified set and touches no mark, and it used to stamp the running boot as well: a live report before this
+        # boot's pass (PT90S - QubesAutologonGuard's PT30S, say) left the previous boot's marks claiming THIS boot, so the
+        # pass did not re-seed and read the previous boot's whole backlog, records the live path had ignored judged
+        # without their context among them.
+        if ($ClaimBoot -and (Get-Command Get-QwtNotifyBootStamp -ErrorAction SilentlyContinue)) {
             $bt = Get-QwtNotifyBootStamp
             if ($null -ne $bt) { $Marks[$script:QwtDeathBootKey] = [long]$bt }
         }
@@ -1804,8 +1809,10 @@ function Write-QwtDeathWatermark {
 # would never be told. A silently dropped death is the defect this whole route exists to prevent,
 # so the notified ids are kept exactly, as a set ABOVE the mark, and the catch-up skips them. The
 # catch-up prunes them when its own mark passes them, so the set stays small by construction.
+# AND IT CLAIMS NO BOOT: the file keeps the boot it names (Write-QwtDeathWatermark without -ClaimBoot), because the
+# channel marks beside the set are still the pass's that wrote them.
 $script:QwtDeathNotifiedKey = 'notified'
-$script:QwtDeathBootKey = 'boot'        # the per-boot token the watermark was written under
+$script:QwtDeathBootKey = 'boot'        # the per-boot token of the catch-up pass that wrote the marks
 function Step-QwtDeathWatermark {
     param([Parameter(Mandatory)][string]$Channel, [Parameter(Mandatory)][string]$RecordId)
     if (-not $Channel -or $RecordId -notmatch '^\d+$') { return $false }
@@ -1914,6 +1921,10 @@ function Invoke-QwtDeathCatchUp {
     # mid-boot, so any timestamp comparison across a boot is unsound here by measurement.
     $seed = ($fresh -or -not (Test-QwtDeathMarkIsThisBoot $marks))   # GUARD:bootbacklog
     $next = @{}
+    # THE PASS CLAIMS THIS BOOT ONLY FOR MARKS IT MADE THIS BOOT'S (Write-QwtDeathWatermark -ClaimBoot). Two marks a seeding
+    # pass writes are still the previous boot's: a channel it could not read keeps its old mark, and the Application mark
+    # held below an earlier boot's record the lock refused. Claimed, a second pass in this boot would read on from them.
+    $claim = $true
     foreach ($ch in @('Application', 'System', 'Microsoft-Windows-TaskScheduler/Operational')) {
         $from = if ($marks.ContainsKey($ch) -and -not $seed) { [long]$marks[$ch] } else { -1 }
         $newest = $from
@@ -1932,7 +1943,7 @@ function Invoke-QwtDeathCatchUp {
             else { $evs = @(Get-WinEvent -LogName $ch -FilterXPath "*[System[EventRecordID>$from]]" -ErrorAction Stop) }
         } catch {
             Write-QwtDeathLog 'WARN' "catch-up: $ch could not be read ($($_.Exception.Message))"
-            if ($marks.ContainsKey($ch)) { $next[$ch] = $marks[$ch] }
+            if ($marks.ContainsKey($ch)) { $next[$ch] = $marks[$ch]; if ($seed) { $claim = $false } }
             continue
         }
         # THE MARK ONLY MOVES PAST RECORDS THAT WERE ACTUALLY HANDLED. It used to advance for every
@@ -2030,7 +2041,7 @@ function Invoke-QwtDeathCatchUp {
                 }
             }
         }
-        if ($null -ne $held -and $held -lt $newest) { $newest = $held }
+        if ($null -ne $held -and $held -lt $newest) { $newest = $held; $claim = $false }
         if ($newest -ge 0) { $next[$ch] = $newest }
         $r.channels[$ch] = @{ from = $from; to = $newest }
     }
@@ -2064,7 +2075,7 @@ function Invoke-QwtDeathCatchUp {
                 $keep = @(@($ids[$k]) | ForEach-Object { [long]$_ } | Where-Object { $_ -gt $mark } | Sort-Object -Unique)
                 if ($keep.Count -gt 0) { $next[$k] = $keep }
             }
-            [void](Write-QwtDeathWatermark -Marks $next)
+            [void](Write-QwtDeathWatermark -Marks $next -ClaimBoot:$claim)
         } finally { Exit-QwtDeathLock -Mutex $lk }
     }
     if ($fresh) {
