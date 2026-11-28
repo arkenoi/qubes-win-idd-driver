@@ -8,6 +8,120 @@
  "note": "normalized SIGNATURE patterns + a reason each; never captured log content. status: expected | benign | known-defect | unsettled. max_per_boot is the rise ceiling (rise = > max(ceiling*rise_factor, ceiling+rise_min_delta)). Newly-seen signatures whose Jev verdict was below the 0.5 floor are deliberately NOT recorded here: they must keep surfacing as new until a human judges them, or the refresh would turn unjudged lines into silent ones. | 2026-10-21: the two A6LEAK signature entries were REPLACED by one level-agnostic pattern. They were keyed at level W while the product has emitted Info since fc94490 (2026-10-10), and one of them carried a wording that exists nowhere in the source - so both matched nothing and the line was judged fresh every campaign.",
  "patterns": [
   {
+   "regex": "^bridge\\|E\\|.*WALWATCH thread threw - the watch is off, retries take the timed fallback",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "ADDED FOR THE PREACCOUNT CENSUS, ARMED. tools/notifhost/notifhost.cpp WalWatchThread (c29428dc): the notification-database watch thread threw; its guard ends the thread, the watch is off and retries take the timed fallback. Written because sweep-census.sh over 357b8fe4..83e895bb refused it as unaccounted; it carries no Jev verdict, and unsettled keeps it alerting whenever it fires."
+  },
+  {
+   "regex": "^bridge\\|E\\|.*SHADOW worker: a job threw outside its classify guard - dropped, the worker goes on",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "ADDED FOR THE PREACCOUNT CENSUS, ARMED. tools/notifhost/notifhost.cpp ShadowWorkerThread (c29428dc): a shadow-classify job threw outside its own guard; the job is dropped and the worker thread goes on. Written because sweep-census.sh over 357b8fe4..83e895bb refused it as unaccounted; it carries no Jev verdict, and unsettled keeps it alerting whenever it fires."
+  },
+  {
+   "regex": "^bridge\\|E\\|.*ACTIVATOR scan threw at its end \\(",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "ADDED FOR THE PREACCOUNT CENSUS, ARMED. tools/notifhost/notifhost.cpp ShortcutScanThread (c29428dc): the toast-activator shortcut scan threw at its end; the line says whether the new map was already swapped in or the old one stands. Written because sweep-census.sh over 357b8fe4..83e895bb refused it as unaccounted; it carries no Jev verdict, and unsettled keeps it alerting whenever it fires."
+  },
+  {
+   "regex": "^bridge\\|E\\|.*NOTIFY defer-drain threw - what it had not sent stays queued for the next bridge start",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "ADDED FOR THE PREACCOUNT CENSUS, ARMED. tools/notifhost/notifhost.cpp DeferDrainThread (c29428dc): the deferred-notice drain threw on its own thread; what it had not sent stays queued for the next bridge start. Written because sweep-census.sh over 357b8fe4..83e895bb refused it as unaccounted; it carries no Jev verdict, and unsettled keeps it alerting whenever it fires."
+  },
+  {
+   "regex": "^bridge\\|E\\|.*BRIDGE cannot forward: no toast-hold section from the agent \\(--hold missing or not opened, see HOLD above\\) - every forwarded toast would show twice; not armed, exiting",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "ADDED FOR THE PREACCOUNT CENSUS, ARMED. tools/notifhost/notifhost.cpp BridgeMain (522f507d): the bridge has no toast-hold section from the agent, so a forwarded toast would show twice; it does not arm and exits - a bridge end. Written because sweep-census.sh over 357b8fe4..83e895bb refused it as unaccounted; it carries no Jev verdict, and unsettled keeps it alerting whenever it fires."
+  },
+  {
+   "regex": "^bridge\\|E\\|.*BRIDGE cannot forward: pid not published, ",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "ADDED FOR THE PREACCOUNT CENSUS, ARMED. tools/notifhost/notifhost.cpp BridgeMain (522f507d): the bridge could not write its heartbeat, so its pid is not published and the agent cannot hold its toasts; it does not arm and exits - a bridge end. Written because sweep-census.sh over 357b8fe4..83e895bb refused it as unaccounted; it carries no Jev verdict, and unsettled keeps it alerting whenever it fires."
+  },
+  {
+   "regex": "^bridge\\|E\\|.*BRIDGE cannot forward: the dom0 connection could not be ",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "ADDED FOR THE PREACCOUNT CENSUS, ARMED. tools/notifhost/notifhost.cpp BridgeMain (6b680299): the bridge's dom0 connection could not be made or re-made while a toast needed dom0; it records cannot-forward and shuts down - a bridge end. Written because sweep-census.sh over 357b8fe4..83e895bb refused it as unaccounted; it carries no Jev verdict, and unsettled keeps it alerting whenever it fires."
+  },
+  {
+   "regex": "^bridge\\|E\\|.*FATAL consent revoked ",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "ADDED FOR THE PREACCOUNT CENSUS, ARMED. tools/notifhost/notifhost.cpp BridgeMain (522f507d): notification access was revoked while the bridge ran (a Deny read mid-run); it restores banners and exits 2 - a bridge end. Written because sweep-census.sh over 357b8fe4..83e895bb refused it as unaccounted; it carries no Jev verdict, and unsettled keeps it alerting whenever it fires."
+  },
+  {
+   "regex": "^bridge\\|E\\|.*FATAL N consecutive poll errors - cannot forward, exiting \\(the agent reports this exit\\)",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "ADDED FOR THE PREACCOUNT CENSUS, ARMED. tools/notifhost/notifhost.cpp BridgeMain (522f507d): the bridge's notification poll failed 30 times in a row; it exits 3 - a bridge end. Written because sweep-census.sh over 357b8fe4..83e895bb refused it as unaccounted; it carries no Jev verdict, and unsettled keeps it alerting whenever it fires."
+  },
+  {
+   "regex": "^bridge\\|E\\|.*FATAL bridge outside its loop threw \\(not an HRESULT\\) - exiting N",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "ADDED FOR THE PREACCOUNT CENSUS, ARMED. tools/notifhost/notifhost.cpp wmain (c29428dc): the bridge's body threw something that is not an hresult_error outside its loop; wmain's guard catches it and the bridge exits 3 - a bridge end. Written because sweep-census.sh over 357b8fe4..83e895bb refused it as unaccounted; it carries no Jev verdict, and unsettled keeps it alerting whenever it fires."
+  },
+  {
+   "regex": "^bridge\\|E\\|.*FATAL bridge outside its loop threw 0x",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "ADDED FOR THE PREACCOUNT CENSUS, ARMED. tools/notifhost/notifhost.cpp wmain (c29428dc): the bridge's body threw an hresult_error outside its loop; wmain's guard catches it, logs its HRESULT and the bridge exits 3 - a bridge end. Written because sweep-census.sh over 357b8fe4..83e895bb refused it as unaccounted; it carries no Jev verdict, and unsettled keeps it alerting whenever it fires."
+  },
+  {
+   "regex": "^agent\\|E\\|[^|]*: QGANOTIFIPC bridge setup failed: the liveness mutex's or ready event's security descriptor was not built \\(",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "ADDED FOR THE PREACCOUNT CENSUS, ARMED. agent gui-agent/main.c NotifIpcEnsure (f9b403b): the agent could not build the security descriptor for the bridge's liveness mutex or ready event; the bridge is not launched and toasts show as guest windows. Written because sweep-census.sh over 357b8fe4..83e895bb refused it as unaccounted; it carries no Jev verdict, and unsettled keeps it alerting whenever it fires."
+  },
+  {
+   "regex": "^agent\\|W\\|[^|]*: NOTIFBRIDGE schtasks /delete /tn ",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "ADDED FOR THE PREACCOUNT CENSUS, ARMED. agent gui-agent/main.c NotifRunInSession (f9b403b): the bridge task's delete before a launch exited non-zero and the task still exists; an instance it did not end may keep running, and the create replaces the definition. Written because sweep-census.sh over 357b8fe4..83e895bb refused it as unaccounted; it carries no Jev verdict, and unsettled keeps it alerting whenever it fires."
+  },
+  {
+   "regex": "^agent\\|E\\|[^|]*: QGANOTIFAGENTGONE the bridge pid ",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "ADDED FOR THE PREACCOUNT CENSUS, ARMED. agent gui-agent/main.c NotifBridgeSupervise (f9b403b): a watched bridge exited with the agent-gone record while this agent runs (a bridge of an earlier agent life); nothing is relaunched and a later instance is adopted. Written because sweep-census.sh over 357b8fe4..83e895bb refused it as unaccounted; it carries no Jev verdict, and unsettled keeps it alerting whenever it fires."
+  },
+  {
+   "regex": "^agent\\|E\\|[^|]*: QGANOTIFSTANDDOWN the bridge pid ",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "ADDED FOR THE PREACCOUNT CENSUS, ARMED. agent gui-agent/main.c NotifBridgeSupervise (f9b403b): a watched bridge exited 2 with a listener-denied record (notification access denied while it ran); it is not relaunched and its own notice names the setting - a bridge end. Written because sweep-census.sh over 357b8fe4..83e895bb refused it as unaccounted; it carries no Jev verdict, and unsettled keeps it alerting whenever it fires."
+  },
+  {
+   "regex": "^agent\\|E\\|[^|]*: QGANOTIFCANNOTFORWARD the bridge pid ",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "ADDED FOR THE PREACCOUNT CENSUS, ARMED. agent gui-agent/main.c NotifBridgeSupervise (f9b403b): a watched bridge exited with the cannot-forward record (its dom0 connection failed while a toast needed dom0); it is not relaunched - a bridge end. Written because sweep-census.sh over 357b8fe4..83e895bb refused it as unaccounted; it carries no Jev verdict, and unsettled keeps it alerting whenever it fires."
+  },
+  {
+   "regex": "^agent\\|W\\|[^|]*: NOTIFBRIDGE schtasks reported the registration failed, but bridge pid ",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "ADDED FOR THE PREACCOUNT CENSUS, ARMED. agent gui-agent/main.c NotifBridgeSupervise (2fcbc32): schtasks reported the bridge task's registration failed, but an instance published its pid and is watched; the launch is not counted as failed. Written because sweep-census.sh over 357b8fe4..83e895bb refused it as unaccounted; it carries no Jev verdict, and unsettled keeps it alerting whenever it fires."
+  },
+  {
+   "regex": "^agent\\|E\\|[^|]*: QGANOTIFSTANDDOWN the bridge \\(pid ",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "ADDED FOR THE PREACCOUNT CENSUS, ARMED. agent gui-agent/main.c NotifBridgeSupervise (f9b403b): at the 60 s not-ready check, the awaited bridge's record names a notifhost row: it stood down at its start and sent that row's notice itself - a bridge end. Written because sweep-census.sh over 357b8fe4..83e895bb refused it as unaccounted; it carries no Jev verdict, and unsettled keeps it alerting whenever it fires."
+  },
+  {
+   "regex": "^agent\\|E\\|[^|]*: QGANOTIFNOTLAUNCHED the notification bridge is not launched: its ",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "ADDED FOR THE PREACCOUNT CENSUS, ARMED. agent gui-agent/main.c NotifBridgeSupervise (f9b403b): the bridge's IPC objects (liveness mutex and ready event, or toast-hold section and verdict event) were not created at Init, so the bridge is not launched. Written because sweep-census.sh over 357b8fe4..83e895bb refused it as unaccounted; it carries no Jev verdict, and unsettled keeps it alerting whenever it fires."
+  },
+  {
    "regex": "^agent\\|W\\|PlatLog: QGANOTIFYERR no per-life token \\(HKLM.*\\) at start",
    "status": "unsettled",
    "max_per_boot": null,
