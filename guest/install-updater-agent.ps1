@@ -70,7 +70,7 @@ $src = Join-Path $SetupRoot 'qubes-updates-relay.cs'
 $exe = Join-Path $BinDir 'qubes-updates-relay.exe'
 if (-not (Test-Path $csc)) { throw "in-box csc not found at $csc" }
 if (-not (Test-Path $src)) { throw "relay source not found at $src" }
-# ---- RELAYSOURCEVOUCH-BEGIN  (driven by tools/tests/relay-vouch-test.ps1)
+# ---- RELAYSOURCEVOUCH-BEGIN
 # THE SOURCE WE COMPILE MUST CARRY THE CAPABILITY, AND UNTIL NOW NOTHING CHECKED IT.
 # MEASURED on win11de-tup, 2026-10-22, three template-update rounds: this deploy logged
 # "updater agent deployed" and every relay launched afterwards bound the PASS'S OWN PID as its
@@ -86,9 +86,8 @@ if (-not (Test-Path $src)) { throw "relay source not found at $src" }
 # EACH MARKER IS CODE, NEVER A HUMAN-FACING MESSAGE. A vouch keyed on the wording of an error string
 # refuses a perfectly good deploy the day someone rewords it, and that failure would land on a
 # guest. These three are the flag name the launcher passes, the positional-port rule itself, and the
-# log field - all contract. A reword or reformat still breaks them, so it is caught where it is
-# cheap: tools/tests/relay-vouch-test.ps1 asserts the SHIPPED source passes this vouch, in CI,
-# before any guest sees it.
+# log field - all contract. A reword or reformat of the .cs still breaks them, and nothing offline
+# checks that any more: the deploy on the first guest refuses, loudly, with the marker it misses.
 $vouch = @{
     '--parent-pid'          = 'the relay must PARSE --parent-pid, or the launcher''s flag value becomes its listen port'
     'i == 1 && int.TryParse' = 'a bare integer may be the port ONLY in the first positional slot; without that rule an unknown flag''s VALUE silently becomes the listen port (measured 2026-10-19: --parent-pid 3312 bound port 3312)'
@@ -789,7 +788,7 @@ if ($stopped.Count) {
     }
     if (-not $moved) { throw "relay compiled but could not replace $exe (still locked)" }
     Log "compiled relay -> $exe"
-    # ---- RELAYEXEVOUCH-BEGIN  (driven by tools/tests/relay-vouch-test.ps1)
+    # ---- RELAYEXEVOUCH-BEGIN
     # AND THE PLACED BINARY MUST CARRY IT TOO. The source vouch above catches a stale payload; this
     # catches everything else between the source and the file that will actually be launched - a
     # compile that silently used a different input, a move that landed somewhere else, a binary
