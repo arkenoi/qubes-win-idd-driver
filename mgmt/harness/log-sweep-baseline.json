@@ -8,6 +8,48 @@
  "note": "normalized SIGNATURE patterns + a reason each; never captured log content. status: expected | benign | known-defect | unsettled. max_per_boot is the rise ceiling (rise = > max(ceiling*rise_factor, ceiling+rise_min_delta)). Newly-seen signatures whose Jev verdict was below the 0.5 floor are deliberately NOT recorded here: they must keep surfacing as new until a human judges them, or the refresh would turn unjudged lines into silent ones. | 2026-10-21: the two A6LEAK signature entries were REPLACED by one level-agnostic pattern. They were keyed at level W while the product has emitted Info since fc94490 (2026-10-10), and one of them carried a wording that exists nowhere in the source - so both matched nothing and the line was judged fresh every campaign.",
  "patterns": [
   {
+   "regex": "^bridge\\|W\\|.*BRIDGE the dom0 connection could not be .*and no toast waits for it",
+   "status": "known-defect",
+   "max_per_boot": null,
+   "reason": "tools/notifhost/notifhost.cpp BridgeMain (6b680299, Opus audit F1): an attempt at the dom0 connection failed - the bridge's start attempt, made before any toast asked - with no toast waiting for dom0, so it is NOT 'cannot forward': every toast took the window path and the next toast that needs dom0 decides. The cause measured on old builds (23 of 4671 runs failed their first connect) is guest-side: qrexec-agent's pipe server (core-agent) logs 'pipe has been ended 0x6d' / 'client departed before sending its request header' while qrexec-client-vm exits 0. Known defect until that fix; at most one per agent life by construction (only a need starts the next attempt)."
+  },
+  {
+   "regex": "^bridge\\|W\\|.*BRIDGE connect thread not started \\(",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEVER OBSERVED. tools/notifhost/notifhost.cpp BridgeMain (6b680299): CreateThread for the dom0 connect failed, so no attempt was made; taken like a failed attempt with nothing waiting - the next toast that needs dom0 decides."
+  },
+  {
+   "regex": "^bridge\\|E\\|.*CONNECT thread threw - this attempt failed",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEVER OBSERVED, AND DELIBERATELY NOT SILENCED. tools/notifhost/notifhost.cpp ConnectThread (6b680299, 71fd6d42): a C++ throw on the connect thread; the connection is marked dead and the main thread reaps and judges it."
+  },
+  {
+   "regex": "^bridge\\|W\\|.*HOLD id=.*verdict=window \\(settled at a cannot-forward end, was bridge",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "tools/notifhost/notifhost.cpp HoldBridgeRecords (6b680299): at a cannot-forward end (its one ERROR is the 'BRIDGE cannot forward' line) each record held for dom0 is turned window and named here by id, so a toast the agent claimed after its banner ended - shown nowhere - can be traced. One per such record, only at that end."
+  },
+  {
+   "regex": "^bridge\\|W\\|.*HOLD id=.*not settled at a cannot-forward end",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEVER OBSERVED. tools/notifhost/notifhost.cpp HoldBridgeRecords (71fd6d42, Opus audit N6): a record still read bridge after the settle's retry; the agent's exit-time rule reads it window."
+  },
+  {
+   "regex": "^bridge\\|W\\|.*SINGLETON stop-dir watch failed",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEVER OBSERVED. tools/notifhost/notifhost.cpp BridgeMain (ed9d5b15, Opus audit F4): the wait on a held singleton could not watch the state directory, so a stop file for this instance is not seen while it waits; the agent's task delete still ends it."
+  },
+  {
+   "regex": "^bridge\\|E\\|.*SINGLETON the wait for the previous instance failed \\(",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEVER OBSERVED, AND DELIBERATELY NOT SILENCED. tools/notifhost/notifhost.cpp BridgeMain (ed9d5b15, Opus audit F4): the event wait on the singleton, the agent's liveness mutex and the stop-dir watch failed; this instance cannot forward and exits 4."
+  },
+  {
    "regex": "^winutils\\|E\\|[A-Za-z0-9_]+: qrexec-client-vm \\(qubes\\.NotifyTools\\) did not return within",
    "status": "unsettled",
    "reason": "NEVER OBSERVED. core-agent/src/advertise-tools/advertise-tools.c:194, NotifyDom0's wait on qrexec-client-vm returning anything but WAIT_OBJECT_0. 0 of the 52 advertise-tools logs under /home/user/qwt-accept (2026-11-25) carry it. If it fires, error_lines_undeclared still breaches. Jev never-observed-failure-path 0.98 (scratchpad/jev-advtools-classes-out.json)."
@@ -4827,5 +4869,5 @@
   }
  },
  "version": 1,
- "preaccounted_at": "75dd79c384597c26d0eb9ac12cefd8c804ab3408"
+ "preaccounted_at": "71fd6d4271e67cc4dcb354ba020844ba008afceb"
 }
