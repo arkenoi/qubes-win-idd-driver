@@ -568,10 +568,12 @@ if ($relayOwner -ne 0) {
         # squatted 8082 FROM SEPTEMBER and every Windows Update pass on that template failed,
         # each deploy refusing into a log nobody read. Owner, 2026-10-21: "how upgrade process
         # can DELIBERATELY refuse to land the updated component?"
-        # THAT SQUATTER IS STILL STOPPED: it was a pass's relay, a grandchild of the scan task, so its parent is not the Schedule
-        # service and no 129 marks its start - Test-RelayOutsideTask proves it outside. What now REFUSES instead is a listener that
-        # may be the task's own instance which /end did not end in 20 s, or one whose facts cannot be read: stopping a task
-        # instance by its pid is a false relay death on dom0's screen, and the refusal names it in the deploy's result.
+        # THAT SQUATTER IS STOPPED ONLY IF Test-RelayOutsideTask PROVES IT OUTSIDE ITS TASK, AND WHETHER IT DOES IS NOT MEASURED.
+        # It was a pass's relay, a grandchild of the scan task, so its parent is not the Schedule service; but the 129 window counts
+        # ANY task's process creation within 5 s of the relay's start, and the scan task's own 129 falls in it whenever the pass
+        # started its relay within 5 s of its own start (as can a boot-time task) - then it REFUSES. What refuses by design is a
+        # listener that may be the task's own instance which /end did not end in 20 s, or one whose facts cannot be read: stopping
+        # a task instance by its pid is a false relay death on dom0's screen, and the refusal names it in the deploy's result.
         # THIS IS NOT STOPPING BY NAME, which is what the standing rule forbids because a pattern
         # matches the matcher. The pid comes from the PORT (Get-NetTCPConnection -LocalPort 8082), and
         # it is ended only when it is proven outside its task AND identified as ours in one of two ways (ADR-updater 12.4 point 6):
