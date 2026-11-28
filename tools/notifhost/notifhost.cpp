@@ -4429,18 +4429,75 @@ static int BridgeMain()
     // QTB_EXIT_ALREADY_RUNNING is its own code so the supervisor can tell "I am already running"
     // from "I finished", and main.c treats it as proof the bridge is alive rather than as a death. The mutex
     // is Local\\QubesToastBridgeSingleton; the holder is the running bridge, and exiting on it is NOT a death.
-    // A HELD SINGLETON IS "CANNOT FORWARD": ERROR AND SHUT DOWN (owner 2026-11-28: «if bridge cannot forward, it shold
-    // emit an error and shut down, then we go for normal guest toasts indeed.»; census P15). The task's own earlier
-    // instance is ended by the agent's /delete before this one is created, so a holder here was started some other way
-    // (a hand-started --bridge). Waiting for it (c29428dc) left an instance that could not forward while the agent's
-    // 60 s check reported it anyway. This one says why and leaves before it publishes a pid; the agent's one ERROR is
-    // that QGANOTIFNOTREADY, and its hold, never told this bridge is up, shows the guest's toasts.
+    // A HELD SINGLETON IS THE PREVIOUS AGENT LIFE'S BRIDGE STILL LEAVING: WAIT FOR IT, ON EVENTS (Opus audit F4). 522f507d
+    // (census P15) took a holder for a hand-started --bridge, on the premise that the agent's /delete ends the task's
+    // earlier instance before this one is created, and exited "cannot forward" - a whole agent life with no bridge. The
+    // measured refusals contradict the premise: 5 in 4 runs (win-iso/logvol/archive 20261023T040828Z-win11de-tup,
+    // 20261024T020021Z-win11de-tup, 20261030T021012Z-win11de-uc, 20261024T163952Z-win11r-sup x2), four of them on the
+    // product's own reconnect exit (VCHANWEDGE or no gui-daemon client, exit 0x20514704, the watchdog's QGAWDRECONNECT
+    // respawn within a second), and where the holder is named it is the predecessor's task instance ("bridge pid 4656
+    // did not stop within 3 s, ending it by task delete"); in the tup runs it went on logging 13-16 s after its stop
+    // file. So this instance waits - no timer - for the first of:
+    //   - the singleton itself: released, or ABANDONED when the holder ends; this thread then owns it and goes on;
+    //   - this agent's liveness mutex (--alive): the agent left, so does this instance (agent-gone, exit 0);
+    //   - a stop file written for THIS instance: one that appears after the file was seen absent. The one there when
+    //     the wait starts is the predecessor's (its agent's stop request; the predecessor deletes it as it leaves).
+    // It publishes no pid meanwhile, so a holder that never leaves is still the agent's 60 s QGANOTIFNOTREADY ERROR, the
+    // right report for it; and the agent's task delete ends this instance like any other.
     HANDLE mtx = CreateMutexW(nullptr, FALSE, L"Local\\QubesToastBridgeSingleton");
     if (mtx) { DWORD w = WaitForSingleObject(mtx, 0); if (w != WAIT_OBJECT_0 && w != WAIT_ABANDONED) {
         // "already holds the singleton" is the phrase tools/reported-error-diff.py counts (EXERCISE bridge-death).
-        BLogE(L"SINGLETON another bridge instance already holds the singleton (not this agent's task instance) - this "
-              L"one cannot forward, exiting %u", (unsigned)QTB_EXIT_ALREADY_RUNNING);
-        return QTB_EXIT_ALREADY_RUNNING; } }
+        BLog(L"SINGLETON another bridge instance already holds the singleton - waiting for it to leave%s, or for a stop "
+             L"file written for this one", g_agentAlive ? L" or for this agent to" : L" (no --alive: the agent's task delete ends this wait)");
+        const std::wstring stopw = StateDir() + L"\\stop";
+        HANDLE chg = FindFirstChangeNotificationW(StateDir().c_str(), FALSE, FILE_NOTIFY_CHANGE_FILE_NAME);
+        if (chg == INVALID_HANDLE_VALUE)
+        {
+            chg = nullptr;
+            BLogW(L"SINGLETON stop-dir watch failed %lu - a stop file for this instance is not seen while it waits (the "
+                  L"agent's task delete still ends it)", GetLastError());
+        }
+        bool stopSeenAbsent = GetFileAttributesW(stopw.c_str()) == INVALID_FILE_ATTRIBUTES;
+        const ULONGLONG waitFrom = GetTickCount64();
+        for (;;)
+        {
+            HANDLE hs[3]; DWORD m = 0;
+            hs[m++] = mtx;
+            const DWORD iAlive = g_agentAlive ? m : MAXDWORD; if (g_agentAlive) hs[m++] = g_agentAlive;
+            const DWORD iStop = chg ? m : MAXDWORD;           if (chg) hs[m++] = chg;
+            w = WaitForMultipleObjects(m, hs, FALSE, INFINITE);
+            const DWORD k = (w >= WAIT_ABANDONED_0 && w < WAIT_ABANDONED_0 + m) ? (w - WAIT_ABANDONED_0)
+                          : (w < WAIT_OBJECT_0 + m) ? (w - WAIT_OBJECT_0) : MAXDWORD;
+            if (k == 0)
+            {
+                BLog(L"SINGLETON taken after %llu ms - the previous instance %s", (unsigned long long)(GetTickCount64() - waitFrom),
+                     w == WAIT_ABANDONED_0 ? L"ended holding it" : L"released it");
+                break;
+            }
+            if (k == iAlive)
+            {
+                if (chg) FindCloseChangeNotification(chg);
+                BLog(L"SINGLETON the agent left while this instance waited, exiting");
+                WriteExitReason(QTB_REASON_AGENT_GONE);
+                return 0;
+            }
+            if (k == iStop)
+            {
+                FindNextChangeNotification(chg);
+                if (GetFileAttributesW(stopw.c_str()) == INVALID_FILE_ATTRIBUTES) { stopSeenAbsent = true; continue; }
+                if (!stopSeenAbsent) continue;   // still the predecessor's
+                FindCloseChangeNotification(chg);
+                BLog(L"SINGLETON stop requested while this instance waited, exiting");
+                WriteExitReason(QTB_REASON_STOP_REQUESTED);
+                return 0;
+            }
+            if (chg) FindCloseChangeNotification(chg);
+            BLogE(L"SINGLETON the wait for the previous instance failed (%lu, %lu) - this one cannot forward, exiting %u",
+                  w, GetLastError(), (unsigned)QTB_EXIT_ALREADY_RUNNING);
+            return QTB_EXIT_ALREADY_RUNNING;
+        }
+        if (chg) FindCloseChangeNotification(chg);
+    } }
     ProcessIdToSessionId(GetCurrentProcessId(), &g_mySession);
     InitializeCriticalSection(&g_corrLock);
     InitializeCriticalSection(&g_actLock);
