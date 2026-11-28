@@ -407,6 +407,11 @@ export RUN_ID="$ACCEPT_ATTEMPT"
 # matrix-result.json to learn whether the matrix completed, and a matrix that dies before its first
 # write would otherwise be read through the file an earlier run left in the same directory.
 _ra_rotate_inherited "$ACCEPT_ATTEMPT" "$CAMP/matrix/matrix-result.json" >/dev/null
+# AND THE LOGVOL SMOKE'S OWN DIRECTORIES, the fourth instance: the smoke refuses an output dir that holds another
+# attempt (primitives.sh attempt_dir), so on 2026-11-28 the relaunch after an aborted attempt on the same package run
+# died at second 0 - "contaminated subject: .../logvol-smoke-refutation holds attempt 20261128T214535Z-2814164".
+for _d in "$CAMP/logvol-smoke-refutation" "$CAMP/logvol-smoke-bind"; do _ra_rotate_inherited_dir "$ACCEPT_ATTEMPT" "$_d" >/dev/null; done
+_ra_stamp_inherited "$ACCEPT_ATTEMPT" "$CAMP/logvol-smoke.log" >/dev/null
 ACC_PHASE=logvol-smoke; _acc_json running
 
 # ---- 3c. THE BIND IS SMOKE-TESTED BEFORE THE EIGHT CELLS THAT COST HOURS ------------------------
