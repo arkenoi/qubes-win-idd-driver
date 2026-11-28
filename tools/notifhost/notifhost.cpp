@@ -4798,11 +4798,17 @@ static int BridgeMain()
             const char* key = ListenerDenialReason(readout);
             BLog(L"FATAL access=%d %s -> %S - window path preserved, exiting", (int)st, readout.c_str(), key);
             ReportErrorSelf(key);   // notifytexts.h: that reason's listener-denied-* row; "exit code 2" is this return
+            // RECORDED LIKE THE DENY ABOVE (E3-F1): this exit is before any pid is published too, and without the record
+            // the agent's 60 s check took it for a bridge that never published (QGANOTIFNOTREADY) and sent dom0 its own
+            // "bridge stopped" beside the notice just sent, at every boot. The agent excuses any key of a row of ours.
+            const std::wstring wkey(key, key + strlen(key));
+            WriteExitReason(wkey.c_str());
             return 2;
         }
     } catch (...) {
         BLog(L"FATAL listener init threw");
         ReportErrorSelf("listener-init");         // notifytexts.h: "exit code 3" is this return
+        WriteExitReason(L"listener-init");        // the row's key, as above: the agent excuses its 60 s report by it
         return 3;
     }
 
