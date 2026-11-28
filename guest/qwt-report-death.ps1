@@ -518,8 +518,14 @@ function Write-QwtDeathLog {
             return
         } catch { $why = "$dir could not be written: $($_.Exception.Message)" }
     }
-    # The only remaining exit, and it says the line was LOST rather than dropping it in silence.
-    try { [Console]::Error.WriteLine("qwt-report-death: line LOST ($why): $line") } catch { }
+    # The only remaining exit, and it says the line was LOST rather than dropping it in silence. stderr alone reaches
+    # nobody: the SYSTEM task's action has no redirection and Task Scheduler discards both streams. So the line also goes
+    # to the Application log, under the source the installer registers (Register-QwtEventSource), as event 4031 - outside
+    # every id the reporter subscribes to (4001-4004, 4021-4022), so it is never read back as a death and a reporter that
+    # cannot write its log cannot launch itself.
+    $lost = "qwt-report-death: line LOST ($why): $line"
+    try { [Console]::Error.WriteLine($lost) } catch { }
+    try { [Diagnostics.EventLog]::WriteEntry('Qubes Windows Tools', $lost, [Diagnostics.EventLogEntryType]::Error, 4031) } catch { }
 }
 
 # --- parsing helpers -----------------------------------------------------------------------------
@@ -1158,6 +1164,13 @@ function Read-QwtDeathLedger {
     param([long]$Boot)
     $path = Join-Path $script:QwtDeathStateDir 'deaths.ledger'
     $deaths = New-Object System.Collections.ArrayList
+    # NO LEDGER BUT A BACKUP: a replace moved the old ledger aside and then failed (Set-QwtDeathFileReplaced, 1177). The
+    # backup is read: it is the last ledger this reporter ACTED ON. The temporary file is not: it holds the death whose
+    # write failed, and the ledger is written BEFORE the DEATH line and the notice (Invoke-QwtDeathReportOne), so that death
+    # was never logged or sent. Counted from the temporary file, the next record of that death would join it and come
+    # back 'enriched' - recorded, watermark stepped, not sent - as if the user had been told. A .bak beside a ledger is
+    # normal (every replace leaves one).
+    if (-not (Test-Path -LiteralPath $path) -and (Test-Path -LiteralPath "$path.bak")) { $path = "$path.bak" }
     if (-not (Test-Path -LiteralPath $path)) { return ,$deaths }   # the comma keeps an empty list a list
     $lines = @([IO.File]::ReadAllLines($path))
     if ($lines.Count -eq 0 -or $lines[0] -ne "boot=$Boot") { return ,$deaths }   # another boot's ledger: start afresh
@@ -1196,15 +1209,23 @@ function Write-QwtDeathLedger {
 # ONE STEP, NOT Move-Item -Force. Move-Item onto an existing file deletes the target and then moves the temporary file,
 # so a process ended between the two leaves NO file (measured: 1 of 250 SIGKILLs of a ledger-rewriting loop left the
 # ledger gone, which reads as a fresh ledger - the same restart of the count). File.Replace is one ReplaceFileW on
-# Windows (a rename on .NET Core); it needs the target to exist, so the first write is a File.Move. Throws on failure.
+# Windows (renames on .NET on Linux); it needs the target to exist, so the first write is a File.Move. Throws on failure.
+# WITH A BACKUP NAME, "<path>.bak": ReplaceFileW without one can fail with 1176 (ERROR_UNABLE_TO_MOVE_REPLACEMENT) and
+# leave the replaced file gone and the replacement under its own name. With one, 1176 leaves both under their own names
+# and 1177 leaves the old file as <path>.bak and the new one as the temporary file - the old content always has a name.
+# Read-QwtDeathLedger reads the backup when the ledger is missing. The watermark's reader does not, on purpose: its
+# backup is one step behind, and the record of that step, when only the watermark marks it handled - one that joined a
+# death already told ('enriched') or was held by the per-boot cap - would be read again by the next boot's catch-up as
+# NEW and shown. A watermark lost this way reads as a fresh install instead: that catch-up pass reports nothing and
+# starts from the end of each channel - a loss, not a double.
 function Set-QwtDeathFileReplaced {
     param([Parameter(Mandatory)][string]$Temp, [Parameter(Mandatory)][string]$Path)
-    # [NullString]::Value, not $null: PowerShell passes $null to a [string] .NET parameter as '', which Replace refuses
-    if ([IO.File]::Exists($Path)) { [IO.File]::Replace($Temp, $Path, [NullString]::Value) } else { [IO.File]::Move($Temp, $Path) }
+    if ([IO.File]::Exists($Path)) { [IO.File]::Replace($Temp, $Path, "$Path.bak") } else { [IO.File]::Move($Temp, $Path) }
 }
 function ConvertTo-QwtDeathEpoch { param([DateTime]$T) return [long](($T.ToUniversalTime() - [DateTime]::new(1970, 1, 1, 0, 0, 0, [DateTimeKind]::Utc)).TotalSeconds) }
 
-# Decides NEW vs. another record of a counted death; returns @{ new; number }. Never throws.
+# Decides NEW vs. another record of a counted death; returns @{ new; number }. THROWS when the ledger cannot be written
+# (Write-QwtDeathLedger): the caller's catch then ends the reporter ('reporter failed', exit 1) before the DEATH line.
 function Register-QwtDeath {
     param([Parameter(Mandatory)]$Death, [Parameter(Mandatory)][long]$Boot)
     $deaths = Read-QwtDeathLedger -Boot $Boot
