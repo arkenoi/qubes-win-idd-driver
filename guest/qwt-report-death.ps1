@@ -426,14 +426,22 @@ function Get-QwtDeathLogDir {
     # reporter's own copy - LogDir, else %ProgramData%\Qubes - and then LogDir, else Q:\Qubes Logs with no last step.
     # A child scope, the way the scripts that need only the directory ask it (guest/wu-*.ps1); the scripts that log
     # through log.ps1 dot-source it whole. Its functions do not land in this script.
+    # NO ANSWER IS AN ERROR, NEVER A FALLBACK: there is no rule of this script's own behind log.ps1's. A log.ps1 missing
+    # from bin is a PACKAGING FAILURE - Register-QwtDeathReporter copies it there from the payload - and one that throws or
+    # answers none is as broken. Each is said at ERROR on stderr, and kept as the reason Write-QwtDeathLog gives for every
+    # line this run then loses, so the copy of that line in the Application log (event 4031) names it too.
     $dir = $null
+    $why = $null
     $sink = Join-Path (Split-Path -Parent $script:QwtDeathHelper) 'log.ps1'   # bin, beside the route ($PSScriptRoot is $null in a function)
-    try { $dir = [string](& { param($p) . $p; Get-QwtLogDir } $sink) } catch {
-        try { [Console]::Error.WriteLine("qwt-report-death: no log directory - $sink could not be asked: $($_.Exception.Message)") } catch { }
-        return $null
+    if (-not (Test-Path -LiteralPath $sink -PathType Leaf)) {
+        $why = "log.ps1 is MISSING from $(Split-Path -Parent $sink) - a packaging failure: the installer copies it there, beside this script"
+    } else {
+        try { $dir = [string](& { param($p) . $p; Get-QwtLogDir } $sink) } catch { $why = "log.ps1 ($sink) threw when asked: $($_.Exception.Message)" }
+        if (-not $why -and -not $dir) { $why = "log.ps1 ($sink) answered no directory" }
     }
-    if (-not $dir) {
-        try { [Console]::Error.WriteLine("qwt-report-death: no log directory - $sink answered none") } catch { }
+    if ($why) {
+        $script:QwtDeathLogDirWhy = "no log directory, ERROR: $why"
+        try { [Console]::Error.WriteLine("qwt-report-death: ERROR no log directory - $why") } catch { }
         return $null
     }
     # ITS NOTE TOO (docs/ADR-logging.md 1): '' when LogDir held, else every step that failed and where the log goes - the
@@ -498,7 +506,7 @@ function Write-QwtDeathLog {
     # below says so.
     $dir = Get-QwtDeathLogDir
     if (-not $dir) {
-        $why = 'no log directory - the stderr line before this one says why'
+        $why = $script:QwtDeathLogDirWhy   # what log.ps1 did not do - Get-QwtDeathLogDir keeps it on every path that returns none
     } else {
         try {
             # -ErrorAction Stop: without it the failure is non-terminating and the append throws
