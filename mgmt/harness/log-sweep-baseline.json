@@ -8,34 +8,40 @@
  "note": "normalized SIGNATURE patterns + a reason each; never captured log content. status: expected | benign | known-defect | unsettled. max_per_boot is the rise ceiling (rise = > max(ceiling*rise_factor, ceiling+rise_min_delta)). Newly-seen signatures whose Jev verdict was below the 0.5 floor are deliberately NOT recorded here: they must keep surfacing as new until a human judges them, or the refresh would turn unjudged lines into silent ones. | 2026-10-21: the two A6LEAK signature entries were REPLACED by one level-agnostic pattern. They were keyed at level W while the product has emitted Info since fc94490 (2026-10-10), and one of them carried a wording that exists nowhere in the source - so both matched nothing and the line was judged fresh every campaign.",
  "patterns": [
   {
-   "regex": "^agent\\|W\\|PlatLog: QGANOTIFYERR no per-boot token \\(HKLM",
+   "regex": "^agent\\|W\\|PlatLog: QGANOTIFYERR no per-life token \\(HKLM.*\\) at start",
    "status": "unsettled",
    "max_per_boot": null,
-   "reason": "NEVER OBSERVED. agent gui-agent/notifyerr.c QerrInit (bfa5bb7, E3): the agent could not mint the volatile QERR_BOOT_KEY token at its start, so notifhost's one-shot cannot tell a queued bridge-stopped copy's boot from this one (it leaves such a copy queued and says so). Once per agent life. Emitted through PlatLog (LogWarning \"%S\"), which tools/sweep-preaccount.py does not see, so this row was added by hand."
+   "reason": "NEVER OBSERVED. agent gui-agent/notifyerr.c QerrInit (89ec73a, E3-F2): the agent could not publish its life token (QERR_LIFE_VALUE in the volatile QERR_BOOT_KEY), so notifhost's one-shot cannot tell this agent life's bridge-stopped notice from an earlier life's: it is sent in the past tense and shows no guest window. Once per agent life. Emitted through PlatLog (LogWarning \"%S\"), which tools/sweep-preaccount.py does not see, so this row was added by hand. Anchored on ') at start' (E3-F10): the per-boot row it replaces, whose line is gone, also matched QerrReport's 'QGANOTIFYERR no per-boot token (HKLM...): dedupe and the per-boot cap cannot be honoured' line and gave it this reason."
   },
   {
-   "regex": "^bridge\\|W\\|.*NOTIFY one-shot: .* this boot's token \\(QERR_BOOT_KEY\\) is unreadable",
+   "regex": "^bridge\\|W\\|.*NOTIFY one-shot: .* the running life's token \\(QERR_BOOT_KEY .*\\) is unreadable",
    "status": "unsettled",
    "max_per_boot": null,
-   "reason": "NEVER OBSERVED. tools/notifhost/notifhost.cpp NotifyOnceMain (fbf0e872, E3): a queued bridge-stopped copy from an earlier boot met an unreadable boot token (the agent mints it at its start, notifyerr.c QerrInit), so neither its present nor its past-tense text can be called true; it is left queued for the next bridge start. One per such copy per drain."
+   "reason": "NEVER OBSERVED. tools/notifhost/notifhost.cpp NotifyOnceMain (c4d124e0, E3-F2/F7): a bridge-stopped copy met an unreadable running-life token (the agent publishes it at every start, notifyerr.c QerrInit), so whether it is of the running agent life cannot be told; it is sent in the past tense, which holds either way, and shows no guest window. Logged by the SYSTEM one-shot and again by its user child, so up to two per copy."
   },
   {
    "regex": "^bridge\\|E\\|.*NOTIFY one-shot: .* past-tense line did not render - left queued",
    "status": "unsettled",
    "max_per_boot": null,
-   "reason": "NEVER OBSERVED, AND DELIBERATELY NOT SILENCED. tools/notifhost/notifhost.cpp NotifyOnceMain (fbf0e872, E3): the row's static past-tense line with the failure's time did not fit QERR_MAX_TEXT - a defect in notifytexts.h, not in the run. The copy stays queued."
+   "reason": "NEVER OBSERVED, AND DELIBERATELY NOT SILENCED. tools/notifhost/notifhost.cpp NotifyOnceMain (fbf0e872, E3): the row's static past-tense line with the report's time did not fit QERR_MAX_TEXT - a defect in notifytexts.h, not in the run. The copy stays queued."
   },
   {
    "regex": "^bridge\\|W\\|.*QGAERRBOX .* could NOT be shown as an error window \\(error .*\\); the notice is queued",
    "status": "unsettled",
    "max_per_boot": null,
-   "reason": "tools/notifhost/notifhost.cpp NotifyOnceMain (fbf0e872, E3): the first deferral of a bridge-stopped notice (dom0 unreachable) could not put up the guest error window - WTSSendMessage refused, or no console session. The notice is still queued for a later bridge start; the user saw no window this boot. At most one per boot (errbox marker written before the box)."
+   "reason": "tools/notifhost/notifhost.cpp NotifyOnceMain (fbf0e872, E3; c4d124e0): a bridge-stopped notice of the running agent life that dom0 could not be told could not put up the guest error window - WTSSendMessage refused, or no console session. The notice is still queued for a later bridge start; the user saw no window. The window marker is given back, so a later copy of the same life may try again: at most one per copy."
+  },
+  {
+   "regex": "^bridge\\|W\\|.*QGAERRBOX .* window marker not written \\(error .*\\) - the window is shown anyway",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEVER OBSERVED. tools/notifhost/notifhost.cpp NotifyOnceMain (c4d124e0, E3-F7/F8): the once-per-agent-life window marker could not be claimed for a reason other than its existing (the state directory not writable, the descriptor not built), so the window is shown anyway and another copy of that life could show one too. At most one per copy."
   },
   {
    "regex": "^bridge\\|W\\|.*NOTIFY one-shot: .* past-tense marker not written",
    "status": "unsettled",
    "max_per_boot": null,
-   "reason": "NEVER OBSERVED. tools/notifhost/notifhost.cpp NotifyOnceMain (fbf0e872, E3): a past-tense copy was sent but its once-per-failed-boot marker could not be written, so a second copy of that boot, if one is queued, would be sent too."
+   "reason": "NEVER OBSERVED. tools/notifhost/notifhost.cpp NotifyOnceMain (fbf0e872, E3; c4d124e0, E3-F8): the once-per-ended-agent-life past-tense marker could not be claimed before the send for a reason other than its existing, so the copy is sent anyway and a second copy of that life, if one is queued, would be sent too."
   },
   {
    "regex": "^bridge\\|W\\|.*BRIDGE the dom0 connection could not be .*and no toast waits for it",
@@ -4899,5 +4905,5 @@
   }
  },
  "version": 1,
- "preaccounted_at": "fbf0e872"
+ "preaccounted_at": "e92ae099"
 }
