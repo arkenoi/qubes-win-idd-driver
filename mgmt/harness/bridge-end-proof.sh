@@ -26,9 +26,13 @@
 #   FAIL        any agent line declared E that names QGANOTIF or NOTIFBRIDGE, or any bridge.log [ERROR] line -
 #               each is printed. An ordinary end must not say "cannot forward".
 #   INCOMPLETE  no agent line names the bridge pid P (the end was not observed, so nothing about it is proved),
-#               or a log file or the volume path is missing. Missing data is never a pass.
+#               the volume path is missing, a log file the guest listed is missing from the pull or shorter than
+#               it was before the action, no bridge.log is there at all, or (sign-out) pid P was still running
+#               180 s after the logoff. Missing data is never a pass.
 #   PASS        P's end observed, no such ERROR.
-# Exit: 0 both windows PASS and the sweep clean; 1 a FAIL or sweep findings; 4 INCOMPLETE; 2 usage / lock.
+# Exit: 0 both windows PASS and the sweep clean; 1 a FAIL or sweep findings (and only a measured upgrade FAIL or a
+# guest that ignored its shutdown, rc 1 of either); 4 INCOMPLETE, including their rc 2-4 (the rig's or unknown);
+# 2 usage / lock / a subject that is already up at the start (refused untouched).
 # A run that reaches its last pull leaves the subject HALTED (it forwards nothing to dom0 from there). A FAIL or
 # INCOMPLETE before that - a failed upgrade, a guest that would not halt, missing data - leaves it RUNNING as
 # evidence, said in a [WARN] line. Either way LogDir still names the volume: it is a churn guest, recreated by the
@@ -50,6 +54,13 @@ source mgmt/harness/shutdown-lib.sh
 source mgmt/harness/vmlock.sh; vm_lock "$SUBJ" || { echo "FAIL  the rig lock for $SUBJ is held by a live job" >&2; exit 2; }
 source mgmt/harness/logvol-lib.sh
 source mgmt/harness/e2e-wait.sh   # w_session, w_screen, w_state
+# A SUBJECT THAT IS UP IS A PREVIOUS RUN'S SPECIMEN (left running as evidence, below): quick-upgrade.sh would qvm-kill
+# it as a leftover, and every qvm-kill needs the owner. Refused before anything touches it; absent or Halted is fine.
+st0=$(w_state "$SUBJ")
+case "$st0" in
+  ''|Halted) ;;
+  *) echo "REFUSED  $SUBJ is $st0 - a previous run's specimen? Read it, then shut it down with qwt_shutdown (quick-upgrade.sh would qvm-kill it)" >&2; exit 2 ;;
+esac
 # A FAILED OR INCOMPLETE RUN LEAVES THE SUBJECT RUNNING AS EVIDENCE (quick-upgrade.sh's rule, H3.5): its state
 # is what a reader needs, and a shutdown would rewrite it. The subject is shut down here only on a PASS or once the
 # last pull is in (COLLECTED=1) - politely, never a kill (a kill needs the owner). A signal is never a pass: it
@@ -102,17 +113,40 @@ bep_gone(){ # $1=pid $2=deadline_s -> rc 0 gone, 1 halted, 2 deadline (the pid s
   log "  gone wait: DEADLINE ${2}s - bridge pid $1 still runs"; return 2
 }
 
+bep_halted(){ # $1=n $2=qwt_shutdown rc $3=its output $4=when -> 0 halted; else logs, returns the exit (1 measured, 4 not)
+  [ "$2" = 0 ] && return 0
+  local why; why=$(tail -1 "$3" | cut -c1-160)
+  # Only rc 1 is measured: the same session ignored the request. 2 (it rebooted meanwhile), 3 (unknown) and 4 (the rig
+  # could not be read) say nothing about this product's end: INCOMPLETE, never a FAIL.
+  if [ "$2" = 1 ]; then log "FAIL the guest did not halt $4 (shutdown $1, qwt_shutdown rc=1: $why) - left as evidence"; return 1; fi
+  log "INCOMPLETE the halt $4 was not measured (shutdown $1, qwt_shutdown rc=$2: $why) - left as evidence"; return 4
+}
+
 bep_window(){ # $1=pull dir $2=sizes file $3=basename regex -> the bytes each matching file gained since the sizes
   local ld rel dir f n off
   ld=$(sed -n 's/^LD|//p' "$2" | head -1)
   rel=$(printf '%s' "$ld" | sed 's/^[A-Za-z]://; s#\\#/#g; s#^/##')
   dir="$1/files/$rel"
   [ -d "$dir" ] || { echo "BEP-MISSING the volume holds no $rel" >&2; return 1; }
+  # A WINDOW NOT FULLY ON THE HOST IS NOT A CLEAN WINDOW. logvol_pull keeps a partial copy and returns 0, and a file
+  # shorter than its recorded size yields an empty tail: each file the guest listed before the action, and at least
+  # one file at all, must be in the pull at no less than that size - or the window is unreadable (INCOMPLETE).
+  local listed=0 seen=0 sz
+  while IFS='|' read -r tag n off; do
+    [ "$tag" = SZ ] || continue
+    printf '%s' "$n" | grep -qE "$3" || continue
+    listed=$((listed+1))
+    [ -f "$dir/$n" ] || { echo "BEP-MISSING $n was $off bytes before the action and is not in the pull" >&2; return 1; }
+    sz=$(stat -c %s "$dir/$n")
+    [ "$sz" -ge "$off" ] || { echo "BEP-SHORT $n is $sz bytes in the pull, $off before the action (a partial copy, or rotated)" >&2; return 1; }
+  done < "$2"
   for f in "$dir"/*; do
     n=$(basename "$f"); printf '%s' "$n" | grep -qE "$3" || continue
+    seen=$((seen+1))
     off=$(awk -F'|' -v n="$n" '$1=="SZ" && $2==n {print $3}' "$2" | head -1)
     tail -c +$(( ${off:-0} + 1 )) "$f"
   done
+  [ "$seen" -gt 0 ] || { echo "BEP-MISSING no file matching $3 in the pull ($listed listed before the action)" >&2; return 1; }
 }
 
 bep_grade(){ # $1=label $2=pull dir $3=sizes file $4=bridge pid -> PASS | FAIL | INCOMPLETE on stdout
@@ -135,9 +169,13 @@ bep_grade(){ # $1=label $2=pull dir $3=sizes file $4=bridge pid -> PASS | FAIL |
 
 # ---- 1. the package under test ------------------------------------------------------------------------------
 log "start iso=$(sha256sum "$ISO" | cut -c1-12) os=$OS out=$OUT"
-if ! QU_OUT="$OUT/qu" mgmt/harness/quick-upgrade.sh "$ISO" "$SUBJ" "$OS" > "$OUT/upgrade.out" 2>&1; then
-  log "FAIL the upgrade did not verify: $(grep -aE '^(FAIL|TERMINAL|DEADLINE)' "$OUT/upgrade.out" | tail -1 | cut -c1-200) - nothing is graded on it"
-  exit 1
+QU_OUT="$OUT/qu" mgmt/harness/quick-upgrade.sh "$ISO" "$SUBJ" "$OS" > "$OUT/upgrade.out" 2>&1; qu=$?
+if [ "$qu" != 0 ]; then
+  # Only its rc 1 is a measured FAIL of the package. 2 (a deadline, the log volume not attached or bound) and 3 (refused:
+  # no golden, another guest up) are the rig's, and say nothing about the product: INCOMPLETE.
+  why=$(grep -aE '^(FAIL|TERMINAL|DEADLINE|REFUSED)' "$OUT/upgrade.out" | tail -1 | cut -c1-200)
+  if [ "$qu" = 1 ]; then log "FAIL the upgrade did not verify (rc 1): $why - nothing is graded on it"; exit 1; fi
+  log "INCOMPLETE the upgrade did not run to a verdict (rc $qu, the rig's): $why - nothing is graded on it"; exit 4
 fi
 log "upgraded and verified; LogDir is on the log volume"
 LOGVOL_IMG=$(logvol_image "$SUBJ")
@@ -149,14 +187,20 @@ SID=$(q ps "(Get-Process -Id $P1).SessionId" | grep -oE '^[0-9]+' | head -1)
 [ -n "$SID" ] || { log "INCOMPLETE the session of bridge pid $P1 could not be read"; exit 4; }
 log "pre-sign-out screen: $(w_screen "$SUBJ" pre-logoff "$OUT")"
 log "SIGN-OUT: logoff $SID (bridge pid $P1 runs there)"
-q run "logoff $SID" > "$OUT/logoff.out"
+q run "logoff $SID" > "$OUT/logoff.out"; LOGOFF_RC=$?
+log "  logoff: exit code $LOGOFF_RC, output: $(tr '\n' ' ' < "$OUT/logoff.out" | cut -c1-160)"
 bep_gone "$P1" 180; GONE1=$?
 log "post-sign-out screen: $(w_screen "$SUBJ" post-logoff "$OUT")"
 qwt_shutdown "$SUBJ" 900 > "$OUT/shutdown-1.out" 2>&1; s=$?
-[ "$s" = 0 ] || { log "FAIL the guest did not halt after the sign-out (qwt_shutdown rc=$s: $(tail -1 "$OUT/shutdown-1.out" | cut -c1-160)) - left as evidence"; exit 1; }
+bep_halted 1 "$s" "$OUT/shutdown-1.out" "after the sign-out" || exit $?
 logvol_pull "$LOGVOL_IMG" "$OUT/pull-logoff" >> "$OUT/pull.out" 2>&1 || { log "INCOMPLETE the volume could not be read after the halt"; exit 4; }
 V_LOGOFF=$(bep_grade logoff "$OUT/pull-logoff" "$OUT/sizes-logoff.txt" "$P1")
-[ "$GONE1" = 2 ] && log "  logoff: NOTE bridge pid $P1 outlived the sign-out by 180 s; the window still runs to the halt"
+# A SIGN-OUT THAT DID NOT END THE BRIDGE PROVES NOTHING ABOUT A SIGN-OUT: the window then runs on to the halt, so the end
+# it grades is the shutdown's. Not a PASS; a FAIL stands (its ERROR lines are printed above), the rest is INCOMPLETE.
+if [ "$GONE1" != 0 ] && [ "$V_LOGOFF" != FAIL ]; then
+  log "  logoff: INCOMPLETE - the sign-out did not end bridge pid $P1 ($([ "$GONE1" = 2 ] && echo "it still ran 180 s later" || echo "the guest halted first")); the window graded the shutdown's end"
+  V_LOGOFF=INCOMPLETE
+fi
 
 # ---- 3. SHUTDOWN with the session live -----------------------------------------------------------------------
 qvm-start "$SUBJ" > "$OUT/start-2.out" 2>&1
@@ -167,7 +211,7 @@ bep_sizes "$OUT/sizes-shutdown.txt" || { log "INCOMPLETE the LogDir sizes could 
 log "pre-shutdown screen: $(w_screen "$SUBJ" pre-shutdown "$OUT")"
 log "SHUTDOWN with the session live (bridge pid $P2)"
 qwt_shutdown "$SUBJ" 900 > "$OUT/shutdown-2.out" 2>&1; s=$?
-[ "$s" = 0 ] || { log "FAIL the guest did not halt (qwt_shutdown rc=$s: $(tail -1 "$OUT/shutdown-2.out" | cut -c1-160)) - left as evidence"; exit 1; }
+bep_halted 2 "$s" "$OUT/shutdown-2.out" "with the session live" || exit $?
 logvol_pull "$LOGVOL_IMG" "$OUT/pull-shutdown" >> "$OUT/pull.out" 2>&1 || { log "INCOMPLETE the volume could not be read after the halt"; exit 4; }
 COLLECTED=1   # the last pull is in: from here the exit trap may shut the subject down whatever the verdict
 V_SHUT=$(bep_grade shutdown "$OUT/pull-shutdown" "$OUT/sizes-shutdown.txt" "$P2")
