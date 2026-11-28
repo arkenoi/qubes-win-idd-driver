@@ -194,6 +194,9 @@ static HANDLE g_holdVerdictEvt = nullptr;
 // The dom0 connection state. Defined up here (not with the pipe plumbing below) because the shadow worker's verdict
 // consults it: a `bridge` verdict while dom0 is unreachable must not hold a banner that nobody will forward.
 static volatile LONG g_connDead = 1;
+// A verdict thread's word that a toast it routed `bridge` went window only because dom0 is unreachable (Opus audit F3):
+// the main loop takes it as a need for the connection (needConn), woken by g_mainWake.
+static volatile LONG g_needConnX = 0;
 // THE LISTING'S PUSH SOURCES besides NotificationChanged (rest-zero S4c). Measured 2026-10-01 on 26100.1742:
 // NotificationChanged throws for this unpackaged process, and the notification platform does NOT write its database
 // when a toast arrives (wpndatabase.db-wal untouched across 10 toasts), so the WAL watcher never fires for them - while
@@ -614,6 +617,38 @@ static void HoldVerdict(uint32_t id, LONG verdict, bool onlyIfPending)
 static LONG HoldAgentState(LONG seq)
 {
     return g_hold ? ThIpcAgentState(g_hold, seq) : TH_AGENT_NONE;
+}
+
+// The records that read `bridge` now: toasts held for dom0 by this bridge's claim or the agent's (Opus audit F2).
+// settle (a cannot-forward end): turn each of them window by its own sequence (a slot republished meanwhile is left
+// alone), so the agent shows any banner still up at once rather than at this process's exit - and every PENDING one
+// too: between this end and the exit (the bounded joins below the loop, seconds) a banner that ends undecided would be
+// claimed for this bridge by the agent and shown nowhere. A record the agent claimed because its banner had ENDED has no
+// banner left to show, and this side cannot tell it from one still up: each `bridge` record settled is named at WARN by
+// id (the end's one ERROR is the cannot-forward line), so a toast shown nowhere can be traced. Returns the `bridge`
+// count read, or the count settled.
+static unsigned HoldBridgeRecords(bool settle)
+{
+    unsigned n = 0;
+    if (!g_hold) return 0;
+    for (int i = 0; i < TH_IPC_RECORDS; i++)
+    {
+        TH_IPC_RECORD r;
+        if (!ThIpcRead(g_hold, i, &r)) continue;
+        if (r.Verdict != TH_VERDICT_BRIDGE && !(settle && r.Verdict == TH_VERDICT_PENDING)) continue;
+        if (!settle) { ++n; continue; }
+        BOOL won = FALSE;
+        (void)ThIpcClaimSeq(g_hold, r.Seq, r.Verdict, TH_VERDICT_WINDOW, &won);
+        if (!won) continue;
+        ++n;
+        if (r.Verdict == TH_VERDICT_BRIDGE)
+            BLogW(L"HOLD id=%u verdict=window (settled at a cannot-forward end, was bridge: its banner shows if it is still "
+                  L"up; one the agent claimed after its banner ended is shown nowhere)", r.NotifId);
+        else
+            BLog(L"HOLD id=%u verdict=window (settled at a cannot-forward end, was pending: its banner shows)", r.NotifId);
+    }
+    if (n && settle) HoldSignal();
+    return n;
 }
 
 // Listing thread: the verdict the newest record of `id` holds now; TH_VERDICT_NONE: no section, or not in the ring. Read only.
@@ -2131,6 +2166,9 @@ static void VerdictStorePut(uint32_t id, int route, ToastActPlan const& plan, st
     // thread, not after a re-listing. `bridge` only when the listing would forward it (ToastActListingDecide: route
     // bridge AND plan ok) and dom0 is reachable - nobody would forward it otherwise, so the banner must show.
     HoldVerdictSeq(id, (route == ToastRouteBridge && plan.ok && !g_connDead) ? TH_VERDICT_BRIDGE : TH_VERDICT_WINDOW, true, nullptr);
+    // A toast the bridge would forward but for the connection is a NEED for one (Opus audit F3): without it a bridge that
+    // lost its connection stays up, disconnected and silent while every classifier-routed toast takes the window path.
+    if (route == ToastRouteBridge && plan.ok && g_connDead) InterlockedExchange(&g_needConnX, 1);
     InterlockedExchange(&g_listWanted, 1);
     if (g_mainWake) SetEvent(g_mainWake);   // a toast may be waiting for this verdict: re-list now, not on a tick
 }
@@ -3169,6 +3207,12 @@ static HANDLE g_rdEvt = nullptr, g_wrEvt = nullptr;   // per-direction OVERLAPPE
 static HANDLE g_connStop = nullptr;                   // manual-reset: aborts in-flight pipe i/o
 static HANDLE g_reader = nullptr;
 // g_connDead: defined with the bridge globals near the top (VerdictStorePut reads it).
+// THE CONNECT RUNS OFF THE MAIN THREAD (Opus audit F2): ConnUp waits up to 10 + 15 + 30 + 10 s, and while the main thread
+// sat in it nothing was listed - a toast that arrived then had no record, so the agent held its banner on nothing. The
+// main loop starts ConnectThread, keeps listing, and reads g_connOk when the thread has ended (it sets g_mainWake).
+// While it runs the main loop leaves the pipe, the reader and ConnDown alone; it cancels it with g_connStop.
+static HANDLE g_connThread = nullptr;   // main thread only: the attempt in flight, or nullptr
+static volatile LONG g_connOk = 0;      // the attempt's answer, read once the thread has ended
 
 static HANDLE g_ackEvt = nullptr;                     // auto-reset; sends are sequential
 static volatile ULONGLONG g_awaitSeq = 0;
@@ -3390,7 +3434,10 @@ static void ConnDown()
     MarkConnDead();
 }
 
-static bool ConnUp()
+// onWorker: called on ConnectThread. Its waits then end on g_connStop (the main loop's cancel) instead of WaitOrDepart:
+// the agent's liveness mutex must not be waited on by this thread (an abandoned one would be OWNED here, and the main
+// loop's own test of it would no longer see the death) and the stop watch is the main thread's.
+static bool ConnUp(bool onWorker = false)
 {
     LARGE_INTEGER pc; QueryPerformanceCounter(&pc);
     wchar_t pipeName[128];
@@ -3435,7 +3482,9 @@ static bool ConnUp()
     if (!CreateProcessW(nullptr, cmd, nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi))
     { BLog(L"CreateProcess(qrexec-client-vm) failed %lu", GetLastError()); abortConnect(); ConnDown(); return false; }
     CloseHandle(pi.hThread);
-    if (WaitOrDepart(1, &pi.hProcess, 10000) == 1)   // the bridge departs (census P11); the client finishes on its own
+    HANDLE qw[2] = { pi.hProcess, g_connStop };
+    const DWORD qr = onWorker ? WaitForMultipleObjects(2, qw, FALSE, 10000) : WaitOrDepart(1, &pi.hProcess, 10000);
+    if (qr == 1)   // the bridge departs (census P11) or the main loop cancels; the client finishes on its own
     { CloseHandle(pi.hProcess); abortConnect(); ConnDown(); return false; }
     DWORD ec = 1; GetExitCodeProcess(pi.hProcess, &ec);
     CloseHandle(pi.hProcess);
@@ -3446,10 +3495,11 @@ static bool ConnUp()
         // A dom0 policy refusal is invisible here (exit 0 above means "handed to the agent"
         // only) - the relay then never connects and this wait is the failure detector.
         HANDLE hs[2] = { g_rdEvt, g_connStop };
-        const DWORD cw = WaitOrDepart(2, hs, 15000);
+        const DWORD cw = onWorker ? WaitForMultipleObjects(2, hs, FALSE, 15000) : WaitOrDepart(2, hs, 15000);
         if (cw != WAIT_OBJECT_0)
         {
-            if (cw != 2) BLog(L"relay never connected (policy refusal? no session?)");
+            // index 1 is a cancel (g_connStop), 2 a departure: neither is the relay's failure
+            if (cw != 1 && cw != 2) BLog(L"relay never connected (policy refusal? no session?)");
             abortConnect(); ConnDown(); return false;
         }
         DWORD x;
@@ -3460,17 +3510,32 @@ static bool ConnUp()
     // Handshake: the server speaks first (u32 LE version), we echo major + min(minor, ours=0).
     // wait-for-session can hold this until a dom0 GUI session exists - generous timeout.
     BYTE v[4];
-    if (!PipeXfer(TRUE, v, 4, 30000, TRUE)) { BLog(L"handshake: no server version"); ConnDown(); return false; }
+    if (!PipeXfer(TRUE, v, 4, 30000, onWorker ? FALSE : TRUE)) { BLog(L"handshake: no server version"); ConnDown(); return false; }
     uint32_t sv = GetU32(v);
     if ((sv >> 16) != 1) { BLog(L"handshake: server major %u (want 1)", sv >> 16); ConnDown(); return false; }
     std::vector<BYTE> rep; PutU32(rep, 1u << 16);
-    if (!PipeXfer(FALSE, rep.data(), 4, 10000, TRUE)) { BLog(L"handshake: reply write failed"); ConnDown(); return false; }
+    if (!PipeXfer(FALSE, rep.data(), 4, 10000, onWorker ? FALSE : TRUE)) { BLog(L"handshake: reply write failed"); ConnDown(); return false; }
 
-    InterlockedExchange(&g_connDead, 0);
-    g_reader = CreateThread(nullptr, 0, ReaderThread, nullptr, 0, nullptr);
+    // The reader exists BEFORE the connection reads as up: with the connect on its own thread, the main loop may forward
+    // the moment g_connDead is 0, and its ack wait waits on g_reader. Started suspended so a reader that fails at once
+    // cannot mark the connection dead before it is marked up.
+    g_reader = CreateThread(nullptr, 0, ReaderThread, nullptr, CREATE_SUSPENDED, nullptr);
     if (!g_reader) { ConnDown(); return false; }
+    InterlockedExchange(&g_connDead, 0);
+    ResumeThread(g_reader);
     BLog(L"connected (server version %u.%u)", sv >> 16, sv & 0xFFFF);
     return true;
+}
+
+static DWORD WINAPI ConnectThread(LPVOID)
+{
+    NameThisThread(L"notifhost: connect");
+    bool ok = false;
+    try { ok = ConnUp(true); }
+    catch (...) { try { BLogE(L"CONNECT thread threw - this attempt failed"); ConnDown(); } catch (...) {} }
+    InterlockedExchange(&g_connOk, ok ? 1 : 0);
+    if (g_mainWake) SetEvent(g_mainWake);   // a failure set it too (ConnDown -> MarkConnDead); success says so here
+    return 0;
 }
 
 static uint64_t g_seq = 0;
@@ -4049,6 +4114,12 @@ static NotifyKind DeferredKind(std::wstring const& name)
     return NotifyKind::Error;
 }
 
+// Set by the main loop when the bridge leaves because it cannot forward (Opus audit F2): the agent sees the bridge down
+// only at this process's exit, and the scope join on the drain held that exit up to 30 s per queued notice while the
+// agent kept holding every new banner on a record nobody would publish. The drain then starts no further child and
+// stops waiting for the one in flight, which finishes on its own; what it had not reached stays queued.
+static HANDLE g_drainStop = nullptr;
+
 // Called by the session-resident bridge at startup - the one place that reliably HAS a route.
 static void NotifyDeferDrain()
 {
@@ -4067,13 +4138,26 @@ static void NotifyDeferDrain()
     int n = 0;
     do {
         if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
+        if (g_drainStop && WaitForSingleObject(g_drainStop, 0) == WAIT_OBJECT_0)
+        {
+            BLog(L"NOTIFY defer-drain: stopped with the bridge's end - %s and any after it stay queued for the next bridge start", fd.cFileName);
+            break;
+        }
         std::wstring f = StateDir() + L"\\" + fd.cFileName;
         wchar_t cmd[MAX_PATH * 2 + 96];
         swprintf(cmd, RTL_NUMBER_OF(cmd), L"\"%s\" --notify-file \"%s\"%s", self, f.c_str(), SeverityArg(DeferredKind(fd.cFileName)));
         STARTUPINFOW si = { sizeof(si) }; PROCESS_INFORMATION pi = {};
         if (CreateProcessW(nullptr, cmd, nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi))
         {
-            WaitForSingleObject(pi.hProcess, 30000);
+            HANDLE dw[2] = { pi.hProcess, g_drainStop };
+            if (WaitForMultipleObjects(g_drainStop ? 2 : 1, dw, FALSE, 30000) == WAIT_OBJECT_0 + 1)
+            {
+                CloseHandle(pi.hThread); CloseHandle(pi.hProcess);
+                BLog(L"NOTIFY defer-drain: stopped with the bridge's end while %s was being sent - its own child finishes it "
+                     L"(and deletes it once sent); any after it stay queued for the next bridge start", fd.cFileName);
+                ++n;
+                break;
+            }
             DWORD rc = 1; GetExitCodeProcess(pi.hProcess, &rc);
             CloseHandle(pi.hThread); CloseHandle(pi.hProcess);
             // THE READER DELETES THE FILE ON A SUCCESSFUL SEND. A file still here after a non-zero
@@ -4364,6 +4448,7 @@ static int BridgeMain()
     g_wrEvt = CreateEventW(nullptr, TRUE, FALSE, nullptr);
     g_connStop = CreateEventW(nullptr, TRUE, FALSE, nullptr);
     g_ackEvt = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+    g_drainStop = CreateEventW(nullptr, TRUE, FALSE, nullptr);   // set only by a cannot-forward end (main loop)
 
     // DRAIN ANY DEFERRED NOTIFICATION FIRST, ON ITS OWN THREAD (census P13; Opus audit of c29428dc, items A and J). This
     // process is the session-resident bridge, so it is the one place with a route when the one-shot path had none
@@ -4547,11 +4632,13 @@ static int BridgeMain()
     std::unordered_set<uint32_t> owned;   // listing thread only: ids whose record this thread has read as bridge and not yet forwarded (ADR-toasts 13)
     std::unordered_set<uint32_t> givenBack;   // listing thread only: allowlisted ids whose bridge-born record this thread turned window (once)
     const int kFwdFailCap = 5;
-    int failStreak = 0, backoff = 0;
+    int failStreak = 0;
     ULONGLONG nextReconnect = 0;
     bool reconnectHeld = false;   // "not re-established, going down" said once per end
     bool everConnected = false;   // a connection was up once: after its loss, one is made only on need
     bool needConn = false;        // the listing has a toast that must reach dom0 while there is no connection
+    bool connFailed = false;      // the start attempt failed with no toast waiting: only a need starts the next (Opus audit F1)
+    bool attemptForNeed = false;  // the attempt in flight was started by a toast that needs dom0 (needConn)
     int rc = 0;
 
     // ---- REST-ZERO S4c wake sources (docs/DESIGN-rest-zero-capture.md C) -----------------------------------------
@@ -4685,17 +4772,64 @@ static int BridgeMain()
         // it cannot be (dom0 unreachable, server rejection cap, no verdict in time). The per-AUMID
         // ShowBanner=0 write that used to live here is retired - it doubled the first toast of every
         // classifier-routed app and hid later interactive ones.
-        if (g_connDead)
+        // THE ATTEMPT IN FLIGHT ENDED (ConnectThread set g_mainWake). Read here, before the block below, on this thread.
+        if (InterlockedExchange(&g_needConnX, 0)) needConn = true;   // a verdict thread's need (Opus audit F3)
+        if (g_connThread && WaitForSingleObject(g_connThread, 0) == WAIT_OBJECT_0)
+        {
+            CloseHandle(g_connThread); g_connThread = nullptr;
+            if (InterlockedExchange(&g_connOk, 0) && !g_connDead)
+            {
+                connected = true; everConnected = true; toastSignaled = true; needConn = false;
+                connFailed = false;   // a failure before this connection is not "the attempt before" one after its loss
+                BLog(L"connection up - %u allowlisted app(s)", (UINT)allow.size());
+            }
+            else
+            {
+                // A departure that cut the connect short is the loop top's to take on the next pass, so it is not called
+                // a fault here.
+                const bool departing = (g_agentAlive && WaitForSingleObject(g_agentAlive, 0) != WAIT_TIMEOUT) ||
+                                       GetFileAttributesW(stopf.c_str()) != INVALID_FILE_ATTRIBUTES ||
+                                       (g_hold && TI_LOAD32(&g_hold->GoingDown) != 0);
+                // A TOAST WAITING FOR DOM0: the attempt was started for one (needConn), or a record reads `bridge` (this
+                // bridge's claim or the agent's: only dom0 can show it). With none - the start attempt, made before any
+                // toast asked - a failed attempt is not "cannot forward" (Opus audit F1; measured over the 1530 bridge.log
+                // copies on this qube, copies overlapping: 23 of 4671 runs failed their first connect and 11 of those
+                // connected on the old retry): the next need's attempt decides, and no clock re-tries it.
+                const unsigned waiting = HoldBridgeRecords(false) + (unsigned)owned.size();
+                if (!departing && (attemptForNeed || waiting))
+                {
+                    BLogE(L"BRIDGE cannot forward: the dom0 connection could not be %s (bridge.log above names the step; %s) "
+                          L"- shutting down, guest toasts take the window path", everConnected ? L"re-made" : L"made",
+                          waiting ? L"a toast was waiting for dom0" : L"the attempt was made for a toast that needed dom0");
+                    // F2: every record held for dom0 is the agent's to show from here, and it learns it now, not at exit.
+                    HoldBridgeRecords(true);
+                    WriteExitReason(QTB_REASON_CANNOT_FORWARD);
+                    if (g_drainStop) SetEvent(g_drainStop);   // the exit is the agent's bridge-down signal: not held by the drain
+                    break;
+                }
+                if (!departing)
+                {
+                    connFailed = true;
+                    BLogW(L"BRIDGE the dom0 connection could not be %s (bridge.log above names the step) and no toast waits "
+                          L"for it - toasts take the window path; the next toast that needs dom0 decides",
+                          everConnected ? L"re-made" : L"made");
+                }
+            }
+        }
+        if (g_connDead && !g_connThread)
         {
             ConnDown();   // reap the reader/pipe of a connection that died mid-flight
             // A BRIDGE THAT CANNOT FORWARD SHUTS DOWN. Owner 2026-11-28: «if bridge cannot forward, it shold emit an error
             // and shut down, then we go for normal guest toasts indeed.» The connection used to be re-made on a backoff
             // (5 s .. 5 min, forever) while toasts took the window path. Now:
-            //   - it is made when the bridge NEEDS it: at its first pass (forwarding is what it starts for), and after a
-            //     loss only once a toast must be forwarded (needConn, set by the listing below). One attempt per need,
-            //     on that event - no backoff, no clock;
-            //   - an attempt that fails is "cannot forward": ERROR here, the reason recorded (the agent's one ERROR,
-            //     QGANOTIFCANNOTFORWARD), and the bridge leaves, so the agent's hold shows every toast.
+            //   - it is made at the bridge's first pass (forwarding is what it starts for), and after a loss or a failed
+            //     attempt only once a toast must be forwarded (needConn, set by the listing below and by the verdict
+            //     thread). One attempt per need, on that event - no backoff, no clock;
+            //   - it runs on ConnectThread, so the listing keeps publishing every toast's record meanwhile (routed window
+            //     while g_connDead, as before);
+            //   - an attempt that fails while a toast waits for dom0 (it was started for one, or a record reads `bridge`)
+            //     is "cannot forward": ERROR above, the reason recorded (the agent's one ERROR, QGANOTIFCANNOTFORWARD), and the bridge leaves,
+            //     so the agent's hold shows every toast.
             // WHY NOT AT THE LOSS ITSELF: measured over 1530 bridge.log copies on this qube (scratchpad, win-iso/logvol,
             // qwt-accept, qwt-quick-upgrade), every one of ~1675 "connection down" lines was followed by a stop request
             // and none by "connection up": a loss is the session ending (qvm-shutdown, logoff), often before the agent's
@@ -4711,7 +4845,7 @@ static int BridgeMain()
                 BLog(L"connection down - toasts take the window path until it is back");
             }
             static const DWORD bo[] = { 5000, 15000, 60000, 300000 };
-            const bool want = (!allow.empty() || !owned.empty()) && (!everConnected || needConn);
+            const bool want = needConn || (!everConnected && !connFailed && (!allow.empty() || !owned.empty()));
             if (want && now >= nextReconnect && goingDown)
             {
                 // No relay is started while the session is going down - in either display mode now (it was seamless mode
@@ -4727,30 +4861,18 @@ static int BridgeMain()
             else if (want && now >= nextReconnect)
             {
                 reconnectHeld = false;
+                attemptForNeed = needConn;
                 needConn = false;
-                // A fresh connection must trigger an immediate listing pass: toasts left
-                // deliberately unseen while disconnected forward NOW. Banners are held per toast by the agent (ADR-toasts
-                // 10): no ShowBanner writes from here.
-                if (ConnUp())
+                // The answer is read at the top of a later pass (ConnectThread sets g_mainWake). A fresh connection then
+                // triggers an immediate listing pass: toasts left deliberately unseen while disconnected forward NOW.
+                // Banners are held per toast by the agent (ADR-toasts 10): no ShowBanner writes from here.
+                InterlockedExchange(&g_connOk, 0);
+                g_connThread = CreateThread(nullptr, 0, ConnectThread, nullptr, 0, nullptr);
+                if (!g_connThread)
                 {
-                    backoff = 0; connected = true; everConnected = true; toastSignaled = true;
-                    BLog(L"connection up - %u allowlisted app(s)", (UINT)allow.size());
-                }
-                else
-                {
-                    // A departure that cut the connect short is the loop top's to take on the next pass (WaitOrDepart
-                    // woke it), so it is not called a fault here.
-                    const bool departing = (g_agentAlive && WaitForSingleObject(g_agentAlive, 0) != WAIT_TIMEOUT) ||
-                                           GetFileAttributesW(stopf.c_str()) != INVALID_FILE_ATTRIBUTES ||
-                                           (g_hold && TI_LOAD32(&g_hold->GoingDown) != 0);
-                    if (!departing)
-                    {
-                        BLogE(L"BRIDGE cannot forward: the dom0 connection could not be %s (bridge.log above names the step) "
-                              L"- shutting down, guest toasts take the window path", everConnected ? L"re-made" : L"made");
-                        WriteExitReason(QTB_REASON_CANNOT_FORWARD);
-                        break;
-                    }
-                    nextReconnect = GetTickCount64() + bo[0];
+                    // No thread, no attempt: said, and taken like a failed one with nothing waiting - the next need decides.
+                    BLogW(L"BRIDGE connect thread not started (%lu) - no attempt; the next toast that needs dom0 decides", GetLastError());
+                    connFailed = true;
                 }
             }
         }
@@ -4908,9 +5030,9 @@ static int BridgeMain()
                                     : listed ? (g_connDead ? TH_VERDICT_WINDOW : TH_VERDICT_BRIDGE) : TH_VERDICT_PENDING,
                                 (listed ? TH_REC_FLAG_ALLOWLISTED : 0u) | (windowOnly ? TH_REC_FLAG_WINDOWONLY : 0u) |
                                 (app.empty() ? TH_REC_FLAG_NO_SENDER : 0u));
-                    // An allowlisted toast published window only because there is no connection: the bridge needs one now
-                    // (the connection block makes it on the next pass, or the bridge shuts down). This toast is shown in the
-                    // guest either way.
+                    // An allowlisted toast published window only because there is no connection (none yet, one lost, or an
+                    // attempt still in flight): the bridge needs one now (the connection block starts an attempt on the next
+                    // pass). This toast is shown in the guest either way.
                     if (listed && g_connDead && !windowOnly && seamless && !owned.count(id)) needConn = true;
                     ShadowClassify(un, id, aumid);
                     // A window-only app: its click is its action, so the banner stays in the guest and nothing is forwarded. While
@@ -4977,7 +5099,12 @@ static int BridgeMain()
                             held = HoldPeek(id);
                         }
                         else
+                        {
+                            // Routed to dom0 but for the connection: the toast takes the window path, and the bridge needs a
+                            // connection now (Opus audit F3) - or a bridge that lost its own stays up silent.
+                            if (lr != ToastActListingRoute::Window && g_connDead) needConn = true;
                             held = HoldVerdictSeq(id, (lr == ToastActListingRoute::Window || g_connDead) ? TH_VERDICT_WINDOW : TH_VERDICT_BRIDGE, true, nullptr);
+                        }
                         // Bridge with no plan this thread could carry: the agent's claim (a window-only app's record, one the
                         // classifier or the bridge made window, or a pending one).
                         const bool agentClaimed = g_hold && held == TH_VERDICT_BRIDGE &&
@@ -5284,8 +5411,11 @@ static int BridgeMain()
                 const DWORD d = (at > t) ? (DWORD)((at - t) < 0x7FFFFFFFull ? (at - t) : 0x7FFFFFFFull) : 0;
                 if (timeout == INFINITE || d < timeout) timeout = d;
             };
-            // Only while a connection is wanted (the first one, or one a toast needs): a lost one is not re-made on a clock.
-            if (g_connDead && (!allow.empty() || !owned.empty()) && (!everConnected || needConn)) dueAt(nextReconnect);
+            // Only while a connection is wanted and none is in flight (the first one, or one a toast needs): the next pass
+            // starts it at once (nextReconnect is in the past unless the session is going down). A lost one is not re-made
+            // on a clock; an attempt in flight wakes the loop itself when it ends.
+            if (g_connDead && !g_connThread &&
+                (needConn || (!everConnected && !connFailed && (!allow.empty() || !owned.empty())))) dueAt(nextReconnect);
             if (retryPending) dueAt(lastListTick + 2000);
             if (!(pushArmed || g_etw.state == ETW_STATE_LIVE)) dueAt(nextFloorList);
             if (walRetryAt) dueAt(walRetryAt);
@@ -5318,6 +5448,14 @@ static int BridgeMain()
         }
     }
 
+    // An attempt still in flight is cancelled (its waits end on g_connStop) and joined before the pipe is torn down: the
+    // thread owns the pipe and the reader until it returns.
+    if (g_connThread)
+    {
+        SetEvent(g_connStop);
+        WaitForSingleObject(g_connThread, INFINITE);
+        CloseHandle(g_connThread); g_connThread = nullptr;
+    }
     if (pushArmed) { try { listener.NotificationChanged(changedTok); } catch (...) {} }
     if (toastEvt) CloseHandle(toastEvt);
     if (msgWnd) { WTSUnRegisterSessionNotification(msgWnd); DestroyWindow(msgWnd); }
