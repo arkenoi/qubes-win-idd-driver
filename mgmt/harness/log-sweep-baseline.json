@@ -1062,6 +1062,12 @@
    "reason": "NEVER OBSERVED (core-agent 3ef685a, fix A + fix B, is in no build yet), AND DELIBERATELY NOT SILENCED: if it fires, error_lines_undeclared still breaches. core-agent/src/qrexec-wrapper.c:506 QwCreateProcessAsSessionUser: the caller's token cannot be duplicated - the child is not started."
   },
   {
+   "regex": "^qrexec\\|E\\|[^|]*: the console session holds no signed-in user's token now",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEVER OBSERVED (core-agent 78afe02 is in no build yet), AND DELIBERATELY NOT SILENCED: if it fires, error_lines_undeclared still breaches. core-agent/src/qrexec-wrapper/qrexec-wrapper.c:919 StartChild: qubes.WaitForSession's handler is not started on the wrapper's token because the console session holds no user token - the account signed out after the logon wait; the call fails as a launch on the signed-in account's token failed."
+  },
+  {
    "regex": "^qrexec\\|E\\|[^|]*: ProcessIdToSessionId",
    "status": "unsettled",
    "max_per_boot": null,
