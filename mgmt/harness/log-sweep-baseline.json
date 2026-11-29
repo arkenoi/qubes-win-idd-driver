@@ -721,40 +721,34 @@
    "reason": "NEVER OBSERVED yet (no campaign has run core-agent 1697352). core-agent/src/qubes-rpc-services/wait-for-logon/wait-for-logon.c:147, once per process: THE row-54 warning - the requested user is not the interactive account, so the wait returns only when that account signs in. A correct record of a real configuration mismatch; on German-account guests with dom0 default_user 'user' it fires on every qubes.WaitForSession. Jev on the sweep rubric (scratchpad/jev-preacc1357-out.json): expected 0.95, keep_armed 0.45 - expected; keep_armed under 0.5."
   },
   {
-   "regex": "^winutils\\|E\\|[^|]*: qdb_open failed - qubesdb /default-user is not read; the wait uses the name the caller sent, or 'user'",
+   "regex": "^winutils\\|E\\|[^|]*: qdb_open failed - qubesdb /default-user is not read; a qubesdb failure is fatal: no wait",
    "status": "unsettled",
    "max_per_boot": null,
-   "reason": "NEVER OBSERVED (no campaign has run core-agent 1697352; run27, the one rig run of build-4.3.45.1357, never invoked wait-for-logon - qvm-run from the dev qube skips qubes.WaitForSession), AND DELIBERATELY NOT SILENCED. core-agent/src/qubes-rpc-services/wait-for-logon/wait-for-logon.c:287 win_perror: qubesdb unreachable from the helper; the wait falls back to the caller's name. Jev on the sweep rubric (scratchpad/jev-preacc1357-out.json): insufficient-evidence 0.43, keep_armed 0.70 - under the floor, so armed, not expected."
+   "reason": "NEVER OBSERVED (core-agent b11ff36 is in no build yet), AND DELIBERATELY NOT SILENCED. core-agent/src/qubes-rpc-services/wait-for-logon/wait-for-logon.c:221 win_perror: qubesdb unreachable from the helper - a qubesdb FAILURE. No fallback: the wait does not run (ADR-windows decision 0 item 4, amended by the owner 2026-11-28). Replaces the 'the wait uses the name the caller sent, or user' line, whose Jev sweep verdict (scratchpad/jev-preacc1357-out.json: insufficient-evidence 0.43, keep_armed 0.70) was for the old text."
   },
   {
-   "regex": "^winutils\\|E\\|[^|]*: qubesdb /default-user returned nothing: the key is absent or the read failed - the wait uses the name the caller sent, or 'user'",
+   "regex": "^winutils\\|E\\|[^|]*: qubesdb /default-user and /name could not be read - a qubesdb failure is fatal: no wait",
    "status": "unsettled",
    "max_per_boot": null,
-   "reason": "NEVER OBSERVED (no campaign has run core-agent 1697352; run27, the one rig run of build-4.3.45.1357, never invoked wait-for-logon - qvm-run from the dev qube skips qubes.WaitForSession), AND DELIBERATELY NOT SILENCED. core-agent/src/qubes-rpc-services/wait-for-logon/wait-for-logon.c:294. Jev on the sweep rubric (scratchpad/jev-preacc1357-out.json): insufficient-evidence 0.51, keep_armed 0.70 - under the floor, so armed, not expected."
+   "reason": "NEVER OBSERVED (core-agent b11ff36 is in no build yet), AND DELIBERATELY NOT SILENCED. core-agent/src/qubes-rpc-services/wait-for-logon/wait-for-logon.c:243: /default-user returned nothing and the /name re-read on the same handle failed too (gui-agent ReadServiceGate's rule) - a qubesdb FAILURE; the wait does not run. Replaces the 'returned nothing: the key is absent or the read failed' line, whose Jev sweep verdict (insufficient-evidence 0.51, keep_armed 0.70) was for the old text."
   },
   {
-   "regex": "^winutils\\|E\\|[^|]*: qubesdb /default-user is empty - the wait uses the name the caller sent, or 'user'",
+   "regex": "^winutils\\|E\\|[^|]*: qubesdb answers and holds no /default-user value \\((absent|empty)\\) - there is no account to wait for: no wait",
    "status": "unsettled",
    "max_per_boot": null,
-   "reason": "NEVER OBSERVED (no campaign has run core-agent 1697352; run27, the one rig run of build-4.3.45.1357, never invoked wait-for-logon - qvm-run from the dev qube skips qubes.WaitForSession), AND DELIBERATELY NOT SILENCED. core-agent/src/qubes-rpc-services/wait-for-logon/wait-for-logon.c:309. Jev on the sweep rubric (scratchpad/jev-preacc1357-out.json): insufficient-evidence 0.52, keep_armed 0.68 - under the floor, so armed, not expected."
+   "reason": "NEVER OBSERVED (core-agent b11ff36 is in no build yet), AND DELIBERATELY NOT SILENCED. core-agent/src/qubes-rpc-services/wait-for-logon/wait-for-logon.c:247: /default-user is absent or empty while /name reads - an answer, not a qubesdb failure; it names no account, so the wait does not run. Replaces the 'is empty' line, whose Jev sweep verdict (insufficient-evidence 0.52, keep_armed 0.68) was for the old text."
   },
   {
-   "regex": "^winutils\\|E\\|[^|]*: converting qubesdb /default-user to UTFN failed - the wait uses the name the caller sent, or 'user'",
+   "regex": "^winutils\\|E\\|[^|]*: converting qubesdb /default-user to UTFN failed - there is no account to wait for: no wait",
    "status": "unsettled",
    "max_per_boot": null,
-   "reason": "NEVER OBSERVED (no campaign has run core-agent 1697352; run27, the one rig run of build-4.3.45.1357, never invoked wait-for-logon - qvm-run from the dev qube skips qubes.WaitForSession), AND DELIBERATELY NOT SILENCED. core-agent/src/qubes-rpc-services/wait-for-logon/wait-for-logon.c:316 win_perror2. Jev on the sweep rubric (scratchpad/jev-preacc1357-out.json): insufficient-evidence 0.47, keep_armed 0.71 - under the floor, so armed, not expected."
+   "reason": "NEVER OBSERVED (core-agent b11ff36 is in no build yet), AND DELIBERATELY NOT SILENCED. core-agent/src/qubes-rpc-services/wait-for-logon/wait-for-logon.c:255 win_perror2: qubesdb answered with a value that is not UTF-8; it names no usable account, so the wait does not run. Replaces the old 'the wait uses the name the caller sent, or user' line, whose Jev sweep verdict (insufficient-evidence 0.47, keep_armed 0.71) was for the old text."
   },
   {
    "regex": "^winutils\\|W\\|[^|]*: the caller sent user '([^']*' but this qube's qubesdb /default-user is |$)",
    "status": "unsettled",
    "max_per_boot": null,
    "reason": "NEVER OBSERVED (no campaign has run core-agent 1697352; run27, the one rig run of build-4.3.45.1357, never invoked wait-for-logon - qvm-run from the dev qube skips qubes.WaitForSession), AND DELIBERATELY NOT SILENCED. core-agent/src/qubes-rpc-services/wait-for-logon/wait-for-logon.c:384: dom0's call named one user and qubesdb another; the helper follows qubesdb, as Linux qubes.WaitForSession does. Jev on the sweep rubric (scratchpad/jev-preacc1357-out.json): expected 0.87, keep_armed 0.59 - expected, but keep_armed over 0.5, so armed."
-  },
-  {
-   "regex": "^winutils\\|E\\|[^|]*: qubesdb /default-user is unavailable and the caller sent no user name - waiting for 'user'",
-   "status": "unsettled",
-   "max_per_boot": null,
-   "reason": "NEVER OBSERVED (no campaign has run core-agent 1697352; run27, the one rig run of build-4.3.45.1357, never invoked wait-for-logon - qvm-run from the dev qube skips qubes.WaitForSession), AND DELIBERATELY NOT SILENCED. core-agent/src/qubes-rpc-services/wait-for-logon/wait-for-logon.c:395. Jev on the sweep rubric (scratchpad/jev-preacc1357-out.json): insufficient-evidence 0.43, keep_armed 0.73 - under the floor, so armed, not expected."
   },
   {
    "regex": "^agent\\|E\\|WindowEventThreadProc: QGAWINEVTDEAD window event thread died unexpectedly",
