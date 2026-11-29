@@ -599,10 +599,14 @@ jobs:
           for h in azure.archive.ubuntu.com archive.ubuntu.com security.ubuntu.com; do
             if a=$(getent ahostsv4 "$h"); then echo "resolves: $h -> ${a%%[[:space:]]*}"; else echo "UNRESOLVED: $h"; fi
           done
+          # Only an UNRESOLVED Azure mirror is dropped: where it resolves it can be the one host an
+          # Azure runner reaches, the canonical https hosts timing out from there.
           if [ -f /etc/apt/apt-mirrors.txt ]; then
             echo "apt mirror list as the image ships it:"; cat /etc/apt/apt-mirrors.txt
-            sudo sed -i '/azure\.archive\.ubuntu\.com/d' /etc/apt/apt-mirrors.txt
-            echo "apt mirror list without the Azure mirror:"; cat /etc/apt/apt-mirrors.txt
+            if ! getent ahostsv4 azure.archive.ubuntu.com >/dev/null; then
+              sudo sed -i '/azure\.archive\.ubuntu\.com/d' /etc/apt/apt-mirrors.txt
+              echo "apt mirror list without the unresolved Azure mirror:"; cat /etc/apt/apt-mirrors.txt
+            fi
           else
             echo "no /etc/apt/apt-mirrors.txt on this image - its apt sources are used unchanged"
           fi
