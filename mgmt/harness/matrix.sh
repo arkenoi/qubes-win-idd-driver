@@ -996,19 +996,19 @@ start_vm(){
   assert_sole_guest "$vm" || exit 1
   timeout -k 10 150 qvm-start "$vm" >/dev/null 2>&1 & disown
   (
-    for i in $(seq 1 150); do          # 150 x 4s = 10 min ceiling, then give up and SAY so
-      sleep 4
-      # CAPTURE, then match. Piped into `grep -q` the producer dies of SIGPIPE, timeout reports
-      # 141, and pipefail makes 141 the status - a live guest graded dead. The continuation hid
-      # this shape from lint L23 until 2026-10-14.
-      if command grep -qa '^QREADY' <<< "$(QTEST_VM="$vm" timeout -k 5 20 "$HERE/tools/qtest" run 'cmd /c echo QREADY' 2>/dev/null)"; then
-        printf '%s\t%s\t%s\n' "$vm" "$(( $(date +%s) - t0 ))" "answered" >> "$M/boot-to-qrexec.tsv"
-        exit 0
-      fi
-    done
-    # NEVER record a missing measurement as a number. A boot that did not reach qrexec inside the
-    # ceiling is recorded as such, so an absent guest cannot masquerade as a fast one.
-    printf '%s\t%s\t%s\n' "$vm" "-" "no-qrexec-within-600s" >> "$M/boot-to-qrexec.tsv"
+    # ONE PROBE AT A TIME, AND NONE CUT OFF (w_alive_wait). A call bounded below the boot is killed
+    # while it waits in the guest's queue, or as the agent takes it, and the guest reports that
+    # abandonment at ERROR: "QGAVCHANFAIL ... request dropped", or a child's output that "does not
+    # reach the peer". A new call starts only once the previous one has ended; at the 10 min ceiling
+    # the last one is left to finish on its own.
+    sleep 4
+    if w_alive_wait "$vm" 596 1; then
+      printf '%s\t%s\t%s\n' "$vm" "$(( $(date +%s) - t0 ))" "answered" >> "$M/boot-to-qrexec.tsv"
+    else
+      # NEVER record a missing measurement as a number. A boot that did not reach qrexec inside the
+      # ceiling is recorded as such, so an absent guest cannot masquerade as a fast one.
+      printf '%s\t%s\t%s\n' "$vm" "-" "no-qrexec-within-600s" >> "$M/boot-to-qrexec.tsv"
+    fi
   ) & disown
   sleep 8
 }
