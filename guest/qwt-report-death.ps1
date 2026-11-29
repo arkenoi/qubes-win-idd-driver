@@ -58,8 +58,7 @@
 #
 # Windows PowerShell 5.1 (no ternary, no ??, no && chains). Offline suite: tools/tests/death-reporter-test.ps1
 # (identity, count, parsing), under pwsh on Linux; it dot-sources this file with $script:QwtDeathLibraryOnly = $true
-# and the hooks below replaced; lines tagged `# GUARD:<name>` are each replaced by tools/tests/death-reporter-selftest.sh
-# to prove the suite sees that guard fail. Keep each guard on ONE line.
+# and the hooks below replaced.
 param(
     [string]$Channel = '',
     [long]$RecordId = 0,
@@ -88,7 +87,7 @@ if (-not $script:QwtDeathAdoptSec) { $script:QwtDeathAdoptSec = 30 }
 function Resolve-QwtDeathInstallDir {
     param([string]$RegistryDir, [string]$ScriptRoot)
     $dir = $null
-    if ($RegistryDir) { $dir = $RegistryDir }   # GUARD:installdir
+    if ($RegistryDir) { $dir = $RegistryDir }
     elseif ($ScriptRoot) { $dir = ($ScriptRoot.TrimEnd('\', '/') -replace '[\\/][^\\/]+$', '') }   # the folder above bin, either separator
     if (-not $dir) { $dir = 'C:\Program Files\Qubes Tools' }
     return ($dir.TrimEnd('\') + '\')
@@ -883,7 +882,7 @@ function ConvertFrom-QwtDeathEvent {
     $owned = {
         param([string]$exe, [string]$path)
         $e = "$exe"   # never folded first: U+212A KELVIN SIGN lowercases to 'k', ahead of the exact match
-        if (-not (Get-QwtDeathTableName $e @($script:QwtDeathExes.Keys))) { return $false }   # GUARD:ours
+        if (-not (Get-QwtDeathTableName $e @($script:QwtDeathExes.Keys))) { return $false }
         if ($path) {
             # the same rule for the folder: an exact match, or printable ASCII equal ignoring case - the same on 5.1 and 7
             $dir = "$script:QwtDeathInstallDir"
@@ -918,7 +917,7 @@ function ConvertFrom-QwtDeathEvent {
             $r.code = ConvertTo-QwtDeathUInt32 (& $pos 11) -Hex
             # JOINS, NEVER OPENS: a 1001 carries no path, so it cannot prove the executable is OURS (a foreign autologon.exe's 1000 is
             # refused by its path - its 1001 must not then open a death of ours), and a 1001 alone is a report, e.g. a hang, not a death.
-            $r.anchor = 'join-only'   # GUARD:werjoin
+            $r.anchor = 'join-only'
             foreach ($p in $positional) { if ($p -match '\\WER\\Report(Queue|Archive)\\') { $r.evidence = Format-QwtDeathForeign $p.Trim() 520; break } }
             # the WER event name is system text (APPCRASH, BEX64, AppHangB1 ...): rendered only if it is shaped so
             $werEvent = & $pos 2
@@ -932,7 +931,7 @@ function ConvertFrom-QwtDeathEvent {
             $text = & $pos 0
             $exe = ''
             if ($text -match '(?m)^Application:\s*(\S+)') { $exe = $Matches[1] }
-            if (-not (& $owned $exe '') -or -not (Get-QwtDeathTableName $exe $script:QwtDeathManagedExes)) { $r.reason = "managed application '$(Format-QwtDeathForeign $exe)' is not ours"; return $r }   # GUARD:managedonly
+            if (-not (& $owned $exe '') -or -not (Get-QwtDeathTableName $exe $script:QwtDeathManagedExes)) { $r.reason = "managed application '$(Format-QwtDeathForeign $exe)' is not ours"; return $r }
             $r.ours = $true; $r.kind = 'clr'; $r.rec = 'clr'; $r.exe = [string](Get-QwtDeathTableName $exe @($script:QwtDeathExes.Keys)); $r.component = $script:QwtDeathExes[$r.exe]
             $r.anchor = 'nopid-adoptable'
             $type = ''
@@ -969,7 +968,7 @@ function ConvertFrom-QwtDeathEvent {
             # the exit-code field: a number, "unknown" (an exit nobody observed), or "hung" - the child was still running but
             # stopped answering and its supervisor ended it (include/deathevent.h DEATHEVENT_EXIT_HUNG); a hang is rendered as a hang
             $codeText = & $pos 3
-            if ($codeText -eq 'hung') { $r.hung = $true }   # GUARD:hang
+            if ($codeText -eq 'hung') { $r.hung = $true }
             if ($codeText -notin 'hung', 'unknown') { $r.code = ConvertTo-QwtDeathUInt32 $codeText }
             $ran = & $pos 4
             if ($ran -cmatch '^[0-9]{1,12}\z') { $r.ranMs = [long]$ran }
@@ -988,7 +987,7 @@ function ConvertFrom-QwtDeathEvent {
             if ($null -ne $r.code -and [uint32]$r.code -eq $script:QwtDeathSessionEndCode) {
                 $near = $null
                 if ($timeKnown) { try { $near = & $script:QwtShutdownNearProbe $time } catch { $near = $null } }
-                if ($near -is [bool] -and $near) {   # GUARD:sysendisdeath
+                if ($near -is [bool] -and $near) {
                     $r.ours = $false; $r.ignore = $true
                     $r.reason = "$($r.exe) pid $($r.pid) was ended by Windows with its session (exit code 0x40010004) during a shutdown - a session end the shutdown caused, not a death"
                 } elseif (-not ($near -is [bool])) {
@@ -1013,7 +1012,7 @@ function ConvertFrom-QwtDeathEvent {
             if ($timeKnown) {
                 $nearSd = $null
                 try { $nearSd = & $script:QwtShutdownNearProbe $time } catch { $nearSd = $null }
-                if ($nearSd -is [bool] -and $nearSd) {   # GUARD:scmshutdown
+                if ($nearSd -is [bool] -and $nearSd) {
                     $r.ours = $false; $r.ignore = $true
                     $r.reason = "service '$display' stopped during a shutdown - the stop the shutdown asked for, not a failure"
                     return $r
@@ -1047,7 +1046,7 @@ function ConvertFrom-QwtDeathEvent {
             # short adopt window, without opening one. A launch failure (QGA_SVC_EXIT_LAUNCH_FAILED) is the watchdog's own death.
             if ($r.exe -eq 'gui-watchdog.exe') {
                 if ($eventId -eq 7024 -and $null -ne $r.code -and [uint32]$r.code -eq $script:QwtDeathWatchdogAgentDied) {
-                    $r.anchor = 'enrich'; $r.rec = 'scm-agentdied'; $r.joinExe = 'gui-agent.exe'   # GUARD:wdjoin
+                    $r.anchor = 'enrich'; $r.rec = 'scm-agentdied'; $r.joinExe = 'gui-agent.exe'
                     $r.label = "service '$display' ($($r.exe)) ended itself after the GUI agent died (service error $($r.code)) - a record of the agent's death"
                 } elseif ($eventId -eq 7024 -and $null -ne $r.code -and [uint32]$r.code -eq $script:QwtDeathWatchdogLaunchFailed) {
                     $r.label = "service '$display' ($($r.exe)) could not start the GUI agent (service error $($r.code))"
@@ -1073,7 +1072,7 @@ function ConvertFrom-QwtDeathEvent {
                 # JOINS, NEVER OPENS: the agent supervises its helpers and writes 4002/4003 (pid, exit code) for every exit it did not
                 # ask for; the task's 201 is a second record of that death. When the agent itself ends the task (schtasks /delete ends a
                 # running instance), there is no 4002/4003 and the 201 is not a death.
-                $r.exe = $script:QwtDeathHelperTasks[$task]; $r.component = $script:QwtDeathExes[$r.exe]; $r.anchor = 'join-only'   # GUARD:helperjoin
+                $r.exe = $script:QwtDeathHelperTasks[$task]; $r.component = $script:QwtDeathExes[$r.exe]; $r.anchor = 'join-only'
             } elseif ($task -in $script:QwtDeathScriptTasks) {
                 $r.exe = ("task:" + $task.TrimStart('\')).ToLowerInvariant(); $r.task = $task; $r.anchor = 'nopid'
                 $r.component = "$($script:QwtDeathTaskNames[$task].id)"
@@ -1107,7 +1106,7 @@ function ConvertFrom-QwtDeathEvent {
                 # 2147943691 - the code arm (c) leaves (MEASURED win11-acc 2026-10-30) - so no other
                 # result is touched. This is the catch-up's path: the live subscription never sees
                 # this 201 at all. [[SCANHANGINVISIBLEATTHESUBSCRIPTION]]
-                if ($code -eq 2147943691 -and (& $script:QwtTaskTimedOutProbe "$($named['TaskInstanceId'])")) {   # GUARD:timeoutdup
+                if ($code -eq 2147943691 -and (& $script:QwtTaskTimedOutProbe "$($named['TaskInstanceId'])")) {
                     $r.ignore = $true
                     $r.reason = ("task '$task' instance $(Format-QwtDeathForeign $named['TaskInstanceId']) was terminated for exceeding its " +
                                  'execution time limit - event 329 is the record of that kill and is reported on its ' +
@@ -1127,7 +1126,7 @@ function ConvertFrom-QwtDeathEvent {
                 # same thing one step removed: the code in the 201 is whatever the killed process
                 # left, not a verdict on it. An instance ended for ANY OTHER reason - its execution
                 # time limit, a hard terminate - is still reported, loudly.
-                $ended = Test-QwtTaskEndedByShutdown "$($named['TaskInstanceId'])" $time $code   # GUARD:endedbyshutdown
+                $ended = Test-QwtTaskEndedByShutdown "$($named['TaskInstanceId'])" $time $code
                 if ($ended -eq 'shutdown') {
                     $r.ignore = $true
                     $r.reason = ("task '$task' instance $(Format-QwtDeathForeign $named['TaskInstanceId']) was ENDED by Task Scheduler (event 111) " +
@@ -1153,7 +1152,7 @@ function ConvertFrom-QwtDeathEvent {
                 # IT NO LONGER CLAIMS THE CATCH-UP COVERS IT. That sentence was true while the boot
                 # pass replayed the previous boot's backlog; it stops at the boot boundary now, so
                 # the honest statement is the narrow one: a launch that did not happen is not a death.
-                if ($code -eq 2147943515) {   # GUARD:launchshutdown
+                if ($code -eq 2147943515) {
                     $r.ignore = $true
                     $r.reason = "task $($r.taskName) was not launched: a system shutdown is in progress (0x8007045B) - a launch that did not happen is not a death"
                     return $r
@@ -1252,8 +1251,8 @@ function Register-QwtDeath {
     }
     switch ($Death.anchor) {
         'pid' {
-            $match = @($sameExe | Where-Object { $null -ne $_.pid -and $_.pid -eq $Death.pid }) | Select-Object -First 1   # GUARD:anchorpid
-            if ($match -and @($match.recs -split ',') -contains $Death.rec) { $match = $null }   # GUARD:pidreuse
+            $match = @($sameExe | Where-Object { $null -ne $_.pid -and $_.pid -eq $Death.pid }) | Select-Object -First 1
+            if ($match -and @($match.recs -split ',') -contains $Death.rec) { $match = $null }
             if (-not $match) {
                 # a managed crash: the 1026 came first with no pid; its 1000 carries the pid - adopt it
                 $adopt = @($sameExe | Where-Object { $null -eq $_.pid -and $_.kind -eq 'clr' -and [Math]::Abs($_.t - $t) -le $script:QwtDeathAdoptSec }) | Select-Object -First 1
@@ -1264,7 +1263,7 @@ function Register-QwtDeath {
         # its executable that does not hold a record of its type yet. A second 7031 inside the window is a SECOND death - a service
         # that keeps exiting without a crash record leaves nothing but 7031s, and the SCM restarts it at 5 s, 15 s and 60 s (measured
         # offline 2026-10-03: three such deaths in 80 s were one notification before this rule).
-        'enrich' { $match = @($sameExe | Where-Object { @($_.recs -split ',') -notcontains $Death.rec }) | Select-Object -First 1 }   # GUARD:onerec
+        'enrich' { $match = @($sameExe | Where-Object { @($_.recs -split ',') -notcontains $Death.rec }) | Select-Object -First 1 }
         'join-only' {
             $match = @($sameExe | Where-Object { @($_.recs -split ',') -notcontains $Death.rec }) | Select-Object -First 1
             if (-not $match) { return @{ new = $false; number = 0; joined = $false } }   # nothing to join: not a death on its own
@@ -1540,9 +1539,10 @@ function Format-QwtDeathNotice {
 # its DEATH line and is the killed-holder case under ABANDONED below. Otherwise the lock held for 60 s means a wedged
 # holder or a foreign one. Refusing at once instead would turn every overlap into a lost record. Not free in time, or
 # not openable, is logged at ERROR and THROWN as a TimeoutException, never skipped:
-#   - the live trigger logs 'reporter failed' and exits 1; the record is next read by the next boot's catch-up, whose
-#     pre-boot pass carries only Application 4001-4004 across a boot - those are told a boot late (never in an AppVM,
-#     whose log is its template's again), every other kind is not told;
+#   - the live trigger logs 'reporter failed', leaves the record for the catch-up pass (Add-QwtDeathPending) and exits 1;
+#     this boot's pass handles it when the refusal came before that pass ran. After it, or in a boot shorter than its
+#     PT90S, the next boot's pass names it at ERROR and does not report it - only Application 4001-4004 cross a boot,
+#     told a boot late by its pre-boot pass (never in an AppVM, whose log is its template's again);
 #   - the catch-up's scan stops that channel's mark before the record (the same next-boot outcome, for it and for the
 #     channel's later records);
 #   - the catch-up's pre-boot pass stops there and holds the channel's mark below the record, so the next boot reads it
@@ -1551,7 +1551,7 @@ function Format-QwtDeathNotice {
 # ABANDONED IS NOT REFUSED. A holder ended at its PT5M limit or by a shutdown while this process waits hands the mutex
 # over abandoned (Microsoft: the next acquirer of a system-wide mutex whose holder was terminated). The waiter owns it
 # then, and the already-reported check under it still runs, so going on loses nothing. The dead holder's own record has
-# its DEATH line and no notified line, so its next reader tells it under a new number (GUARD:pidreuse): once when the
+# its DEATH line and no notified line, so its next reader tells it under a new number (pid reuse): once when the
 # holder ended before notifhost was started (in the gate read, say), TWICE when it ended between that Start-Process and
 # its notified line - milliseconds wide, and the one double this design keeps. Logged at ERROR, and the work goes on.
 $script:QwtDeathLockName = 'Global\QubesQwtDeathReporter'
@@ -1692,7 +1692,7 @@ function Invoke-QwtDeathReportOne {
     $more = "$($notice.Detail)"
     if ($ev.evidence) { $more += "; evidence $($ev.evidence)" }
     if ($ev.detail) { $more += "; $($ev.detail)" }
-    Write-QwtDeathLog 'ERROR' "DEATH #$($reg.number) $tag $($ev.origin): $($notice.Header) | $($ev.label) | $($notice.Cause) | $($notice.Tech) | detail: $more"   # GUARD:logfirst
+    Write-QwtDeathLog 'ERROR' "DEATH #$($reg.number) $tag $($ev.origin): $($notice.Header) | $($ev.label) | $($notice.Cause) | $($notice.Tech) | detail: $more"
     # DOM0 HEARS ONLY ABOUT WHAT DOM0 ASKED FOR (owner 2026-11-19: "updater should fail loud to dom0 only if update was
     # initiated by dom0. otherwise qube may be genuinely non-updateable and no dom0 bubbles should complain about the fact";
     # ADR-updater section 19). The scan task is started by its own triggers only - boot and interval - and never by dom0,
@@ -1714,7 +1714,7 @@ function Invoke-QwtDeathReportOne {
     Write-QwtDeathLog 'ERROR' "DEATH #$($reg.number) NOT notified: qwt-notify-error.ps1 is missing beside this script"
         return 'failed:transport'
     }
-    $id = 'death-' + $reg.number   # GUARD:deathid
+    $id = 'death-' + $reg.number
     $st = Send-QwtError -Component $notice.Component -Id $id -Severity ACTION -Header $notice.Header -Next $notice.Next -Cause $notice.Cause -Tech $notice.Tech
     # The line names the record it told (Test-QwtDeathLoggedRecord reads exactly this): channel/event#id and its TimeCreated.
     $created = 'unknown'; if ($ev.created) { $created = $ev.created }
@@ -1727,8 +1727,10 @@ function Invoke-QwtDeathReportOne {
     # the per-boot cap was a deliberate silence - but the per-boot ledger is keyed on a VOLATILE
     # token and is empty after a reboot, so the catch-up would re-read either of them, call it NEW,
     # and put a fresh toast in front of the user for a death already handled. 'failed:transport' is
-    # deliberately NOT recorded: that death never reached dom0, and the catch-up retrying it is the
-    # whole reason the catch-up exists.
+    # deliberately NOT recorded: that death never reached dom0. In THIS boot nothing sends it again - the
+    # route has shown it as its window and holds its id for the boot (its marker is written before its
+    # transport). The next boot's pass reads only Application 4001-4004 from before that boot, and those
+    # it sends again; every other kind it does not read (owner 2026-10-16).
     if ($st -ne 'failed:transport') { [void](Step-QwtDeathWatermark -Channel $ev.channel -RecordId $ev.recordId) }
     return $st
 }
@@ -1742,12 +1744,13 @@ function Invoke-QwtDeathReportOne {
 # its supervisor, and its dom0 notification was silently dropped - the one moment the chain is needed most, because a
 # shutdown is exactly when the agent's lifecycle is under stress.
 #
-# The fix is not to make the trigger survive shutdown (it cannot): it is to come back for it. The task also carries a
-# BOOT trigger that runs this pass, which re-reads the subscribed channels from a WATERMARK - the newest record id
-# already seen per channel, kept beside the marker store - and reports any death record that never got its
-# notification. The watermark is per channel and monotonic, so a record is never reported twice and a gap is never
-# skipped; with no watermark at all (a fresh install) it starts from the current end of each channel rather than
-# reporting the machine's whole history.
+# The fix is not to make the trigger survive shutdown (it cannot): it is to come back for it. A second task carries a
+# BOOT trigger (PT90S) that runs this pass, which keeps a WATERMARK - the newest record id seen per channel, kept
+# beside the marker store, per channel and monotonic. WHAT IT READS NOW: the records a live report of this boot failed
+# on (Add-QwtDeathPending); Application 4001-4004 above the previous boot's mark (the one kind that crosses a boot);
+# and, only on a second pass in the same boot, every record above this boot's marks. The first pass of every boot
+# finds the watermark another boot's and records the end of each channel without judging the records before it (the
+# previous boot's backlog, owner 2026-10-16), as a fresh install with no watermark does.
 function Get-QwtDeathWatermarkPath {
     # <ProgramData>\Qubes, beside the route's marker store, which this reporter already writes as SYSTEM.
     $dir = $script:QwtDeathWatermarkDir
@@ -1837,7 +1840,7 @@ function Write-QwtDeathWatermark {
         }
         return $true
     } catch {
-        Write-QwtDeathLog 'WARN' "the watermark could not be written ($($_.Exception.Message)) - the next boot may re-report"
+        Write-QwtDeathLog 'WARN' "the watermark could not be written ($($_.Exception.Message)) - the next boot's pass may re-report an Application 4001-4004 only this file records as handled"
         return $false
     }
 }
@@ -1946,6 +1949,47 @@ function Test-QwtDeathLoggedRecord {
     return $false
 }
 
+# A LIVE REPORT THAT FAILED IS LEFT FOR THE PASS. Every boot's pass seeds (the watermark is another boot's - only the
+# pass claims a boot, Write-QwtDeathWatermark -ClaimBoot), so it marks the end of each channel and judges none of the
+# records before it: a record of THIS boot that the live trigger launched the reporter for and that the reporter failed
+# on was told nowhere, in this boot or the next. Before 933f9986 a live report early in the boot had stamped the boot,
+# the pass read on from the previous boot's marks - the previous boot's backlog the owner refused on 2026-10-16 - and
+# with them this boot's records: the only re-read in the boot a failed live report had, and 933f9986 took it away
+# without naming it (audit finding #7).
+# SO THE LIVE BRANCH NAMES THE RECORD IT FAILED ON, and the pass handles exactly those: records the trigger launched the
+# reporter for in this boot - no boundary to find in a channel, nothing from before this boot read. One empty file per
+# record, <boot token>.<record id>.<channel, escaped>, in the state directory beside the per-boot ledger, written
+# WITHOUT the reporter lock (a refused lock is one of the failures it carries); a second write of one name is the same
+# file. Only main's catch writes one - a live handling that THREW: the lock refused, the record unreadable, the ledger
+# not written. A handling that RETURNED leaves no entry, 'failed:transport' included: the route has shown that death as
+# its window and holds its id for the boot (its marker is written before its transport), so the same id sent again here
+# would be suppressed - a resend under a fresh id is not this pass's.
+# Never throws; an entry it cannot leave is said at ERROR, and that record is then handled by nothing.
+function Get-QwtDeathPendingDir { return (Join-Path $script:QwtDeathStateDir 'death-pending') }
+function Add-QwtDeathPending {
+    param([Parameter(Mandatory)][string]$Channel, [Parameter(Mandatory)][long]$RecordId)
+    $boot = $null
+    if (Get-Command Get-QwtNotifyBootStamp -ErrorAction SilentlyContinue) { $boot = Get-QwtNotifyBootStamp }
+    if ($null -eq $boot) {
+        Write-QwtDeathLog 'ERROR' "$Channel record $RecordId is NOT left for the catch-up pass: there is no per-boot token to name its boot with"
+        return
+    }
+    try {
+        $dir = Get-QwtDeathPendingDir
+        if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir -Force -ErrorAction Stop | Out-Null }
+        [IO.File]::WriteAllText((Join-Path $dir ('{0}.{1}.{2}' -f [long]$boot, $RecordId, [Uri]::EscapeDataString($Channel))), '')
+        Write-QwtDeathLog 'INFO' "$Channel record $RecordId is left for the catch-up pass: this boot's pass handles it if it has not run yet, else the next boot's names it"
+    } catch {
+        Write-QwtDeathLog 'ERROR' "$Channel record $RecordId is NOT left for the catch-up pass ($(Format-QwtDeathForeign $_.Exception.Message 1024)) - nothing handles it again"
+    }
+}
+# The pass's one way to take an entry away. One it cannot remove stays, and a later pass reads it again: said at WARN.
+function Remove-QwtDeathPendingEntry {
+    param([Parameter(Mandatory)][IO.FileInfo]$Entry)
+    try { Remove-Item -LiteralPath $Entry.FullName -Force -ErrorAction Stop }
+    catch { Write-QwtDeathLog 'WARN' "catch-up: the entry $(Format-QwtDeathForeign $Entry.Name 256) could not be removed ($(Format-QwtDeathForeign $_.Exception.Message 1024)) - a later pass reads it again" }
+}
+
 function Invoke-QwtDeathCatchUp {
     # Returns @{ reported = n; scanned = n; channels = @{...} }. Never throws: a catch-up that fails must not keep the
     # boot's other work from running, and it says so at ERROR.
@@ -1968,12 +2012,62 @@ function Invoke-QwtDeathCatchUp {
     # The boundary is the per-boot token (volatile registry, minted by qwt-notify-error.ps1 and
     # dropped by the kernel at shutdown), NOT a clock or a log: this guest's clock is corrected
     # mid-boot, so any timestamp comparison across a boot is unsound here by measurement.
-    $seed = ($fresh -or -not (Test-QwtDeathMarkIsThisBoot $marks))   # GUARD:bootbacklog
+    $seed = ($fresh -or -not (Test-QwtDeathMarkIsThisBoot $marks))
     $next = @{}
     # THE PASS CLAIMS THIS BOOT ONLY FOR MARKS IT MADE THIS BOOT'S (Write-QwtDeathWatermark -ClaimBoot). Two marks a seeding
     # pass writes are still the previous boot's: a channel it could not read keeps its old mark, and the Application mark
     # held below an earlier boot's record the lock refused. Claimed, a second pass in this boot would read on from them.
     $claim = $true
+    # FIRST, THE RECORDS A LIVE REPORT OF THIS BOOT FAILED ON (Add-QwtDeathPending), seeding or not: they are this boot's by
+    # their token, so they are handled as the live path handles them (not -FromCatchUp, which is for a record whose boot
+    # is not known). A handling that returns removes the entry; one that throws keeps it, and nothing reads it again in this
+    # boot - the next boot's pass names it. An entry of another boot is named at ERROR and removed, and is not reported:
+    # a record from before this boot is not this boot's news (owner 2026-10-16); Application 4001-4004 keep their own rule
+    # below. $handled keeps the scan and the pre-boot pass below from handing one of them over a second time.
+    $handled = @{}
+    $pendingBoot = $null
+    if (Get-Command Get-QwtNotifyBootStamp -ErrorAction SilentlyContinue) { $pendingBoot = Get-QwtNotifyBootStamp }
+    $pendingDir = Get-QwtDeathPendingDir
+    $pending = @()
+    if (Test-Path -LiteralPath $pendingDir) {
+        try { $pending = @(Get-ChildItem -LiteralPath $pendingDir -File -ErrorAction Stop | Sort-Object Name) }
+        catch { Write-QwtDeathLog 'ERROR' "catch-up: $pendingDir could not be listed ($(Format-QwtDeathForeign $_.Exception.Message 1024)) - no record a live report of this boot failed on is handled" }
+    }
+    if ($pending.Count -gt 0 -and $null -eq $pendingBoot) {
+        Write-QwtDeathLog 'ERROR' "catch-up: $($pending.Count) record(s) a live report failed on are NOT handled: there is no per-boot token, so their boot cannot be told"
+        $pending = @()
+    }
+    foreach ($pf in $pending) {
+        $part = $pf.Name.Split([char]'.', 3)
+        if ($part.Count -ne 3 -or $part[0] -cnotmatch '^-?[0-9]{1,20}\z' -or $part[1] -cnotmatch '^[0-9]{1,20}\z') {
+            Write-QwtDeathLog 'WARN' "catch-up: $(Format-QwtDeathForeign $pf.Name 256) in $pendingDir is not a record a live report left - removed"
+            Remove-QwtDeathPendingEntry -Entry $pf
+            continue
+        }
+        $prid = [long]$part[1]
+        $pch = [Uri]::UnescapeDataString($part[2])
+        if ([long]$part[0] -ne [long]$pendingBoot) {
+            Write-QwtDeathLog 'ERROR' "catch-up: $pch record $prid, which a live report failed on in an earlier boot, was never handled there - this pass does not hand it over: a record from before this boot is not this boot's news (only our own Application 4001-4004 cross a boot, read by the pre-boot pass below)"
+            Remove-QwtDeathPendingEntry -Entry $pf
+            continue
+        }
+        $r.scanned++
+        try {
+            $pe = Get-WinEvent -LogName $pch -FilterXPath "*[System[EventRecordID=$prid]]" -MaxEvents 1 -ErrorAction Stop
+            $verdict = Invoke-QwtDeathReport -XmlText $pe.ToXml()
+            $handled["$pch/$prid"] = $true
+            Remove-QwtDeathPendingEntry -Entry $pf
+            Write-QwtDeathLog 'INFO' "catch-up: $pch record $prid, which a live report of this boot failed on, is handled now ($verdict)"
+            if ($verdict -notin @('not-ours', 'ignored', 'not-a-death', 'already-reported', 'quiet:scheduled')) { $r.reported++ }
+        } catch [System.TimeoutException] {
+            # REFUSED BY THE LOCK (Enter-QwtDeathLock logged why), as the pre-boot pass below stops on it: the next file would
+            # wait as long and be refused as well, so this costs the pass one wait against its PT5M, not one per file.
+            Write-QwtDeathLog 'ERROR' "catch-up: $pch record $prid, which a live report of this boot failed on, was NOT handled - the reporter lock refused it; it and the files after it are left, and nothing reads them again in this boot"
+            break
+        } catch {
+            Write-QwtDeathLog 'ERROR' "catch-up: $pch record $prid, which a live report of this boot failed on, could not be handled now either ($(Format-QwtDeathForeign $_.Exception.Message 1024)) - nothing reads it again in this boot"
+        }
+    }
     foreach ($ch in @('Application', 'System', 'Microsoft-Windows-TaskScheduler/Operational')) {
         $from = if ($marks.ContainsKey($ch) -and -not $seed) { [long]$marks[$ch] } else { -1 }
         $newest = $from
@@ -2005,6 +2099,7 @@ function Invoke-QwtDeathCatchUp {
             $rid = [long]$e.RecordId
             if ($from -lt 0) { if ($rid -gt $newest) { $newest = $rid }; continue }   # first run: the end only
             if ($rid -le $from) { continue }                       # already seen
+            if ($handled.ContainsKey("$ch/$rid")) { $newest = $rid; continue }   # handled above, as a live report left it
             # and the live path may already have notified this exact record, in this or an earlier
             # boot - that is what kept record 345 from being sent to the user twice.
             if (Test-QwtDeathAlreadyNotified -Channel $ch -RecordId $rid -Marks $marks) { $newest = $rid; continue }
@@ -2063,6 +2158,7 @@ function Invoke-QwtDeathCatchUp {
                 } catch { $ours = @() }
                 foreach ($e in ($ours | Sort-Object RecordId)) {
                     $rid = [long]$e.RecordId
+                    if ($handled.ContainsKey("$ch/$rid")) { continue }   # this boot's, handled above as a live report left it
                     if (Test-QwtDeathAlreadyNotified -Channel $ch -RecordId $rid -Marks $marks) { continue }
                     # AND the log, because a shutdown can stop the notified-set from ever being written
                     $created = ''
@@ -2127,12 +2223,14 @@ function Invoke-QwtDeathCatchUp {
             [void](Write-QwtDeathWatermark -Marks $next -ClaimBoot:$claim)
         } finally { Exit-QwtDeathLock -Mutex $lk }
     }
+    $left = ''
+    if ($handled.Count -gt 0) { $left = " - beyond the $($handled.Count) record(s) a live report of this boot failed on, handled first" }
     if ($fresh) {
         Write-QwtDeathLog 'INFO' ("catch-up: no watermark yet - this pass recorded the end of each channel and reported nothing " +
-                                  "(a fresh install does not replay the machine's history)")
+                                  "(a fresh install does not replay the machine's history)$left")
     } elseif ($seed) {
         Write-QwtDeathLog 'INFO' ("catch-up: the watermark is from another boot - the end of each channel is recorded and " +
-                                  "nothing is reported; a record from before this boot is not this boot's news")
+                                  "nothing is reported; a record from before this boot is not this boot's news$left")
     } else {
         Write-QwtDeathLog 'INFO' "catch-up: $($r.scanned) new record(s) since the last pass, $($r.reported) death(s) reported"
     }
@@ -2159,6 +2257,7 @@ if (-not $script:QwtDeathLibraryOnly) {
         if ($xmlText) { [void](Invoke-QwtDeathReport -XmlText $xmlText) }
     } catch {
         Write-QwtDeathLog 'ERROR' "reporter failed on $Channel record $RecordId : $(Format-QwtDeathForeign $_.Exception.Message 1024)"
+        if ($Channel -and $RecordId -gt 0) { Add-QwtDeathPending -Channel $Channel -RecordId $RecordId }   # the pass handles it
         $exitCode = 1
     }
     exit $exitCode

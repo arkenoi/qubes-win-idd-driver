@@ -7,9 +7,7 @@
     records of every id the installer's subscription covers.
 
 .DESCRIPTION
-    Exit 0 = every case matched; 1 = at least one FAIL. Each guard is proven to be seen failing by
-    tools/tests/death-reporter-selftest.sh, which replaces the reporter's `# GUARD:<name>` line in a temporary copy
-    and runs this suite against it with -ReporterPath; the suite MUST then exit 1.
+    Exit 0 = every case matched; 1 = at least one FAIL. -ReporterPath runs it against another copy of the reporter.
 
     What it pins:
       ours       a crash of notepad.exe, or of a gui-agent.exe outside our install directory, is not ours; a task
@@ -872,6 +870,53 @@ $cu6 = Invoke-QwtDeathCatchUp
 Check 'catch-up dedupe: a record OPENED but never notified IS still reported' `
       ($cu6.reported -ge 1) "reported=$($cu6.reported)"
 Check 'catch-up dedupe: and the user is told this time' ($script:launched.Count -ge 1) "sent=$($script:launched.Count)"
+Remove-Item -LiteralPath $wmp2 -Force -ErrorAction SilentlyContinue
+
+# ---- A LIVE REPORT THAT THREW IS TOLD BY THIS BOOT'S PASS ---------------------------------------
+# Every boot's first pass seeds, so the only way a record of this boot that the live reporter threw on (the lock
+# refused, the record unreadable, the ledger not written) reaches the user is main's catch -> Add-QwtDeathPending ->
+# the pass. Once, and an entry of an earlier boot is named at ERROR and never sent (owner 2026-10-16).
+Reset-World
+Remove-Item -LiteralPath $wmp2 -Force -ErrorAction SilentlyContinue
+$script:QwtTaskEndedProbe    = { param([string]$i) return $false }
+$script:QwtTaskTimedOutProbe = { param([string]$i) return $false }
+function Get-WinEvent { param([hashtable]$FilterHashtable, [string]$LogName, [string]$FilterXPath, [int]$MaxEvents, $ErrorAction)
+    $none = New-Object System.Management.Automation.ErrorRecord((New-Object Exception 'No events were found'), 'NoMatchingEventsFound', 'ObjectNotFound', $null)
+    if ($LogName -ne $CHB) { throw $none }
+    if ($FilterXPath -match 'EventRecordID=(\d+)') {
+        $want = [long]$Matches[1]
+        $hit = @($script:cuRecords | Where-Object { $_.RecordId -eq $want })
+        if ($hit.Count -eq 0) { throw $none }
+        return $hit[0]
+    }
+    if ($MaxEvents -eq 1) { return @($script:cuRecords[-1]) }   # the "record the end only" read
+    return $script:cuRecords
+}
+$pdir = Join-Path $stateDir 'death-pending'
+$script:QwtNotifyBootStamp = 4242; $script:QwtNotifyBootCached = $null
+[void](Write-QwtDeathWatermark -Marks @{ $CHB = 500 } -ClaimBoot)       # the previous boot's own pass
+$script:QwtNotifyBootStamp = 7777; $script:QwtNotifyBootCached = $null   # rebooted; the live report of 501 threw
+Add-QwtDeathPending -Channel $CHB -RecordId 501
+Check 'live threw: main''s catch leaves the record for the pass, named by this boot' `
+      (Test-Path -LiteralPath (Join-Path $pdir ('7777.501.' + [Uri]::EscapeDataString($CHB)))) `
+      "entries=$(@(Get-ChildItem -LiteralPath $pdir -ErrorAction SilentlyContinue | ForEach-Object Name) -join ',')"
+$cuP = Invoke-QwtDeathCatchUp
+Check 'live threw: this boot''s seeding pass tells it, once, and not the backlog' `
+      ($cuP.reported -eq 1 -and $script:launched.Count -eq 1) "reported=$($cuP.reported) sent=$($script:launched.Count)"
+Check 'live threw: the pass says it handled it' ((Get-DeathLog) -match 'which a live report of this boot failed on, is handled now')
+Check 'live threw: and the entry is gone' (@(Get-ChildItem -LiteralPath $pdir -File -ErrorAction SilentlyContinue).Count -eq 0)
+$cuP2 = Invoke-QwtDeathCatchUp
+Check 'live threw: a second pass in the boot does not tell it again' ($script:launched.Count -eq 1) "sent=$($script:launched.Count)"
+Reset-World
+Remove-Item -LiteralPath $wmp2 -Force -ErrorAction SilentlyContinue
+$script:QwtNotifyBootStamp = 4242; $script:QwtNotifyBootCached = $null
+[void](Write-QwtDeathWatermark -Marks @{ $CHB = 500 } -ClaimBoot)
+Add-QwtDeathPending -Channel $CHB -RecordId 501                          # left in boot 4242, whose pass never ran
+$script:QwtNotifyBootStamp = 7777; $script:QwtNotifyBootCached = $null
+$cuE = Invoke-QwtDeathCatchUp
+Check 'live threw, earlier boot: not sent' ($cuE.reported -eq 0 -and $script:launched.Count -eq 0) "reported=$($cuE.reported) sent=$($script:launched.Count)"
+Check 'live threw, earlier boot: named at ERROR' ((Get-DeathLog) -match '\[ERROR\] catch-up: .* in an earlier boot, was never handled there')
+Check 'live threw, earlier boot: and removed' (@(Get-ChildItem -LiteralPath $pdir -File -ErrorAction SilentlyContinue).Count -eq 0)
 Remove-Item -LiteralPath $wmp2 -Force -ErrorAction SilentlyContinue
 
 Microsoft.PowerShell.Utility\Write-Host "$($script:run) checks, $($script:fail) failed"

@@ -24,9 +24,8 @@
 # honest way to prove a refactor of the lookup did not silently turn a skip into a failure (or the
 # reverse). Run the same suites in a worktree at the old sha and diff the exit codes.
 #
-# RUN IT ALONE. The per-suite cap is 300 s and death-reporter-selftest.sh needs ~210 s of that, so a
-# second heavy job on this qube turns it into an rc=124 that reads exactly like a defect. That cost a
-# re-measurement on 2026-10-25.
+# RUN IT ALONE. The per-suite cap is 300 s, and a second heavy job on this qube turns a slow suite into
+# an rc=124 that reads exactly like a defect.
 set -uo pipefail
 cd "$(git rev-parse --show-toplevel 2>/dev/null || echo .)" || exit 2
 
