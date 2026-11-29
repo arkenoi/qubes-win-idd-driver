@@ -296,6 +296,10 @@
             # qubes.WaitForSession holds the bare command 'wait-for-logon.exe'; the MSI substitution
             # (stage-qwt-repo.ps1) replaces every wxs ref of that leaf, so no stock copy remains.
             'src/qubes-rpc-services/wait-for-logon' = 'msi-image/PFiles64/Qubes Tools/qubes-rpc-services/wait-for-logon.exe'
+            # The default-user mismatch notice: compiled into qrexec-wrapper.exe and wait-for-logon.exe (both
+            # vcxproj name it), both staged from our build. DirBinaries is 1:1, so it maps to qrexec-wrapper.exe as
+            # the representative, the io.c reasoning above; wait-for-logon.exe is covered by its own row.
+            'src/qubes-rpc-services/common' = 'msi-image/PFiles64/Qubes Tools/bin/qrexec-wrapper.exe'
             # SHARED version resource (packaging/version-stamp): included by every core-agent
             # project so each exe carries FILEVERSION == the release. It is not a per-binary
             # directory like the entries above, so DirBinaries - which is 1:1 by construction -
