@@ -112,7 +112,8 @@ public static class QwtErrBox {
 '@
         }
         $sid = [QwtErrBox]::WTSGetActiveConsoleSessionId()
-        if ($sid -eq [uint32]0xFFFFFFFF) { return $false }   # no console session: nobody to show it to
+        # [uint32]::MaxValue, never [uint32]0xFFFFFFFF: that literal is Int32 -1 (about_Numeric_Literals), and the cast throws.
+        if ($sid -eq [uint32]::MaxValue) { return $false }   # no console session: nobody to show it to
         $title = $script:QwtNotifyBoxTitlePrefix
         if ($header) { $title = $title + ' - ' + $header }
         $resp = [uint32]0
