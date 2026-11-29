@@ -489,7 +489,7 @@ say "matrix: while it runs its state is $CAMP/matrix/matrix-result.json (the cel
 # matrix.sh takes its own output dir from MATRIX_OUT, not OUT.
 MATRIX_WORK="$WORK" RELEASE_SETUP="$SETUP" RELEASE_ISO="$ISO" RELEASE_COMMIT="$HEAD" \
   CELLS="$CELLS" G10="$G10" G11="$G11" B10="$B10" B11="$B11" MATRIX_OUT="$CAMP/matrix" \
-  POOL_SPACE_RUN="$ACCEPT_ATTEMPT" \
+  POOL_SPACE_RUN="$ACCEPT_ATTEMPT" MATRIX_CALLER=release-acceptance \
   ./mgmt/harness/matrix.sh 2>&1 | tee -a "$CAMP/full.out" >>"$CAMP/runner.log"
 MRC=${PIPESTATUS[0]}
 # MRC goes on to carry this whole script's exit code (a failed feature test sets it to 1), so the

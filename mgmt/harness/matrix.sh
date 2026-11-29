@@ -3600,10 +3600,11 @@ for c in $CELLS; do
   # STICKSCOPE-B
   # AN ACCEPTANCE STOPS AT ITS FIRST PRODUCT-FAIL. The record refuses the cut from that cell on, so
   # every later cell only burns rig hours; the fix is landed and the campaign relaunched.
-  if [ -n "${RELEASE_COMMIT:-}" ] && [ "$((FAIL-INVALID))" -gt 0 ]; then
+  # The acceptance names itself (MATRIX_CALLER): RELEASE_COMMIT cannot say it, every run derives one.
+  if [ "${MATRIX_CALLER:-}" = release-acceptance ] && [ "$((FAIL-INVALID))" -gt 0 ]; then
     say "[ERROR] STOP: product-FAIL=$((FAIL-INVALID)) after cell $c - the record refuses this cut, so no later cell is run"
     say "=== MATRIX: ${PASS:-0} passed, ${FAIL:-0} failed - ABORTED: a product-FAIL in an acceptance run ==="
-    exit 2
+    exit 1
   fi
 done
 # No cell is running from here on: the checks below grade the campaign, and their rows say so.
