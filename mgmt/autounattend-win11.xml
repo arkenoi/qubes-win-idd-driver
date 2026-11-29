@@ -292,6 +292,22 @@
           <Description>test rig: disable UAC so the elevated agent swap works (never ship)</Description>
           <Order>16</Order>
         </SynchronousCommand>
+        <!-- THE TEST ACCOUNT'S PASSWORD MUST NEVER AGE OUT. Windows' default maximum password age
+             is 42 days (measured 2026-10-06 on the win10 image with net accounts). A base is
+             sealed once and cloned for months, and every clone inherits the password's set date,
+             so from day 42 every fresh clone's first boot stops at the sign-in screen: autologon
+             fails on an expired password exactly as on a wrong one. Seen on 2026-11-26, 42 days
+             after both bases were rebuilt (2026-10-15): from that day the first boot of a clean
+             cell's clone no longer signed itself in on either base, until our installer's stage 1,
+             running as SYSTEM, set the account never to expire (inferred from the dates; the
+             account's set date is still to be read on a clone). findings/rig.md puts this fix at
+             image build, in the answer file. An unlimited maximum age is the machine policy, so it
+             holds for every local account, and the line needs no quotes. -->
+        <SynchronousCommand wcm:action="add">
+          <CommandLine>cmd /c net accounts /maxpwage:unlimited</CommandLine>
+          <Description>local passwords never expire (a sealed base is cloned long after it is built)</Description>
+          <Order>17</Order>
+        </SynchronousCommand>
       </FirstLogonCommands>
       <OOBE>
         <HideEULAPage>true</HideEULAPage>
