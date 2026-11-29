@@ -145,6 +145,10 @@ $script:QwtNotifyBoxTitlePrefix = 'Qubes Windows Tools'
 # "this boot". Created REG_OPTION_VOLATILE, so the kernel drops it at shutdown.
 $script:QwtNotifyBootKey = 'SOFTWARE\Invisible Things Lab\Qubes Tools\NotifyErrBoot'
 $script:QwtNotifyBootCached = $null
+# THE MINT LOCK, the same object as QERR_BOOT_MINT_MUTEX / QERR_BOOT_MINT_SDDL in agent/gui-agent/notifyerr.h: every
+# minter holds it across the token's read, mint and write (Get-QwtNotifyBootStamp).
+$script:QwtNotifyBootMintMutex = 'Global\QwtNotifyErrBootMint'
+$script:QwtNotifyBootMintSddl = 'D:P(A;;GA;;;SY)(A;;GA;;;BA)'
 
 # --- qubesdb read (inline mirror of guest/qubesdb-read.ps1 Get-QubesDbValue: this file must be
 #     self-contained on the deployed medium, like the installer and the updater) ----------------
@@ -223,10 +227,21 @@ function Get-QwtNotifyRedactReason {
 # so its existence IS the boot, with no clock arithmetic and nothing to drift.
 # Returns $null when no token can be established; the caller turns that into a loud failure rather
 # than guessing, because without a boot identity neither dedupe nor the cap can be honoured.
+# THE MINT LOCK ($script:QwtNotifyBootMintMutex) is held across the read, the mint and the write, so
+# the first minter of a boot writes the one token and every later process reads it. A lock that
+# cannot be created or opened is $null, as a key that cannot be opened is; a holder that died
+# leaves it abandoned, and the wait still acquires it.
 function Get-QwtNotifyBootStamp {
     if ($null -ne $script:QwtNotifyBootStamp) { return [long]$script:QwtNotifyBootStamp }
     if ($null -ne $script:QwtNotifyBootCached) { return [long]$script:QwtNotifyBootCached }
+    $lock = $null; $held = $false
     try {
+        $sec = New-Object System.Security.AccessControl.MutexSecurity
+        $sec.SetSecurityDescriptorSddlForm($script:QwtNotifyBootMintSddl)
+        $made = $false
+        $lock = [System.Threading.Mutex]::new($false, $script:QwtNotifyBootMintMutex, [ref]$made, $sec)
+        try { $held = $lock.WaitOne() } catch [Threading.AbandonedMutexException] { $held = $true }
+        if (-not $held) { return $null }
         # Registry64 pins the NATIVE view. HKLM\SOFTWARE is WOW64-redirected, so under a 32-bit
         # PowerShell host this would land in Wow6432Node while the x64 agent used the native key -
         # two different tokens, and the cross-language dedupe this key exists for would be gone
@@ -244,9 +259,7 @@ function Get-QwtNotifyBootStamp {
         if ($null -eq $k) { return $null }
         $tok = $k.GetValue('Token', $null)
         if ($null -eq $tok -or [long]$tok -eq 0) {
-            # Mint. Only ever needs to differ from the PREVIOUS boot's token. A mint race costs at
-            # most one duplicate notification - the fail-open direction, deliberately: a duplicate
-            # is a nuisance, a suppressed ACTION error is the defect this route exists to prevent.
+            # Mint, under the lock. Only ever needs to differ from the PREVIOUS boot's token.
             $tok = [long]([DateTime]::UtcNow.Ticks -bxor ([long]$PID -shl 48))
             if ($tok -eq 0) { $tok = 1 }
             $k.SetValue('Token', $tok, [Microsoft.Win32.RegistryValueKind]::QWord)
@@ -255,6 +268,10 @@ function Get-QwtNotifyBootStamp {
         $script:QwtNotifyBootCached = [long]$tok
         return [long]$tok
     } catch { return $null }
+    finally {
+        if ($held) { try { $lock.ReleaseMutex() } catch { } }
+        if ($null -ne $lock) { try { $lock.Dispose() } catch { } }
+    }
 }
 
 # EXACT equality. This was |A-B| -le 120 s over an uptime-derived stamp, which made two boots less

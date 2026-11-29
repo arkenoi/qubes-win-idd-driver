@@ -125,8 +125,11 @@ for log-visibility reasons — so severity is stated explicitly at each call sit
   attempt. The token is minted once per boot in a **volatile registry key** shared by the C and
   PowerShell twins (`QERR_BOOT_KEY`, `HKLM\SOFTWARE\Invisible Things Lab\Qubes Tools\NotifyErrBoot`,
   `REG_OPTION_VOLATILE`: the kernel discards it at shutdown, so its existence *is* the boot) and
-  compared **exactly**; a marker from an earlier boot does not suppress. With no token the route
-  refuses and says so - it never guesses one. Until 2026-09-09 the stamp was uptime-derived
+  compared **exactly**; a marker from an earlier boot does not suppress. Every minter, the agent's
+  and the script's, holds one named mutex (`QERR_BOOT_MINT_MUTEX`, `Global\QwtNotifyErrBootMint`,
+  DACL SYSTEM and Administrators) across the read, the mint and the write, so a boot has one token:
+  two minters at once would each keep their own, and a notice recorded under one would be sent
+  again under the other. With no token the route refuses and says so - it never guesses one. Until 2026-09-09 the stamp was uptime-derived
   (`now − GetTickCount64()`) and compared with a ±120 s tolerance, which made two boots less than
   120 s apart one boot and swallowed the second boot's error (measured on win11-ne, a real reboot
   73 s apart); this section described that retired form until 2026-10-03.
