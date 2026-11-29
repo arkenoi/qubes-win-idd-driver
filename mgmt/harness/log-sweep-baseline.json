@@ -724,25 +724,25 @@
    "regex": "^winutils\\|E\\|[^|]*: qdb_open failed - qubesdb /default-user is not read; a qubesdb failure is fatal: no wait",
    "status": "unsettled",
    "max_per_boot": null,
-   "reason": "NEVER OBSERVED (core-agent b11ff36 is in no build yet), AND DELIBERATELY NOT SILENCED. core-agent/src/qubes-rpc-services/wait-for-logon/wait-for-logon.c:221 win_perror: qubesdb unreachable from the helper - a qubesdb FAILURE. No fallback: the wait does not run (ADR-windows decision 0 item 4, amended by the owner 2026-11-28). Replaces the 'the wait uses the name the caller sent, or user' line, whose Jev sweep verdict (scratchpad/jev-preacc1357-out.json: insufficient-evidence 0.43, keep_armed 0.70) was for the old text."
+   "reason": "NEVER OBSERVED (core-agent 78e4eaf is in no build yet), AND DELIBERATELY NOT SILENCED. core-agent/src/qubes-rpc-services/wait-for-logon/wait-for-logon.c:221 win_perror: qubesdb unreachable from the helper - a qubesdb FAILURE. No fallback: the wait does not run (ADR-windows decision 0 item 4, amended by the owner 2026-11-28). Replaces the 'the wait uses the name the caller sent, or user' line, whose Jev sweep verdict (scratchpad/jev-preacc1357-out.json: insufficient-evidence 0.43, keep_armed 0.70) was for the old text."
   },
   {
    "regex": "^winutils\\|E\\|[^|]*: qubesdb /default-user and /name could not be read - a qubesdb failure is fatal: no wait",
    "status": "unsettled",
    "max_per_boot": null,
-   "reason": "NEVER OBSERVED (core-agent b11ff36 is in no build yet), AND DELIBERATELY NOT SILENCED. core-agent/src/qubes-rpc-services/wait-for-logon/wait-for-logon.c:243: /default-user returned nothing and the /name re-read on the same handle failed too (gui-agent ReadServiceGate's rule) - a qubesdb FAILURE; the wait does not run. Replaces the 'returned nothing: the key is absent or the read failed' line, whose Jev sweep verdict (insufficient-evidence 0.51, keep_armed 0.70) was for the old text."
+   "reason": "NEVER OBSERVED (core-agent 78e4eaf is in no build yet), AND DELIBERATELY NOT SILENCED. core-agent/src/qubes-rpc-services/wait-for-logon/wait-for-logon.c:243: /default-user returned nothing and the /name re-read on the same handle failed too (gui-agent ReadServiceGate's rule) - a qubesdb FAILURE; the wait does not run. Replaces the 'returned nothing: the key is absent or the read failed' line, whose Jev sweep verdict (insufficient-evidence 0.51, keep_armed 0.70) was for the old text."
   },
   {
-   "regex": "^winutils\\|E\\|[^|]*: qubesdb answers and holds no /default-user value \\((absent|empty)\\) - there is no account to wait for: no wait",
+   "regex": "^winutils\\|E\\|[^|]*: qubesdb answers and holds no /default-user value \\([^)]*\\) - there is no account to wait for: no wait",
    "status": "unsettled",
    "max_per_boot": null,
-   "reason": "NEVER OBSERVED (core-agent b11ff36 is in no build yet), AND DELIBERATELY NOT SILENCED. core-agent/src/qubes-rpc-services/wait-for-logon/wait-for-logon.c:247: /default-user is absent or empty while /name reads - an answer, not a qubesdb failure; it names no account, so the wait does not run. Replaces the 'is empty' line, whose Jev sweep verdict (insufficient-evidence 0.52, keep_armed 0.68) was for the old text."
+   "reason": "NEVER OBSERVED (core-agent 78e4eaf is in no build yet), AND DELIBERATELY NOT SILENCED. core-agent/src/qubes-rpc-services/wait-for-logon/wait-for-logon.c:247: /default-user is absent or empty while /name reads - an answer, not a qubesdb failure; it names no account, so the wait does not run. Replaces the 'is empty' line, whose Jev sweep verdict (insufficient-evidence 0.52, keep_armed 0.68) was for the old text."
   },
   {
    "regex": "^winutils\\|E\\|[^|]*: converting qubesdb /default-user to UTFN failed - there is no account to wait for: no wait",
    "status": "unsettled",
    "max_per_boot": null,
-   "reason": "NEVER OBSERVED (core-agent b11ff36 is in no build yet), AND DELIBERATELY NOT SILENCED. core-agent/src/qubes-rpc-services/wait-for-logon/wait-for-logon.c:255 win_perror2: qubesdb answered with a value that is not UTF-8; it names no usable account, so the wait does not run. Replaces the old 'the wait uses the name the caller sent, or user' line, whose Jev sweep verdict (insufficient-evidence 0.47, keep_armed 0.71) was for the old text."
+   "reason": "NEVER OBSERVED (core-agent 78e4eaf is in no build yet), AND DELIBERATELY NOT SILENCED. core-agent/src/qubes-rpc-services/wait-for-logon/wait-for-logon.c:255 win_perror2: qubesdb answered with a value that is not UTF-8; it names no usable account, so the wait does not run. Replaces the old 'the wait uses the name the caller sent, or user' line, whose Jev sweep verdict (insufficient-evidence 0.47, keep_armed 0.71) was for the old text."
   },
   {
    "regex": "^winutils\\|W\\|[^|]*: the caller sent user '([^']*' but this qube's qubesdb /default-user is |$)",
@@ -1018,6 +1018,162 @@
    "regex": "^[^|]+\\|W\\|.*QWTLOGDIRFALLBACK ",
    "status": "unsettled",
    "reason": "ARMED BY DECISION; ON A QUBE WITH A PRIVATE VOLUME THIS IS NOT A JEV VERDICT. The first line a writer puts in the directory it landed in, naming every step of the log-directory rule that failed (ADR-logging 1). Three writers carry the one tag, all at WARNING, so one row: tools/notifhost/qtb_shared.h:207 (8e70be5c; bridge.log, etw-proxy.log), winutils log.c LogInitDefault (every native module) and core-agent log.ps1 (scripts). Owner: 'we never log to system volume' (2026-11-27) and 'the fallback to C: exists not for qubes without log dir but for qubes without private volume' (2026-11-28). Decided 2026-11-28 from those two rules: expected only on a qube with no private volume; on a qube that has one, a defect. Every subject this sweep grades has one (Q:\\Qubes Logs is in use on them) and the sweep has no per-qube context for the other case, so the row stays armed: if it fires, signatures_unclassified breaches. Jev: the system-drive form on a qube with no private volume, expected 0.65; the line on a qube with one, expected 0.39, under the 0.5 floor, so no verdict. 0 in the 13815 rig logs captured since 2026-11-27 17:42 - but a line written into the directory a writer fell back to may not reach a capture at all (mgmt/harness/log-sweep-collect.ps1 reads LogDir and a fixed list)."
+  },
+  {
+   "regex": "^qrexec\\|E\\|[^|]*: GetTokenInformation\\(caller user\\)",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEVER OBSERVED (core-agent 3ef685a, fix A + fix B, is in no build yet), AND DELIBERATELY NOT SILENCED: if it fires, error_lines_undeclared still breaches. core-agent/src/qrexec-agent.c:1122 NormalizeUserName: the user of a caller's token cannot be read - the call is not started."
+  },
+  {
+   "regex": "^qrexec\\|E\\|[^|]*: a caller token is LocalSystem's - refused",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEVER OBSERVED (core-agent 3ef685a, fix A + fix B, is in no build yet), AND DELIBERATELY NOT SILENCED: if it fires, error_lines_undeclared still breaches. core-agent/src/qrexec-agent.c:1125 NormalizeUserName: a token handed in as a caller's is LocalSystem's - refused (fix A runs a caller that is not LocalSystem on its own token)."
+  },
+  {
+   "regex": "^qrexec\\|E\\|[^|]*: ConvertSidToStringSid\\(caller\\)",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEVER OBSERVED (core-agent 3ef685a, fix A + fix B, is in no build yet), AND DELIBERATELY NOT SILENCED: if it fires, error_lines_undeclared still breaches. core-agent/src/qrexec-agent.c:1129 NormalizeUserName: a caller's SID does not convert - the call is not started."
+  },
+  {
+   "regex": "^qrexec\\|E\\|[^|]*: No free slot for a call to run as its caller \\(",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEVER OBSERVED (core-agent 3ef685a, fix A + fix B, is in no build yet), AND DELIBERATELY NOT SILENCED: if it fires, error_lines_undeclared still breaches. core-agent/src/qrexec-agent.c:1211 StartChild: the agent's call table is full for a call that runs as its caller - it is not started."
+  },
+  {
+   "regex": "^qrexec\\|E\\|[^|]*: request '.*' has no caller identity - not started",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEVER OBSERVED (core-agent 3ef685a, fix A + fix B, is in no build yet), AND DELIBERATELY NOT SILENCED: if it fires, error_lines_undeclared still breaches. core-agent/src/qrexec-agent.c:1345 HandleServiceConnect: a request made inside the qube reached the agent without its caller's identity - not started."
+  },
+  {
+   "regex": "^qrexec\\|E\\|[^|]*: client .*: the caller's identity could not be taken from its pipe \\(",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEVER OBSERVED (core-agent 3ef685a, fix A + fix B, is in no build yet), AND DELIBERATELY NOT SILENCED: if it fires, error_lines_undeclared still breaches. core-agent/src/qrexec-agent.c:2047 PipeClientThread: the pipe server could not take the caller's identity at its first read (windows-utils df3defb) - the request is refused."
+  },
+  {
+   "regex": "^qrexec\\|E\\|[^|]*: DuplicateTokenEx\\(caller\\)",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEVER OBSERVED (core-agent 3ef685a, fix A + fix B, is in no build yet), AND DELIBERATELY NOT SILENCED: if it fires, error_lines_undeclared still breaches. core-agent/src/qrexec-wrapper.c:506 QwCreateProcessAsSessionUser: the caller's token cannot be duplicated - the child is not started."
+  },
+  {
+   "regex": "^qrexec\\|E\\|[^|]*: ProcessIdToSessionId",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEVER OBSERVED (core-agent 3ef685a, fix A + fix B, is in no build yet), AND DELIBERATELY NOT SILENCED: if it fires, error_lines_undeclared still breaches. core-agent/src/qrexec-wrapper.c:509 QwCreateProcessAsSessionUser: the wrapper's own session cannot be read - the child is not started."
+  },
+  {
+   "regex": "^qrexec\\|E\\|[^|]*: GetTokenInformation\\(caller session\\)",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEVER OBSERVED (core-agent 3ef685a, fix A + fix B, is in no build yet), AND DELIBERATELY NOT SILENCED: if it fires, error_lines_undeclared still breaches. core-agent/src/qrexec-wrapper.c:514 QwCreateProcessAsSessionUser: the caller token's session cannot be read - the child is not started."
+  },
+  {
+   "regex": "^qrexec\\|E\\|[^|]*: the caller is in session .*, this call's session is .*: not started in another session",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEVER OBSERVED (core-agent 3ef685a, fix A + fix B, is in no build yet), AND DELIBERATELY NOT SILENCED: if it fires, error_lines_undeclared still breaches. core-agent/src/qrexec-wrapper.c:519 QwCreateProcessAsSessionUser: a caller in another session than this call's - refused."
+  },
+  {
+   "regex": "^qrexec\\|E\\|[^|]*: ConvertStringSidToSid\\(caller\\)",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEVER OBSERVED (core-agent 3ef685a, fix A + fix B, is in no build yet), AND DELIBERATELY NOT SILENCED: if it fires, error_lines_undeclared still breaches. core-agent/src/qrexec-wrapper.c:723 the caller's SID from the agent does not convert - the child is not started."
+  },
+  {
+   "regex": "^qrexec\\|E\\|[^|]*: OpenProcess\\(qrexec agent\\)",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEVER OBSERVED (core-agent 3ef685a, fix A + fix B, is in no build yet), AND DELIBERATELY NOT SILENCED: if it fires, error_lines_undeclared still breaches. core-agent/src/qrexec-wrapper.c:728 the agent process cannot be opened to take the caller's token - the child is not started."
+  },
+  {
+   "regex": "^qrexec\\|E\\|[^|]*: DuplicateHandle\\(caller token\\)",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEVER OBSERVED (core-agent 3ef685a, fix A + fix B, is in no build yet), AND DELIBERATELY NOT SILENCED: if it fires, error_lines_undeclared still breaches. core-agent/src/qrexec-wrapper.c:734 the caller's token handle cannot be duplicated from the agent - the child is not started."
+  },
+  {
+   "regex": "^qrexec\\|E\\|[^|]*: GetTokenInformation\\(caller token\\)",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEVER OBSERVED (core-agent 3ef685a, fix A + fix B, is in no build yet), AND DELIBERATELY NOT SILENCED: if it fires, error_lines_undeclared still breaches. core-agent/src/qrexec-wrapper.c:740 the caller token's type or user cannot be read - the child is not started."
+  },
+  {
+   "regex": "^qrexec\\|E\\|[^|]*: the caller's handle is not a primary token - refused",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEVER OBSERVED (core-agent 3ef685a, fix A + fix B, is in no build yet), AND DELIBERATELY NOT SILENCED: if it fires, error_lines_undeclared still breaches. core-agent/src/qrexec-wrapper.c:745 the handle the agent named is not a primary token - refused."
+  },
+  {
+   "regex": "^qrexec\\|E\\|[^|]*: the caller's token is LocalSystem's - refused",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEVER OBSERVED (core-agent 3ef685a, fix A + fix B, is in no build yet), AND DELIBERATELY NOT SILENCED: if it fires, error_lines_undeclared still breaches. core-agent/src/qrexec-wrapper.c:751 the handle the agent named is LocalSystem's token - refused."
+  },
+  {
+   "regex": "^qrexec\\|E\\|[^|]*: the caller's token is not the account the agent named \\(",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEVER OBSERVED (core-agent 3ef685a, fix A + fix B, is in no build yet), AND DELIBERATELY NOT SILENCED: if it fires, error_lines_undeclared still breaches. core-agent/src/qrexec-wrapper.c:757 the token's account is not the SID the agent named - refused."
+  },
+  {
+   "regex": "^qrexec\\|E\\|[^|]*: requested user '.*' is not the account signed in to this qube \\('.*'\\): service '.*' is not started",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEVER OBSERVED (core-agent 3ef685a, fix A + fix B, is in no build yet), AND DELIBERATELY NOT SILENCED: if it fires, error_lines_undeclared still breaches. core-agent/src/qrexec-wrapper.c:952 StartChild: a requested user that is not the account signed in is refused (fix A, ADR-windows decision 0). Every acceptance subject's default_user is its Windows account, so on a graded run it is a defect."
+  },
+  {
+   "regex": "^qrexec\\|E\\|[^|]*: sending exit code \\(status ",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEVER OBSERVED (core-agent 3ef685a, fix A + fix B, is in no build yet), AND DELIBERATELY NOT SILENCED: if it fires, error_lines_undeclared still breaches. core-agent/src/qrexec-wrapper.c:3090 wmain: the exit code of a call that failed before its child could not be sent, and no other line said so (QREXECAUDITOUT)."
+  },
+  {
+   "regex": "^(winutils|qrexec)\\|E\\|[^|]*: ConvertStringSecurityDescriptorToSecurityDescriptor\\(notice mutex\\) - dom0 is NOT notified of the user mismatch",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEVER OBSERVED (core-agent 3ef685a, fix A + fix B, is in no build yet), AND DELIBERATELY NOT SILENCED: if it fires, error_lines_undeclared still breaches. core-agent/src/user-mismatch-notify.c:419 NotifyUserMismatch: the notice mutex's descriptor does not build - no notice. In wait-for-logon's log and in the wrapper's."
+  },
+  {
+   "regex": "^(winutils|qrexec)\\|E\\|[^|]*: the notice mutex name for '.*' does not fit its buffer",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEVER OBSERVED (core-agent 3ef685a, fix A + fix B, is in no build yet), AND DELIBERATELY NOT SILENCED: if it fires, error_lines_undeclared still breaches. core-agent/src/user-mismatch-notify.c:426 NotifyUserMismatch - no notice. In wait-for-logon's log and in the wrapper's."
+  },
+  {
+   "regex": "^(winutils|qrexec)\\|E\\|[^|]*: the notice claim .* cannot be created or opened \\(error ",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEVER OBSERVED (core-agent 3ef685a, fix A + fix B, is in no build yet), AND DELIBERATELY NOT SILENCED: if it fires, error_lines_undeclared still breaches. core-agent/src/user-mismatch-notify.c:432 NotifyUserMismatch: the claim fails closed - no notice. In wait-for-logon's log and in the wrapper's."
+  },
+  {
+   "regex": "^(winutils|qrexec)\\|E\\|[^|]*: the in-flight guard name for '.*' does not fit its buffer",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEVER OBSERVED (core-agent 3ef685a, fix A + fix B, is in no build yet), AND DELIBERATELY NOT SILENCED: if it fires, error_lines_undeclared still breaches. core-agent/src/user-mismatch-notify.c:447 NotifyUserMismatch - no notice. In wait-for-logon's log and in the wrapper's."
+  },
+  {
+   "regex": "^(winutils|qrexec)\\|E\\|[^|]*: the in-flight guard .* cannot be created or opened \\(error ",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEVER OBSERVED (core-agent 3ef685a, fix A + fix B, is in no build yet), AND DELIBERATELY NOT SILENCED: if it fires, error_lines_undeclared still breaches. core-agent/src/user-mismatch-notify.c:455 NotifyUserMismatch: the in-flight guard fails closed - no notice. In wait-for-logon's log and in the wrapper's."
+  },
+  {
+   "regex": "^(winutils|qrexec)\\|E\\|[^|]*: SetEnvironmentVariable\\(QWT_REFUSED_USER\\) - dom0 is NOT notified of the user mismatch",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEVER OBSERVED (core-agent 3ef685a, fix A + fix B, is in no build yet), AND DELIBERATELY NOT SILENCED: if it fires, error_lines_undeclared still breaches. core-agent/src/user-mismatch-notify.c:470 NotifyUserMismatch - no notice. In wait-for-logon's log and in the wrapper's."
+  },
+  {
+   "regex": "^(winutils|qrexec)\\|E\\|[^|]*: the notice process \\(powershell pid .*\\) could not be handed its mutexes or resumed",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEVER OBSERVED (core-agent 3ef685a, fix A + fix B, is in no build yet), AND DELIBERATELY NOT SILENCED: if it fires, error_lines_undeclared still breaches. core-agent/src/user-mismatch-notify.c:492 NotifyUserMismatch: the notice process is terminated - no notice. In wait-for-logon's log and in the wrapper's."
   }
  ],
  "signatures": {
@@ -5053,5 +5209,5 @@
   }
  },
  "version": 1,
- "preaccounted_at": "357b8fe4b1b38cce6c40dccd894bd0fe1dda0310"
+ "preaccounted_at": "4a42e4b028e930915b8074ca6e4cc8910a6f24b8"
 }

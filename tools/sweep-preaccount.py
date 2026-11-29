@@ -317,7 +317,10 @@ def added_log_literals(since, head, repo=None, prefix=""):
                 hunks.append([hunks[-1][0], int(m.group(1)), fm.group(1) if fm else "", []])
             continue
         if cur_ok and hunks and raw.startswith("+") and not raw.startswith("+++"):
-            hunks[-1][3].append(raw[1:])
+            # A WHOLE-LINE // COMMENT EMITS NOTHING: it is kept as an empty line, so the line numbers hold, and a
+            # call it names (`its own win_perror("WriteFile")`) is not a log line of this change.
+            line = raw[1:]
+            hunks[-1][3].append("" if line.lstrip().startswith("//") else line)
     # THE SUFFIX IS READ ONCE, AND ONLY WHEN A DEGRADE MACRO IS ACTUALLY IN THE DIFF: a tree with no
     # going-down site has no lifecycle.h to read, and demanding one there would turn every other
     # tree's clean leg into an instrument failure. The test runs over the SCANNED hunks, not the raw
