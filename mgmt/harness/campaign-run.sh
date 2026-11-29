@@ -9,8 +9,7 @@
 # WHY IT IS TRACKED. This was a scratch file. A campaign costs FOUR HOURS of exclusive rig time and
 # takes over the operator's screen for the visual cells, and the only thing standing between a
 # mistake and that cost was an untracked script nobody had reviewed and no suite covered. The
-# refusals are now mgmt/harness/campaign-preflight.sh with tools/tests/campaign-preflight-selftest.sh
-# driving one CLEAR case and ten distinct refusals, each watched to fire.
+# refusals are now mgmt/harness/campaign-preflight.sh.
 #
 # IT OWNS NO JUDGEMENT OF ITS OWN. The preflight decides whether to start; release-acceptance runs
 # the cells; tools/campaign-state.py reads the verdict from the per-cell report.json artifacts rather

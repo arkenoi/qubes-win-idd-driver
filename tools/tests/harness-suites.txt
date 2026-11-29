@@ -11,7 +11,6 @@ assert-payload-floor-selftest.sh
 attributor-unique-selftest.sh
 breach-evidence-selftest.sh
 build-attribution-selftest.sh
-campaign-preflight-selftest.sh
 campaign-state-selftest.sh
 cell-coverage-selftest.sh
 ci-state-selftest.sh

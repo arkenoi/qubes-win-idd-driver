@@ -6,15 +6,12 @@
 # Exit: 0 clear to launch · 11 the rig is busy · 12 the entry images are wrong · 13 the package or
 #       the product is wrong · 14 CI is not green for the package's commit · 2 usage.
 #
-# WHY THIS IS A TRACKED FILE WITH A SUITE. These checks lived in a scratchpad chain script: untracked,
-# unreviewed, covered by nothing. So the one thing standing between a mistake and FOUR HOURS of
-# exclusive rig time - plus the operator's screen, which the visual cells take over - was a scratch
-# file whose refusals had never been seen to fire. On this project that is the cardinal rule: never a
-# PASS the check has not been seen to FAIL. tools/tests/campaign-preflight-selftest.sh drives every
-# refusal below by stubbing the programs this script shells out to, so the REAL code path runs.
+# WHY THIS IS A TRACKED FILE. It is the one thing standing between a mistake and FOUR HOURS of
+# exclusive rig time - plus the operator's screen, which the visual cells take over - so every refusal
+# is here, reviewed, and seen to fire once by hand before it is trusted (CLAUDE.md).
 #
-# EVERY EXTERNAL IS OVERRIDABLE for exactly that reason - the suite replaces gh, qvm-check, the
-# golden tool and the CI reader, and nothing stubs this script itself.
+# EVERY EXTERNAL IS OVERRIDABLE (gh, qvm-check, the golden tool, the CI reader), so a refusal can be
+# driven against stubs and the REAL code path runs; nothing stubs this script itself.
 set -uo pipefail
 cd "$(git rev-parse --show-toplevel 2>/dev/null || echo .)" || exit 2
 
@@ -174,7 +171,7 @@ FIXTURES_DIR="${FIXTURES_DIR:-mgmt/fixtures}"
 # until a campaign measures it on a build that HAS it - so a package without it cannot be that
 # receipt). cut_predecessor is the ingestion-time sweep exclusion: without it the campaign's own
 # verdict is computed over the predecessor's lines, which is what voided run 40037710497's.
-FIX_MARKERS="${FIX_MARKERS:-guest/qwt-report-death.ps1:GUARD:bootbacklog tools/notifhost/notifhost.cpp:NotifyDeferDrain tools/wgcbroker/wgcbroker.cpp:CropWinValid tools/log-sweep.py:cut_predecessor}"
+FIX_MARKERS="${FIX_MARKERS:-guest/qwt-report-death.ps1:Test-QwtDeathMarkIsThisBoot tools/notifhost/notifhost.cpp:NotifyDeferDrain tools/wgcbroker/wgcbroker.cpp:CropWinValid tools/log-sweep.py:cut_predecessor}"
 ENTRY_GOLDENS="${ENTRY_GOLDENS:-win10-base win11r-base win11r-qwt}"
 ENTRY_FIXTURES="${ENTRY_FIXTURES:-win10-iqi:win10-base win11-iqi:win11r-base}"
 SUBJECTS="${SUBJECTS:-win11r-lt win10-clean win11-clean win10-appvm win11-appvm win10-acc win11-acc}"

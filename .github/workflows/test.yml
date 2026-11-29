@@ -37,7 +37,7 @@ on:
       - 'rpc/**'
       - 'core-agent/**'
       # mgmt/ WAS MISSING, and 85 of the 196 suites run by tools/tests/run-offline-suites.sh assert
-      # against mgmt/ - campaign-preflight-selftest, matrix-runinstall-grade-selftest and the rest
+      # against mgmt/ - matrix-runinstall-grade-selftest and the rest
       # of the harness suites among them. So a commit touching only mgmt/harness ran NONE of the
       # tests that cover it. MEASURED 2026-10-25: commit 669576d6 changed mgmt/harness/matrix.sh,
       # test.yml did not fire at all, ci-state INHERITED the previous sha's pass and reported "CI
