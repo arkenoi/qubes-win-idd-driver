@@ -503,9 +503,8 @@ say "matrix rc=$MRC (detail: $CAMP/full.out, artefacts: $CAMP/matrix)"
 # after a guest wedged in WIN11-upgrade, and the next statement here was the feature tests. They
 # ran on a rig whose subject had just been hard-killed, win11-appvm never ran at all, and the
 # operator had to stop the run by hand. MRC was read and then never consulted.
-# An ABORTED matrix is FATAL and stops everything above it. A merely FAILING cell is NOT: product
-# failures still let the feature tests produce their independent evidence, which is the deliberate
-# scope split and the reason this keys on the tally rather than on MRC alone.
+# An ABORTED matrix is FATAL and stops everything above it, and a product-FAIL cell aborts the matrix
+# (its loop's end): no feature test runs on a campaign whose record already refuses the cut.
 . "$(dirname "$0")/../mgmt/harness/wedge-gates-lib.sh" || {
   say "FAIL  cannot load wedge-gates-lib.sh - the fatal gate is the thing that stops a wedged run"
   _acc_json ended 2 fatal "cannot load wedge-gates-lib.sh"; exit 2; }
@@ -807,6 +806,12 @@ if [ "$SKIP_FEATURES" -eq 0 ]; then
     python3 tools/acceptance_json.py feature-result "$CAMP" "$t" "$rc" --ledger "$tled" --out "$WORK/$t.out" \
         --attempt "${ACCEPT_ATTEMPT:-}" >>"$LOG" 2>&1 \
       || { say "FAIL  could not write $CAMP/feature-$t.json (see $LOG) - the record will not show this test"; MRC=1; }
+    # A PRODUCT-FAIL STOPS THE ACCEPTANCE HERE, as it stops the matrix: the record refuses the cut.
+    if [ $rc -ne 0 ] && [ $rc -ne 2 ]; then
+      say "[ERROR] STOP: feature test $t is a product-FAIL - the record refuses this cut, so no later test is run"
+      _acc_json ended 1 product-fail "feature test $t rc=$rc"
+      exit 1
+    fi
   done
 else
   say "feature tests SKIPPED by --skip-features (say so in any report: this is not a full run)"

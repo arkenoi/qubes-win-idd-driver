@@ -3598,6 +3598,13 @@ for c in $CELLS; do
     LOGVOL_IMG=""; LOGVOL_VM=""; LOGVOL_BOUND=0; _LV_RESTORE_PENDING=0
   fi
   # STICKSCOPE-B
+  # AN ACCEPTANCE STOPS AT ITS FIRST PRODUCT-FAIL. The record refuses the cut from that cell on, so
+  # every later cell only burns rig hours; the fix is landed and the campaign relaunched.
+  if [ -n "${RELEASE_COMMIT:-}" ] && [ "$((FAIL-INVALID))" -gt 0 ]; then
+    say "[ERROR] STOP: product-FAIL=$((FAIL-INVALID)) after cell $c - the record refuses this cut, so no later cell is run"
+    say "=== MATRIX: ${PASS:-0} passed, ${FAIL:-0} failed - ABORTED: a product-FAIL in an acceptance run ==="
+    exit 2
+  fi
 done
 # No cell is running from here on: the checks below grade the campaign, and their rows say so.
 MATRIX_CELL=""; _mx_result running
