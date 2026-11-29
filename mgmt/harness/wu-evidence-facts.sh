@@ -82,7 +82,8 @@ if [ "${3:-}" = offers-only ]; then
   grep -a -q '^EV|end=1$' "$OUT" 2>/dev/null || { echo "OFFERS-ONLY REFUSED: $OUT holds no complete first read (no EV|end=1) to append the offers to" >&2; exit 2; }
   if grep -a -q '^EV|offers' "$OUT"; then echo "OFFERS-ONLY REFUSED: $OUT already carries an offers section" >&2; exit 2; fi
 else
-  b64=$(printf '%s' "$EVPS" | iconv -f UTF-8 -t UTF-16LE | base64 -w0)
+  # Comment lines are not sent: the encoded command must fit cmd's 8191-character line.
+  b64=$(printf '%s' "$EVPS" | grep -v -E '^[[:space:]]*#' | iconv -f UTF-8 -t UTF-16LE | base64 -w0)
   raw="$OUT.raw"
   QTEST_VM="$VM" timeout -k 5 420 tools/qtest run "powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand $b64" \
     2>&1 | tr -d '\r' > "$raw"
