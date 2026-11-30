@@ -38,7 +38,7 @@ PKG="${PKG:?set PKG to the release setup tree under test}"
 LOG="${LOG:-/home/user/rel/notify-errors-guest-test-$VM.log}"
 OS_FAMILY="${OS_FAMILY:?set OS_FAMILY (win10|win11) - it selects the golden quick-upgrade.sh upgrades over and there is no default target}"
 say(){ echo "[$(date -u +%H:%M:%S)] $*" | tee -a "$LOG"; }
-pass=0; fail=0
+pass=0; fail=0; inv=0
 ok(){ say "PASS  $*"; pass=$((pass+1)); }
 no(){ say "FAIL  $*"; fail=$((fail+1)); }
 
@@ -238,26 +238,18 @@ QTEST_VM="$NV_VM" timeout -k 5 120 ./tools/qtest run \
   | tr -d '\r' | grep -aoE '^W=.*'
 TRIGEOF
 chmod +x "$TRIG"
-# THE WITNESS HAS THREE VERDICTS, AND THEY ARE NOT ALL "the product failed".
-# It emits WITNESS=RENDERED, WITNESS=capture-failed(...) or WITNESS=undecidable(...). This used to
-# grep for RENDERED and report EVERYTHING ELSE as "NOT RENDERED: nothing visible appeared", with a
-# hint pointing at the session-0 relay defect. On 2026-09-13 the witness said:
-#   WITNESS=undecidable(no quiet baseline after 10 attempts - grading against a contaminated
-#   control would be worse than no verdict)
-# i.e. it never fired the trigger, because the dom0 desktop would not go quiet (the owner was
-# using it). That was recorded as a product FAIL, and the hint sent me to read bridge.log for a
-# defect that had nothing to do with it. An instrument saying "I cannot tell" must never be
-# graded as "the product is broken" - the same mistake prime-run's settle block produced earlier
-# the same day.
+# THE WITNESS HAS FOUR VERDICTS, AND ONLY NOT-RENDERED IS THE PRODUCT'S. RENDERED: a new bubble titled "$VM:"
+# appeared. NOT-RENDERED: none did, while the witness can read that title on this desktop. undecidable(...) and
+# capture-failed(...) are the instrument saying "I cannot tell": they count as could-not-measure, never as a failure.
 NV_OUT="$(NV_ROOT="$(pwd)" NV_VM="$VM" NV_HELPER="$HELPER" NV_ID="render$(date -u +%H%M%S)" \
    ./mgmt/harness/dom0-notify-witness.sh "$VM" notifyerr-acceptance "$TRIG" 2>&1 | tee -a "$LOG")"
 NV_VERDICT="$(printf '%s' "$NV_OUT" | grep -aoE 'WITNESS=[A-Za-z-]+' | tail -1)"
 case "$NV_VERDICT" in
   WITNESS=undecidable|WITNESS=capture-failed)
     say "INVALID-INSTRUMENT  render witness could not decide: $(printf '%s' "$NV_OUT" | grep -aoE 'WITNESS=.*' | tail -1)"
-    say "                    This is NOT a product result. The dom0 desktop must be quiet for the"
-    say "                    ambient control; re-run when it is. The route's own legs above still stand."
-    ;;
+    say "                    This is NOT a product result: the witness could not capture the desktop, or"
+    say "                    could not tell a bubble of $VM from another's. The route's own legs above still stand."
+    inv=$((inv+1)) ;;
 esac
 if printf '%s' "$NV_OUT" | grep -q 'WITNESS=RENDERED'; then
   ok "RENDERED: the notification was PHOTOGRAPHED on the dom0 desktop"
@@ -266,7 +258,7 @@ else
     WITNESS=undecidable|WITNESS=capture-failed)
       : ;;   # already reported as INVALID-INSTRUMENT above; not counted as a product failure
     *)
-      no "NOT RENDERED: the witness fired the trigger and NOTHING visible appeared ($NV_VERDICT). Check bridge.log in the guest's Qubes Logs directory (HKLM ... Qubes Tools:LogDir) for 'relay never connected' - that is the session-0 defect" ;;
+      no "NOT RENDERED: the witness fired the trigger and no bubble titled '$VM:' appeared ($NV_VERDICT). Check bridge.log in the guest's Qubes Logs directory (HKLM ... Qubes Tools:LogDir) for 'relay never connected' - that is the session-0 defect" ;;
   esac
 fi
 rm -f "$TRIG"
@@ -345,9 +337,12 @@ else
   say "deferral: nothing was queued, so the drain is NOT asserted - a drain check over an empty queue passes on 0 -> 0 and proves nothing"
 fi
 
-say "=== notify-errors guest test: $pass passed, $fail failed ==="
+# launch-readiness passes this test on the first form of this line alone, so a run that could not measure prints the second.
+if [ "$inv" -eq 0 ]; then say "=== notify-errors guest test: $pass passed, $fail failed ==="
+else say "=== notify-errors guest test: $pass passed, $fail failed, $inv could not measure ==="; fi
 qvm-features --unset "$VM" service.notify-errors >/dev/null 2>&1
 # This run holds the lock, so quick-upgrade left the stick bound: hand it back on a pass (logvol_hand_back).
 if [ "$fail" -eq 0 ]; then source mgmt/harness/logvol-lib.sh; logvol_hand_back "$VM" say; fi
 vm_unlock "$VM"
 [ "$fail" -eq 0 ] || exit 1
+[ "$inv" -eq 0 ] || exit 2
