@@ -331,6 +331,10 @@ make_candidate() {    # make_candidate <vm> - rc 0 = the guest runs the candidat
   [ "$qurc" = 4 ] && say "    the upgrade passed every check and the error sweep was not clean (rc=4) - $v carries the candidate, so this gate continues; the findings are in $WORK/make-candidate-$v.out"
   say "    $v upgraded to the package under test"
   ready "$v" || return 2
+  # AFTER A REPAIR THE SWEEP'S WINDOW STARTS HERE: the injector build's lines and the repair's own
+  # install-era boots are not this run's candidate (the rule at SINCE, below).
+  SINCE=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+  say "    log-sweep's window now starts at $SINCE, where $v first runs the candidate in this run"
   assert_candidate "$v"
 }
 # A DRY RUN HAS NO RESULT TO BUCKET. run_it's dry branch prints its intent and returns 0, so
