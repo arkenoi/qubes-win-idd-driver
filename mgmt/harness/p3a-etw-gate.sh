@@ -1401,12 +1401,13 @@ log "T8: hybrid fail-open drills (fire+purge, twins, pipe squatter)"
 # not a defect => a non-blocking PASS-DATUM, with a real fail path retained (a sig-hit that
 # defers to src=db under active purge is still a FAIL); (3) no CLASSIFY on any rung => INSTRUMENT.
 t8a_state=""; t8a_saw_classify=""
-# arms straddle the listener wake (120/400/700ms try to land between "listed" and "read done");
-# the final 1500ms arm starts purging AFTER the read has certainly completed, so it always
-# yields a CLASSIFY (id-ok) - that guarantees t8a_saw_classify, so the expected floor is the
-# PASS-DATUM, and a no-classify INSTRUMENT can only mean the fire/offset path itself broke
+# arms straddle the listener wake (120/400/700/1500ms try to land between "listed" and "read done");
+# the final 4000ms arm starts purging AFTER the read has certainly completed - the bridge's first
+# listing of a toast came at most 1.22-2.22 s after its fire over 622 toast-hold toasts (2026-11-22..30)
+# - so it always yields a CLASSIFY (id-ok). That guarantees t8a_saw_classify, so the expected floor is
+# the PASS-DATUM, and a no-classify INSTRUMENT can only mean the fire/offset path itself broke
 # (ungraded - surfaced as "re-run", never as a product verdict; verdict-lib.sh three classes).
-for arm in 120 400 700 1500; do
+for arm in 120 400 700 1500 4000; do
   if ! L8=$(blog_len); then log "T8a INSTRUMENT: blog_len unreadable - arm=${arm}ms attempt skipped"; continue; fi
   o=$(raspush "$OUT/p3a-firepurge.ps1" "${TFAUMID[start-shortcut]} $arm 2500 --fire --method start-shortcut --class informational --title P3A-t8a-$arm --tag t8a$arm" "t8a$arm")
   printf '%s\n' "$o" > "$OUT/t8a-fire-$arm.txt"

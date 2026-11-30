@@ -106,7 +106,8 @@ say() { printf '[%s] %s\n' "$(date -u +%H:%M:%S)" "$*" | tee -a "$LOG"; }
 # (Jev classifier_source=verdict_ledger 0.99, renumber_exits 0.00), and the suites ALREADY declare
 # the class per row, in column 3 of their verdict ledger. Read that.
 # ITS REACH IS EXACTLY THE SUITES WHOSE LEDGER IS $WORK/<label>/verdicts.tsv: the two failproof
-# suites, which exhibited this, and toast-hold-test (TH_LEDGER, below). Every other suite has no
+# suites, which exhibited this, and toast-hold-test (TH_LEDGER, below) - and p3a-etw-gate, whose
+# LABEL|TEXT verdicts.txt is in its attempt's evidence dir (P3A_OUT, below). Every other suite has no
 # ledger at that path, gets NONE, and is classified exactly as before. A ledger that is missing,
 # empty or unclassifiable is a FAIL too: "no row" must never read as "not a failure".
 # A FAILPROOF SUITE'S PASS-UNPROVEN IS ITS PROOF NOT EARNED. For an ordinary check PASS-UNPROVEN is a
@@ -117,7 +118,9 @@ say() { printf '[%s] %s\n' "$(date -u +%H:%M:%S)" "$*" | tee -a "$LOG"; }
 # this function said NONE, run_it fell back on the exit code and the receipt filed the suite under
 # product_fail (Jev faultinject_class=instrument_fail 0.93).
 suite_class() {      # suite_class <label> -> FAIL (product) | INVALID (could not measure) | NONE
-  local f="$WORK/$1/verdicts.tsv" v worst=NONE
+  local f="$WORK/$1/verdicts.tsv" fs=$'\t' col=3 v worst=NONE
+  # p3a-etw-gate's ledger is LABEL|TEXT (verdict-lib.sh), in the evidence dir of its last attempt (P3AO).
+  [ "$1" = p3a-etw-gate ] && { f="${P3AO:-$WORK/$1}/verdicts.txt"; fs='|'; col=2; }
   declare -F verdict_class >/dev/null 2>&1 || { echo NONE; return; }
   [ -s "$f" ] || { echo NONE; return; }
   while IFS= read -r v; do
@@ -127,7 +130,7 @@ suite_class() {      # suite_class <label> -> FAIL (product) | INVALID (could no
       INVALID) [ "$worst" = FAIL ] || worst=INVALID ;;
       PASS)    case "$1:$v" in failproof-*:PASS-UNPROVEN*) [ "$worst" = FAIL ] || worst=INVALID ;; esac ;;
     esac
-  done < <(awk -F'\t' 'NF>=3 {print $3}' "$f")
+  done < <(awk -F"$fs" -v c="$col" 'NF>=c {print $c}' "$f")
   echo "$worst"
 }
 
@@ -475,7 +478,9 @@ if need p3a-etw-gate; then
   # clean-install path on prime-run FROM A BASE. gate-scope has never recorded this suite as
   # covered (the best receipt, 4.3.35, is also missing it), which is what a suite that cannot
   # reach its own precondition looks like from the outside.
-  TOASTFIRE="$TF" run_it p3a-etw-gate bash mgmt/harness/p3a-etw-gate.sh "$SETUP" "${OS11}-p3a" "${OS11}-base"
+  # Each attempt writes its evidence, the verdicts.txt ledger suite_class reads included, to a dir of its own.
+  P3AO="$WORK/p3a-etw-gate-$(date -u +%Y%m%d-%H%M%S)"
+  P3A_OUT="$P3AO" TOASTFIRE="$TF" run_it p3a-etw-gate bash mgmt/harness/p3a-etw-gate.sh "$SETUP" "${OS11}-p3a" "${OS11}-base"
   note $? p3a-etw-gate
 else SKIPPED="$SKIPPED p3a-etw-gate"; fi
 
