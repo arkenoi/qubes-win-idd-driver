@@ -922,13 +922,13 @@
    "regex": "^agent\\|E\\|[^|]*: QGATOASTGATELATE hwnd=",
    "status": "unsettled",
    "max_per_boot": null,
-   "reason": "NEVER OBSERVED (0 in 231 rig logs since 2026-11-24), AND DELIBERATELY NOT SILENCED - 33ac06fa left it undeclared 'so it surfaces'; armed it still surfaces. toasthold.c ToastHoldDecide: no read named a held banner's cards within the settle bound while a newer record is PENDING; dom0 keeps its last frame. Jev: insufficient-evidence 0.21; keep_armed 0.83."
+   "reason": "NEVER OBSERVED (0 in 231 rig logs since 2026-11-24), AND DELIBERATELY NOT SILENCED - 33ac06fa left it undeclared 'so it surfaces'; armed it still surfaces. toasthold.c ToastHoldDecide: no read named a held banner's cards within the settle bound and the hold is KEPT - a newer record pending or dom0's, or a stacked window's crop not current (every kept hold since agent 7cfaf79, owner 2026-11-28 C); dom0 keeps its last frame. Jev: insufficient-evidence 0.21; keep_armed 0.83."
   },
   {
    "regex": "^agent\\|W\\|[^|]*: QGATOASTGATELATE hwnd=",
    "status": "unsettled",
    "max_per_boot": null,
-   "reason": "NEVER OBSERVED (0 in 231 rig logs since 2026-11-24), AND DELIBERATELY NOT SILENCED (33ac06fa: 'stays undeclared so it surfaces'). toasthold.c ToastHoldDecide (settle bound passed, no pending newer record) and ToastHoldNoteChanged (no frame-gate slot free). Jev: insufficient-evidence 0.24 / 0.31; keep_armed 0.78 / 0.75."
+   "reason": "NEVER OBSERVED (0 in 231 rig logs since 2026-11-24), AND DELIBERATELY NOT SILENCED (33ac06fa: 'stays undeclared so it surfaces'). toasthold.c ToastHoldDecide (settle bound passed and the hold RELEASED: no newer bridged or forwarded record claims the change) and ToastHoldNoteFrame (no frame-gate slot free). Jev: insufficient-evidence 0.24 / 0.31; keep_armed 0.78 / 0.75."
   },
   {
    "regex": "^agent\\|E\\|[^|]*: QGATOASTFWDLATE hwnd=",
