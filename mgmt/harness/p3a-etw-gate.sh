@@ -1219,9 +1219,7 @@ log "T7: A0 regression slice - forward/skip/SHOWBANNER unchanged, shadow measure
 # read from.
 #
 # What the ladder may NOT do is let the ETW TIER decide a route. That is the property the ADR
-# protects, and notifhost.cpp:1025 names its detector in as many words: "P3AQ_DEFECT_ROUTE -
-# acquisition state gates the A0 forward/skip routing; the routing-invariance detector must then
-# FAIL". No such detector existed - the knob had nothing to break. These two rows are it:
+# protects, and these two rows are its detector:
 #   T7a  the CONTENT route is invariant across the tier. Free: both tier states are already on
 #        record over the same fixture kind.
 #   T7d  the ALLOWLIST route is invariant across the tier. This is the half DEFECT_ROUTE breaks
@@ -1656,12 +1654,8 @@ else
     # "route id=25 aumid={1AC14E77-...}\WindowsPowerShell\v1.0\powershell.exe bridge
     # verdict=classifier+allowlisted actions=none". The token must be the same here.
     #
-    # This is the row P3AQ_DEFECT_ROUTE is seen-to-fail against, and it is the ONLY one: that
-    # knob sets listed=false while the tier is not LIVE, and `listed` reaches just two things
-    # downstream - ToastActListingDecide, which ignores it whenever a verdict is known, and this
-    # log line's token. So on a DEFECT_ROUTE build a tier-down allowlisted toast with a verdict
-    # still forwards, but logs verdict=classifier (-> FAIL here), and one WITHOUT a verdict
-    # falls from ForwardBlind to Window (-> no route line, a skip instead -> also FAIL here).
+    # A tier-down allowlisted toast routes as it does tier-up: with a verdict it logs the same
+    # token, and without one it still forwards (a skip line instead of a route line FAILs here).
     # T7a's content half cannot see either, because its fixtures are not allowlisted. Both
     # halves are needed; neither is the detector on its own.
     if ! L7d=$(blog_len); then

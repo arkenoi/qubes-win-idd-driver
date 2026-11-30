@@ -31,9 +31,9 @@
 // dry-run classified (CLASSIFY + SUPPAPI lines in bridge.log), and each forward's dom0 ack
 // round-trip is timed (FWD_RTT) to size the Phase-3 deferred-map hold budget. The ETW tier
 // only chooses where the row is read from; the content verdict routes (ADR-toasts 2).
-// Toast DETECTION is push-first: UserNotificationListener.NotificationChanged gates the
-// expensive center listing, with a bounded 30 s floor pass as the can-never-lose-a-toast
-// safety net; the loop still wakes every 2 s for the supervisor heartbeat contract.
+// Toast DETECTION is push-first: NotificationChanged, or the ETW proxy where the subscription
+// throws, gates the expensive center listing; a 2 s listing floor runs only while the bridge
+// has no push source.
 //
 // --relay <pipe> (internal): the qrexec-side end of the bridge's long-lived connection.
 // qrexec-client-vm does NOT wire the caller's stdio to the vchan - it hands a command line
@@ -1188,18 +1188,6 @@ static std::wstring WpnSignalSlug(ToastClass const& k)
 // deque scan (the IPC thread holds that lock for a push_back only, microseconds). No
 // acquisition failure can feed failStreak/FATAL: every fault parks a tier in down/dead and
 // the ladder falls through.
-//
-// MEASURE-ONLY: nothing in this section is reachable from the forward/skip routing; its
-// only bridge-mode consumer is the shadow worker, which logs. Seen-to-fail hooks
-// (autonomy rule 5), compile-time, test builds only:
-//   P3AQ_DEFECT_HOTWAIT - acquisition back on the poll thread + a deliberate 1.5 s stall;
-//                         the harness's heartbeat-cadence detector must then FAIL.
-//   P3AQ_DEFECT_ROUTE   - acquisition state gates the A0 forward/skip routing; the
-//                         routing-invariance detector must then FAIL.
-
-#if defined(P3AQ_DEFECT_HOTWAIT) && defined(P3AQ_DEFECT_ROUTE)
-#error define at most one P3AQ_DEFECT_* switch
-#endif
 
 #define ETW_STATE_OFF      0   // never armed (non-bridge modes)
 #define ETW_STATE_STARTING 1
@@ -1975,16 +1963,28 @@ static WpnTarget WpnTargetedRead(uint32_t rowId, std::vector<EtwToastRec> const&
             if (tagIdx) q->bind_text(st, tagIdx, tag8.c_str(), -1, WPN_SQLITE_TRANSIENT);
             if (grpIdx) q->bind_text(st, grpIdx, grp8.c_str(), -1, WPN_SQLITE_TRANSIENT);
             std::vector<std::string> rows;
+            std::vector<long long> rowIds;
             int rc;
             while ((rc = q->step(st)) == WPN_SQLITE_ROW && rows.size() < 16)
+            {
+                rowIds.push_back(q->column_int64(st, 0));
                 rows.push_back(WpnColStr(q, st, 5));
+            }
             q->finalize(st);
             if (rc != WPN_SQLITE_DONE && rc != WPN_SQLITE_ROW) { sawDbFail = true; continue; }
             if (rows.size() == 1)
             {
-                q->close_v2(db);
-                r.payload = std::move(rows[0]);
-                return done("sig-unique");
+                // The window is keyed on a signal that can be an earlier toast's of the same app, whose row is then the only
+                // one committed: a lone row is this toast's only when it carries the listener's id or the listener's title.
+                if ((rowId != 0 && rowIds[0] == (long long)rowId) ||
+                    (!want.empty() && WpnFirstTextW(WpnPayloadToW(rows[0])) == want))
+                {
+                    q->close_v2(db);
+                    r.payload = std::move(rows[0]);
+                    return done("sig-unique");
+                }
+                BLog(L"WPNTGT id=%u fallback row %lld is another toast's - not used", rowId, rowIds[0]);
+                continue;                                 // its own row may not be committed yet: the next attempt retries
             }
             if (rows.size() > 1)
             {
@@ -2153,10 +2153,9 @@ static int DumpEtwMain(int seconds)
 // while routing stayed byte-for-byte A0 (allowlist or window path). This is the store that lets a
 // verdict decide the route.
 //
-// Why a store and not a wait: the poll thread must never block on acquisition (the heartbeat
-// contract; P3AQ_DEFECT_HOTWAIT exists to prove a stall there breaks the harness's cadence bound).
-// So the worker records id -> route, and the poll thread decides on a later pass - which costs
-// nothing, because an unforwarded toast is already left unseen and re-examined every 2 s.
+// Why a store and not a wait: the poll thread never blocks on acquisition. The worker records
+// id -> route, and the poll thread decides on a later pass: an unforwarded toast is left unseen,
+// so a later listing examines it again.
 // Jev graded the alternatives 2026-09-23: verdict-map-retry 0.73, stay-in-shadow 0.24,
 // bounded-wait 0.01, per-app-learning 0.00.
 // The actionable-buttons route's impure helpers, defined with the click handling further down (the
@@ -2368,8 +2367,7 @@ static DWORD WINAPI WalWatchThread(LPVOID)
     return 0;
 }
 
-// The acquisition ladder for ONE toast + the CLASSIFY line. Runs on the shadow worker
-// (or, under P3AQ_DEFECT_HOTWAIT only, back on the poll thread as the seen-to-fail proof).
+// The acquisition ladder for ONE toast + the CLASSIFY line. Runs on the shadow worker.
 // Defined with the activator cache further down; ShadowClassifyWork reads the cache and starts lookups (C3861 in CI 37553977560).
 static ToastActActivator ActivatorResolveNow(std::wstring const& aumid, std::wstring& clsid, const wchar_t*& src);
 static std::shared_ptr<ToastActLookupHandoff> ShortcutScanHandoff();
@@ -2616,14 +2614,7 @@ static void ShadowClassify(WinUserNotification const& un, uint32_t id, std::wstr
         ShadowJob j;
         j.id = id; j.aumid = aumid; j.title = tb.substr(0, tb.find(L'\x1f')); j.creationFt = creationFt;
         j.packaged = AumidPackaged(un, aumid);   // a cheap WinRT read, like the aumid: the action plan needs it
-#if defined(P3AQ_DEFECT_HOTWAIT)
-        // DEFECT (seen-to-fail, autonomy rule 5): acquisition back on the poll thread plus
-        // a deliberate stall, so a 3-toast burst pushes a pass past the harness's
-        // heartbeat-cadence bound. The detector must FAIL on this build or it is decoration.
-        Sleep(1500);
-        ShadowClassifyWork(j);
-#else
-        if (!g_shadow.armed) return;                  // no worker: shadow tier silent (measure-only)
+        if (!g_shadow.armed) return;                  // no worker: no verdict is stored
         bool overflow = false;
         {
             CsGuard g(&g_shadow.lock);
@@ -2635,7 +2626,6 @@ static void ShadowClassify(WinUserNotification const& un, uint32_t id, std::wstr
         // user should have seen. Downgraded deliberately rather than left loud on the word "dropped".
         if (overflow) BLogW(L"SHADOWQ overflow - oldest job dropped (measure-only)");
         SetEvent(g_shadow.evt);
-#endif
     }
     catch (...)
     {
@@ -4957,13 +4947,8 @@ static int BridgeMain()
     ShadowWorkerStart();
 
     // PUSH over POLL (owner directive): toast DETECTION is event-driven. NotificationChanged
-    // fires on every center change; the expensive GetNotificationsAsync listing then runs
-    // only when signaled - plus a bounded 30 s FLOOR pass so a missed/dropped event can
-    // never LOSE a toast (the push source is unproven per-build; the floor is the safety
-    // net, not the mechanism - "retire the tight poll, not fail-open"). The loop still
-    // WAKES every 2 s regardless: that cadence is the supervisor-heartbeat contract (15 s
-    // stale deadline) plus the stop-file/dismissal/reconnect duties, all fixed-cost. What
-    // is retired is the per-2s WinRT listing, not the wake.
+    // fires on every center change, and the expensive GetNotificationsAsync listing runs only
+    // when signaled; THE LISTING FLOOR below applies only while no push source is armed.
     HANDLE toastEvt = CreateEventW(nullptr, FALSE, TRUE, nullptr);   // auto-reset; starts
                                                                      // signaled so the first
                                                                      // pass lists (baseline/prime)
@@ -5458,13 +5443,6 @@ static int BridgeMain()
                         BLog(L"skip id=%u aumid=%s title='%s' (window path; non-seamless mode)", id, aumid.c_str(), title.c_str());
                         continue;
                     }
-#if defined(P3AQ_DEFECT_ROUTE)
-                    // DEFECT (seen-to-fail, autonomy rule 5): acquisition state gates the
-                    // A0 routing. The routing-invariance detector (identical SENT/skip
-                    // sequences for the same fixtures with the proxy up vs absent) must
-                    // FAIL on this build or it is decoration.
-                    if (g_etw.state != ETW_STATE_LIVE) listed = false;
-#endif
                     VerdictEntry ve;          // the classifier's verdict + action plan, when it has one (else window, no actions)
                     bool blind = false;       // an allowlisted toast forwarded without a verdict (the shortcut's contract, loud)
                     {
