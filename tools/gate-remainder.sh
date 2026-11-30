@@ -331,8 +331,8 @@ make_candidate() {    # make_candidate <vm> - rc 0 = the guest runs the candidat
   [ "$qurc" = 4 ] && say "    the upgrade passed every check and the error sweep was not clean (rc=4) - $v carries the candidate, so this gate continues; the findings are in $WORK/make-candidate-$v.out"
   say "    $v upgraded to the package under test"
   ready "$v" || return 2
-  # AFTER A REPAIR THE SWEEP'S WINDOW STARTS HERE: the injector build's lines and the repair's own
-  # install-era boots are not this run's candidate (the rule at SINCE, below).
+  # AFTER A REPAIR THE SWEEP'S WINDOW STARTS HERE: the repair recreates the subject from the golden
+  # and installs the package, and those boots are not this run's candidate (the rule at SINCE, below).
   SINCE=$(date -u +%Y-%m-%dT%H:%M:%SZ)
   say "    log-sweep's window now starts at $SINCE, where $v first runs the candidate in this run"
   assert_candidate "$v"
@@ -540,10 +540,8 @@ if need log-sweep; then
   # alone, on a subject whose product wrote error_lines=0 - the same mistake matrix.sh records at its
   # own three declarations ("as --declare-error it failed win10-appvm, a cell whose product wrote
   # ZERO error lines"). The caused form belongs to whoever FIRES these, beside the suite that does.
-  # THE BUILD UNDER TEST IS NAMED EXACTLY. make_candidate's repair installs the candidate over this
-  # gate's injector, a later revision of the same series, and an unnamed build is the highest version
-  # in the capture: the analyzer would take the injector as the build under test and file every line
-  # the candidate wrote as its predecessor's.
+  # THE BUILD UNDER TEST IS NAMED EXACTLY: an unnamed build is the highest version the capture
+  # declares, which is the candidate only while no later revision of its series ran on this subject.
   run_it log-sweep bash mgmt/harness/log-sweep.sh "$VM11" "$SINCE" "$WORK/log-sweep" \
     --build "${BUILDTAG#build-}" \
     --tolerate-error 'summary=(gate default check|acceptance probe|Render witness|deferproof-)' \

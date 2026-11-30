@@ -157,6 +157,7 @@ source mgmt/harness/window-grade-lib.sh # grade_mapped_window: the same window c
 # wiring the library existed and NO harness called it, so a wedged cell still lost its logs.
 source mgmt/harness/logvol-lib.sh
 source mgmt/harness/wedge-gates-lib.sh   # wedge_collect: a guest that will not halt is read live before qvm-kill
+source mgmt/harness/shutdown-lib.sh      # qwt_shutdown: the leftover subject's re-asking ACPI shutdown
 LOGVOL_IMG=""
 
 grun(){ QTEST_VM=$SUBJECT timeout -k 5 "${2:-60}" ./tools/qtest run "$1" 2>/dev/null | tr -d '\r'; }
@@ -443,11 +444,15 @@ running=$(qvm-ls --raw-data --fields NAME,STATE 2>/dev/null \
 sstate=$(qstate_of "$SUBJECT")
 if [ -n "$sstate" ]; then
   if [ "$sstate" != Halted ]; then
-    # A kill is permitted exactly here: the state is about to be discarded (the volumes are
-    # replaced by the clone below), so nothing that matters can be corrupted by it.
-    log "leftover $SUBJECT is $sstate - killing it (it is being discarded, not reused)"
-    qvm-kill "$SUBJECT" >/dev/null 2>&1
-    w_halt "$SUBJECT" 120 "kill-$SUBJECT" log >/dev/null 2>&1 || finish 1 "TERMINAL: leftover $SUBJECT would not halt after qvm-kill"
+    # A RUNNING LEFTOVER IS SHUT DOWN, NEVER KILLED. Its volumes are about to be replaced, but every
+    # qvm-kill needs the owner's approval, so one that does not halt is refused and left running.
+    # qwt_shutdown re-asks: a leftover is often a guest just booted, the state in which a single ACPI
+    # request goes unanswered (shutdown-lib.sh). A caller that settles its subject first never gets here.
+    log "leftover $SUBJECT is $sstate - requesting its shutdown (it is being discarded, not reused)"
+    qwt_shutdown "$SUBJECT" 600 2>&1 | sed -u 's/^/    /' | tee -a "$R"
+    _qs_rc=${PIPESTATUS[0]}
+    [ "$_qs_rc" = 0 ] \
+      || finish 3 "REFUSED: leftover $SUBJECT is not halted (qwt_shutdown rc=$_qs_rc, its reason is above) - a qvm-kill needs the owner's approval, so it is left as it is"
   fi
   qvm-remove -f "$SUBJECT" >/dev/null 2>&1 || finish 1 "TERMINAL: could not remove leftover $SUBJECT"
   log "leftover $SUBJECT removed"
