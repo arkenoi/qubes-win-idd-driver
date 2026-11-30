@@ -170,8 +170,19 @@ def snapshot_text(s: dict) -> list[str]:
     c = s.get("clock_skew")
     L.append("  clock skew: %s" % ("%s s (guest %s)" % (c.get("skew_s"), c.get("guest_utc")) if c else "NOT MEASURED"))
     L.append("  power timeline: " + "; ".join("%s %s (%s)" % (t.get("utc"), t.get("state"), t.get("source")) for t in (s.get("power_timeline") or [])[-12:]))
-    for name, m in sorted((s.get("module_logs") or {}).items()):
-        L.append("  module %s (%s, %s lines, last %s):" % (name, m.get("family"), m.get("lines"), m.get("last_ts")))
+    # ONE TAIL PER MODULE. The per-process files of one family (qrexec-wrapper-<time>-<pid>.log, ...) are one module and
+    # its newest file is that module's tail; a file of no family ("other") is a module of its own.
+    newest: dict = {}
+    files: dict = {}
+    for name, m in (s.get("module_logs") or {}).items():
+        mod = name if (m.get("family") or "other") == "other" else m.get("family")
+        files[mod] = files.get(mod, 0) + 1
+        if mod not in newest or (m.get("last_ts") or "", name) > (newest[mod][1].get("last_ts") or "", newest[mod][0]):
+            newest[mod] = (name, m)
+    for mod in sorted(newest):
+        name, m = newest[mod]
+        more = ", newest of the module's %d files" % files[mod] if files[mod] > 1 else ""
+        L.append("  module %s (%s, %s lines, last %s%s):" % (name, m.get("family"), m.get("lines"), m.get("last_ts"), more))
         for ln in (m.get("tail") or [])[-6:]:
             L.append("      " + ln[:300])
     if s.get("missing"):
