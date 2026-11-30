@@ -25,6 +25,7 @@
 . "$(dirname "$0")/../mgmt/harness/shutdown-lib.sh" 2>/dev/null || true
 # settle() shuts guests down between suites, so it needs the per-guest lock (lint L2).
 . "$(dirname "$0")/../mgmt/harness/vmlock.sh" 2>/dev/null || true
+. "$(dirname "$0")/../mgmt/harness/logvol-lib.sh" 2>/dev/null || true   # logvol_hand_back, after the injector suites
 . "$(dirname "$0")/../mgmt/harness/primitives.sh" 2>/dev/null || true   # clock_correct and the other five
 # verdict_class is this project's classifier for a verdict TEXT, and the only code that knows
 # FAIL-MINE is an INSTRUMENT class rather than a product FAIL. suite_class below reads a ledger
@@ -549,7 +550,7 @@ else SKIPPED="$SKIPPED log-sweep"; fi
 # anything: the qwt-full artifact is not an installable tree. release-package.yml now accepts
 # fault_injection, so --fi-run names a run whose qwt-improved-setup carries the injector and goes
 # in through the ordinary install path. cut-release.sh refuses to publish such a package.
-fi_installed=0
+fi_installed=0 fi_owns_lock=0 firc="" fprc=""
 if need failproof-gates; then
   if [ -z "$FIRUN" ]; then
     say "SKIP  failproof-gates: no --fi-run. Dispatch release-package with"
@@ -583,6 +584,10 @@ FIMARK
         say "       package, so failproof-gates would come back green for the wrong reason."
       else
         settle "$VM11"
+        # THIS JOB HOLDS $VM11 FROM THE INSTALL TO THE END OF failproof-gates. quick-upgrade hands the
+        # log stick back only when it owns the lock, so LogDir keeps naming the directory the running
+        # injector agent logs to - the one failproof-gates reads the agent's banner from.
+        [ "${QWT_VMLOCK_HELD:-}" = "$VM11" ] || { vm_lock "$VM11" && fi_owns_lock=1; }
         say "--- installing the injector tree on $VM11 (its agent carries QGA-FAULT-INJECTION:on)"
         QU_OUT="$WORK/fi-install" bash mgmt/harness/quick-upgrade.sh "$FISETUP" "$VM11" "$OS11" \
              >>"$WORK/fi-install.out" 2>&1; firc=$?
@@ -606,9 +611,14 @@ FIMARK
 fi
 
 if need failproof-gates && [ "$fi_installed" = 1 ]; then
-  run_it failproof-gates bash mgmt/harness/failproof-gates.sh "$VM11" "$WORK/failproof-gates"
-  note $? failproof-gates
+  run_it failproof-gates bash mgmt/harness/failproof-gates.sh "$VM11" "$WORK/failproof-gates"; fprc=$?
+  note "$fprc" failproof-gates
 else SKIPPED="$SKIPPED failproof-gates"; fi
+# The lock holder hands the stick back at a clean exit; a subject that failed keeps it as evidence.
+if [ "$fi_owns_lock" = 1 ]; then
+  [ "$firc" = 0 ] && [ "$fprc" = 0 ] && logvol_hand_back "$VM11" say
+  vm_unlock
+fi
 
 
 say "passed:$PASSED"

@@ -56,12 +56,13 @@ blog_resolve(){
   local i d b64 ps
   # A MARKER, because a VMShell stream carries cmd's banner: the path is located by its prefix
   # rather than by being the only thing on the stream. -EncodedCommand for the same reason
-  # blog_len uses it - no banner self-match, no cmd backslash mangling.
+  # blog_len uses it - no banner self-match, no cmd backslash mangling. -ExecutionPolicy Bypass:
+  # the guest's effective policy is Restricted, which refuses the dot-sourced log.ps1.
   ps='$d = & { . "C:\Program Files\Qubes Tools\bin\log.ps1"; Get-QwtLogDir }   # the one rule (docs/ADR-logging.md 1), asked of the installed log.ps1
 Write-Output ("BLOGPATH=" + (Join-Path $d "bridge.log"))'
   b64=$(printf '%s' "$ps" | iconv -f UTF-8 -t UTF-16LE | base64 -w0)
   for i in 1 2 3; do
-    d=$(qrun "powershell -NoProfile -EncodedCommand $b64" | tr -d '\r' | grep -a '^BLOGPATH=' | tail -1)
+    d=$(qrun "powershell -NoProfile -ExecutionPolicy Bypass -EncodedCommand $b64" | tr -d '\r' | grep -a '^BLOGPATH=' | tail -1)
     if [ -n "$d" ]; then BLOGPATH="${d#BLOGPATH=}"; return 0; fi
     sleep 2
   done

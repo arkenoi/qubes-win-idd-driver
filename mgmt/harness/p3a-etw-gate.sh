@@ -161,8 +161,9 @@ PLOG=""   # resolved in T1 (LogDir + \etw-proxy.log)
 # ---------- extra instruments (same self-test discipline as a0-lib) --------------------------
 p3a_ps_enc(){ printf '%s' "$1" | iconv -f UTF-8 -t UTF-16LE | base64 -w0; }
 # -EncodedCommand runner: the command line the console echoes is an opaque blob, so output
-# markers can never self-match (the a0-lib path_state/blog_len lesson).
-enc_run(){ qrun "powershell -NoProfile -EncodedCommand $(p3a_ps_enc "$1")"; }
+# markers can never self-match (the a0-lib path_state/blog_len lesson). -ExecutionPolicy Bypass:
+# the guest's effective policy is Restricted, which refuses any script file a probe dot-sources.
+enc_run(){ qrun "powershell -NoProfile -ExecutionPolicy Bypass -EncodedCommand $(p3a_ps_enc "$1")"; }
 
 # Path-generic guest-file line count / tail-past-offset (blog_len/blog_since with the path as a
 # parameter — same retry, same whole-line-integer anchor, same NONZERO-on-hard-failure contract:
