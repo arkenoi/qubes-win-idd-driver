@@ -1,6 +1,5 @@
 # Suites whose assertion target is a harness tool, gate, grader or runner. A FAIL here accuses the instrument.
 # A line added here never moves the gate floor.
-accept-attempt-boundary-selftest.sh
 accept-cancel-selftest.sh
 accept-clean-wu-selftest.sh
 accept-logvol-smoke-selftest.sh

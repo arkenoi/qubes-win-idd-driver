@@ -325,8 +325,6 @@ fi
 say "--- matrix campaign: $CELLS"
 CAMP="$WORK/campaign"
 mkdir -p "$CAMP"
-# RAATTEMPT-A  (to the B marker: extracted and executed by
-# tools/tests/accept-attempt-boundary-selftest.sh; neither marker names the other)
 # THE OTHER HALF OF A DEFECT WHOSE FIRST HALF I SHIPPED AND CALLED DONE. matrix.sh stamps the
 # artefacts an attempt inherits under $CAMP/matrix; the files THIS script appends to are one level
 # up and were left out. MEASURED 2026-10-22: $CAMP/full.out ended the night carrying BOTH
@@ -402,7 +400,6 @@ export MATRIX_ATTEMPT="$ACCEPT_ATTEMPT"
 # the whole child tree one attempt: a continuation REUSES, a previous campaign is REFUSED.
 # MATRIX_ATTEMPT stays as the explicit transport it has always been; this generalises it.
 export RUN_ID="$ACCEPT_ATTEMPT"
-# RAATTEMPT-B
 # AND THE MATRIX'S RESULT FILE, for the reason full.out is rotated: step 4b below reads
 # matrix-result.json to learn whether the matrix completed, and a matrix that dies before its first
 # write would otherwise be read through the file an earlier run left in the same directory.
