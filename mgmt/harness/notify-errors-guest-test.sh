@@ -251,7 +251,7 @@ chmod +x "$TRIG"
 # the same day.
 NV_OUT="$(NV_ROOT="$(pwd)" NV_VM="$VM" NV_HELPER="$HELPER" NV_ID="render$(date -u +%H%M%S)" \
    ./mgmt/harness/dom0-notify-witness.sh "$VM" notifyerr-acceptance "$TRIG" 2>&1 | tee -a "$LOG")"
-NV_VERDICT="$(printf '%s' "$NV_OUT" | grep -aoE 'WITNESS=[a-z-]+' | tail -1)"
+NV_VERDICT="$(printf '%s' "$NV_OUT" | grep -aoE 'WITNESS=[A-Za-z-]+' | tail -1)"
 case "$NV_VERDICT" in
   WITNESS=undecidable|WITNESS=capture-failed)
     say "INVALID-INSTRUMENT  render witness could not decide: $(printf '%s' "$NV_OUT" | grep -aoE 'WITNESS=.*' | tail -1)"
