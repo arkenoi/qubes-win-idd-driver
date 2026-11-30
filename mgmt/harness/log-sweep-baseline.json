@@ -931,6 +931,12 @@
    "reason": "NEVER OBSERVED (0 in 231 rig logs since 2026-11-24), AND DELIBERATELY NOT SILENCED (33ac06fa: 'stays undeclared so it surfaces'). toasthold.c ToastHoldDecide (settle bound passed and the hold RELEASED: no newer bridged or forwarded record claims the change) and ToastHoldNoteFrame (no frame-gate slot free). Jev: insufficient-evidence 0.24 / 0.31; keep_armed 0.78 / 0.75."
   },
   {
+   "regex": "^agent\\|E\\|[^|]*: QGATOASTLAYOUTLATE hwnd=",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEW in agent c729bf9 (ADR-toasts 13, owner 2026-11-28 1(a)), never on a rig yet, armed so it surfaces. toasthold.c ToastHoldDecide: a stacked window dom0 has not mapped, with a card kept out, waited TH_HOLD_BOUND_MS for the crop of exactly its cards (no run laid out: a card rect outside the window); it stays unmapped until a read lays the cards out - never mapped with the union, which would show the kept-out card beside dom0's notification."
+  },
+  {
    "regex": "^agent\\|E\\|[^|]*: QGATOASTFWDLATE hwnd=",
    "status": "unsettled",
    "max_per_boot": null,
