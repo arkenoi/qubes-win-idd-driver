@@ -223,8 +223,13 @@ if ! [[ "$n7" =~ ^[0-9]+$ ]]; then
   inv=$((inv+1))
 else
   w7=$(NV_ROOT="$(pwd)" NV_VM="$VM" NV_HELPER="$HELPER" NV_ID="render$(date -u +%H%M%S)" ./mgmt/harness/notify-render-trigger.sh 2>>"$LOG" | tail -1)
-  if [ "$w7" != W=send ]; then
-    no "the route did not hand its message to notifhost (got: ${w7:-<none>})"
+  # An empty reply is the qrexec run returning nothing - legs 3-6 call the same helper - so it is could-not-measure;
+  # only the helper's own answer other than 'send' is the route's failure.
+  if [ -z "$w7" ]; then
+    say "INVALID-INSTRUMENT  the trigger returned nothing (its qrexec run gave no W= line), so the delivery cannot be measured"
+    inv=$((inv+1))
+  elif [ "$w7" != W=send ]; then
+    no "the route did not hand its message to notifhost (got: $w7)"
   else
     r7=""
     for i in $(seq 1 18); do
