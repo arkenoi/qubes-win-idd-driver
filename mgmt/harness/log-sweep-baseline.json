@@ -50,6 +50,12 @@
    "reason": "ADDED FOR THE PREACCOUNT CENSUS, ARMED. tools/notifhost/notifhost.cpp BridgeMain (6b680299): the bridge's dom0 connection could not be made or re-made while a toast needed dom0; it records cannot-forward and shuts down - a bridge end. Written because sweep-census.sh over 357b8fe4..83e895bb refused it as unaccounted; it carries no Jev verdict, and unsettled keeps it alerting whenever it fires."
   },
   {
+   "regex": "^bridge\\|E\\|.*HOLD claim event ",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEVER OBSERVED (new), AND DELIBERATELY NOT SILENCED. tools/notifhost/notifhost.cpp wmain (c270e2fa): with a bare --hold the bridge could not open the agent's <prefix>_claim event, so a toast the agent claims for dom0 is forwarded only at the next push-driven listing. The agent creates the event with the hold section and the verdict event, all or nothing, so on a healthy guest the line cannot appear. Jev unsettled_keep_armed 0.92."
+  },
+  {
    "regex": "^bridge\\|E\\|.*FATAL consent revoked ",
    "status": "unsettled",
    "max_per_boot": null,
@@ -5215,5 +5221,5 @@
   }
  },
  "version": 1,
- "preaccounted_at": "4a42e4b028e930915b8074ca6e4cc8910a6f24b8"
+ "preaccounted_at": "66787f906389291d13ea61c3054db5fd1ce6c974"
 }
