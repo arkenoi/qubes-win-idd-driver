@@ -540,7 +540,12 @@ if need log-sweep; then
   # alone, on a subject whose product wrote error_lines=0 - the same mistake matrix.sh records at its
   # own three declarations ("as --declare-error it failed win10-appvm, a cell whose product wrote
   # ZERO error lines"). The caused form belongs to whoever FIRES these, beside the suite that does.
+  # THE BUILD UNDER TEST IS NAMED EXACTLY. make_candidate's repair installs the candidate over this
+  # gate's injector, a later revision of the same series, and an unnamed build is the highest version
+  # in the capture: the analyzer would take the injector as the build under test and file every line
+  # the candidate wrote as its predecessor's.
   run_it log-sweep bash mgmt/harness/log-sweep.sh "$VM11" "$SINCE" "$WORK/log-sweep" \
+    --build "${BUILDTAG#build-}" \
     --tolerate-error 'summary=(gate default check|acceptance probe|Render witness|deferproof-)' \
                      'notifications the acceptance suites fire on purpose (notify-errors-guest-test and its deferral probe) - not the product reporting a failure. TOLERATED: this gate does not run that suite, so their absence proves nothing about the product'
   note $? log-sweep
