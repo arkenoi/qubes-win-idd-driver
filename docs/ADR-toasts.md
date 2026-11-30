@@ -289,7 +289,8 @@ banner is identified by its content, never by its window or by arrival order alo
 2. The bridge no longer writes `ShowBanner` (a sweep still restores markers older versions left). It publishes one
    record per listed notification - content identity hashes (sender, title, message; normalized the same way on both
    sides), verdict pending/bridge/window/forwarded, arrival tick - into a section the agent created, and signals an event
-   the agent's main loop waits on. Nothing polls.
+   the agent's main loop waits on. The agent signals one back, which the bridge's main loop waits on, after every claim
+   it wins for the bridge (§13). Nothing polls.
 3. Matching is by content; arrival order only breaks ties between identical texts - by arrival tick, then by the
    record's publish sequence, never by its position in the ring (which reorders across a wrap). A record with the same
    sender and title but another message is taken only when it is the unique such candidate. A banner re-claims the

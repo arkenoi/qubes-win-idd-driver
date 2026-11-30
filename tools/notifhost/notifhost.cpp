@@ -195,10 +195,13 @@ static HANDLE g_mainWake = nullptr;     // auto-reset: the reader / shadow threa
 // writes (one record per listed notification: content identity hashes + verdict + arrival tick, toastident.h),
 // and an auto-reset event in the agent's main-loop wait array, set after every write - named <prefix>_hold and
 // <prefix>_verdict from the --alive name <prefix>_alive (or given explicitly: --hold <section> --verdict <event>).
+// <prefix>_claim (or --claim <event>): the auto-reset event the agent sets after every claim it wins for this bridge,
+// in this bridge's main-loop wait - a listing on it forwards the toast the agent claimed.
 // The agent holds each toast's banner window unmapped until its record's verdict - this replaced the per-AUMID
 // ShowBanner=0 write.
 static TH_IPC_HEADER* g_hold = nullptr;          // nullptr: no section this run (older agent) - nothing is published
 static HANDLE g_holdVerdictEvt = nullptr;
+static HANDLE g_holdClaimEvt = nullptr;
 // The name of the section HoldOpen mapped, handed on to this process's --notify-file children (the session handoff's,
 // the deferred drain's): a one-shot reads the agent's going-down copy in that header right before it shows a guest
 // window (E3-F6). Empty: no section, and no child gets one.
@@ -5818,13 +5821,16 @@ static int BridgeMain()
             // on a clock; an attempt in flight wakes the loop itself when it ends.
             if (g_connDead && !g_connThread &&
                 (needConn || (!everConnected && !connFailed && (!allow.empty() || !owned.empty())))) dueAt(nextReconnect);
-            if (retryPending) dueAt(lastListTick + 2000);
+            // A retry deadline already passed is not armed: a push-driven listing does not run on it, and a zero timeout
+            // would spin this loop until the next push.
+            if (retryPending && lastListTick + 2000 > t) dueAt(lastListTick + 2000);
             if (!(pushArmed || g_etw.state == ETW_STATE_LIVE)) dueAt(nextFloorList);
             if (walRetryAt) dueAt(walRetryAt);
             if (actDue) dueAt(actDue);
-            HANDLE hs[6 + kToastActInflightMax]; DWORD n = 0;
+            HANDLE hs[7 + kToastActInflightMax]; DWORD n = 0;
             const DWORD iToast = n; if (toastEvt) hs[n++] = toastEvt;
             const DWORD iWake = n;  if (g_mainWake) hs[n++] = g_mainWake;
+            const DWORD iClaim = n; if (g_holdClaimEvt) hs[n++] = g_holdClaimEvt;   // the agent claimed a record for dom0
             const DWORD iStop = n;  if (stopChg) hs[n++] = stopChg;
             const DWORD iCons = n;  if (consentEvt) hs[n++] = consentEvt;
             if (g_agentAlive) hs[n++] = g_agentAlive;   // abandoned = the agent died; checked at the loop top
@@ -5837,9 +5843,9 @@ static int BridgeMain()
                               : (Sleep(timeout == INFINITE ? 2000 : timeout), WAIT_TIMEOUT);
             const DWORD k = (w >= WAIT_ABANDONED_0 && w < WAIT_ABANDONED_0 + n) ? (w - WAIT_ABANDONED_0)
                           : (w >= WAIT_OBJECT_0 && w < WAIT_OBJECT_0 + n) ? (w - WAIT_OBJECT_0) : n;
-            // A push, or queued work that asked for a listing (g_listWanted). The ETW thread's wake alone does not: the
-            // queued ids decide at the top of the next pass.
-            toastSignaled = (k == iToast && toastEvt) || (InterlockedExchange(&g_listWanted, 0) != 0);
+            // A push, the agent's claim, or queued work that asked for a listing (g_listWanted). The ETW thread's wake
+            // alone does not: the queued ids decide at the top of the next pass.
+            toastSignaled = (k == iToast && toastEvt) || (k == iClaim && g_holdClaimEvt) || (InterlockedExchange(&g_listWanted, 0) != 0);
             if (k == iStop && stopChg) FindNextChangeNotification(stopChg);           // the stop file is read at the top
             if (k == iCons && consentEvt) consentChanged = true;
             MSG msg;
@@ -6105,6 +6111,8 @@ int wmain(int argc, wchar_t** argv)
         }
         else if (_wcsicmp(argv[i], L"--verdict") == 0 && i + 1 < argc)
             g_holdVerdictEvt = OpenEventW(EVENT_MODIFY_STATE, FALSE, argv[++i]);
+        else if (_wcsicmp(argv[i], L"--claim") == 0 && i + 1 < argc)
+            g_holdClaimEvt = OpenEventW(SYNCHRONIZE, FALSE, argv[++i]);
         else if (_wcsicmp(argv[i], L"--notify-errors") == 0 && i + 1 < argc) g_notifyErrorsGate = (_wtoi(argv[++i]) != 0);
         else if (_wcsicmp(argv[i], L"--client-sid") == 0 && i + 1 < argc) i++;   // consumed by etwproxy.exe
         else if (_wcsicmp(argv[i], L"--act-exec") == 0 && i + 1 < argc) actExecFile = argv[++i];
@@ -6129,6 +6137,10 @@ int wmain(int argc, wchar_t** argv)
             HoldOpen((prefix + L"_hold").c_str());
             g_holdVerdictEvt = OpenEventW(EVENT_MODIFY_STATE, FALSE, (prefix + L"_verdict").c_str());
             if (!g_holdVerdictEvt) BLog(L"HOLD verdict event %s_verdict not opened (%lu)", prefix.c_str(), GetLastError());
+            g_holdClaimEvt = OpenEventW(SYNCHRONIZE, FALSE, (prefix + L"_claim").c_str());
+            if (!g_holdClaimEvt)
+                BLogE(L"HOLD claim event %s_claim not opened (%lu) - a toast the agent claims for dom0 waits for the next listing",
+                      prefix.c_str(), GetLastError());
         }
         else
             BLog(L"HOLD a bare --hold needs an --alive name ending in _alive, no records published");
