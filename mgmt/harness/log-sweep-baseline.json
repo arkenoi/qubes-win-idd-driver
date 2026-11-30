@@ -811,10 +811,16 @@
    "reason": "NEVER OBSERVED (0 in the pulled gui-agent logs under qwt-quick-upgrade, 2026-11-21; the INFO form read live 4 times on build-4.3.46.1423/1425), AND DELIBERATELY NOT SILENCED. agent/gui-agent/main.c RestoreWindowOpenedMaximized (agent 070f525): ShowWindowAsync(SW_SHOWNORMAL) refused for a window that opened maximized, which is then announced maximized against ADR-windows 17. Jev on the sweep's rubric (scratchpad/jev-preacc1425-*): expected 0.13 (defect 0.35); keep_armed 0.75 -> armed."
   },
   {
-   "regex": "^agent\\|W\\|[^|]*: QGASTARTCLOSE 0x(%x|H): dom0 closed the (%s|Start|search) window, but activation to the shell desktop 0x(%x|H) was refused - it stays open",
+   "regex": "^agent\\|W\\|[^|]*: QGASTARTCLOSE 0x(%x|H): dom0 closed the (%s|search) window, but activation to the shell desktop 0x(%x|H) was refused - it stays open",
    "status": "unsettled",
    "max_per_boot": null,
-   "reason": "NEVER OBSERVED (0 in the pulled gui-agent logs under qwt-quick-upgrade, 2026-11-21; the INFO form never seen either - STARTCLOSEUNEXERCISED), AND DELIBERATELY NOT SILENCED. agent/gui-agent/vchan-handlers.c HandleClose (agent 1e8a920): dom0's close button on Start or search, and activation to the shell desktop refused, so the surface stays open (ADR-windows 11). Jev on the sweep's rubric (scratchpad/jev-preacc1425-*): defect 0.44; keep_armed 0.79 -> armed."
+   "reason": "NEVER OBSERVED for the search view (0 in the pulled gui-agent logs under qwt-quick-upgrade, 2026-11-21), AND DELIBERATELY NOT SILENCED. agent/gui-agent/vchan-handlers.c HandleClose: dom0's close button on the search view shown alone, and activation to the shell desktop refused, so it stays open (ADR-windows 11). Jev on the sweep's rubric (scratchpad/jev-preacc1425-*): defect 0.44; keep_armed 0.79 -> armed."
+  },
+  {
+   "regex": "^agent\\|W\\|[^|]*: QGASTARTCLOSE 0x(%x|H): dom0 closed the Start window, but its toggle was not posted \\(Start holds the foreground (%d|N), replacement (%d|N), taskbar 0x(%x|H)\\)",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEW at agent abd881a (2026-11-30), DELIBERATELY NOT SILENCED. agent/gui-agent/vchan-handlers.c HandleClose: dom0's close button on a Start window posts the taskbar's Start toggle (SC_TASKLIST to Shell_TrayWnd) only while a Start or Search host holds the foreground and no third-party Start replacement is known present; this line is a close that was not posted, so Start may stay open (ADR-windows 11). Jev on the sweep's rubric (scratchpad/jev-preaccabd881-*): class under the floor (expected 0.44, conf 0.25); keep_armed 0.79 -> armed."
   },
   {
    "regex": "^agent\\|W\\|[^|]*: QGAOVERLAYFIT 0x(%x|H): popup 0x(%x|H) moved away again after (%u|N) refits - no longer kept on the client area",
