@@ -928,7 +928,7 @@
    "regex": "^agent\\|W\\|[^|]*: QGATOASTGATELATE hwnd=",
    "status": "unsettled",
    "max_per_boot": null,
-   "reason": "NEVER OBSERVED (0 in 231 rig logs since 2026-11-24), AND DELIBERATELY NOT SILENCED (33ac06fa: 'stays undeclared so it surfaces'). toasthold.c ToastHoldDecide (settle bound passed and the hold RELEASED: no newer bridged or forwarded record claims the change) and ToastHoldNoteFrame (no frame-gate slot free). Jev: insufficient-evidence 0.24 / 0.31; keep_armed 0.78 / 0.75."
+   "reason": "NEVER OBSERVED (0 in 231 rig logs since 2026-11-24), AND DELIBERATELY NOT SILENCED (33ac06fa: 'stays undeclared so it surfaces'). toasthold.c ToastHoldDecide (settle bound passed and the hold RELEASED: no newer bridged or forwarded record claims the change), and ToastHoldNoteFrame and ToastHoldCardInsets (no frame-gate slot free: frames still held, the configure and rebuild not withheld). Jev: insufficient-evidence 0.24 / 0.31; keep_armed 0.78 / 0.75."
   },
   {
    "regex": "^agent\\|E\\|[^|]*: QGATOASTLAYOUTLATE hwnd=",
