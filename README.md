@@ -40,11 +40,31 @@ verified.
 
 Everything below is taken from the commit history between 4.3.46 and this build: 59 agent commits, 82
 commits to this repository's guest scripts, installer and notification bridge, 40 in core-agent and 34 in
-windows-utils (reverts included). Fixes that have landed but are **not yet shown working on a guest**:
-the black swap (no black in 40 dom0 screenshots on a test build only), the over-cropped first frames, the toast
-queued behind a long-lived banner, the toast shown twice (3 of 7 code paths fixed), the crash reporter's
-serialisation (measured on PowerShell 7 only) and duplicate reports (measured offline), and the updater's
-count by installed identity (replayed offline). The seamless-shadows fix is shown on a guest.
+windows-utils (reverts included).
+
+**Which fixes were exercised on a guest.** "Exercised" means the case the fix is for happened on a guest
+running the fix, and was read from that run's logs or dom0 screenshots. The notification-hold runs are the
+toast-hold test's, kept with their full agent logs.
+
+| fix | exercised? | evidence |
+|---|---|---|
+| Queued toast sent to dom0 too early | **yes, on 4.3.47.1636** | The case that failed on 11-30 (S3iii-2) graded PASS OK-WINDOW: the queued toast was shown in the guest's own banner, not sent to dom0. It passed in all 5 stored runs carrying the fix. |
+| The previous toast's text taken for a toast | **yes, on 4.3.47.1636** | The case that showed it before (S3iii-2) read its own signature (`corr=sig-unique`), as the register asks. One run. |
+| Toast behind a long-lived banner | **yes, on test builds** | The frame-triggered re-read fired in 4 runs on 2026-11-24 carrying the fix; 5 runs all passed with banner lives of 37 s or less. |
+| Black banner on a swap | **yes, on test builds** | Windows swapped a toast in place in the same 4 runs of 2026-11-24, carrying the fix; on a test build, no black in 40 dom0 screenshots. No swap was logged in 4.3.47.1636's acceptance or the 9 runs before it. |
+| Toast shown twice | **1 of 7 paths** | The demoted-plain path shown fixed on a guest; 2 more fixed in code only; 4 have no fix. |
+| dom0's close on Start and Search | **yes, by hand on build 1633** | dom0's X closed Start and the search view on Windows 11 and 10, with no warning or error. |
+| Seamless shadows put back | **yes, on a test build** | Shown on the guest 2026-11-23. |
+| One qubesdb session (agent, network setup, PV payload) | **yes, on a test build** | Shown on the guest. |
+| PV disk latch keeps the QWT configuration | **yes, on a test build** | A Windows 11 clean-install run concluded success on an ancestor of this build. |
+| Service process exiting before the CPU pin | **yes, on 4.3.47.1636** | Checked by hand on a live guest, and every install cell of the acceptance passed with it. |
+| Crash reporter reports a death at the next boot | **yes, on 4.3.47.1636** | The supervision gate injected a death during a shutdown; dom0 received exactly 1 death notice at the next boot. |
+| Crash reporter, one record at a time | **no** | Measured on PowerShell 7 only; Windows ships 5.1. |
+| Crash reporter, duplicate reports in an AppVM | **no** | Measured once, offline. |
+| Updater count by installed identity | **no** | Replayed offline; a re-presented update cannot be staged. |
+| Over-cropped first frames | **not known** | Since the fix, a read that misses the card logs nothing, so the runs cannot show whether the miss still happens. |
+| Frozen shifted image after a caption strip | **no** | Not measured. |
+| Installer closed by the Restart Manager, deferred-notice text, death-exit sentinel, re-logged rejects, ETW start order | **no** | Landed; no run read for them. |
 
 **Notifications (agent, notification bridge)**
 * A banner holding several toasts is cropped to the union of its cards, so a stack keeps every card, with the
