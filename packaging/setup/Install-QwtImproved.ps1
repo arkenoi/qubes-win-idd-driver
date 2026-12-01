@@ -1992,7 +1992,7 @@ function Set-QwtRuntimeAffinity {
         $ids += @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue |
                   Where-Object { $roots -contains [int]$_.ParentProcessId } | ForEach-Object { [int]$_.ProcessId })
     }
-    $done = @(); $failed = @()
+    $done = @(); $gone = @(); $failed = @()
     foreach ($id in ($ids | Select-Object -Unique)) {
         try {
             $p = Get-Process -Id $id -ErrorAction Stop
@@ -2001,10 +2001,15 @@ function Set-QwtRuntimeAffinity {
             $p.Refresh()
             $done += ('{0}/{1} 0x{2:x}->0x{3:x}' -f $p.ProcessName, $id, $before, [int64]$p.ProcessorAffinity)
         } catch {
-            $failed += "$id ($($_.Exception.Message))"
+            # A child listed above (a qrexec-wrapper call) can end before it is reached. A process that no
+            # longer exists holds no channel, so it is not one left unconfined.
+            $msg = $_.Exception.Message
+            if (Get-Process -Id $id -ErrorAction SilentlyContinue) { $failed += "$id ($msg)" } else { $gone += $id }
         }
     }
-    Write-Log ("CPUPIN ($Site): " + $(if ($done.Count) { $done -join ', ' } else { 'no running Qubes service process' }))
+    $line = "CPUPIN ($Site): " + $(if ($done.Count) { $done -join ', ' } else { 'no running Qubes service process' })
+    if ($gone.Count) { $line += '; exited before the pin: ' + ($gone -join ', ') }
+    Write-Log $line
     if ($failed.Count) { Write-Log ("CPUPIN ($Site): could NOT confine " + ($failed -join '; ')) 'WARN' }
 }
 
