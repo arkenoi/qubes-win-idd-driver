@@ -2,8 +2,8 @@
 
 ## The shape of this release
 
-Windows notifications in seamless mode are reworked (section 1). Most of those changes are fixes that have
-landed but are not yet shown fixed on a guest; section 1 says which. dom0's close button now closes the native
+Windows notifications in seamless mode are reworked (section 1). Which fixes were exercised on a guest is in
+the README's table. dom0's close button now closes the native
 Start menu and the search view on Windows 11 and Windows 10 (section 2). The notification bridge and the crash
 reporter say when they stop and why, once per boot (section 3). The updater's relay is stopped only when it is
 proven to be ours (section 4).
@@ -90,7 +90,8 @@ one, no screenshot shows the second toast; the agent's log shows its banner sent
   toast-hold runs that carry this release's toast changes, Windows showed no banner for the second notification
   in two. There is no fix yet.
 - **A toast queued behind a banner that stays 37-95 s** can reach dom0 about 96 s late, or not at all. A fix
-  has landed, not yet shown firing on a guest.
+  has landed: on test builds its frame-triggered re-read fired in 4 runs, and 5 runs passed with banner lives
+  of 37 s or less. It has not fired in this build's acceptance.
 - **A toast can be shown twice**, as a dom0 notification and as a card in the guest's banner (section 1).
 - Windows 10: the Start menu can be mapped late after it opens. No acceptance suite covers this.
 

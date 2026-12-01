@@ -44,27 +44,26 @@ windows-utils (reverts included).
 
 **Which fixes were exercised on a guest.** "Exercised" means the case the fix is for happened on a guest
 running the fix, and was read from that run's logs or dom0 screenshots. The notification-hold runs are the
-toast-hold test's, kept with their full agent logs.
+toast-hold test's stored runs.
 
 | fix | exercised? | evidence |
 |---|---|---|
-| Queued toast sent to dom0 too early | **yes, on 4.3.47.1636** | The case that failed on 11-30 (S3iii-2) graded PASS OK-WINDOW: the queued toast was shown in the guest's own banner, not sent to dom0. It passed in all 5 stored runs carrying the fix. |
+| Queued toast sent to dom0 too early | **yes, on 4.3.47.1636** | The case that failed on 11-30 (S3iii-2) graded PASS OK-WINDOW: the queued toast was shown in the guest's own banner, not sent to dom0. It passed in all 5 stored runs carrying the fix. This is not the two-minute wait above, which has no fix. |
 | The previous toast's text taken for a toast | **yes, on 4.3.47.1636** | The case that showed it before (S3iii-2) read its own signature (`corr=sig-unique`), as the register asks. One run. |
 | Toast behind a long-lived banner | **yes, on test builds** | The frame-triggered re-read fired in 4 runs on 2026-11-24 carrying the fix; 5 runs all passed with banner lives of 37 s or less. |
 | Black banner on a swap | **yes, on test builds** | Windows swapped a toast in place in the same 4 runs of 2026-11-24, carrying the fix; on a test build, no black in 40 dom0 screenshots. No swap was logged in 4.3.47.1636's acceptance or the 9 runs before it. |
-| Toast shown twice | **1 of 7 paths** | The demoted-plain path shown fixed on a guest; 2 more fixed in code only; 4 have no fix. |
+| Toast shown twice | **1 of 7 paths** | The demoted-plain path shown fixed on a guest; 2 more fixed in code only; 4 open. |
 | dom0's close on Start and Search | **yes, by hand on build 1633** | dom0's X closed Start and the search view on Windows 11 and 10, with no warning or error. |
 | Seamless shadows put back | **yes, on a test build** | Shown on the guest 2026-11-23. |
 | One qubesdb session (agent, network setup, PV payload) | **yes, on a test build** | Shown on the guest. |
 | PV disk latch keeps the QWT configuration | **yes, on a test build** | A Windows 11 clean-install run concluded success on an ancestor of this build. |
-| Service process exiting before the CPU pin | **yes, on 4.3.47.1636** | Checked by hand on a live guest, and every install cell of the acceptance passed with it. |
-| Crash reporter reports a death at the next boot | **yes, on 4.3.47.1636** | The supervision gate injected a death during a shutdown; dom0 received exactly 1 death notice at the next boot. |
+| Service process exiting before the CPU pin | **by hand only** | The shipped statements were run by hand on a live guest against a process that no longer existed. No install log read from 4.3.47.1636's acceptance shows a process exiting before the pin. |
+| Crash reporter, a live report before the boot's catch-up | **path ran, case not shown** | On 4.3.47.1636 the supervision gate injected a death during a shutdown, and dom0 received exactly 1 death notice at the next boot. No log read shows a live report arriving before that catch-up, which is the case the fixes are for. |
 | Crash reporter, one record at a time | **no** | Measured on PowerShell 7 only; Windows ships 5.1. |
 | Crash reporter, duplicate reports in an AppVM | **no** | Measured once, offline. |
 | Updater count by installed identity | **no** | Replayed offline; a re-presented update cannot be staged. |
 | Over-cropped first frames | **not known** | Since the fix, a read that misses the card logs nothing, so the runs cannot show whether the miss still happens. |
-| Frozen shifted image after a caption strip | **no** | Not measured. |
-| Installer closed by the Restart Manager, deferred-notice text, death-exit sentinel, re-logged rejects, ETW start order | **no** | Landed; no run read for them. |
+| Installer closed by the Restart Manager; a deferred notice's kind and text | **no** | Landed; no run read for them. |
 
 **Notifications (agent, notification bridge)**
 * A banner holding several toasts is cropped to the union of its cards, so a stack keeps every card, with the
@@ -237,8 +236,8 @@ in dom0 (on the template; AppVMs inherit), or the Qubes Update tool fails agains
 Notification banners holding several toasts are shown as a stack, and a toast no banner shows is sent to dom0
 instead of being lost. dom0's close button closes the native Start menu and the search view. The notification
 bridge and the crash reporter tell dom0 once per boot when they stop and why. An update pass queues behind
-Windows' own update work instead of failing. Most fixes are landed
-but not yet shown on a guest. One known defect has no fix: a second notification that Windows never shows a
+Windows' own update work instead of failing. Which fixes were exercised on a guest is in the
+table in the download section. One known defect has no fix: a second notification that Windows never shows a
 banner for reaches dom0 up to about two minutes late, without its buttons. Full story in
 [`docs/RELEASE-NOTES-4.3.47.md`](docs/RELEASE-NOTES-4.3.47.md).
 
