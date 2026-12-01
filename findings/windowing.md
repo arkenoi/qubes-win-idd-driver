@@ -206,11 +206,13 @@ Realistic floor once those land is the guest's own render plus one frame - rough
   was refused 4/4 on 1624, and granted for an ordinary target (desktop to taskbar), so it tracks the agent where the agent
   was measured.
 - [verified 2026-12-01] The taskbar's Start command (SC_TASKLIST, abd881a) turns the typed view back into Start (3/3); a second one closes
-  both. Second post 52-351 ms after the first: 11/11 clean - the view unmapped within 26 ms, Start's window never
-  mapped, the foreground back on the taskbar. At 34 ms the view unmapped but the foreground stayed on SearchHost's
-  hidden window. Start reads uncloaked already at 34 ms, so the uncloak is not the readiness signal. After one toggle
-  the agent's first line about Start is its crop result and buffer attach, about 300 ms after the post; the map
-  itself is logged only at debug level, and its QGASEARCHCOVERED line follows the attach by 68-82 ms.
+  both. Second post 52-683 ms after the first: 17/17 clean, both windows unmapped. Up to 351 ms (11/11) the view
+  unmapped within 26 ms, Start's window never mapped and the foreground went back to the taskbar; at 442-683 ms (6/6)
+  the foreground went to the desktop, and Start's window, mapped where the post came after its map, closed with it.
+  At 34 ms the view unmapped but the foreground stayed on SearchHost's hidden window. Start reads uncloaked already
+  at 34 ms, so the uncloak is not the readiness signal. After one toggle the agent's first line about Start is its
+  crop result and buffer attach, 303-445 ms after the post; the map itself is logged only at debug level, and its
+  QGASEARCHCOVERED line follows the attach by 59-82 ms.
 - [verified 2026-12-01] Win10 (win10-up, same package). The letter unmaps Start (0x1016c) and turns SearchApp's 344x40 box (0x10182) into
   the 784x680 view, framed (the per-window shot holds it) and holding the foreground. The replay is granted from the
   taskbar to the desktop, refused on open Start (1/1) and refused 3/3 in the view. One toggle collapses the view to
@@ -218,9 +220,13 @@ Realistic floor once those land is the guest's own render plus one frame - rough
   both. Second post 17-429 ms after the first: 15/15 closed, the foreground on the desktop - with no attach of Start
   up to 116 ms, and after its attach from 173 ms (attach to second post 17-300 ms). Win10's Start itself: abd881a's
   toggle closed it 3/3.
-- [verified 2026-12-01] So on both: the end state is clean when the second post comes 52-351 ms (Win11) or 17-429 ms (Win10) after
-  the first, and the agent's crop result for the Start the first one brings back (about 300 ms; 100-185 ms) lies
-  inside it. Its map comes later and is not in the default log; on Win11 it follows the attach by 68-82 ms.
+- [verified 2026-12-01] So on both: the end state is clean when the second post comes 52-683 ms (Win11) or 17-429 ms (Win10) after
+  the first, and the agent's crop result for the Start the first one brings back (303-445 ms; 100-185 ms) lies
+  inside it. Its map comes later and is not in the default log; on Win11 it follows the attach by 59-82 ms.
+- [verified 2026-12-01] A fix on that measurement is on branch search-close-second-toggle (agent 9fddd6f), not on main: dom0's X on the
+  search view posts the toggle, and the second goes out when the returning Start's card resolves, with that Start
+  held unmapped. It has never executed - no guest process can send dom0's close, so dom0's X on each OS is its only
+  instrument.
   Correction: ed13e5ec called those crop results the map, and gave Win10's attach-to-post gap as 17-84 ms (17-67).
 - [verified 2026-12-01] Not measured: dom0's X itself on the search view (no stored agent log shows HandleClose's search branch taken); the search
   flyout opened alone by Win+S (the Windows key is dropped by default).
