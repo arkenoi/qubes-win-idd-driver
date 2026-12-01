@@ -2984,6 +2984,7 @@ static void ActFailQueue(ToastActEntry const& entry, std::string const& key, std
 {
     const uint32_t id = entry.guestId;
     LONG seq = 0;
+    ThIpcMarkNoClaim(g_hold, id);   // the banner is the choice's only way now: no agent claim takes the record back
     const bool found = HoldVerdictSeq(id, TH_VERDICT_WINDOW, false, &seq) != TH_VERDICT_NONE;
     BLog(L"ACTION id=%u dom0=%u key=%hs %s: %s - record %s (seq %ld), banner reopened or dom0 notified", id, entry.dom0Id,
          key.c_str(), how, detail.c_str(), found ? L"turned window" : L"gone from the ring", seq);
@@ -5587,7 +5588,9 @@ static int BridgeMain()
                     if (++fwdFails[id] >= kFwdFailCap)
                     {
                         seen.insert(id); fwdFails.erase(id); VerdictForget(id); owned.erase(id); givenBack.erase(id);
-                        // Nobody will ever forward it: the banner is the toast's only way to the user.
+                        // Nobody will ever forward it: the banner is the toast's only way to the user, so no agent claim
+                        // takes the record back (marked before it turns window).
+                        ThIpcMarkNoClaim(g_hold, id);
                         HoldVerdict(id, TH_VERDICT_WINDOW, false);
                         BLog(L"GIVE UP id=%u after %d server rejections - not resent (guest center record kept)",
                              id, kFwdFailCap);
@@ -5620,7 +5623,10 @@ static int BridgeMain()
                     {
                         if (e.plan.ok && !e.plan.actions.empty())
                         {
-                            seen.insert(e.id); fwdFails.erase(e.id); VerdictForget(e.id); owned.erase(e.id); givenBack.erase(e.id);
+                            // While the agent watches it stays UNSEEN: the listing waits for a banner's shown mark, and an
+                            // agent claim (no banner showed it) is forwarded like any other - ADR-toasts 13, never dropped.
+                            if (HoldAgentWatches()) retryPending = true; else seen.insert(e.id);
+                            fwdFails.erase(e.id); VerdictForget(e.id); owned.erase(e.id); givenBack.erase(e.id);
                             HoldVerdict(e.id, TH_VERDICT_WINDOW, false);
                             BLog(L"skip id=%u aumid=%s title='%s' (window path; a toast with actions inside a burst of %u is not coalesced)",
                                  e.id, e.aumid.c_str(), e.title.c_str(), (UINT)fresh.size());
