@@ -811,10 +811,34 @@
    "reason": "NEVER OBSERVED (0 in the pulled gui-agent logs under qwt-quick-upgrade, 2026-11-21; the INFO form read live 4 times on build-4.3.46.1423/1425), AND DELIBERATELY NOT SILENCED. agent/gui-agent/main.c RestoreWindowOpenedMaximized (agent 070f525): ShowWindowAsync(SW_SHOWNORMAL) refused for a window that opened maximized, which is then announced maximized against ADR-windows 17. Jev on the sweep's rubric (scratchpad/jev-preacc1425-*): expected 0.13 (defect 0.35); keep_armed 0.75 -> armed."
   },
   {
-   "regex": "^agent\\|W\\|[^|]*: QGASTARTCLOSE 0x(%x|H): dom0 closed the (%s|search) window, but activation to the shell desktop 0x(%x|H) was refused - it stays open",
+   "regex": "^agent\\|W\\|[^|]*: QGASTARTCLOSE 0x(%x|H): dom0 closed the search window, but its toggle was not posted \\(Start holds the foreground (%d|N), replacement (%d|N), taskbar 0x(%x|H)\\) - it stays open",
    "status": "unsettled",
    "max_per_boot": null,
-   "reason": "NEVER OBSERVED for the search view (0 in the pulled gui-agent logs under qwt-quick-upgrade, 2026-11-21), AND DELIBERATELY NOT SILENCED. agent/gui-agent/vchan-handlers.c HandleClose: dom0's close button on the search view shown alone, and activation to the shell desktop refused, so it stays open (ADR-windows 11). Jev on the sweep's rubric (scratchpad/jev-preacc1425-*): defect 0.44; keep_armed 0.79 -> armed."
+   "reason": "NEW on branch search-close-second-toggle (agent 9fddd6f..daa8f9e, 2026-12-01), DELIBERATELY NOT SILENCED; it replaces the search view's activation-to-the-shell-desktop warning, which that agent no longer writes. agent/gui-agent/vchan-handlers.c HandleClose: dom0's close button on the search view posts the taskbar's Start toggle only while a Start or Search host holds the foreground and no third-party Start replacement is known present; this line is a close whose toggle was not posted, so the view stays open (ADR-windows 11). Jev on the sweep's rubric (scratchpad/jev-preaccdaa8f9e-*): class under the floor (expected 0.49, conf 0.32); keep_armed 0.80 -> armed."
+  },
+  {
+   "regex": "^agent\\|W\\|[^|]*: QGASTARTCLOSE 0x(%x|H): Start 0x(%x|H) had its card measured (%llu|N) ms after the toggle, past the deferred map's ceiling - no second toggle, Start is shown",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEW on branch search-close-second-toggle (agent 9fddd6f..daa8f9e, 2026-12-01), DELIBERATELY NOT SILENCED. agent/gui-agent/main.c SearchCloseStartMeasured: after dom0's close on the search view, the Start the first toggle brings back had its card measured more than the deferred map's ceiling (700 ms) after that toggle, so no second toggle is posted and Start stays open (cards measured 100-185 ms on Win10 and 256-453 ms on Win11). Jev on the sweep's rubric (scratchpad/jev-preaccdaa8f9e-*): class under the floor (expected 0.43, conf 0.24); keep_armed 0.79 -> armed."
+  },
+  {
+   "regex": "^agent\\|W\\|[^|]*: QGASTARTCLOSE 0x(%x|H): Start 0x(%x|H) is back, but the second toggle was not posted \\(Start holds the foreground (%d|N), replacement (%d|N), taskbar 0x(%x|H)\\) - Start is shown",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEW on branch search-close-second-toggle (agent 9fddd6f..daa8f9e, 2026-12-01), DELIBERATELY NOT SILENCED. agent/gui-agent/main.c SearchCloseStartMeasured: the returning Start's card was measured in time, but no Start or Search host held the foreground, a third-party Start replacement is known present, no taskbar exists, or the post failed; no second toggle, Start stays open. Jev on the sweep's rubric (scratchpad/jev-preaccdaa8f9e-*): class under the floor (expected 0.61, conf 0.48); keep_armed 0.85 -> armed."
+  },
+  {
+   "regex": "^agent\\|W\\|[^|]*: QGASTARTCLOSE 0x(%x|H): Start 0x(%x|H) was mapped (%llu|N) ms after the toggle, before its card was measured - no second toggle, Start is shown",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEW on branch search-close-second-toggle (agent 9fddd6f..daa8f9e, 2026-12-01), DELIBERATELY NOT SILENCED. agent/gui-agent/main.c UpdateWindowData: the returning Start mapped before its card was measured, which the card-first creation order excludes (a card-less Start is rejected; 29/29 attaches came 0-16 ms after the card); no second toggle, Start stays open. Jev on the sweep's rubric (scratchpad/jev-preaccdaa8f9e-*): defect 0.75 (conf 0.67); keep_armed 0.88 -> armed."
+  },
+  {
+   "regex": "^agent\\|E\\|[^|]*: QGASTARTCLOSE Start 0x(%x|H) is still shown (%llu|N) ms after the second toggle - mapped",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEW on branch search-close-second-toggle (agent 9fddd6f..daa8f9e, 2026-12-01), DELIBERATELY NOT SILENCED. agent/gui-agent/main.c StartCloseWithheld: the Start held unmapped after the second toggle is still shown a ceiling (700 ms) later, so the hold ends and Start is mapped - the second toggle did not close it. Jev on the sweep's rubric (scratchpad/jev-preaccdaa8f9e-*): defect 0.67 (conf 0.56); keep_armed 0.82 -> armed."
   },
   {
    "regex": "^agent\\|W\\|[^|]*: QGASTARTCLOSE 0x(%x|H): dom0 closed the Start window, but its toggle was not posted \\(Start holds the foreground (%d|N), replacement (%d|N), taskbar 0x(%x|H)\\)",
@@ -5233,5 +5257,5 @@
   }
  },
  "version": 1,
- "preaccounted_at": "66787f906389291d13ea61c3054db5fd1ce6c974"
+ "preaccounted_at": "8320f8fd3348224da3823c0826d56b1a453b8f1c"
 }
