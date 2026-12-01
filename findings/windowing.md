@@ -195,3 +195,28 @@ WHAT REMAINS, measured and named:
    menus and never let the estimate override it.
 Realistic floor once those land is the guest's own render plus one frame - roughly 100-150 ms.
 - THE CLASSIFIER'S VERDICT NOW DECIDES THE ROUTE, MEASURED ON A GUEST (win11-nfy, package 4.3.30+agent.54347f15b43e, `mgmt/harness/classifier-route-probe.sh`): a NON-allowlisted informational toast (PowerShell AUMID, `NotifyBridgeAllow` unset so the compiled default seed applies, which excludes it) was classified `verdict=bridge ... signals=row6:no-banner-actions-informational` and then `route id=5 ... (bridge; classifier verdict)`; a non-allowlisted BUTTONED toast (Explorer AUMID) was classified `verdict=window ... row3:time-critical-scenario-reminder-alarm-incomingcall` and `skip id=6 ... (window path; classifier verdict)`; deferrals stayed inside the 3-pass cap. Before this, an app nobody allowlisted was skipped outright - the allowlist alone decided. The fail-open invariant is unchanged: no verdict within 3 passes = the window path. [verified 2026-09-23]
+
+## SEARCHALONEXOLDPATH - dom0's X on the search view Start turns into, measured 2026-12-01 (1629)
+- [verified 2026-12-01] Win11 (win11r-up, 4.3.47+agent.572db377a5f4). One typed letter unmaps Start's window (StartMenuExperienceHost
+  0x1016c) 35-130 ms later; only SearchHost's window (0x10176) stays mapped, framed (a per-window shot holds it) and
+  holding the foreground. dom0's X on it takes HandleClose's search branch: activation to the shell desktop.
+- [verified 2026-12-01] That activation, replayed from a guest process the way ApplyForeground does it (a zero mouse move, which lands, then
+  SetForegroundWindow, then AttachThreadInput), is refused 3/3 there: the plain call returns FALSE and the attach to
+  SearchHost's thread fails, and the view stays. The same replay is refused on open Start (1/1), where the agent itself
+  was refused 4/4 on 1624, and granted for an ordinary target (desktop to taskbar), so it tracks the agent where the agent
+  was measured.
+- [verified 2026-12-01] The taskbar's Start command (SC_TASKLIST, abd881a) turns the typed view back into Start (3/3); a second one closes
+  both. Second post 52-351 ms after the first: 11/11 clean - the view unmapped within 26 ms, Start's window never
+  mapped, the foreground back on the taskbar. At 34 ms the view unmapped but the foreground stayed on SearchHost's
+  hidden window. Start reads uncloaked already at 34 ms, so the uncloak is not the readiness signal; the agent's own
+  first line about Start after one toggle is its crop-resolved map, about 300 ms after the post.
+- [verified 2026-12-01] Win10 (win10-up, same package). The letter unmaps Start (0x1016c) and turns SearchApp's 344x40 box (0x10182) into
+  the 784x680 view, framed (the per-window shot holds it) and holding the foreground. The replay is granted from the
+  taskbar to the desktop, refused on open Start (1/1) and refused 3/3 in the view. One toggle collapses the view to
+  the box at once and the agent maps Start again 100-180 ms later (3/3); the next toggle closes both. Second post
+  17-116 ms after the first: 6/6 closed, Start never mapped, the foreground on the desktop. 173-210 ms: 3/3 closed,
+  but the agent had mapped Start 17-84 ms before the second post. Win10's Start itself: abd881a's toggle closed it 3/3.
+- [verified 2026-12-01] So on both: the end state is clean when the second post comes 52-351 ms (Win11) or 17-210 ms (Win10) after the
+  first, and the agent's own map of the Start the first one brings back (about 300 ms; 100-180 ms) lies inside it.
+- [verified 2026-12-01] Not measured: dom0's X itself on the search view (no stored agent log shows HandleClose's search branch taken); the search
+  flyout opened alone by Win+S (the Windows key is dropped by default).
