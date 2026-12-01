@@ -48,15 +48,15 @@ toast-hold test's stored runs.
 
 | fix | exercised? | evidence |
 |---|---|---|
-| Queued toast sent to dom0 too early | **yes, on 4.3.47.1636** | The case that failed on 11-30 (S3iii-2) graded PASS OK-WINDOW: the queued toast was shown in the guest's own banner, not sent to dom0. It passed in all 5 stored runs carrying the fix. This is not the two-minute wait above, which has no fix. |
-| The previous toast's text taken for a toast | **yes, on 4.3.47.1636** | The case that showed it before (S3iii-2) read its own signature (`corr=sig-unique`), as the register asks. One run. |
+| Queued toast sent to dom0 too early | **yes, on 4.3.47.1636** | A toast queued behind another banner (S3iii-2) was shown in the guest's own banner 24.07 s after the banner ahead left (20:09:50.423 to 20:10:14.489), inside the measured 23.80–24.08 s deferral, and was not claimed for dom0. Before the fix the agent claimed such a toast 4.5 s after the banner ahead left. S3iii-2 passed in all 5 stored runs carrying the fix. This is not the two-minute wait above, which has no fix. |
+| The previous toast's text taken for a toast | **scenario passed, case not shown** | On 4.3.47.1636 the scenario that showed it before (S3iii-2) passed, but its toast was matched by its own signature, so the lone fallback row the fix is for never came up. |
 | Toast behind a long-lived banner | **yes, on test builds** | The frame-triggered re-read fired in 4 runs on 2026-11-24 carrying the fix; 5 runs all passed with banner lives of 37 s or less. |
 | Black banner on a swap | **yes, on test builds** | Windows swapped a toast in place in the same 4 runs of 2026-11-24, carrying the fix; on a test build, no black in 40 dom0 screenshots. No swap was logged in 4.3.47.1636's acceptance or the 9 runs before it. |
 | Toast shown twice | **1 of 7 paths** | The demoted-plain path shown fixed on a guest; 2 more fixed in code only; 4 open. |
 | dom0's close on Start and Search | **yes, by hand on build 1633** | dom0's X closed Start and the search view on Windows 11 and 10, with no warning or error. |
-| Seamless shadows put back | **yes, on a test build** | Shown on the guest 2026-11-23. |
-| One qubesdb session (agent, network setup, PV payload) | **yes, on a test build** | Shown on the guest. |
-| PV disk latch keeps the QWT configuration | **yes, on a test build** | A Windows 11 clean-install run concluded success on an ancestor of this build. |
+| Seamless shadows put back | **yes, on a test build** | Shown on the guest 2026-11-23, per the register. |
+| One qubesdb session (agent, network setup, PV payload) | **yes** | Shown on the guest, per the register. |
+| PV disk latch keeps the QWT configuration | **install passed, latch not read** | A Windows 11 clean-install run concluded success on an ancestor of this build; its latch lines were not read. |
 | Service process exiting before the CPU pin | **by hand only** | The shipped statements were run by hand on a live guest against a process that no longer existed. No install log read from 4.3.47.1636's acceptance shows a process exiting before the pin. |
 | Crash reporter, a live report before the boot's catch-up | **path ran, case not shown** | On 4.3.47.1636 the supervision gate injected a death during a shutdown, and dom0 received exactly 1 death notice at the next boot. No log read shows a live report arriving before that catch-up, which is the case the fixes are for. |
 | Crash reporter, one record at a time | **no** | Measured on PowerShell 7 only; Windows ships 5.1. |

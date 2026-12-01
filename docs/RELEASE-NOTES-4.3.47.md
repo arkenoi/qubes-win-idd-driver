@@ -31,8 +31,8 @@ relay, the installer, the qrexec agent (core-agent) and the service runtime (win
 - **A toast shown twice** (as a dom0 notification and as a card in the guest's banner): 3 of the 7 paths traced
   in the code are fixed, 1 of them shown on a guest.
 - **The right toast's content.** The bridge no longer takes the previous toast's text for a toast it could not
-  match on its own. In this build's acceptance, the log line for the case that showed it before carries the
-  mark of a correct match.
+  match on its own. In this build's acceptance the scenario that showed it before passed, but its toast was
+  matched by its own signature, so the case the fix is for did not come up.
 
 ## 2. Start and Search close from dom0
 
