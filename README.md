@@ -56,7 +56,7 @@ toast-hold test's stored runs.
 | dom0's close on Start and Search | **yes, by hand on build 1633** | dom0's X closed Start and the search view on Windows 11 and 10, with no warning or error. |
 | Seamless shadows put back | **yes, on a test build** | Shown on the guest 2026-11-23, per the register. |
 | One qubesdb session (agent, network setup, PV payload) | **yes** | Shown on the guest, per the register. |
-| PV disk latch keeps the QWT configuration | **install passed, latch not read** | A Windows 11 clean-install run concluded success on an ancestor of this build; its latch lines were not read. |
+| PV disk latch keeps the QWT configuration | **yes, on 4.3.47.1636** | Both clean installs took the latch's not-armed branch, the one the fix changed; the tools advertise then read the install directory from the configuration key, and qrexec came up after the reboot. |
 | Service process exiting before the CPU pin | **by hand only** | The shipped statements were run by hand on a live guest against a process that no longer existed. No install log read from 4.3.47.1636's acceptance shows a process exiting before the pin. |
 | Crash reporter, a live report before the boot's catch-up | **path ran, case not shown** | On 4.3.47.1636 the supervision gate injected a death during a shutdown, and dom0 received exactly 1 death notice at the next boot. No log read shows a live report arriving before that catch-up, which is the case the fixes are for. |
 | Crash reporter, one record at a time | **no** | Measured on PowerShell 7 only; Windows ships 5.1. |
