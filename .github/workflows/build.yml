@@ -953,28 +953,11 @@ jobs:
           "QWT_AGENT_SHA=$agentSha"     | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
           "QWT_AGENT_DESCRIBE=$($agentDesc.Trim())" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
 
-      - name: Assemble package
-        shell: pwsh
-        run: |
-          # HASHTABLE, not array: splatting an array passes the elements POSITIONALLY, so
-          # '-AgentArtifact' itself would bind to $AgentArtifact, 'dl/gui-agent' to
-          # $DriverArtifact, and the next switch has no slot left -> "A positional parameter
-          # cannot be found that accepts argument '-DriverArtifact'". Named splatting needs
-          # a hashtable.
-          $mkArgs = @{ AgentArtifact = 'dl/gui-agent'; OutDir = 'package-qwt' }
-          if ('${{ steps.dl_driver.outcome }}' -eq 'success') {
-            $mkArgs.DriverArtifact = 'dl/idd-driver'
-          } else {
-            Write-Warning 'idd-driver artifact unavailable; packaging without optional/idd-driver'
-          }
-          & .\packaging\make-package.ps1 @mkArgs
-
-      # Optional and OFF unless the repo variable is set. Signs the two installable
-      # binaries with the throwaway test cert the driver job already uses, so
-      # Get-AuthenticodeSignature reports a known publisher instead of NotSigned.
-      # Signing rewrites the .exe, which invalidates the hashes the previous step already
-      # baked into MANIFEST.json / SHA256SUMS.txt — so this step re-runs the assembler
-      # afterwards to regenerate them over the signed binaries.
+      # Optional and OFF unless the repo variable is set. Signs the downloaded binaries with the
+      # throwaway test cert the driver job already uses, so Get-AuthenticodeSignature reports a
+      # known publisher instead of NotSigned. It runs BEFORE the assembler, so MANIFEST.json and
+      # SHA256SUMS.txt are written once, over the signed files, and package-qwt is never deleted
+      # right after it was written (Windows refused that delete: "The directory is not empty").
       - name: Test-sign installable binaries (optional)
         if: ${{ vars.SIGNING_ENABLED == 'true' }}
         shell: pwsh
@@ -991,9 +974,21 @@ jobs:
               if ($LASTEXITCODE -ne 0) { throw "signtool failed on $($_.Name)" }
           }
           Remove-Item cert.pfx
-          # re-stage so MANIFEST.json / SHA256SUMS.txt describe the SIGNED files
+
+      - name: Assemble package
+        shell: pwsh
+        run: |
+          # HASHTABLE, not array: splatting an array passes the elements POSITIONALLY, so
+          # '-AgentArtifact' itself would bind to $AgentArtifact, 'dl/gui-agent' to
+          # $DriverArtifact, and the next switch has no slot left -> "A positional parameter
+          # cannot be found that accepts argument '-DriverArtifact'". Named splatting needs
+          # a hashtable.
           $mkArgs = @{ AgentArtifact = 'dl/gui-agent'; OutDir = 'package-qwt' }
-          if ('${{ steps.dl_driver.outcome }}' -eq 'success') { $mkArgs.DriverArtifact = 'dl/idd-driver' }
+          if ('${{ steps.dl_driver.outcome }}' -eq 'success') {
+            $mkArgs.DriverArtifact = 'dl/idd-driver'
+          } else {
+            Write-Warning 'idd-driver artifact unavailable; packaging without optional/idd-driver'
+          }
           & .\packaging\make-package.ps1 @mkArgs
 
       - name: Show manifest
