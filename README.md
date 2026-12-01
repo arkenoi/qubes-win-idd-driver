@@ -98,12 +98,11 @@ count by installed identity (replayed offline). The seamless-shadows fix is show
 * A degraded qrexec agent (Application events 4021 and 4022) is sent to dom0 as an ACTION notice.
 
 **Updates (updater, relay, installer)**
-* Windows' own update scans are left to Windows: the Update Orchestrator disabling and `service.disable-uso`
-  are removed. An update pass queues behind Windows' own update work, and that wait ends on the installer
-  alone, at most 3 minutes. Windows' servicing state is recorded at every scan, and a "busy" refusal is named.
+* An update pass now queues behind Windows' own update work (its Update Orchestrator, Settings or Defender);
+  the wait ends on the installer alone, at most 3 minutes. Windows' servicing state is recorded at every scan,
+  and a "busy" refusal is named.
 * The template's relay is permanent and starts only on a TemplateVM; its record is this boot's.
 * A pass stalled during start-up says which call it is in.
-* The updater's dom0 notice and proxy probe run as SYSTEM, not as the literal `user`.
 * The relay left on port 8082 is identified by its own record, and its task is stopped by process id only when
   it is proven to be outside its task.
 * The template's relay task is stopped before msiexec and handed back enabled, like the update tasks.
@@ -214,11 +213,11 @@ test images themselves carry a newer build.
 **Hand-created qube?** Run `qvm-features <qube> vmexec 1` and `qvm-prefs <qube> qrexec_timeout 1800`
 in dom0 (on the template; AppVMs inherit), or the Qubes Update tool fails against it.
 
-**What changed in 4.3.47 — stacked notifications, dom0's close on Start and Search, Windows' own update scans left to Windows.**
+**What changed in 4.3.47 — stacked notifications, dom0's close on Start and Search, an update pass that waits for Windows' own update work.**
 Notification banners holding several toasts are shown as a stack, and a toast no banner shows is sent to dom0
 instead of being lost. dom0's close button closes the native Start menu and the search view. The notification
-bridge and the crash reporter tell dom0 once per boot when they stop and why. Windows' own update scans are
-left to Windows again, and an update pass queues behind them. Most fixes are landed
+bridge and the crash reporter tell dom0 once per boot when they stop and why. An update pass queues behind
+Windows' own update work instead of failing. Most fixes are landed
 but not yet shown on a guest. One known defect has no fix: a second notification that Windows never shows a
 banner for reaches dom0 up to about two minutes late, without its buttons. Full story in
 [`docs/RELEASE-NOTES-4.3.47.md`](docs/RELEASE-NOTES-4.3.47.md).
