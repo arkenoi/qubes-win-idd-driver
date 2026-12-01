@@ -53,6 +53,9 @@ relay, the installer, the qrexec agent (core-agent) and the service runtime (win
 
 - **Updater relay:** the relay's task is identified by its own record and stopped only when it is proven to be
   ours, never by a process id alone.
+- **Updater:** Windows' own update scans are left to Windows: the Update Orchestrator disabling and
+  `service.disable-uso` are removed. An update pass queues behind Windows' own update work; that wait ends on
+  the installer alone, at most 3 minutes.
 - **Updater:** an installed update is removed from dom0's count only by its own identity. Replayed offline, not
   shown on a guest.
 - **Installer:** a service process that exits before its CPU pin reaches it is logged as exited, not as a

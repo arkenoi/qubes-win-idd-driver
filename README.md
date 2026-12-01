@@ -119,11 +119,10 @@ count by installed identity (replayed offline). The seamless-shadows fix is show
   task's reboot.
 
 **qrexec (core-agent) and the service runtime (windows-utils)**
-* A qrexec call runs as the account signed in to the qube. A call naming another account is refused, and dom0
-  is told through the default-user mismatch notice, which now says a changed `default_user` needs a restart.
-  The literal name `user` maps to the signed-in account for dom0's update download pass.
-* A call made inside the qube runs as the account that made it; calls from LocalSystem as before.
-* Only LocalSystem serves the agent's pipes, and a client refuses a server it cannot trust.
+* Call, pipe and wrapper handling fixes in core-agent and windows-utils.
+* When dom0's `default_user` is not the signed-in Windows account, dom0 is told through the default-user
+  mismatch notice, which now says a changed `default_user` needs a restart; wait-for-logon no longer falls
+  back to another name.
 * A failed write to a program's input ends that input, not the call: the caller gets the program's exit code.
   Output still moving after the program exits is not cut off. A lost exit code is one ERROR.
 * One wrapper that cannot be started fails its own call, not the agent; a failed start says why in words.
@@ -132,6 +131,18 @@ count by installed identity (replayed offline). The seamless-shadows fix is show
   log buffer is cut, not fatal; and a series of reference, lock and read-queue fixes.
 * The first full connection table in a boot, and the first client dropped for want of memory or a thread, are
   Application-log records.
+* `QREXEC_REMOTE_DOMAIN` is cleared after each launch, and the trigger pipe opens after the hello to the
+  daemon.
+
+**Smaller fixes (agent, installer, updater)**
+* The notification bridge is adopted from the moment its task is created, and its one launch is decided on the
+  agent's main loop; a bridge that crashed before publishing its pid is reported as the death it is.
+* A toast identity read whose UI Automation call failed is an ERROR when it happens.
+* The swap gate never closes on a window the hold classed not-a-banner (it froze a growing stack for 3 s).
+* "vchan disconnected" while the agent is going down is informational, and the shell-up age cannot wrap.
+* A one-boot GUI-only advertise for the installer's `-RebootAtEnd` power-off.
+* A dead updater pass reads the qube class through qubesdb-client.dll, and off a template no longer reports the
+  free relay port as an anomaly.
 
 Everything 4.3.46 and earlier brought is carried forward; see the history below.
 
@@ -203,11 +214,11 @@ test images themselves carry a newer build.
 **Hand-created qube?** Run `qvm-features <qube> vmexec 1` and `qvm-prefs <qube> qrexec_timeout 1800`
 in dom0 (on the template; AppVMs inherit), or the Qubes Update tool fails against it.
 
-**What changed in 4.3.47 — stacked notifications, dom0's close on Start and Search, qrexec calls run as the signed-in account.**
+**What changed in 4.3.47 — stacked notifications, dom0's close on Start and Search, Windows' own update scans left to Windows.**
 Notification banners holding several toasts are shown as a stack, and a toast no banner shows is sent to dom0
 instead of being lost. dom0's close button closes the native Start menu and the search view. The notification
-bridge and the crash reporter tell dom0 once per boot when they stop and why. qrexec calls run as the account
-signed in to the qube, and the service runtime's pipes are served by LocalSystem only. Most fixes are landed
+bridge and the crash reporter tell dom0 once per boot when they stop and why. Windows' own update scans are
+left to Windows again, and an update pass queues behind them. Most fixes are landed
 but not yet shown on a guest. One known defect has no fix: a second notification that Windows never shows a
 banner for reaches dom0 up to about two minutes late, without its buttons. Full story in
 [`docs/RELEASE-NOTES-4.3.47.md`](docs/RELEASE-NOTES-4.3.47.md).
