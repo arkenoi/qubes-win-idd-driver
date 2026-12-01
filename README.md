@@ -39,8 +39,12 @@ verified.
 > the second notification in two.
 
 Everything below is taken from the commit history between 4.3.46 and this build: 59 agent commits, 82
-commits to this repository's shipped files, 42 in core-agent and 38 in windows-utils. **Most of the fixes
-have landed but are not yet shown working on a guest;** the release notes say which.
+commits to this repository's guest scripts, installer and notification bridge, 40 in core-agent and 34 in
+windows-utils (reverts included). Fixes that have landed but are **not yet shown working on a guest**:
+the black swap (no black in 40 dom0 screenshots on a test build only), the over-cropped first frames, the toast
+queued behind a long-lived banner, the toast shown twice (3 of 7 code paths fixed), the crash reporter's
+serialisation (measured on PowerShell 7 only) and duplicate reports (measured offline), and the updater's
+count by installed identity (replayed offline). The seamless-shadows fix is shown on a guest.
 
 **Notifications (agent, notification bridge)**
 * A banner holding several toasts is cropped to the union of its cards, so a stack keeps every card, with the
@@ -60,7 +64,12 @@ have landed but are not yet shown working on a guest;** the release notes say wh
   bridge that cannot forward says so and shuts down. Every bridge end that stops forwarding is one dom0
   notice per boot, sent as a guest window when dom0 cannot be told, and once, in the past tense, at a later
   boot.
-* A deferred notice keeps its kind and says why it had no route.
+* A deferred notice keeps its kind and says why it had no route; the deferred-notice drain sends only what was
+  queued when it started.
+* No listing busy loop after a failed connect to dom0; the dom0 connect runs off the listing thread, and a
+  failed one with no toast waiting is not "cannot forward".
+* The notification route's boot token is minted under one lock shared with the agent.
+* The error window no longer throws comparing the console session id (`[uint32]0xFFFFFFFF`).
 
 **Start and Search (agent)**
 * dom0's close button closes the native Start menu, and the search view, by posting the taskbar's Start toggle.
@@ -82,11 +91,19 @@ have landed but are not yet shown working on a guest;** the release notes say wh
   and a record is "already reported" only by its own "notified to dom0" line.
 * The ledger and its watermark are replaced in one step, with a backup the reader falls back to; a line the
   reporter cannot write is Application event 4031.
-* It writes to the one QWT log directory (LogDir, else `Q:\Qubes Logs`, else the system drive).
+* It writes to the one QWT log directory (LogDir, else `Q:\Qubes Logs`, else the system drive); every QWT
+  writer now asks windows-utils for that directory instead of keeping its own copy of the rule. A missing
+  `log.ps1` is an ERROR, and no record text outside printable ASCII reaches the log or a notice.
 * The template relay's task deaths are reported; a relay ended on request is not.
 * A degraded qrexec agent (Application events 4021 and 4022) is sent to dom0 as an ACTION notice.
 
 **Updates (updater, relay, installer)**
+* Windows' own update scans are left to Windows: the Update Orchestrator disabling and `service.disable-uso`
+  are removed. An update pass queues behind Windows' own update work, and that wait ends on the installer
+  alone, at most 3 minutes. Windows' servicing state is recorded at every scan, and a "busy" refusal is named.
+* The template's relay is permanent and starts only on a TemplateVM; its record is this boot's.
+* A pass stalled during start-up says which call it is in.
+* The updater's dom0 notice and proxy probe run as SYSTEM, not as the literal `user`.
 * The relay left on port 8082 is identified by its own record, and its task is stopped by process id only when
   it is proven to be outside its task.
 * The template's relay task is stopped before msiexec and handed back enabled, like the update tasks.
@@ -115,10 +132,6 @@ have landed but are not yet shown working on a guest;** the release notes say wh
   log buffer is cut, not fatal; and a series of reference, lock and read-queue fixes.
 * The first full connection table in a boot, and the first client dropped for want of memory or a thread, are
   Application-log records.
-
-The release's new privileged actions:
-- qrexec calls run as the signed-in account, and calls naming another account are refused (above).
-- Only LocalSystem may serve the agent's pipes.
 
 Everything 4.3.46 and earlier brought is carried forward; see the history below.
 
@@ -164,15 +177,15 @@ not arise, not that the path was exercised.
 
 | file | use it for |
 |---|---|
-| [`qubes-windows-tools-ng-4.3.46-1.agenta16865a67f35.noarch.rpm`](https://github.com/arkenoi/qubes-win-idd-driver/releases/download/v4.3.46-agenta16865a/qubes-windows-tools-ng-4.3.46-1.agenta16865a67f35.noarch.rpm) | **dom0** — installs the ISO at `/usr/lib/qubes/qubes-windows-tools.iso`, auto-patches `qvm-create-windows-qube` to use it, and runs nothing in dom0 |
-| [`qwt-improved-setup.iso`](https://github.com/arkenoi/qubes-win-idd-driver/releases/download/v4.3.46-agenta16865a/qwt-improved-setup.iso) | attach to a running Windows qube as a CD and run `install.cmd` elevated |
-| [`qubes-tools-4.3.46.exe`](https://github.com/arkenoi/qubes-win-idd-driver/releases/download/v4.3.46-agenta16865a/qubes-tools-4.3.46.exe) | the installer on its own, if you already have a way to get a file into the guest |
-| [`SHA256SUMS.txt`](https://github.com/arkenoi/qubes-win-idd-driver/releases/download/v4.3.46-agenta16865a/SHA256SUMS.txt) | checksums for all of them |
+| [`qubes-windows-tools-ng-4.3.47-1.agentdaa8f9ebbdea.noarch.rpm`](https://github.com/arkenoi/qubes-win-idd-driver/releases/download/v4.3.47-agentdaa8f9e/qubes-windows-tools-ng-4.3.47-1.agentdaa8f9ebbdea.noarch.rpm) | **dom0** — installs the ISO at `/usr/lib/qubes/qubes-windows-tools.iso`, auto-patches `qvm-create-windows-qube` to use it, and runs nothing in dom0 |
+| [`qwt-improved-setup.iso`](https://github.com/arkenoi/qubes-win-idd-driver/releases/download/v4.3.47-agentdaa8f9e/qwt-improved-setup.iso) | attach to a running Windows qube as a CD and run `install.cmd` elevated |
+| [`qubes-tools-4.3.47.exe`](https://github.com/arkenoi/qubes-win-idd-driver/releases/download/v4.3.47-agentdaa8f9e/qubes-tools-4.3.47.exe) | the installer on its own, if you already have a way to get a file into the guest |
+| [`SHA256SUMS.txt`](https://github.com/arkenoi/qubes-win-idd-driver/releases/download/v4.3.47-agentdaa8f9e/SHA256SUMS.txt) | checksums for all of them |
 
 The dom0 RPM is unsigned, so `qubes-dom0-update` will refuse it; install it directly:
 
 ```
-sudo rpm -i qubes-windows-tools-ng-4.3.46-1.agenta16865a67f35.noarch.rpm
+sudo rpm -i qubes-windows-tools-ng-4.3.47-1.agentdaa8f9ebbdea.noarch.rpm
 ```
 
 With the RPM in place, dom0 can attach the media itself — `qvm-start <vm> --install-windows-tools`
