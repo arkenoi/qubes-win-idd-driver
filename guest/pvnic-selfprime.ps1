@@ -995,11 +995,13 @@ function Test-QwtRearmArm {
 $stampPath    = 'C:\ProgramData\QubesPvNic-rearm.stamp'
 $reportedPath = 'C:\ProgramData\QubesPvNic-rearm-reported.txt'
 $thisBoot = (Get-CimInstance Win32_OperatingSystem -EA SilentlyContinue).LastBootUpTime
-# the PREVIOUS boot from the event log service's own start events - a fact, not a timer
-$bootEvents = @(Get-WinEvent -FilterHashtable @{LogName='System'; Id=6005} -MaxEvents 8 -EA SilentlyContinue |
-                Select-Object -ExpandProperty TimeCreated)
+# the PREVIOUS boot from the event log service's own start events - a fact, not a timer. This runs after the
+# service started, so the newest 6005 record is this boot's and the previous boot is the record before it,
+# however short that session was; no margin off LastBootUpTime, whose clock can differ from the log's.
+$bootEvents = @(Get-WinEvent -FilterHashtable @{LogName='System'; Id=6005} -MaxEvents 2 -EA SilentlyContinue |
+                Sort-Object RecordId -Descending)
 $prevBoot = $null
-if ($thisBoot) { $prevBoot = ($bootEvents | Where-Object { $_ -lt $thisBoot.AddMinutes(-1) } | Select-Object -First 1) }
+if ($bootEvents.Count -ge 2) { $prevBoot = $bootEvents[1].TimeCreated }
 $stampTime = (Get-Item -LiteralPath $stampPath -EA SilentlyContinue).LastWriteTime
 # 6008 is "the previous system shutdown was unexpected", logged at THIS boot: no 1074 was raised,
 # so no re-arm was due and its absence is explained rather than a defect.
