@@ -81,7 +81,7 @@ forensics only — do not load it into context.
 - Fault-injection bits exist for every windowing gate (FI_GATE_MODE1/MODE2/START/NOCARD/SHELLOVERLAY, plus FI_DROP_*) so acceptance checks can be seen to fail on one binary; FiGateOff compiles to constant FALSE in release builds. MSG_CROSSING now has a real handler (HandleCrossing) — the old "unknown msg type 127, benign" note is obsolete. [verified 2026-09-01]
 - Acceptance state per docs/ACCEPTANCE-4.3.16.md (retained campaign record): SG1 Mode-1 hold across a proven cold boot with a real vacuity guard; SG2/SG4 exercised at 1024x768 containment with their deny discriminators; SG3 windowed-fullscreen maps 6/6; SG9 Start denied x25 with the documented line — all PASS-UNPROVEN per SG11 (feature-ON and owner-attended arms owed; SG10 shell identity/furniture not run). [verified 2026-08-30]
 - START RE-SHOW CROP HOLD (Win10) is a PRODUCT PROPERTY that may be optimised, not a defect - owner 2026-11-26: «accept menu delay as product property that may be optimized, not as defect (with full qrexec path it is next to unnoticeable)». Measured on win10-up (agent e8ed4f61): after a per-window dom0 shot of an open Start plus two qrexec commands while it stays open, every later re-show in that boot waits the 700 ms crop ceiling and maps empty (QGACROPLATE `seen=0`): 3/3 boots, 11/11 re-shows; 0/26 without that sequence. The redundant-frame drop is not it (qga-frdrop-off: 4/4 still late). The first frame carrying Start's pixels arrives ~1.4 s after the show, so Windows presents late and the hold waits for pixels that do not exist yet. Optimisation lead, if taken up: why Windows presents Start late after that sequence; and harness timings of Start taken right after such a shot measure this state, not a user's. [verified 2026-11-26]
-- [verified 2026-12-01] On 4.3.47.1633 (agent daa8f9e, win10-up) the first Start show of a fresh boot also waited the ceiling and mapped empty, with no shot of an open Start before it (only a harness console window had shown): `QGACROPLATE hwnd 0x10174 (class Windows.UI.Core.CoreWindow) mapped after 700 ms with NO slice content (crop resolved): no frame showed`, 717 ms after Start's attach, 1/1. Today's other 28 Start shows on 1629, 1631, 1632 and 1633, Win10 and Win11, logged none, among them 1632's first show after its cycle. So the recorded sequence is not required for it.
+- [verified 2026-12-01] Without that sequence, Win10's Start waited the ceiling and mapped empty (`QGACROPLATE ... mapped after 700 ms with NO slice content (crop resolved): no frame showed this window's pixels`) on every show read in a plain reboot on win10-up, on main build 4.3.47.1629 as on the branch build 1633: 1629 2/2 in one reboot (its first show 80 s after the agent started, then a re-show), 1633 5/5 in two reboots (first shows at 57 and 304 s, three re-shows). In the boot right after a short cycle it was mixed: 1629 clean 3/3 in two such boots (first shows at 108 and 145 s, one re-show), 1631 and 1632 clean 1/1 each (about 270 s), 1633 late 1/1 (128 s). Every run adopted 5120x1440, and boot age does not separate them; what makes a plain reboot late is not measured. The 1633 agent change does nothing on a plain Start show by reading: SearchCloseStartMeasured takes one lock and finds no arm, and StartCloseWithheld's mark is NULL. So the recorded sequence is not required for it. After a plain reboot main is late as well; in the boot right after a cycle only 1633 was late, 1 of 5 such boots, unattributed.
 - Parked by the owner, not open work: distinguishing a genuine lock/UAC LogonUI (persists, awaits input) to log/report it as a bug; suppressing the residual small normal boot window ("probably not now"). [verified 2026-08-19]
 - RETRACTED, AND IT REACHED A RELEASE: `CropWarmUp()` (agent init warms the crop subsystem so the FIRST menu does not pay ~130 ms of COM/UIA setup — the owner-reported "first time was mapped before render, and before crop") was REMOVED on 2026-09-12 on the theory that it held a COM apartment open and stopped guests halting. That theory was wrong and I disproved it myself: the same binary carrying the call passed 6/6 proven reboots, and a clean install plus immediate shutdown took 22 s against a 420 s budget. The real cause was the HARNESS (queued qrexec calls restarting a guest after it halted, no drain in the park path — fixed in 13ff8f2, see findings/rig.md). The removal nevertheless shipped: **release 4.3.29 has no crop warm-up, so its first menu per agent start is slow** — field testers on 4.3.29 should not have that read as a new defect. Restored in ad9bf7f. The generalisable error is not the wrong theory, it is having deleted a user-facing fix on an unproven one and then run a full acceptance campaign without putting it back. [verified 2026-09-12]
 
@@ -226,7 +226,7 @@ Realistic floor once those land is the guest's own render plus one frame - rough
   on 1632 and 402 ms on 1633; 100-185 ms) lies
   inside it. Its map comes later and is not in the default log; on Win11 it follows the attach by 55-82 ms.
   Correction: ed13e5ec called those crop results the map, and gave Win10's attach-to-post gap as 17-84 ms (17-67).
-- [verified 2026-12-01] A fix on that measurement is on branch search-close-second-toggle (agent daa8f9e), not on main: dom0's X on the
+- [verified 2026-12-01] A fix on that measurement is on main, merged from branch search-close-second-toggle (agent daa8f9e): dom0's X on the
   search view posts the toggle, and the second goes out when the returning Start's card resolves, with that Start
   held unmapped until a ceiling (700 ms) after the second toggle or after its own deferral, whichever comes first;
   an arm older than the ceiling posts no second toggle. The returning Start is created only after its card - a
@@ -239,8 +239,16 @@ Realistic floor once those land is the guest's own render plus one frame - rough
   636x636), so dom0 gives it no X; Win11's SearchHost window also has a buffer and is not framed (the shot holds
   only Start, 833x864). The branch builds 4.3.47.1632 and 1633 passed the short cycle on both OSes (12/0 each, sweep
   unaccounted 0), and with no dom0 close Start still maps through the changed release chain: Win10's shots hold the
-  painted Start, and Win11's three legs logged QGASEARCHCOVERED 63-79 ms after its attach. The fix has never
-  executed - no guest process can send dom0's close, so dom0's X on each OS is its only instrument.
+  painted Start, and Win11's three legs logged QGASEARCHCOVERED 63-79 ms after its attach. The owner's dom0 X on
+  1633 ran the fix on both OSes, with no warning or error in any click. On Win11's typed view (09:56:45) both
+  QGASTARTCLOSE INFO lines came, the second toggle 344 ms after the first, no QGASEARCHCOVERED, and both windows
+  were gone 428 ms after the click's line; the view stayed mapped 338 ms after the first toggle, and the owner saw
+  «a quick blink before close, almost unnoticeable, does not matter». On Win10's typed view (11:18:06) both INFO
+  lines came, the second toggle 172 ms after the first; the view collapsed to its 344x40 box at once, the returning
+  Start detached 17 ms after its attach, and the view 200 ms after the click's line. The first Win10 try logged no
+  QGASTARTCLOSE line at all (the owner: «i could had clicked the wrong X»). dom0's X on Start closed it on Win11
+  (detached 102 ms after the line) and Win10 (67 ms). On Win10 the hold itself is unobserved: every 1633 Start
+  show there waited the ceiling, so the held Start could not have mapped in the 17 ms it lived.
 - [verified 2026-12-01] On Win11 a toggle that closed open Start left the foreground on SearchHost's hidden window in 3 of the eight closes read
   with this probe, each read about 2.6 s after the post: 3/3 on 1629 after a typed-view return, while an untyped
   close on 1629, all three on 1632 (one untyped, two after a typed-view return) and the one on 1633 (after a
@@ -249,5 +257,7 @@ Realistic floor once those land is the guest's own render plus one frame - rough
   which exists and is not tracked - nothing applied` (W) - dom0's focus crossing the unmap; 1632 and 1633 logged
   none. The 34 ms second post's stray focus (1/1) is that same end state, so it does not by
   itself show that post was too early. The warning is not in mgmt/harness/error-ledger.txt.
-- [verified 2026-12-01] Not measured: dom0's X itself on the search view (no stored agent log shows HandleClose's search branch taken); the search
-  flyout opened alone by Win+S (the Windows key is dropped by default).
+- [verified 2026-12-01] Not measured: dom0's X on the search view with another window of that guest open; what the view
+  shows between the click and its close, and the source of the blink the owner saw on Win11; on Win10, the hold in
+  a boot whose Start maps before the ceiling; what closed Win10's view on the first try, which logged no close line;
+  the search flyout opened alone by Win+S (the Windows key is dropped by default).
