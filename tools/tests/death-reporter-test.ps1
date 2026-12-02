@@ -759,12 +759,10 @@ $script:cuRecords = @(
     $o = $_
     $o | Add-Member -MemberType ScriptMethod -Name ToXml -Value { return $this.Xml } -PassThru
 }
-function Get-WinEvent { param([hashtable]$FilterHashtable, [string]$LogName, [string]$FilterXPath, [int]$MaxEvents, $ErrorAction)
-    if ($LogName -ne $CHB) {
-        throw (New-Object System.Management.Automation.ErrorRecord((New-Object Exception 'No events were found'), 'NoMatchingEventsFound', 'ObjectNotFound', $null))
-    }
-    if ($MaxEvents -eq 1) { return @($script:cuRecords[-1]) }   # the "record the end only" read
-    return $script:cuRecords
+$script:QwtDeathReadEvents = { param([string]$LogName, [string]$XPath = '*', [int]$Max = 0)
+    if ($LogName -ne $CHB) { return @() }
+    if ($Max -eq 1) { return @($script:cuRecords[-1]) }   # the "record the end only" read
+    return @($script:cuRecords)
 }
 $wmp2 = Get-QwtDeathWatermarkPath
 # A WATERMARK WRITTEN BY THE PREVIOUS BOOT'S OWN PASS, with its mark BELOW both records. It is
@@ -820,13 +818,11 @@ $script:cuApp = @(
     $o = $_
     $o | Add-Member -MemberType ScriptMethod -Name ToXml -Value { return $this.Xml } -PassThru
 }
-function Get-WinEvent { param([hashtable]$FilterHashtable, [string]$LogName, [string]$FilterXPath, [int]$MaxEvents, $ErrorAction)
-    if ($LogName -ne $CHA) {
-        throw (New-Object System.Management.Automation.ErrorRecord((New-Object Exception 'No events were found'), 'NoMatchingEventsFound', 'ObjectNotFound', $null))
-    }
-    if ($MaxEvents -eq 1) { return @($script:cuApp[-1]) }               # the "record the end only" read
-    if ($FilterXPath -and $FilterXPath -match 'EventID=4002') { return $script:cuApp }
-    throw (New-Object System.Management.Automation.ErrorRecord((New-Object Exception 'No events were found'), 'NoMatchingEventsFound', 'ObjectNotFound', $null))
+$script:QwtDeathReadEvents = { param([string]$LogName, [string]$XPath = '*', [int]$Max = 0)
+    if ($LogName -ne $CHA) { return @() }
+    if ($Max -eq 1) { return @($script:cuApp[-1]) }               # the "record the end only" read
+    if ($XPath -match 'EventID=4002') { return @($script:cuApp) }
+    return @()
 }
 Remove-Item -LiteralPath $wmp2 -Force -ErrorAction SilentlyContinue
 $script:QwtNotifyBootStamp = 4242; $script:QwtNotifyBootCached = $null
@@ -880,17 +876,14 @@ Reset-World
 Remove-Item -LiteralPath $wmp2 -Force -ErrorAction SilentlyContinue
 $script:QwtTaskEndedProbe    = { param([string]$i) return $false }
 $script:QwtTaskTimedOutProbe = { param([string]$i) return $false }
-function Get-WinEvent { param([hashtable]$FilterHashtable, [string]$LogName, [string]$FilterXPath, [int]$MaxEvents, $ErrorAction)
-    $none = New-Object System.Management.Automation.ErrorRecord((New-Object Exception 'No events were found'), 'NoMatchingEventsFound', 'ObjectNotFound', $null)
-    if ($LogName -ne $CHB) { throw $none }
-    if ($FilterXPath -match 'EventRecordID=(\d+)') {
+$script:QwtDeathReadEvents = { param([string]$LogName, [string]$XPath = '*', [int]$Max = 0)
+    if ($LogName -ne $CHB) { return @() }
+    if ($XPath -match 'EventRecordID=(\d+)') {
         $want = [long]$Matches[1]
-        $hit = @($script:cuRecords | Where-Object { $_.RecordId -eq $want })
-        if ($hit.Count -eq 0) { throw $none }
-        return $hit[0]
+        return @($script:cuRecords | Where-Object { $_.RecordId -eq $want })
     }
-    if ($MaxEvents -eq 1) { return @($script:cuRecords[-1]) }   # the "record the end only" read
-    return $script:cuRecords
+    if ($Max -eq 1) { return @($script:cuRecords[-1]) }   # the "record the end only" read
+    return @($script:cuRecords)
 }
 $pdir = Join-Path $stateDir 'death-pending'
 $script:QwtNotifyBootStamp = 4242; $script:QwtNotifyBootCached = $null

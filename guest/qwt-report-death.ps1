@@ -624,13 +624,34 @@ function Format-QwtDeathRun {
 # So the discriminator is WHY it was ended, taken from the guest's own records: a system-shutdown
 # record close after the termination means the stop was asked for. Anything else is reported.
 # Both probes are indirected through script variables so the offline test can drive both arms.
+# EVERY EVENT READ GOES THROUGH HERE, and nothing here formats a message. Get-WinEvent formats each
+# record it returns, and on Win10 (PowerShell 5.1) the SCM's 7024 after our own service-specific
+# stop carries an insert Windows cannot resolve (%%<code>): the record comes back with an error, and
+# under -ErrorAction Stop the whole read fails (WIN10EVTPARAMINSERT). The reporter only needs each
+# record's XML, its RecordId and its Id. Newest first, as Get-WinEvent returns them; a read that
+# matches nothing is an empty array; a channel that cannot be read throws. The offline suite fakes it.
+$script:QwtDeathReadEvents = {
+    param([string]$LogName, [string]$XPath = '*', [int]$Max = 0)
+    $q = New-Object System.Diagnostics.Eventing.Reader.EventLogQuery($LogName, [System.Diagnostics.Eventing.Reader.PathType]::LogName, $XPath)
+    $q.ReverseDirection = $true
+    $rd = New-Object System.Diagnostics.Eventing.Reader.EventLogReader($q)
+    try {
+        $out = New-Object System.Collections.ArrayList
+        while ($true) {
+            $e = $rd.ReadEvent()
+            if ($null -eq $e) { break }
+            [void]$out.Add($e)
+            if ($Max -gt 0 -and $out.Count -ge $Max) { break }
+        }
+        return $out.ToArray()
+    } finally { $rd.Dispose() }
+}
 $script:QwtTaskEndedProbe = {
     param([string]$instanceId)
     if (-not $instanceId) { return $false }
     try {
         $x = "*[System[EventID=111]][EventData[Data[@Name='InstanceId']='$instanceId']]"
-        return ($null -ne (Get-WinEvent -LogName 'Microsoft-Windows-TaskScheduler/Operational' `
-                            -FilterXPath $x -MaxEvents 1 -ErrorAction Stop))
+        return (@(& $script:QwtDeathReadEvents 'Microsoft-Windows-TaskScheduler/Operational' $x 1).Count -gt 0)
     } catch { return $false }
 }
 # WAS THIS INSTANCE KILLED FOR OVERRUNNING? The 329 of that kill, by instance.
@@ -648,8 +669,7 @@ $script:QwtTaskTimedOutProbe = {
     if (-not $instanceId) { return $false }
     try {
         $x = "*[System[EventID=329]][EventData[Data[@Name='TaskInstanceId']='$instanceId']]"
-        return ($null -ne (Get-WinEvent -LogName 'Microsoft-Windows-TaskScheduler/Operational' `
-                            -FilterXPath $x -MaxEvents 1 -ErrorAction Stop))
+        return (@(& $script:QwtDeathReadEvents 'Microsoft-Windows-TaskScheduler/Operational' $x 1).Count -gt 0)
     } catch { return $false }
 }
 # A shutdown was under way at $at. Kernel-General 109 is the kernel's own "the system is shutting
@@ -2053,8 +2073,9 @@ function Invoke-QwtDeathCatchUp {
         }
         $r.scanned++
         try {
-            $pe = Get-WinEvent -LogName $pch -FilterXPath "*[System[EventRecordID=$prid]]" -MaxEvents 1 -ErrorAction Stop
-            $verdict = Invoke-QwtDeathReport -XmlText $pe.ToXml()
+            $pe = @(& $script:QwtDeathReadEvents $pch "*[System[EventRecordID=$prid]]" 1)
+            if ($pe.Count -eq 0) { throw "$pch holds no record $prid" }
+            $verdict = Invoke-QwtDeathReport -XmlText $pe[0].ToXml()
             $handled["$pch/$prid"] = $true
             Remove-QwtDeathPendingEntry -Entry $pf
             Write-QwtDeathLog 'INFO' "catch-up: $pch record $prid, which a live report of this boot failed on, is handled now ($verdict)"
@@ -2082,8 +2103,8 @@ function Invoke-QwtDeathCatchUp {
             # Asking for EventRecordID > the mark returns exactly the unseen records, however many
             # that is; on a fresh run there is no mark, and the pass only records the end of each
             # channel rather than reporting the machine's whole history, so one record is enough.
-            if ($from -lt 0) { $evs = @(Get-WinEvent -LogName $ch -MaxEvents 1 -ErrorAction Stop) }
-            else { $evs = @(Get-WinEvent -LogName $ch -FilterXPath "*[System[EventRecordID>$from]]" -ErrorAction Stop) }
+            if ($from -lt 0) { $evs = @(& $script:QwtDeathReadEvents $ch '*' 1) }
+            else { $evs = @(& $script:QwtDeathReadEvents $ch "*[System[EventRecordID>$from]]") }
         } catch {
             Write-QwtDeathLog 'WARN' "catch-up: $ch could not be read ($($_.Exception.Message))"
             if ($marks.ContainsKey($ch)) { $next[$ch] = $marks[$ch]; if ($seed) { $claim = $false } }
@@ -2153,7 +2174,7 @@ function Invoke-QwtDeathCatchUp {
                 Write-QwtDeathLog 'WARN' "catch-up: $ch newest record $newest is BELOW the remembered mark $prev - the channel was cleared or rolled over, so no backlog is claimed"
             } elseif ($prev -ge 0) {
                 try {
-                    $ours = @(Get-WinEvent -LogName $ch -ErrorAction Stop -FilterXPath (
+                    $ours = @(& $script:QwtDeathReadEvents $ch (
                         "*[System[EventRecordID>$prev and (EventID=4001 or EventID=4002 or EventID=4003 or EventID=4004)]]"))
                 } catch { $ours = @() }
                 foreach ($e in ($ours | Sort-Object RecordId)) {
@@ -2248,8 +2269,9 @@ if (-not $script:QwtDeathLibraryOnly) {
         } elseif ($EventXmlFile) {
             $xmlText = [IO.File]::ReadAllText($EventXmlFile)
         } elseif ($Channel -and $RecordId -gt 0) {
-            $e = Get-WinEvent -LogName $Channel -FilterXPath "*[System[EventRecordID=$RecordId]]" -MaxEvents 1 -ErrorAction Stop
-            $xmlText = $e.ToXml()
+            $e = @(& $script:QwtDeathReadEvents $Channel "*[System[EventRecordID=$RecordId]]" 1)
+            if ($e.Count -eq 0) { throw "$Channel holds no record $RecordId" }
+            $xmlText = $e[0].ToXml()
         } else {
             Write-QwtDeathLog 'ERROR' 'usage: -Channel <log> -RecordId <n> (the task''s ValueQueries), -EventXmlFile <file>, or -CatchUp (the boot pass)'
             $exitCode = 2
