@@ -163,9 +163,9 @@ console line is a copy of it, and the copy can be lost.
    connection.
 5. **A line the console did not take** waits, in `log.c`, in a queue of eight per process and goes, oldest
    first, with the next line that goes through; a line pushed out of a full queue is counted and the count
-   goes as its own line. A send writes the whole queue over ONE connection: a second open right after a write
-   finds the pipe still busy, so a send that reopened per line moved one line a call and a backlog never shrank
-   (measured, 877110f). The PowerShell copies queue nothing: `log.ps1` counts what it could not copy and says
+   goes as its own line. A send writes the whole queue over ONE connection: a send that reopened the pipe per
+   line delivered one line a call, so a backlog never shrank (measured, 877110f; the second open's error was not
+   read). The PowerShell copies queue nothing: `log.ps1` counts what it could not copy and says
    so on its next copy.
 6. **Before a power-off.** A process that powers the qube off calls `LogConsoleDrain(<bound>)` after its last
    ERROR line: retries every 100 ms until the queue is empty or the bound is reached, never longer. The at-boot
