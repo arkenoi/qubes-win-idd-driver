@@ -243,10 +243,12 @@ inline void BLogV(const wchar_t* tag, const wchar_t* fmt, va_list ap)
     {
         std::wstring note, rule = QwtLogDir(&note);
         std::wstring dir = g_logDirOverride.empty() ? rule : g_logDirOverride;
-        if (dir.empty()) return;   // no directory: say nothing rather than write a stray
-        path = dir + g_logName;
-        // the writer's first line in the directory it landed in names the step that failed
-        if (dir == rule && !note.empty()) BLogW(L"QWTLOGDIRFALLBACK %s", note.c_str());
+        if (!dir.empty())
+        {
+            path = dir + g_logName;
+            // the writer's first line in the directory it landed in names the step that failed
+            if (dir == rule && !note.empty()) BLogW(L"QWTLOGDIRFALLBACK %s", note.c_str());
+        }
     }
     wchar_t line[2048];
     SYSTEMTIME st; GetLocalTime(&st);
@@ -255,6 +257,7 @@ inline void BLogV(const wchar_t* tag, const wchar_t* fmt, va_list ap)
     vswprintf(line + off, RTL_NUMBER_OF(line) - off - 2, fmt, ap);
     wcscat_s(line, L"\r\n");
     if (tag && wcscmp(tag, L"[ERROR] ") == 0) QtbConsoleLine(line);
+    if (path.empty()) return;   // no directory: the console copy is all this line gets, never a stray file
     // rotate at ~1 MB so a chatty failure can never eat the disk
     WIN32_FILE_ATTRIBUTE_DATA fad;
     if (GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &fad) && fad.nFileSizeLow > 1024 * 1024)
