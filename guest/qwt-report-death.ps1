@@ -499,6 +499,13 @@ function Write-QwtDeathLog {
     $ts = [DateTime]::UtcNow.ToString('yyyy-MM-dd HH:mm:ss')
     $line = '{0} [{1}] {2}' -f $ts, $Level, $Message
     try { Write-Host $line } catch { }
+    # ERROR lines also go to dom0 through the qube's PV console, before the file write so a directory that cannot be
+    # written does not hold them back: log.ps1's QwtConsoleLine, beside this script, called in a child scope as
+    # Get-QwtDeathLogDir asks it. Each call is its own scope, so a copy that does not go through is not counted onward.
+    if ($Level -eq 'ERROR') {
+        $sink = Join-Path (Split-Path -Parent $script:QwtDeathHelper) 'log.ps1'
+        if (Test-Path -LiteralPath $sink) { try { & { param($p, $l) . $p; QwtConsoleLine 'qwt-report-death' $l } $sink $line } catch { } }
+    }
     # ONE DESTINATION, the one rule's (Get-QwtDeathLogDir), created when it is missing. There was a second one,
     # %ProgramData%\Qubes, for a line the first directory refused - a second rule. A folder that cannot be made or
     # written, or no directory at all, leaves the line in Windows' own record of the death only, and the stderr line
