@@ -785,6 +785,32 @@ function Disable-XenbusMonitor {
 
 $script:TaskName = 'QwtImprovedSetup'
 
+# The qrexec agent's per-boot key (core-agent qrexec-agent.h QREXEC_HELLO_BOOT_KEY): an agent hello that finds it already
+# made is not the boot's first, so a trigger-pipe failure during an install warns and recovers instead of powering the
+# qube off. Volatile, native view, Boot = this boot's mark written only by whoever made the key. Made at every stage
+# entry and again before every QrexecAgent start; a failure is one ERROR line and the stage goes on.
+function New-QrexecHelloBootKey {
+    param([Parameter(Mandatory)][string]$Site)
+    $sub = 'SOFTWARE\Invisible Things Lab\Qubes Tools\QrexecHelloThisBoot'
+    try {
+        $hklm = [Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive]::LocalMachine, [Microsoft.Win32.RegistryView]::Registry64)
+        $key = $hklm.CreateSubKey($sub, [Microsoft.Win32.RegistryKeyPermissionCheck]::ReadWriteSubTree, [Microsoft.Win32.RegistryOptions]::Volatile)
+        if ($null -eq $key) { throw 'CreateSubKey returned no key' }
+        try {
+            if ($null -eq $key.GetValue('Boot', $null)) {
+                $key.SetValue('Boot', [DateTime]::UtcNow.ToFileTimeUtc(), [Microsoft.Win32.RegistryValueKind]::QWord)
+            }
+        } finally { $key.Close() }
+    } catch {
+        Write-Log "qrexec per-boot key not made ($Site): $($_.Exception.Message) - an agent start in this stage counts as the boot's first, and a trigger-pipe failure there powers the qube off" 'ERROR'
+    }
+}
+
+# Set while a stage resumes after a reboot (core-agent QREXEC_INSTALL_RESUME_VALUE): the resumed boot's first agent hello
+# reads it as not at boot and deletes it. Native view, under the agent's configuration key.
+$script:InstallResumeKey   = 'SOFTWARE\Invisible Things Lab\Qubes Tools'
+$script:InstallResumeValue = 'QrexecInstallResume'
+
 function Set-BootResume {
     param([Parameter(Mandatory)][string]$ScriptPath, [string[]]$ExtraArgs = @())
     # A scheduled ONSTART task running as SYSTEM, NOT HKLM\...\RunOnce: RunOnce entries
@@ -820,6 +846,13 @@ function Set-BootResume {
     $global:LASTEXITCODE = $null
     try { & schtasks.exe /Query /TN $script:TaskName *>&1 | Out-Null } catch { }
     if ($LASTEXITCODE -ne 0) { Fail "schtasks /Create reported success but '$script:TaskName' does not exist (query rc '$LASTEXITCODE') - cannot arm the post-reboot resume" }
+    try {
+        $hklm = [Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive]::LocalMachine, [Microsoft.Win32.RegistryView]::Registry64)
+        $cfg = $hklm.CreateSubKey($script:InstallResumeKey)
+        try { $cfg.SetValue($script:InstallResumeValue, 1, [Microsoft.Win32.RegistryValueKind]::DWord) } finally { $cfg.Close() }
+    } catch {
+        Write-Log "install-resume marker not set: $($_.Exception.Message) - the resumed boot's first agent start counts as at boot, and a trigger-pipe failure there powers the qube off" 'ERROR'
+    }
     # The scheduler's own record of whether this task ran at the next boot (201/203 in
     # Microsoft-Windows-TaskScheduler/Operational) exists only while that channel is on, and client
     # Windows ships it off. Register-QwtDeathReporter turns it on in STAGE 2 - after the boot this
@@ -840,6 +873,11 @@ function Clear-BootResume {
     # pnp-revert setup script hit earlier; swallow it explicitly.
     try { & schtasks.exe /Delete /TN $script:TaskName /F *>&1 | Out-Null } catch { }
     $global:LASTEXITCODE = 0
+    try {
+        $hklm = [Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive]::LocalMachine, [Microsoft.Win32.RegistryView]::Registry64)
+        $cfg = $hklm.OpenSubKey($script:InstallResumeKey, $true)
+        if ($cfg) { try { $cfg.DeleteValue($script:InstallResumeValue, $false) } finally { $cfg.Close() } }
+    } catch { Write-Log "install-resume marker not cleared: $($_.Exception.Message)" 'WARN' }
 }
 
 # --------------------------------------------------------------- gui-agent registry seed
@@ -1323,6 +1361,7 @@ function Start-QwtServiceObserved {
         Write-Log "${Tag}: $Name already running (started earlier in this stage) - observed, not restarted"
     } else {
         Write-Log "${Tag}: starting $Name (status was $($s.Status))"
+        if ($Name -eq 'QrexecAgent') { New-QrexecHelloBootKey -Site $Tag }
         try {
             Start-Service -Name $Name -ErrorAction Stop
         } catch {
@@ -2431,6 +2470,7 @@ function Invoke-Stage1 {
     param([Parameter(Mandatory)][string]$Root)
 
     $script:Result.stage = 'stage1-prepare'
+    New-QrexecHelloBootKey -Site 'stage 1 entry'
 
     $self = Join-Path $Root 'Install-QwtImproved.ps1'
     if ($Auto) {
@@ -3209,6 +3249,7 @@ function Invoke-Stage2 {
     param([Parameter(Mandatory)][string]$Root)
 
     $script:Result.stage = 'stage2-install'
+    New-QrexecHelloBootKey -Site 'stage 2 entry'
 
     # READ THE EXPERIMENT KNOB BEFORE msiexec, not at its use site. msiexec rewrites the root key
     # as it upgrades - the same reason the log mirror resolves its path once and caches it - so a
