@@ -116,6 +116,7 @@
 #define NOMINMAX
 #include <windows.h>
 #include <sddl.h>       // ConvertSidToStringSidW
+#include <aclapi.h>     // GetSecurityInfo - the pipe-failure record's owner (--stdio --ack-deletes)
 #include <wtsapi32.h>   // WTSQuerySessionInformation - who owns the interactive session
 #pragma comment(lib, "wtsapi32.lib")   // linked here rather than in the vcxproj: the one call site
                                        // is NotifyHandoffToSession, so the dependency stays with it
@@ -3256,6 +3257,10 @@ static volatile LONG g_connOk = 0;      // the attempt's answer, read once the t
 static HANDLE g_ackEvt = nullptr;                     // auto-reset; sends are sequential
 static volatile ULONGLONG g_awaitSeq = 0;
 static volatile LONG g_awaitOk = 0;                   // 1 acked, 0 failed
+static volatile LONG g_lastServerError = 0;           // the server-error tag (1, 2) answering the frame in flight; 0 none
+// --stdio: qrexec-agent started this process as qubes.Notifications' local end, its stdio on the data vchan (the agent's
+// pipe-failure notice, which cannot use qrexec-client-vm: that is the pipe that failed).
+static bool g_stdio = false;
 
 struct CorrEntry { uint64_t seq; uint32_t guestId; uint32_t dom0Id; ULONGLONG born; };
 static CRITICAL_SECTION g_corrLock;
@@ -3399,6 +3404,7 @@ static DWORD WINAPI ReaderThread(LPVOID)
         else if (tag == 1 || tag == 2)                // DBusError / UnknownError
         {
             BLog(L"reader: server error tag %u", tag);
+            g_lastServerError = (LONG)tag;            // dom0 answered and showed nothing
             g_awaitOk = 0; SetEvent(g_ackEvt);        // sends are sequential: it is ours
         }
         else if (tag == 3 && len >= 12)               // Dismissed{id u32, reason u32}
@@ -3473,6 +3479,24 @@ static void ConnDown()
     MarkConnDead();
 }
 
+// --stdio: "<self> --relay <pipe>" on this process's stdin/stdout, which qrexec-agent's wrapper put on the data vchan.
+static bool StdioRelayStart(const wchar_t* pipeName)
+{
+    wchar_t self[MAX_PATH] = { 0 };
+    if (!GetModuleFileNameW(nullptr, self, RTL_NUMBER_OF(self))) { BLogE(L"STDIO own path unreadable (%lu)", GetLastError()); return false; }
+    wchar_t cmd[1024];
+    swprintf(cmd, RTL_NUMBER_OF(cmd), L"\"%s\" --relay %s", self, pipeName);
+    STARTUPINFOW si = { sizeof(si) }; PROCESS_INFORMATION pi = {};
+    si.dwFlags    = STARTF_USESTDHANDLES;
+    si.hStdInput  = GetStdHandle(STD_INPUT_HANDLE);
+    si.hStdOutput = GetStdHandle(STD_OUTPUT_HANDLE);
+    si.hStdError  = GetStdHandle(STD_ERROR_HANDLE);
+    if (!CreateProcessW(nullptr, cmd, nullptr, nullptr, TRUE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi))
+    { BLogE(L"STDIO CreateProcess(relay) failed %lu - the notice is not sent", GetLastError()); return false; }
+    CloseHandle(pi.hThread); CloseHandle(pi.hProcess);   // it ends when the pipe closes (ConnDown)
+    return true;
+}
+
 // onWorker: called on ConnectThread. Its waits then end on g_connStop (the main loop's cancel) instead of WaitOrDepart:
 // the agent's liveness mutex must not be waited on by this thread (an abandoned one would be OWNED here, and the main
 // loop's own test of it would no longer see the death) and the stop watch is the main thread's.
@@ -3501,33 +3525,42 @@ static bool ConnUp(bool onWorker = false)
         DWORD x; GetOverlappedResult(g_pipe, &ov, &x, TRUE);
     };
 
-    // qrexec-client-vm hands the relay command line to qrexec-agent (it does NOT wire our
-    // stdio); the agent spawns "<self> --relay <pipe>" in the interactive session with its
-    // stdio on the data vchan. Field-splitting is on RAW '|' - never quote the whole string
-    // (see NotifyClient.cs / qrexec-client-vm-arg-quoting); quotes inside field 4 are fine.
-    wchar_t self[MAX_PATH] = { 0 };
-    GetModuleFileNameW(nullptr, self, RTL_NUMBER_OF(self));
-    std::wstring dir(self);
-    size_t sl = dir.find_last_of(L'\\');
-    std::wstring qcv = (sl == std::wstring::npos ? L"" : dir.substr(0, sl + 1)) + L"qrexec-client-vm.exe";
-    if (GetFileAttributesW(qcv.c_str()) == INVALID_FILE_ATTRIBUTES)
-        qcv = L"C:\\Program Files\\Qubes Tools\\bin\\qrexec-client-vm.exe";
-    wchar_t user[64] = L"user"; DWORD ul = RTL_NUMBER_OF(user);
-    GetUserNameW(user, &ul);
-    wchar_t cmd[1024];
-    swprintf(cmd, RTL_NUMBER_OF(cmd), L"\"%s\" @default|qubes.Notifications|%s|\"%s\" --relay %s",
-             qcv.c_str(), user, self, pipeName);
-    STARTUPINFOW si = { sizeof(si) }; PROCESS_INFORMATION pi = {};
-    if (!CreateProcessW(nullptr, cmd, nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi))
-    { BLog(L"CreateProcess(qrexec-client-vm) failed %lu", GetLastError()); abortConnect(); ConnDown(); return false; }
-    CloseHandle(pi.hThread);
-    HANDLE qw[2] = { pi.hProcess, g_connStop };
-    const DWORD qr = onWorker ? WaitForMultipleObjects(2, qw, FALSE, 10000) : WaitOrDepart(1, &pi.hProcess, 10000);
-    if (qr == 1)   // the bridge departs (census P11) or the main loop cancels; the client finishes on its own
-    { CloseHandle(pi.hProcess); abortConnect(); ConnDown(); return false; }
-    DWORD ec = 1; GetExitCodeProcess(pi.hProcess, &ec);
-    CloseHandle(pi.hProcess);
-    if (ec != 0) { BLog(L"qrexec-client-vm exited %lu", ec); abortConnect(); ConnDown(); return false; }
+    if (g_stdio)
+    {
+        // This process is already the service's local end: the relay is a local child on our own stdio (the data
+        // vchan), so everything below - the connect wait, the handshake, the reader - is the bridge's protocol unchanged.
+        if (!StdioRelayStart(pipeName)) { abortConnect(); ConnDown(); return false; }
+    }
+    else
+    {
+        // qrexec-client-vm hands the relay command line to qrexec-agent (it does NOT wire our
+        // stdio); the agent spawns "<self> --relay <pipe>" in the interactive session with its
+        // stdio on the data vchan. Field-splitting is on RAW '|' - never quote the whole string
+        // (see NotifyClient.cs / qrexec-client-vm-arg-quoting); quotes inside field 4 are fine.
+        wchar_t self[MAX_PATH] = { 0 };
+        GetModuleFileNameW(nullptr, self, RTL_NUMBER_OF(self));
+        std::wstring dir(self);
+        size_t sl = dir.find_last_of(L'\\');
+        std::wstring qcv = (sl == std::wstring::npos ? L"" : dir.substr(0, sl + 1)) + L"qrexec-client-vm.exe";
+        if (GetFileAttributesW(qcv.c_str()) == INVALID_FILE_ATTRIBUTES)
+            qcv = L"C:\\Program Files\\Qubes Tools\\bin\\qrexec-client-vm.exe";
+        wchar_t user[64] = L"user"; DWORD ul = RTL_NUMBER_OF(user);
+        GetUserNameW(user, &ul);
+        wchar_t cmd[1024];
+        swprintf(cmd, RTL_NUMBER_OF(cmd), L"\"%s\" @default|qubes.Notifications|%s|\"%s\" --relay %s",
+                 qcv.c_str(), user, self, pipeName);
+        STARTUPINFOW si = { sizeof(si) }; PROCESS_INFORMATION pi = {};
+        if (!CreateProcessW(nullptr, cmd, nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi))
+        { BLog(L"CreateProcess(qrexec-client-vm) failed %lu", GetLastError()); abortConnect(); ConnDown(); return false; }
+        CloseHandle(pi.hThread);
+        HANDLE qw[2] = { pi.hProcess, g_connStop };
+        const DWORD qr = onWorker ? WaitForMultipleObjects(2, qw, FALSE, 10000) : WaitOrDepart(1, &pi.hProcess, 10000);
+        if (qr == 1)   // the bridge departs (census P11) or the main loop cancels; the client finishes on its own
+        { CloseHandle(pi.hProcess); abortConnect(); ConnDown(); return false; }
+        DWORD ec = 1; GetExitCodeProcess(pi.hProcess, &ec);
+        CloseHandle(pi.hProcess);
+        if (ec != 0) { BLog(L"qrexec-client-vm exited %lu", ec); abortConnect(); ConnDown(); return false; }
+    }
 
     if (ce == ERROR_IO_PENDING)
     {
@@ -3614,7 +3647,7 @@ static bool ForwardText(std::wstring const& title, std::wstring const& body, uin
     }
 
     auto frame = EncodeNotifyFrame(seq, Utf8(title.empty() ? L"Notification" : title), Utf8(body), kind, actions);
-    g_awaitSeq = seq; g_awaitOk = 0; ResetEvent(g_ackEvt);
+    g_awaitSeq = seq; g_awaitOk = 0; g_lastServerError = 0; ResetEvent(g_ackEvt);
     // THE SEND IS NOT CUT BY A STOP (Opus audit of c29428dc, item B). A frame being written, or written and awaiting its
     // ack, may already be on dom0's screen; cutting the wait on a stop counted it not forwarded, its record read `window`
     // once the bridge was down, and the live agent showed the banner too - a double. So a stop does not end these
@@ -4336,6 +4369,19 @@ static DWORD WINAPI DeferDrainThread(LPVOID)
 }
 
 // tag: the row this notice is, read from its file's name (NotifyTagOf); none for a notice given on the command line.
+// The events and locks one send over one connection needs (NotifyOnceMain, NotifyStdioMain).
+static bool OneShotInit()
+{
+    ProcessIdToSessionId(GetCurrentProcessId(), &g_mySession);
+    InitializeCriticalSection(&g_corrLock);
+    InitializeCriticalSection(&g_actLock);   // the reader thread touches the actions table on Dismissed
+    g_rdEvt    = CreateEventW(nullptr, TRUE,  FALSE, nullptr);
+    g_wrEvt    = CreateEventW(nullptr, TRUE,  FALSE, nullptr);
+    g_connStop = CreateEventW(nullptr, TRUE,  FALSE, nullptr);
+    g_ackEvt   = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+    return g_rdEvt && g_wrEvt && g_connStop && g_ackEvt;
+}
+
 static int NotifyOnceMain(std::wstring const& summaryIn, std::wstring const& bodyIn, NotifyKind kind,
                           NotifyTag const& tag = NotifyTag())
 {
@@ -4357,14 +4403,7 @@ static int NotifyOnceMain(std::wstring const& summaryIn, std::wstring const& bod
     const wchar_t* why = L"no reason recorded";
     if (NotifyHandoffToSession(summary, body, kind, &why, tag)) return 0;
 
-    ProcessIdToSessionId(GetCurrentProcessId(), &g_mySession);
-    InitializeCriticalSection(&g_corrLock);
-    InitializeCriticalSection(&g_actLock);   // the reader thread touches the actions table on Dismissed
-    g_rdEvt    = CreateEventW(nullptr, TRUE,  FALSE, nullptr);
-    g_wrEvt    = CreateEventW(nullptr, TRUE,  FALSE, nullptr);
-    g_connStop = CreateEventW(nullptr, TRUE,  FALSE, nullptr);
-    g_ackEvt   = CreateEventW(nullptr, FALSE, FALSE, nullptr);
-    if (!g_rdEvt || !g_wrEvt || !g_connStop || !g_ackEvt) return 3;
+    if (!OneShotInit()) return 3;
     // NAME WHAT WAS LOST. Every other outcome on this path carries the summary - "sent ok=1
     // summary=%s", "sent ok=0 summary=%s - notification LOST" - and this one, the only total
     // failure, carried none. MEASURED on win10-reinstall, acceptance run 38826875627: the bridge
@@ -5916,6 +5955,186 @@ static DWORD WINAPI RelayPump(LPVOID p)
     }
 }
 
+// ---- --stdio: the qrexec agent's pipe-failure notice (core-agent hardfail design §9) ---------------------------------
+// The per-boot key, its values and the sender lock are a contract with core-agent qrexec-agent.h/.c.
+#define QREXEC_HELLO_BOOT_KEY     L"SOFTWARE\\Invisible Things Lab\\Qubes Tools\\QrexecHelloThisBoot"
+#define PIPE_FAILURE_STATE_DIR    L"Q:\\Qubes State"
+#define PIPE_FAILURE_RECORD       L"Q:\\Qubes State\\qrexec-pipe-failure.txt"
+#define PIPE_FAILURE_SENDER_MUTEX L"Global\\QubesQrexecPipeFailureSender"
+
+// A QWORD into the per-boot key. Volatile: the key exists already, and the option never makes it persistent.
+static bool HelloKeyWriteQword(const wchar_t* name, uint64_t value)
+{
+    HKEY k = nullptr;
+    LSTATUS s = RegCreateKeyExW(HKEY_LOCAL_MACHINE, QREXEC_HELLO_BOOT_KEY, 0, nullptr, REG_OPTION_VOLATILE,
+                                KEY_SET_VALUE | KEY_WOW64_64KEY, nullptr, &k, nullptr);
+    if (s == ERROR_SUCCESS)
+    {
+        s = RegSetValueExW(k, name, 0, REG_QWORD, reinterpret_cast<const BYTE*>(&value), sizeof(value));
+        RegCloseKey(k);
+    }
+    if (s != ERROR_SUCCESS) BLogE(L"STDIO per-boot key: %s not written (%ld)", name, s);
+    return s == ERROR_SUCCESS;
+}
+
+// Positive evidence that nothing was shown: the send's attempt value (Attempt for a kept send, AttemptUnkept for an unkept
+// one) goes, but only while it is still this attempt's. With `drop`, that value's companion goes with it (Unkept, O1).
+static void HelloKeyAttemptRelease(const wchar_t* name, uint64_t attempt, const wchar_t* drop = nullptr)
+{
+    HKEY k = nullptr;
+    LSTATUS s = RegOpenKeyExW(HKEY_LOCAL_MACHINE, QREXEC_HELLO_BOOT_KEY, 0, KEY_QUERY_VALUE | KEY_SET_VALUE | KEY_WOW64_64KEY, &k);
+    if (s == ERROR_SUCCESS)
+    {
+        uint64_t v = 0; DWORD type = 0, size = sizeof(v);
+        s = RegQueryValueExW(k, name, nullptr, &type, reinterpret_cast<BYTE*>(&v), &size);
+        if (s == ERROR_SUCCESS && type == REG_QWORD && size == sizeof(v) && v == attempt)
+        {
+            if (drop) { s = RegDeleteValueW(k, drop); if (s == ERROR_FILE_NOT_FOUND) s = ERROR_SUCCESS; }
+            if (s == ERROR_SUCCESS) s = RegDeleteValueW(k, name);
+        }
+        else if (s == ERROR_SUCCESS || s == ERROR_FILE_NOT_FOUND)
+            s = ERROR_SUCCESS;   // another attempt's, or none: not ours to delete
+        RegCloseKey(k);
+    }
+    if (s != ERROR_SUCCESS) BLogE(L"STDIO per-boot key: %s not released (%ld) - read as may have been shown", name, s);
+}
+
+static bool OwnedByLocalSystem(HANDLE h)
+{
+    PSID owner = nullptr; PSECURITY_DESCRIPTOR sd = nullptr;
+    const bool ok = GetSecurityInfo(h, SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION, &owner, nullptr, nullptr, nullptr, &sd) == ERROR_SUCCESS &&
+                    owner && IsWellKnownSid(owner, WinLocalSystemSid);
+    if (sd) LocalFree(sd);
+    return ok;
+}
+
+// The state directory, held for the whole send (§28.2/28.4): an access that takes part in sharing, without
+// FILE_SHARE_DELETE, so it cannot be renamed while held; then a directory, not a reparse point, owned by LocalSystem.
+static HANDLE PipeFailureStateDirHold()
+{
+    HANDLE d = CreateFileW(PIPE_FAILURE_STATE_DIR, FILE_LIST_DIRECTORY | FILE_TRAVERSE | FILE_READ_ATTRIBUTES | READ_CONTROL,
+                           FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING,
+                           FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+    if (d == INVALID_HANDLE_VALUE) { BLogE(L"STDIO state directory not held (%lu) - sent without the record's delete", GetLastError()); return d; }
+    BY_HANDLE_FILE_INFORMATION fi = {};
+    if (!GetFileInformationByHandle(d, &fi) || !(fi.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) ||
+        (fi.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) || !OwnedByLocalSystem(d))
+    {
+        BLogE(L"STDIO state directory is not a LocalSystem-owned directory - sent without the record's delete");
+        CloseHandle(d);
+        return INVALID_HANDLE_VALUE;
+    }
+    return d;
+}
+
+// The record, opened only to be deleted, by its fixed name inside the held directory: a plain file owned by LocalSystem.
+// *gone: the directory is ours and the record is not in it - another sender delivered it (§28.4).
+static HANDLE PipeFailureRecordOpen(const wchar_t* path, bool* gone)
+{
+    *gone = false;
+    if (_wcsicmp(path, PIPE_FAILURE_RECORD) != 0)
+    { BLogE(L"STDIO --ack-deletes %s is not the record's name - nothing is deleted", path); return INVALID_HANDLE_VALUE; }
+    HANDLE h = CreateFileW(path, DELETE | FILE_READ_ATTRIBUTES | READ_CONTROL,
+                           FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+                           FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+    if (h == INVALID_HANDLE_VALUE)
+    {
+        const DWORD e = GetLastError();
+        if (e == ERROR_FILE_NOT_FOUND) { *gone = true; return h; }
+        BLogE(L"STDIO record not opened (%lu) - nothing is deleted", e);
+        return h;
+    }
+    BY_HANDLE_FILE_INFORMATION fi = {};
+    if (!GetFileInformationByHandle(h, &fi) || (fi.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) ||
+        !OwnedByLocalSystem(h))
+    { BLogE(L"STDIO record is not a plain file owned by LocalSystem - nothing is deleted"); CloseHandle(h); return INVALID_HANDLE_VALUE; }
+    return h;
+}
+
+static int NotifyStdioMain(std::wstring const& summary, std::wstring const& body, NotifyKind kind,
+                           const wchar_t* ackDeletes, bool ackVolatile, const wchar_t* attemptArg)
+{
+    // A kept send (--ack-deletes) is marked by Attempt; every other send by AttemptUnkept (design §26.1).
+    const wchar_t* attemptName = ackDeletes ? L"Attempt" : L"AttemptUnkept";
+    uint64_t attempt = 0;
+    bool attemptOk = attemptArg && wcslen(attemptArg) == 16;
+    for (size_t i = 0; attemptOk && i < 16; i++)
+        attemptOk = iswxdigit(attemptArg[i]) != 0;
+    if (attemptOk) attempt = wcstoull(attemptArg, nullptr, 16);
+    else BLogE(L"STDIO --attempt missing or not 16 hex - the per-boot key is not written");
+
+    HANDLE lock = nullptr, dir = INVALID_HANDLE_VALUE, record = INVALID_HANDLE_VALUE;
+    if (ackDeletes)
+    {
+        lock = CreateMutexW(nullptr, FALSE, PIPE_FAILURE_SENDER_MUTEX);
+        const DWORD w = lock ? WaitForSingleObject(lock, 0) : WAIT_FAILED;
+        if (w == WAIT_TIMEOUT)
+        {
+            BLog(L"STDIO another sender holds the record; not sent");
+            CloseHandle(lock);
+            return 0;
+        }
+        if (w == WAIT_OBJECT_0 || w == WAIT_ABANDONED)
+        {
+            dir = PipeFailureStateDirHold();
+            bool gone = false;
+            if (dir != INVALID_HANDLE_VALUE)
+                record = PipeFailureRecordOpen(ackDeletes, &gone);
+            if (gone)
+            {
+                BLog(L"STDIO the record is gone - another sender delivered it; not sent");
+                CloseHandle(dir);
+                CloseHandle(lock);
+                return 0;
+            }
+        }
+        else
+            BLogE(L"STDIO sender lock failed (%lu) - sent without the record's delete", GetLastError());
+    }
+
+    int rc = 1;
+    if (!OneShotInit()) BLogE(L"STDIO events not created - the notice is not sent");
+    else if (!ConnUp())
+    {
+        BLogE(L"STDIO no connection to dom0 - the notice is not sent, summary=%s", summary.c_str());
+        if (attemptOk) HelloKeyAttemptRelease(attemptName, attempt);   // nothing was written to dom0
+    }
+    else
+    {
+        const bool ok = ForwardText(summary, body, 0, kind);
+        if (ok)
+        {
+            rc = 0;
+            FILE_DISPOSITION_INFO del = { TRUE };
+            const bool deleted = record != INVALID_HANDLE_VALUE &&
+                                 SetFileInformationByHandle(record, FileDispositionInfo, &del, sizeof(del));
+            if (ackVolatile && attemptOk)
+                HelloKeyAttemptRelease(L"AttemptUnkept", attempt, L"Unkept");   // O1: the memory-only copy was delivered
+            if (ackDeletes && !deleted)
+            {
+                BLogE(L"STDIO dom0 acknowledged the notice and the record was not deleted (%lu) - marked acked for the agent",
+                      record != INVALID_HANDLE_VALUE ? GetLastError() : ERROR_INVALID_HANDLE);
+                if (attemptOk) HelloKeyWriteQword(L"Acked", attempt);
+            }
+            // The level follows the notice's own kind, as NotifyOnceMain's delivered line does.
+            if (kind == NotifyKind::Error)        BLogE(L"NOTIFY stdio: sent ok=1 summary=%s", summary.c_str());
+            else if (kind == NotifyKind::Warning) BLogW(L"NOTIFY stdio: sent ok=1 summary=%s", summary.c_str());
+            else                                  BLog (L"NOTIFY stdio: sent ok=1 summary=%s", summary.c_str());
+        }
+        else if (g_lastServerError)
+        {
+            BLogE(L"STDIO dom0 answered error %ld and showed nothing - summary=%s", (long)g_lastServerError, summary.c_str());
+            if (attemptOk) HelloKeyAttemptRelease(attemptName, attempt);
+        }
+        else
+            BLogE(L"STDIO no acknowledgement - the notice may have been shown, summary=%s", summary.c_str());
+        ConnDown();
+    }
+    if (record != INVALID_HANDLE_VALUE) CloseHandle(record);
+    if (dir != INVALID_HANDLE_VALUE) CloseHandle(dir);
+    return rc;   // the sender lock goes with the process
+}
+
 static int RelayMain(const wchar_t* pipeName)
 {
     // OVERLAPPED so the two directions do not serialize on the one duplex handle (nMaxInstances=1
@@ -6021,6 +6240,9 @@ int wmain(int argc, wchar_t** argv)
     int dumpdbN = 20, dumpEtwSecs = 30, probeSecs = 30;
     std::wstring notifySummary, notifyBody;
     const wchar_t* notifyFile = nullptr;
+    const wchar_t* ackDeletes = nullptr;   // --stdio: the record dom0's ack deletes
+    const wchar_t* attemptArg = nullptr;   // --stdio: the attempt id, 16 hex
+    bool ackVolatile = false;              // --stdio: the ack deletes the memory-only copy Unkept (O1)
     NotifyKind notifyKind = NotifyKind::Error;   // --severity: the one-shot notice's kind (absent = an error, as before)
     const wchar_t* aliveName = nullptr;   // remembered for a bare --hold (names derived from it)
     bool holdDerive = false;
@@ -6056,6 +6278,10 @@ int wmain(int argc, wchar_t** argv)
                 dumpEtwSecs = _wtoi(argv[++i]);
         }
         else if (_wcsicmp(argv[i], L"--notify-file") == 0 && i + 1 < argc) notifyFile = argv[++i];
+        else if (_wcsicmp(argv[i], L"--stdio") == 0) g_stdio = true;
+        else if (_wcsicmp(argv[i], L"--ack-deletes") == 0 && i + 1 < argc) ackDeletes = argv[++i];
+        else if (_wcsicmp(argv[i], L"--attempt") == 0 && i + 1 < argc) attemptArg = argv[++i];
+        else if (_wcsicmp(argv[i], L"--ack-deletes-volatile") == 0) ackVolatile = true;
         else if (_wcsicmp(argv[i], L"--severity") == 0 && i + 1 < argc)
         {
             const wchar_t* sv = argv[++i];
@@ -6144,6 +6370,11 @@ int wmain(int argc, wchar_t** argv)
         return 9;
     }
     if (relayPipe) return RelayMain(relayPipe);
+    if (g_stdio)
+    {
+        if (notifySummary.empty()) { BLogE(L"STDIO without --notify - nothing to send"); return 2; }
+        return NotifyStdioMain(notifySummary, notifyBody, notifyKind, ackDeletes, ackVolatile, attemptArg);
+    }
     if (notifyFile)
     {
         std::wstring fs, fb;

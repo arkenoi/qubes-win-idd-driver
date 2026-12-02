@@ -755,6 +755,34 @@ $script:QwtShutdownNearProbe = {
     if ($v -ne 0) { return $true }
     return $false
 }
+# THE QREXEC AGENT'S OWN EXIT CODE (core-agent qrexec-agent.h QREXEC_SVC_EXIT_PIPE_RECOVERY, the contract): its one self-end per
+# boot after its trigger pipe failed, for the SCM to restart it. The agent told that failure through its own notice, so this
+# 7024, and the 7031/7034 the SCM writes for the same end, are no death: reporting them would tell the user twice.
+$script:QwtDeathQrexecPipeRecovery = [uint32]0x20514720L
+# Is there such a 7024 of service $display within QwtQrexecRecoverySec of $at? Only a record read says yes: a failed read is
+# $false, and the 7031/7034 is reported - missing data must not buy silence.
+# MEASURED (win10, 2026-11-28, the watchdog's service-specific stop 0x20514710 under the same recovery config): the SCM
+# writes the 7024 first and the 7031 next, the same TimeCreated to the tick. 2 s is shorter than the 5 s restart, so a
+# death of the restarted agent can never fall inside it; QwtDeathAdoptSec (30 s) could.
+$script:QwtQrexecRecoverySec = 2
+$script:QwtQrexecRecoveryNearProbe = {
+    param([string]$display, [datetime]$at)
+    try {
+        $u = $at.ToUniversalTime()
+        $from = $u.AddSeconds(-$script:QwtQrexecRecoverySec).ToString('yyyy-MM-ddTHH:mm:ss.fffZ')
+        $to = $u.AddSeconds($script:QwtQrexecRecoverySec).ToString('yyyy-MM-ddTHH:mm:ss.fffZ')
+        $x = ("*[System[Provider[@Name='Service Control Manager'] and EventID=7024 and TimeCreated[@SystemTime>='$from' and " +
+              "@SystemTime<='$to']]][EventData[Data[@Name='param1']='$display']]")
+        foreach ($e in @(& $script:QwtDeathReadEvents 'System' $x 8)) {
+            $code = $null
+            foreach ($d in ([xml]$e.ToXml()).GetElementsByTagName('Data')) {
+                if ($d.GetAttribute('Name') -eq 'param2') { $code = ConvertTo-QwtDeathUInt32 "$($d.InnerText)" }
+            }
+            if ($null -ne $code -and $code -eq $script:QwtDeathQrexecPipeRecovery) { return $true }
+        }
+    } catch { }
+    return $false
+}
 # TASK SCHEDULER RESULT CODES THAT NAME THE SHUTDOWN AS THE CAUSE. These are not inferred from an
 # absence - they are Task Scheduler stating why it could not run or finish the action:
 #   0x8007045B  win32 1115 ERROR_SHUTDOWN_IN_PROGRESS - the action could not be launched because the
@@ -1073,6 +1101,18 @@ function ConvertFrom-QwtDeathEvent {
             # code JOINS the newest GUI agent death (and opens a death of the watchdog's own only when there is none to join -
             # the 4001 was never written); the 7031/7034 the SCM writes for that end join the same agent death, inside the
             # short adopt window, without opening one. A launch failure (QGA_SVC_EXIT_LAUNCH_FAILED) is the watchdog's own death.
+            if ($r.exe -eq 'qrexec-agent.exe') {
+                if ($eventId -eq 7024 -and $null -ne $r.code -and [uint32]$r.code -eq $script:QwtDeathQrexecPipeRecovery) {
+                    $r.ours = $false; $r.ignore = $true
+                    $r.reason = "service '$display' ended itself after its trigger pipe failed (service error $($r.code)) - handled by the agent's own notice path"
+                    return $r
+                }
+                if ($eventId -in 7031, 7034 -and $timeKnown -and (& $script:QwtQrexecRecoveryNearProbe "$($named['param1'])" $time)) {
+                    $r.ours = $false; $r.ignore = $true
+                    $r.reason = "service '$display' stopped at its own pipe-recovery exit (its 7024 carries $($script:QwtDeathQrexecPipeRecovery)) - handled by the agent's own notice path"
+                    return $r
+                }
+            }
             if ($r.exe -eq 'gui-watchdog.exe') {
                 if ($eventId -eq 7024 -and $null -ne $r.code -and [uint32]$r.code -eq $script:QwtDeathWatchdogAgentDied) {
                     $r.anchor = 'enrich'; $r.rec = 'scm-agentdied'; $r.joinExe = 'gui-agent.exe'
