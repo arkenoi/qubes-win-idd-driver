@@ -101,6 +101,7 @@ import codecs
 import csv
 import json
 import os
+import re
 import select
 import shutil
 import signal
@@ -118,6 +119,13 @@ STATE_ROOT = os.environ.get("QCON_STATE_ROOT") or os.path.join(os.path.expanduse
 TRANSPORT = os.environ.get("QCON_TRANSPORT", "qrexec")
 INPUT_BUDGET = int(os.environ.get("QCON_INPUT_BUDGET", "700"))
 DEFAULT_USER, DEFAULT_PASS = "user", "qubes"
+# Every ERROR line of QWT's own programs and scripts is also written to this console, as one write of
+# CRLF "QWT <module> <line>" CRLF (windows-utils log.c LogToConsole, core-agent log.ps1 QwtConsoleLine,
+# notifhost BLogV). Prompt matching and silence detection must not see them: a guest logging errors every
+# few hundred ms buried "<HOST> login: " under them and kept the console from ever going quiet - qcon diag
+# rc=2 "no login prompt" on win10-con, 2026-12-02. The transcript keeps them.
+CONSOLE_COPY_RE = re.compile(rb"\r\nQWT [^\n]*\n")
+CONSOLE_COPY_HEAD = b"\r\nQWT "
 
 RC_OK, RC_USAGE, RC_NOCONSOLE, RC_NEEDS_LOGIN, RC_NOT_RUNNING = 0, 1, 2, 3, 4
 RC_NO_OUTPUT, RC_BUSY, RC_REFUSED, RC_NO_SESSION, RC_SESSION_EXISTS = 5, 6, 7, 8, 9
@@ -181,6 +189,7 @@ class Console:
 
     def __init__(self, vm, transcript=None):
         self.vm, self.buf, self.eof = vm, b"", False
+        self.held = b""   # a tail that may be the start of a console-copy line still arriving
         self.rx_bytes, self.last_rx, self.transcript = 0, None, transcript
         # Input bytes sent to the CURRENT tty. None = unknown (a shell found on attach, typed by
         # someone before us) - treated as spent, so the first command re-logs in.
@@ -222,15 +231,33 @@ class Console:
         if d == b"":
             self.eof = True
             return b""
-        self.buf += d
-        if len(self.buf) > BUF_CAP:
-            self.buf = self.buf[-BUF_CAP:]
-        self.rx_bytes += len(d)
-        self.last_rx = time.time()
         if self.transcript:
             self.transcript.write(d)
             self.transcript.flush()
+        self.rx_bytes += len(d)
+        d = self._drop_console_copies(d)
+        if not d:
+            return b""
+        self.buf += d
+        if len(self.buf) > BUF_CAP:
+            self.buf = self.buf[-BUF_CAP:]
+        self.last_rx = time.time()
         return d
+
+    def _drop_console_copies(self, d):
+        """The bytes of `d` that are the guest's own output: complete console-copy lines removed, and a
+        tail that may be the start of one held until the next read decides it."""
+        s = CONSOLE_COPY_RE.sub(b"", self.held + d)
+        self.held = b""
+        k = s.rfind(CONSOLE_COPY_HEAD)
+        if k >= 0 and b"\n" not in s[k + 2:]:
+            self.held, s = s[k:], s[:k]
+        else:
+            for n in range(min(len(CONSOLE_COPY_HEAD) - 1, len(s)), 0, -1):
+                if s.endswith(CONSOLE_COPY_HEAD[:n]):
+                    self.held, s = s[-n:], s[:-n]
+                    break
+        return s
 
     def absorb(self):
         """Take whatever is waiting without blocking (the daemon's idle loop)."""
