@@ -12,14 +12,14 @@
 # and when it arrived. A row is the daemon's RECEIPT, not a painted bubble: during Do Not Disturb
 # the daemon logs without showing.
 #
-# NEEDS LOGGING ON. xfce4-notifyd keeps no log unless /notification-log is true, and logs every
-# notification only with /log-level "always". This installer changes neither - the log then holds
-# every qube's notifications on dom0's disk, and that is the owner's call. To turn it on:
-#   xfconf-query -c xfce4-notifyd -p /notification-log -n -t bool -s true
-#   xfconf-query -c xfce4-notifyd -p /log-level -n -t string -s always
-#   xfconf-query -c xfce4-notifyd -p /log-level-apps -n -t string -s all
-# With logging off the service exits 3 and says so; no rows with logging on means the qube's
-# notifications wrote none.
+# NEEDS LOGGING ON, AT "always". xfce4-notifyd keeps no log unless /notification-log is true, and
+# its other level ("not-fully-shown") logs only what Do Not Disturb hid. This installer changes
+# neither - the log then holds every qube's notifications on dom0's disk, and that is the owner's
+# call. Set it in the notification settings, Log tab: log notifications "always", applications
+# "all"; then `xfconf-query -c xfce4-notifyd -lv | grep log` shows the values. The service exits 3
+# unless /notification-log is true and /log-level reads "always" (an unset level is refused: its
+# default is not read here). Zero rows with both set is still not a negative until one real guest
+# notification has been seen under "Qube: <vm>" - that app_name is the README's, not measured.
 #
 # OUTPUT (stdout, UTF-8 text):
 #   # now_unix_us=<dom0 clock> rows=<n>
@@ -62,13 +62,17 @@ done
 [ -n "$BUS" ] || BUS="unix:path=/run/user/$(id -u "$DOMUSER")/bus"
 LOGGING=$(sudo -u "$DOMUSER" env DBUS_SESSION_BUS_ADDRESS="$BUS" \
           xfconf-query -c xfce4-notifyd -p /notification-log 2>/dev/null)
-if [ "${LOGGING:-false}" != true ]; then
-    echo "notification log is OFF in dom0 (/notification-log=${LOGGING:-unset}): nothing to read" >&2
+LEVEL=$(sudo -u "$DOMUSER" env DBUS_SESSION_BUS_ADDRESS="$BUS" \
+          xfconf-query -c xfce4-notifyd -p /log-level 2>/dev/null)
+if [ "${LOGGING:-false}" != true ] || [ "${LEVEL:-unset}" != always ]; then
+    echo "notification log not usable in dom0 (/notification-log=${LOGGING:-unset}, /log-level=${LEVEL:-unset}; needs true and always)" >&2
     exit 3
 fi
 [ -r "$DB" ] || { echo "notification log is on but $DB is missing" >&2; exit 2; }
 
-python3 - "$DB" "Qube: $VM" <<'PY'
+# Read as the daemon's own user: the database is that user's, and nothing here may leave a file in
+# its directory the daemon cannot write.
+sudo -u "$DOMUSER" python3 - "$DB" "Qube: $VM" <<'PY'
 import sqlite3, sys, time
 db, app = sys.argv[1:3]
 con = sqlite3.connect("file:%s?mode=ro" % db, uri=True, timeout=5)
@@ -101,8 +105,9 @@ for p in $(pgrep -u "$DOMUSER" -x xfce4-session); do
     [ -n "$BUS" ] && break
 done
 [ -n "$BUS" ] || BUS="unix:path=/run/user/$(id -u "$DOMUSER")/bus"
-if [ "$(sudo -u "$DOMUSER" env DBUS_SESSION_BUS_ADDRESS="$BUS" xfconf-query -c xfce4-notifyd -p /notification-log 2>/dev/null)" != true ]; then
-    echo "check SKIPPED: logging is off (the header has the three xfconf-query lines)"
+if [ "$(sudo -u "$DOMUSER" env DBUS_SESSION_BUS_ADDRESS="$BUS" xfconf-query -c xfce4-notifyd -p /notification-log 2>/dev/null)" != true ] ||
+   [ "$(sudo -u "$DOMUSER" env DBUS_SESSION_BUS_ADDRESS="$BUS" xfconf-query -c xfce4-notifyd -p /log-level 2>/dev/null)" != always ]; then
+    echo "check SKIPPED: logging is not on at \"always\" (see the header)"
     exit 0
 fi
 MARK="win-idd notifylog check $(date +%s)"
