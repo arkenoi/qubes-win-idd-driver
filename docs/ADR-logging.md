@@ -139,6 +139,50 @@ the Windows 10 / PowerShell 5.1 profile (0 findings each). The guest run - the f
 `stray` against the anchor - is measured by the full campaign at the final HEAD, whose sweep reads
 every cell's directory.
 
+**Decision (2026-12-02): every ERROR line also goes to the qube's PV console, which dom0 logs outside the
+qube.** Owner, 2026-12-02: *"can we signal via console/stubdomain/whatever logs? the logs that stay inside
+the qube have little diagnostic value"*, *"can we write all our errors to the console log as well?"*, *"power
+off should not wait forever. especially now when we have some kind of persistent log dom0 side"*, and on the
+proposal below, *"implement as proposed, amend ADR"*. The file in the one directory stays the record; the
+console line is a copy of it, and the copy can be lost.
+
+1. **What is copied:** ERROR lines only (the installer's FATAL too). The writers: windows-utils `log.c`
+   (`LogToConsole`, so every native program and both C# writers), `log.ps1` (`QwtConsoleLine`, from
+   `Write-QwtLogLine E`), notifhost and etwproxy (`BLogV` for `[ERROR]`), and the installer's `Write-Log` and
+   the death reporter's `Write-QwtDeathLog`, which ask `log.ps1`'s `QwtConsoleLine` in a child scope. The
+   UMDF driver's WPP tracing is not copied.
+2. **The route:** xencons_monitor serves the PV console as the message pipe
+   `\\.\pipe\ProtectedPrefix\Administrators\xencons\default`, open to SYSTEM and Administrators only; dom0
+   keeps the console in its per-qube console log. A process on a user token cannot open it: notifhost runs as
+   the logged-in user (measured on both OS), so its errors stay in `bridge.log` only.
+3. **The line:** CRLF, `QWT <module> <the line as written to the file>`, CRLF; printable ASCII, CR and LF
+   inside the message turned to spaces, at most 400 characters before the CRLF.
+4. **Never blocking.** Each write is one open attempt (a missing or busy pipe fails at once), `PIPE_NOWAIT`,
+   one write well under the pipe's 1024-byte buffer, close; the copy logs nothing itself, and nothing in it
+   may throw out of a logger. A connection is never held: the monitor writes console input to every
+   connection.
+5. **A line the console did not take** waits, in `log.c`, in a queue of eight per process and goes, oldest
+   first, with the next write that goes through; a line pushed out of a full queue is counted and the count
+   goes as its own line. The PowerShell copies queue nothing: `log.ps1` counts what it could not copy and says
+   so on its next copy; the installer's and the reporter's calls do not carry that count.
+6. **Before a power-off.** A process that powers the qube off calls `LogConsoleDrain(<bound>)` after its last
+   ERROR line: retries every 100 ms until the queue is empty or the bound is reached, never longer. The at-boot
+   power-off of the pipe-failure rule is the caller (register HARDFAILATPIPESTART); its bound is set and
+   measured there.
+7. **Readers.** `tools/qcon` drops these lines from what it matches prompts against and from its silence
+   detection; its transcript keeps them.
+
+Measured 2026-12-02. win11r-con (build 46927628548) and win10-con (build 46930424341), SYSTEM processes: 35 of
+35 expected lines in dom0's console log each - a normal line, a 30-line burst, a line written while the
+monitor process was suspended (delivered after resume), lines after a resume and after a monitor restart, the
+child-scope call; the lines written while the monitor was busy or stopped were dropped and counted. Each copy
+cost what an uncopied line costs (45-80 ms per process on Win10, about 190 ms on Win11; a PowerShell copy is
+about 2.5 ms a line, about 60 ms when the monitor is frozen). Boot order on win10-con: QrexecAgent's process
+started 19:11:56.768, xencons_monitor's 19:11:57.576, its pipe later still - the reason for items 5 and 6. With a
+guest logging an error every ~0.4 s, `qcon diag` returned rc=2 (prompt buried) until item 7; after it, 10/10 with
+186 copied lines in the transcript. Not yet measured: the queue and the drain on a guest, the installer's and the
+reporter's copy on a real error, a copy from a process whose own log file cannot be written.
+
 **Decision (2026-10-25): the acceptance log volume's DEVICE SET has one owner and four named
 phases** — `priming` / `graded` / `answer` / `none` — composed whole by
 `mgmt/harness/logvol-lib.sh`, applied only at a domain boundary through a writer that refuses a live
