@@ -31,7 +31,7 @@
 #
 # ONLY TESTBED NOTIFICATIONS (owner 2026-12-02: «only testbed-tagged qubes are allowed»). This
 # installer also installs $GUARD, which the capture services (07, 19) run before any pixel leaves
-# dom0 and again after the grab: exit 0 = every notification that can be on screen came from a
+# dom0 and again after the grab: exit 0 ("clear <n>", n testbed notifications that can be on screen) = every one came from a
 # qube tagged win-idd-testbed; 10 = one from anywhere else (another qube, or dom0 itself) can be;
 # 3 = it cannot tell (logging off, not "always", no log, or the tagged qubes unreadable). 19 then
 # drops every dom0 bubble and 07 refuses, on 3 too. "Can be on screen" = logged within its own
@@ -76,6 +76,7 @@ if not os.access(db, os.R_OK):
     print("cannot tell: no %s" % db); sys.exit(3)
 con = sqlite3.connect("file:%s?mode=ro" % db, uri=True, timeout=5)
 now = time.time()
+ours = 0                                                   # testbed notifications that may be on screen
 for ts, exp, app_id in con.execute("SELECT timestamp, expire_timeout, app_id FROM notifications "
                                    "ORDER BY timestamp DESC LIMIT 500"):
     age = now - ts / 1e6                                   # timestamp in us, expire_timeout in ms
@@ -83,7 +84,8 @@ for ts, exp, app_id in con.execute("SELECT timestamp, expire_timeout, app_id FRO
     shown = exp == 0 or age < ((exp / 1000 + 10) if exp and exp > 0 else 120)
     if shown and app_id not in allowed:
         print("a notification from outside the testbed may be on screen (%d s ago)" % age); sys.exit(10)
-print("clear"); sys.exit(0)
+    ours += shown
+print("clear %d" % ours); sys.exit(0)
 EOF
 chmod 755 "$GUARD" && echo "Installed $GUARD" || { echo "FAILED to install $GUARD" >&2; exit 1; }
 

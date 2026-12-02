@@ -142,6 +142,16 @@ if [ "$bubbles" = 1 ] && ! why=$(/usr/local/libexec/win-idd-notify-guard 2>&1); 
     awk '$2 == "dom0-notification" {print $1}' "$OUT/manifest.txt" | while read -r f; do rm -f "${OUT:?}/${f:?}"; done
     grep -v ' dom0-notification ' "$OUT/manifest.txt" > "$OUT/m.tmp"; mv "$OUT/m.tmp" "$OUT/manifest.txt"
     echo "# dom0-notification skipped: $why" >> "$OUT/manifest.txt"
+elif [ "$bubbles" = 1 ]; then
+    # A bubble the log cannot account for (on screen since before logging, or past its own expiry)
+    # has no known source: more bubbles than testbed notifications that may be on screen takes them all.
+    grabbed=$(grep -c ' dom0-notification ' "$OUT/manifest.txt")
+    ours=${why#clear }; case "$ours" in ''|*[!0-9]*) ours=0 ;; esac
+    if [ "$grabbed" -gt "$ours" ]; then
+        awk '$2 == "dom0-notification" {print $1}' "$OUT/manifest.txt" | while read -r f; do rm -f "${OUT:?}/${f:?}"; done
+        grep -v ' dom0-notification ' "$OUT/manifest.txt" > "$OUT/m.tmp"; mv "$OUT/m.tmp" "$OUT/manifest.txt"
+        echo "# dom0-notification skipped: $grabbed bubble(s) on screen, $ours testbed notification(s) in the log" >> "$OUT/manifest.txt"
+    fi
 fi
 POPINNER
 tar -C "$TMP" -cf - .
