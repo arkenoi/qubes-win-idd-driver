@@ -5958,6 +5958,7 @@ static DWORD WINAPI RelayPump(LPVOID p)
 // ---- --stdio: the qrexec agent's pipe-failure notice (core-agent hardfail design §9) ---------------------------------
 // The per-boot key, its values and the sender lock are a contract with core-agent qrexec-agent.h/.c.
 #define QREXEC_HELLO_BOOT_KEY     L"SOFTWARE\\Invisible Things Lab\\Qubes Tools\\QrexecHelloThisBoot"
+#define PIPE_FAILURE_STATE_DIR    L"Q:\\Qubes State"
 #define PIPE_FAILURE_RECORD       L"Q:\\Qubes State\\qrexec-pipe-failure.txt"
 #define PIPE_FAILURE_SENDER_MUTEX L"Global\\QubesQrexecPipeFailureSender"
 
@@ -5976,48 +5977,85 @@ static bool HelloKeyWriteQword(const wchar_t* name, uint64_t value)
     return s == ERROR_SUCCESS;
 }
 
-// Positive evidence that nothing was shown: Attempt goes, but only while it is still this attempt's.
-static void HelloKeyAttemptRelease(uint64_t attempt)
+// Positive evidence that nothing was shown: the send's attempt value (Attempt for a kept send, AttemptUnkept for an unkept
+// one) goes, but only while it is still this attempt's. With `drop`, that value's companion goes with it (Unkept, O1).
+static void HelloKeyAttemptRelease(const wchar_t* name, uint64_t attempt, const wchar_t* drop = nullptr)
 {
     HKEY k = nullptr;
     LSTATUS s = RegOpenKeyExW(HKEY_LOCAL_MACHINE, QREXEC_HELLO_BOOT_KEY, 0, KEY_QUERY_VALUE | KEY_SET_VALUE | KEY_WOW64_64KEY, &k);
     if (s == ERROR_SUCCESS)
     {
         uint64_t v = 0; DWORD type = 0, size = sizeof(v);
-        s = RegQueryValueExW(k, L"Attempt", nullptr, &type, reinterpret_cast<BYTE*>(&v), &size);
+        s = RegQueryValueExW(k, name, nullptr, &type, reinterpret_cast<BYTE*>(&v), &size);
         if (s == ERROR_SUCCESS && type == REG_QWORD && size == sizeof(v) && v == attempt)
-            s = RegDeleteValueW(k, L"Attempt");
+        {
+            if (drop) { s = RegDeleteValueW(k, drop); if (s == ERROR_FILE_NOT_FOUND) s = ERROR_SUCCESS; }
+            if (s == ERROR_SUCCESS) s = RegDeleteValueW(k, name);
+        }
         else if (s == ERROR_SUCCESS || s == ERROR_FILE_NOT_FOUND)
             s = ERROR_SUCCESS;   // another attempt's, or none: not ours to delete
         RegCloseKey(k);
     }
-    if (s != ERROR_SUCCESS) BLogE(L"STDIO per-boot key: Attempt not released (%ld) - read as may have been shown", s);
+    if (s != ERROR_SUCCESS) BLogE(L"STDIO per-boot key: %s not released (%ld) - read as may have been shown", name, s);
 }
 
-// The record, opened only to be deleted: a plain file owned by LocalSystem, by its fixed name. Anything else is
-// not touched, and the send goes on (a planted name cannot suppress it).
-static HANDLE PipeFailureRecordOpen(const wchar_t* path)
+static bool OwnedByLocalSystem(HANDLE h)
 {
+    PSID owner = nullptr; PSECURITY_DESCRIPTOR sd = nullptr;
+    const bool ok = GetSecurityInfo(h, SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION, &owner, nullptr, nullptr, nullptr, &sd) == ERROR_SUCCESS &&
+                    owner && IsWellKnownSid(owner, WinLocalSystemSid);
+    if (sd) LocalFree(sd);
+    return ok;
+}
+
+// The state directory, held for the whole send (§28.2/28.4): an access that takes part in sharing, without
+// FILE_SHARE_DELETE, so it cannot be renamed while held; then a directory, not a reparse point, owned by LocalSystem.
+static HANDLE PipeFailureStateDirHold()
+{
+    HANDLE d = CreateFileW(PIPE_FAILURE_STATE_DIR, FILE_LIST_DIRECTORY | FILE_TRAVERSE | FILE_READ_ATTRIBUTES | READ_CONTROL,
+                           FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING,
+                           FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+    if (d == INVALID_HANDLE_VALUE) { BLogE(L"STDIO state directory not held (%lu) - sent without the record's delete", GetLastError()); return d; }
+    BY_HANDLE_FILE_INFORMATION fi = {};
+    if (!GetFileInformationByHandle(d, &fi) || !(fi.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) ||
+        (fi.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) || !OwnedByLocalSystem(d))
+    {
+        BLogE(L"STDIO state directory is not a LocalSystem-owned directory - sent without the record's delete");
+        CloseHandle(d);
+        return INVALID_HANDLE_VALUE;
+    }
+    return d;
+}
+
+// The record, opened only to be deleted, by its fixed name inside the held directory: a plain file owned by LocalSystem.
+// *gone: the directory is ours and the record is not in it - another sender delivered it (§28.4).
+static HANDLE PipeFailureRecordOpen(const wchar_t* path, bool* gone)
+{
+    *gone = false;
     if (_wcsicmp(path, PIPE_FAILURE_RECORD) != 0)
     { BLogE(L"STDIO --ack-deletes %s is not the record's name - nothing is deleted", path); return INVALID_HANDLE_VALUE; }
     HANDLE h = CreateFileW(path, DELETE | FILE_READ_ATTRIBUTES | READ_CONTROL,
                            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
                            FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
-    if (h == INVALID_HANDLE_VALUE) { BLogE(L"STDIO record not opened (%lu) - nothing is deleted", GetLastError()); return h; }
+    if (h == INVALID_HANDLE_VALUE)
+    {
+        const DWORD e = GetLastError();
+        if (e == ERROR_FILE_NOT_FOUND) { *gone = true; return h; }
+        BLogE(L"STDIO record not opened (%lu) - nothing is deleted", e);
+        return h;
+    }
     BY_HANDLE_FILE_INFORMATION fi = {};
-    PSID owner = nullptr; PSECURITY_DESCRIPTOR sd = nullptr;
-    bool ours = GetFileInformationByHandle(h, &fi) &&
-                !(fi.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) &&
-                GetSecurityInfo(h, SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION, &owner, nullptr, nullptr, nullptr, &sd) == ERROR_SUCCESS &&
-                owner && IsWellKnownSid(owner, WinLocalSystemSid);
-    if (sd) LocalFree(sd);
-    if (!ours) { BLogE(L"STDIO record is not a plain file owned by LocalSystem - nothing is deleted"); CloseHandle(h); return INVALID_HANDLE_VALUE; }
+    if (!GetFileInformationByHandle(h, &fi) || (fi.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) ||
+        !OwnedByLocalSystem(h))
+    { BLogE(L"STDIO record is not a plain file owned by LocalSystem - nothing is deleted"); CloseHandle(h); return INVALID_HANDLE_VALUE; }
     return h;
 }
 
 static int NotifyStdioMain(std::wstring const& summary, std::wstring const& body, NotifyKind kind,
-                           const wchar_t* ackDeletes, const wchar_t* attemptArg)
+                           const wchar_t* ackDeletes, bool ackVolatile, const wchar_t* attemptArg)
 {
+    // A kept send (--ack-deletes) is marked by Attempt; every other send by AttemptUnkept (design §26.1).
+    const wchar_t* attemptName = ackDeletes ? L"Attempt" : L"AttemptUnkept";
     uint64_t attempt = 0;
     bool attemptOk = attemptArg && wcslen(attemptArg) == 16;
     for (size_t i = 0; attemptOk && i < 16; i++)
@@ -6025,7 +6063,7 @@ static int NotifyStdioMain(std::wstring const& summary, std::wstring const& body
     if (attemptOk) attempt = wcstoull(attemptArg, nullptr, 16);
     else BLogE(L"STDIO --attempt missing or not 16 hex - the per-boot key is not written");
 
-    HANDLE lock = nullptr, record = INVALID_HANDLE_VALUE;
+    HANDLE lock = nullptr, dir = INVALID_HANDLE_VALUE, record = INVALID_HANDLE_VALUE;
     if (ackDeletes)
     {
         lock = CreateMutexW(nullptr, FALSE, PIPE_FAILURE_SENDER_MUTEX);
@@ -6037,7 +6075,19 @@ static int NotifyStdioMain(std::wstring const& summary, std::wstring const& body
             return 0;
         }
         if (w == WAIT_OBJECT_0 || w == WAIT_ABANDONED)
-            record = PipeFailureRecordOpen(ackDeletes);
+        {
+            dir = PipeFailureStateDirHold();
+            bool gone = false;
+            if (dir != INVALID_HANDLE_VALUE)
+                record = PipeFailureRecordOpen(ackDeletes, &gone);
+            if (gone)
+            {
+                BLog(L"STDIO the record is gone - another sender delivered it; not sent");
+                CloseHandle(dir);
+                CloseHandle(lock);
+                return 0;
+            }
+        }
         else
             BLogE(L"STDIO sender lock failed (%lu) - sent without the record's delete", GetLastError());
     }
@@ -6047,7 +6097,7 @@ static int NotifyStdioMain(std::wstring const& summary, std::wstring const& body
     else if (!ConnUp())
     {
         BLogE(L"STDIO no connection to dom0 - the notice is not sent, summary=%s", summary.c_str());
-        if (attemptOk) HelloKeyAttemptRelease(attempt);   // nothing was written to dom0
+        if (attemptOk) HelloKeyAttemptRelease(attemptName, attempt);   // nothing was written to dom0
     }
     else
     {
@@ -6058,6 +6108,8 @@ static int NotifyStdioMain(std::wstring const& summary, std::wstring const& body
             FILE_DISPOSITION_INFO del = { TRUE };
             const bool deleted = record != INVALID_HANDLE_VALUE &&
                                  SetFileInformationByHandle(record, FileDispositionInfo, &del, sizeof(del));
+            if (ackVolatile && attemptOk)
+                HelloKeyAttemptRelease(L"AttemptUnkept", attempt, L"Unkept");   // O1: the memory-only copy was delivered
             if (ackDeletes && !deleted)
             {
                 BLogE(L"STDIO dom0 acknowledged the notice and the record was not deleted (%lu) - marked acked for the agent",
@@ -6072,13 +6124,14 @@ static int NotifyStdioMain(std::wstring const& summary, std::wstring const& body
         else if (g_lastServerError)
         {
             BLogE(L"STDIO dom0 answered error %ld and showed nothing - summary=%s", (long)g_lastServerError, summary.c_str());
-            if (attemptOk) HelloKeyAttemptRelease(attempt);
+            if (attemptOk) HelloKeyAttemptRelease(attemptName, attempt);
         }
         else
             BLogE(L"STDIO no acknowledgement - the notice may have been shown, summary=%s", summary.c_str());
         ConnDown();
     }
     if (record != INVALID_HANDLE_VALUE) CloseHandle(record);
+    if (dir != INVALID_HANDLE_VALUE) CloseHandle(dir);
     return rc;   // the sender lock goes with the process
 }
 
@@ -6189,6 +6242,7 @@ int wmain(int argc, wchar_t** argv)
     const wchar_t* notifyFile = nullptr;
     const wchar_t* ackDeletes = nullptr;   // --stdio: the record dom0's ack deletes
     const wchar_t* attemptArg = nullptr;   // --stdio: the attempt id, 16 hex
+    bool ackVolatile = false;              // --stdio: the ack deletes the memory-only copy Unkept (O1)
     NotifyKind notifyKind = NotifyKind::Error;   // --severity: the one-shot notice's kind (absent = an error, as before)
     const wchar_t* aliveName = nullptr;   // remembered for a bare --hold (names derived from it)
     bool holdDerive = false;
@@ -6227,6 +6281,7 @@ int wmain(int argc, wchar_t** argv)
         else if (_wcsicmp(argv[i], L"--stdio") == 0) g_stdio = true;
         else if (_wcsicmp(argv[i], L"--ack-deletes") == 0 && i + 1 < argc) ackDeletes = argv[++i];
         else if (_wcsicmp(argv[i], L"--attempt") == 0 && i + 1 < argc) attemptArg = argv[++i];
+        else if (_wcsicmp(argv[i], L"--ack-deletes-volatile") == 0) ackVolatile = true;
         else if (_wcsicmp(argv[i], L"--severity") == 0 && i + 1 < argc)
         {
             const wchar_t* sv = argv[++i];
@@ -6318,7 +6373,7 @@ int wmain(int argc, wchar_t** argv)
     if (g_stdio)
     {
         if (notifySummary.empty()) { BLogE(L"STDIO without --notify - nothing to send"); return 2; }
-        return NotifyStdioMain(notifySummary, notifyBody, notifyKind, ackDeletes, attemptArg);
+        return NotifyStdioMain(notifySummary, notifyBody, notifyKind, ackDeletes, ackVolatile, attemptArg);
     }
     if (notifyFile)
     {
