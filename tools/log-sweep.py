@@ -150,7 +150,7 @@ IGNORE_LINE_RE = re.compile(r"^(\ufeff?\s*$|Microsoft Windows \[Version|\(c\) Mi
 
 # The event records the sweep keeps (the collector pre-filters the same way; a corpus pull may carry more).
 EV_MARKER_IDS = {1074, 1076, 13, 6005, 6006, 6008, 6009, 6013}
-EV_SERVICE_IDS = {7000, 7009, 7011, 7023, 7024, 7031, 7034, 7036, 7040, 7043, 7045}
+EV_SERVICE_IDS = {7000, 7009, 7011, 7022, 7023, 7024, 7031, 7034, 7036, 7040, 7043, 7045}
 
 
 TASK_RETURN_CODE_RE = re.compile(r"with return code (-?\d+)")
@@ -778,7 +778,7 @@ DEFAULT_THRESHOLDS = {
     "crash_lines": {"max": 0, "severity": "P1", "why": "our own unhandled-exception filter ran: a process of ours died of an unhandled exception, which is not a failed write and must not share a gate with one. Measured 2026-10-26: QDBSTOPUAF reached the gate only as error_lines_undeclared + signatures_unclassified, two P2 counts over the SAME line, and `--declare-error` would have excused both (Jev: declaration_legitimate 0.06). No declaration excuses this metric"},
     "stale_error_lines": {"max": 0, "severity": "P2", "why": "'failed with error 0x0: The operation completed successfully' is a stale error code"},
     "watchdog_fast_death_backoffs": {"max": 0, "severity": "P2", "why": "the agent died within 10 s of launch, or a launch failed"},
-    "service_failures": {"max": 0, "severity": "P1", "why": "System 7023/7024/7031/7034/7043 for one of our services"},
+    "service_failures": {"max": 0, "severity": "P1", "why": "System 7022/7023/7024/7031/7034/7043 for one of our services"},
     "wer_crashes": {"max": 0, "severity": "P1", "why": "Application 1000/1001/1026 for one of our executables"},
     "death_events": {"max": 0, "severity": "P1", "why": "Application 4001-4004 under 'Qubes Windows Tools': a supervisor recorded a death"},
     "death_record_mismatch": {"max": 0, "severity": "P2", "why": "a watchdog death line without its 4001 record, or a 4001 without the line (ADR-supervision 2)"},
@@ -3728,7 +3728,7 @@ def compute_metrics(files, boots, st, since, now=None, build=None):
         m["agent_ends_unrecorded"] = None   # not evaluable without the capture time (corpus mode)
     # Our components' own Event Log failure records follow the cut, as records_follow_the_cut()
     # explains; `events` is the structure's copy, taken before the cut, so the mark is read here.
-    _svc = [l for l in events if l.extra.get("log") == "System" and l.extra.get("id") in (7023, 7024, 7031, 7034, 7043) and OUR_SERVICES_RE.search(l.msg) and sel(l.ts)]
+    _svc = [l for l in events if l.extra.get("log") == "System" and l.extra.get("id") in (7022, 7023, 7024, 7031, 7034, 7043) and OUR_SERVICES_RE.search(l.msg) and sel(l.ts)]
     _wer = [l for l in events if l.extra.get("log") == "Application" and l.extra.get("id") in (1000, 1001, 1026) and OUR_EXES_RE.search(l.msg) and sel(l.ts)]
     _count("service_failures", [l for l in _svc if not l.swept_out])
     _count("wer_crashes", [l for l in _wer if not l.swept_out])

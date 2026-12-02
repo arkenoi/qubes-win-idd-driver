@@ -23,7 +23,7 @@
 #     C:\qwt-uninstall.log (msiexec /l*v, UTF-16 - re-encoded as UTF-8 here);
 #   * Windows event records since -SinceUtc, pre-filtered to what the sweep reads (docs/ADR-supervision.md):
 #     Application: our source 'Qubes Windows Tools' (4001-4004), 1000/1001/1026 naming our executables;
-#     System: 7000/7009/7011/7023/7024/7031/7034/7036/7040/7043/7045 naming our services, the boot and shutdown markers
+#     System: 7000/7009/7011/7022/7023/7024/7031/7034/7036/7040/7043/7045 naming our services, the boot and shutdown markers
 #     (1074/1076, 13, 12 Kernel-General, 6005/6006/6008/6009/6013, Kernel-Power 41/109, BugCheck 1001);
 #     TerminalServices-LocalSessionManager/Operational 21-25/54 (logon, logoff, "received system shutdown message");
 #     TaskScheduler/Operational 201/203/329 naming our tasks (the channel is optional: client Windows ships it disabled).
@@ -602,7 +602,7 @@ if (-not $NoEvents) {
     $requiredMissing = New-Object 'System.Collections.Generic.List[string]'
     # channel -> ids queried; the message filters below narrow 1000/1001/1026 and the 7xxx records to ours
     $channels = @(
-        @{ Log = 'System'; Ids = @(12, 13, 41, 104, 1001, 1074, 1076, 6005, 6006, 6008, 6009, 6013, 109, 7000, 7009, 7011, 7023, 7024, 7031, 7034, 7036, 7040, 7043, 7045); Required = $true },
+        @{ Log = 'System'; Ids = @(12, 13, 41, 104, 1001, 1074, 1076, 6005, 6006, 6008, 6009, 6013, 109, 7000, 7009, 7011, 7022, 7023, 7024, 7031, 7034, 7036, 7040, 7043, 7045); Required = $true },
         @{ Log = 'Application'; Ids = @(1000, 1001, 1026, 4001, 4002, 4003, 4004); Required = $true; MustOccur = $false },
         @{ Log = 'Microsoft-Windows-TerminalServices-LocalSessionManager/Operational'; Ids = @(21, 22, 23, 24, 25, 54); Required = $false },
         @{ Log = 'Microsoft-Windows-TaskScheduler/Operational'; Ids = @(201, 203, 329); Required = $false }
