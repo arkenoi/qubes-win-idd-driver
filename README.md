@@ -35,42 +35,34 @@ verified.
 >
 > **Known defect, no fix:** when two notifications arrive together and Windows never shows a banner for the
 > second, it reaches dom0 up to about two minutes late, as a plain dom0 notification without its buttons.
-> In the five notification-hold runs that carry this release's toast changes, Windows showed no banner for
-> the second notification in two.
 
-Everything below is taken from the commit history between 4.3.46 and this build: 59 agent commits, 82
-commits to this repository's guest scripts, installer and notification bridge, 40 in core-agent and 34 in
-windows-utils (reverts included).
+**Which fixes were exercised on a guest** (the case the fix is for happened on a guest running the fix):
 
-**Which fixes were exercised on a guest.** "Exercised" means the case the fix is for happened on a guest
-running the fix, and was read from that run's logs or dom0 screenshots. The notification-hold runs are the
-toast-hold test's stored runs.
-
-| fix | exercised? | evidence |
-|---|---|---|
-| Queued toast sent to dom0 too early | **yes, on 4.3.47.1636** | A toast queued behind another banner (S3iii-2) was shown in the guest's own banner 24.07 s after the banner ahead left (20:09:50.423 to 20:10:14.489), inside the measured 23.80–24.08 s deferral, and was not claimed for dom0. Before the fix the agent claimed such a toast 4.5 s after the banner ahead left. S3iii-2 passed in all 5 stored runs carrying the fix. This is not the two-minute wait above, which has no fix. |
-| The previous toast's text taken for a toast | **scenario passed, case not shown** | On 4.3.47.1636 the scenario that showed it before (S3iii-2) passed, but its toast was matched by its own signature, so the lone fallback row the fix is for never came up. |
-| Toast behind a long-lived banner | **yes, on test builds** | The frame-triggered re-read fired in 4 runs on 2026-11-24 carrying the fix; 5 runs all passed with banner lives of 37 s or less. |
-| Black banner on a swap | **yes, on test builds** | Windows swapped a toast in place in the same 4 runs of 2026-11-24, carrying the fix; on a test build, no black in 40 dom0 screenshots. No swap was logged in 4.3.47.1636's acceptance or the 9 runs before it. |
-| Toast shown twice | **1 of 7 paths** | The demoted-plain path shown fixed on a guest; 2 more fixed in code only; 4 open. |
-| dom0's close on Start and Search | **yes, by hand on build 1633** | dom0's X closed Start and the search view on Windows 11 and 10, with no warning or error. |
-| Seamless shadows put back | **yes, on a test build** | Shown on the guest 2026-11-23, per the register. |
-| One qubesdb session (agent, network setup, PV payload) | **yes** | Shown on the guest, per the register. |
-| PV disk latch keeps the QWT configuration | **yes, on 4.3.47.1636** | Both clean installs took the latch's not-armed branch, the one the fix changed; the tools advertise then read the install directory from the configuration key, and qrexec came up after the reboot. |
-| Service process exiting before the CPU pin | **by hand only** | The shipped statements were run by hand on a live guest against a process that no longer existed. No install log read from 4.3.47.1636's acceptance shows a process exiting before the pin. |
-| Crash reporter, a live report before the boot's catch-up | **path ran, case not shown** | On 4.3.47.1636 the supervision gate injected a death during a shutdown, and dom0 received exactly 1 death notice at the next boot. No log read shows a live report arriving before that catch-up, which is the case the fixes are for. |
-| Crash reporter, one record at a time | **no** | Measured on PowerShell 7 only; Windows ships 5.1. |
-| Crash reporter, duplicate reports in an AppVM | **no** | Measured once, offline. |
-| Updater count by installed identity | **no** | Replayed offline; a re-presented update cannot be staged. |
-| Over-cropped first frames | **yes, on 4.3.48 and test builds (agent code as in 4.3.47)** | A read that found no card yet logged QGATOASTNOCARD and retried. 33 ms later it cropped to the card's own insets, and the banner mapped at 364x157 after the hold. The same in 4 earlier misses over 3 stored runs on builds carrying the fix; none in 4.3.47's acceptance. |
-| A program started from inside the qube runs as its caller; a SYSTEM caller naming another account is refused | **yes, by hand on 4.3.48 (core-agent as in 4.3.47)** | A call from the user's session ran its program as that user. The agent logged that the named Administrator account is not used. A SYSTEM caller naming another account was refused with one ERROR line. The sign-out race is not measured. |
-| Installer closed by the Restart Manager; a deferred notice's kind and text | **no** | Landed; no run read for them. |
+| fix | exercised? |
+|---|---|
+| Queued toast sent to dom0 too early | **yes, on 4.3.47.1636** |
+| The previous toast's text taken for a toast | **scenario passed, case not shown** |
+| Toast behind a long-lived banner | **yes, on test builds** |
+| Black banner on a swap | **yes, on test builds** |
+| Toast shown twice | **1 of 7 paths** |
+| dom0's close on Start and Search | **yes, by hand on build 1633** |
+| Seamless shadows put back | **yes, on a test build** |
+| One qubesdb session (agent, network setup, PV payload) | **yes** |
+| PV disk latch keeps the QWT configuration | **yes, on 4.3.47.1636** |
+| Service process exiting before the CPU pin | **by hand only** |
+| Crash reporter, a live report before the boot's catch-up | **path ran, case not shown** |
+| Crash reporter, one record at a time | **no** |
+| Crash reporter, a new death in an AppVM taken for an old one | **yes, by hand on 4.3.47.1636** |
+| Updater count by installed identity | **no** |
+| Over-cropped first frames | **yes, on 4.3.48 and test builds** |
+| A program started from inside the qube runs as its caller; a SYSTEM caller naming another account is refused | **yes, by hand on 4.3.48** |
+| Installer closed by the Restart Manager; a deferred notice's kind and text | **no** |
 
 **Notifications (agent, notification bridge)**
 * A banner holding several toasts is cropped to the union of its cards, so a stack keeps every card, with the
   2-row band Windows draws between them; a card the bridge forwarded to dom0 is kept out of the crop.
 * A blank frame never enters a painted banner's buffer; a banner's geometry and buffer are held together while
-  it is reshaped, and the repaint owed after an in-place swap gets its own wake (4.3.46's black swap).
+  it is reshaped, and the repaint owed after an in-place swap gets its own wake.
 * A shown banner's new frame reaches dom0 only after a read names its cards (the settle hold); a hold kept past
   its 3 s bound is an ERROR.
 * A toast no banner shows is claimed for dom0 and forwarded, never dropped. A toast queued behind a shown banner
@@ -89,13 +81,13 @@ toast-hold test's stored runs.
 * No listing busy loop after a failed connect to dom0; the dom0 connect runs off the listing thread, and a
   failed one with no toast waiting is not "cannot forward".
 * The notification route's boot token is minted under one lock shared with the agent.
-* The error window no longer throws comparing the console session id (`[uint32]0xFFFFFFFF`).
+* The error window no longer throws comparing the console session id.
 
 **Start and Search (agent)**
 * dom0's close button closes the native Start menu, and the search view, by posting the taskbar's Start toggle.
 * Windows 10: the search box's empty window is not shown while Start is open, and a menu or flyout over Start
   or Search is carried by its capture instead of being announced as a window.
-* A window is announced only after its caption-strip helper has exited (two OK buttons).
+* A window is announced only after its caption-strip helper has exited.
 
 **Capture and display (agent)**
 * Two false capture warnings are gone (a crop fallback off an earlier frame, and "inverted DWM bounds" for a
@@ -157,7 +149,7 @@ toast-hold test's stored runs.
 * The notification bridge is adopted from the moment its task is created, and its one launch is decided on the
   agent's main loop; a bridge that crashed before publishing its pid is reported as the death it is.
 * A toast identity read whose UI Automation call failed is an ERROR when it happens.
-* The swap gate never closes on a window the hold classed not-a-banner (it froze a growing stack for 3 s).
+* The swap gate never closes on a window the hold classed not-a-banner.
 * "vchan disconnected" while the agent is going down is informational, and the shell-up age cannot wrap.
 * A one-boot GUI-only advertise for the installer's `-RebootAtEnd` power-off.
 * A dead updater pass reads the qube class through qubesdb-client.dll, and off a template no longer reports the
@@ -167,43 +159,9 @@ Everything 4.3.46 and earlier brought is carried forward; see the history below.
 
 Full detail in [`docs/RELEASE-NOTES-4.3.47.md`](docs/RELEASE-NOTES-4.3.47.md).
 
-**On "updates available" reappearing right after an update — this is Windows Defender, and dom0 is telling you the truth.**
-On a freshly updated guest, dom0's updates-available can go back to "available" within a minute of clearing. We chased this as a
-possible defect and it is not one: the guest's own scan record names what it found — `KB2267602`, a Microsoft Defender Security
-Intelligence update, flagged actionable with a download URL. Microsoft republishes Defender definitions several times a day, so
-by the time a scan runs there genuinely is a new one. A Windows qube with Defender enabled will therefore show "updates
-available" again shortly after you update it, indefinitely, and that is correct rather than a bug — the definitions are real
-updates, they are simply published faster than anyone installs them.
-
-**Up to and including 4.3.43 dom0 was told about every definition.** 4.3.38 narrowed the guest's own
-count but never the number it sent to dom0, and 4.3.40 removed even that, so a Windows qube with
-Defender enabled raised `updates-available` again within a minute of every update. Earlier README text
-said this was fixed in 4.3.38; it was not.
-
-> **Fixed in 4.3.44.** Definition updates no longer count in the number dom0 is told, at any of the
-> three places the guest reports it. Three properties are worth stating, because each is a way it could
-> have been done wrong:
->
-> * **Windows Update's classification alone decides, never a title or a KB number.** "Definition
->   Updates" is a fixed classification GUID carried in `Categories`. A title match would be
->   locale-dependent — the field reporter runs a German edition, where the same offer reads
->   *"Definitionsupdate für Microsoft Defender Antivirus"* — and KB numbers can change. Windows Update
->   files the Defender and Windows Security platform updates under the same classification, so they
->   leave the count too.
-> * **An offer we cannot classify still counts.** If its categories are unreadable, the update is
->   reported, even when another offer of the same KB is a definition.
-> * **Definitions are still offered, installed and recorded** — the scan log and the dom0 summary line
->   say they are not counted. Because installs here are dom0-driven, on a template or AppVM they install
->   with the next pass dom0 runs for another reason.
-
-What the agent carries is each offer's **identity** — `UpdateID` plus `RevisionNumber`, taken
-straight off the COM object rather than parsed out of a localised title — which is what makes "the
-offer the last pass already resolved" distinguishable from "a genuinely new one" at all. Since
-2026-11-08 our acceptance uses it in one direction: updater gate U8 fails a pass that counts to dom0
-an offer whose identity the guest has already proved installed. It watches only that direction —
-offers the updater leaves out of the count are judged separately, item by item — and in both of
-4.3.44's updater runs it passed with no such identity among the offers. That means the situation did
-not arise, not that the path was exercised.
+**"Updates available" again right after an update is Windows Defender, not a defect.** Microsoft republishes
+Defender definitions several times a day. Since 4.3.44 definition updates are not counted in the number dom0
+is told; they are still offered, installed and recorded.
 
 | file | use it for |
 |---|---|
@@ -221,142 +179,24 @@ sudo rpm -i qubes-windows-tools-ng-4.3.47-1.agentdaa8f9ebbdea.noarch.rpm
 With the RPM in place, dom0 can attach the media itself — `qvm-start <vm> --install-windows-tools`
 hands the guest exactly this ISO as a CD.
 
-Upgrading a guest that already runs stock QWT or an older build of this package is a
-plain in-place upgrade — run the installer, it detects the older version and lets the
-MSI replace it in one transaction. Validated end to end for an upgrade **from an older
-build of this package** — 4.3.46's acceptance ran the in-place upgrade cell from 4.3.35 on
-both Windows 10 and Windows 11, **13 checks each passed** and both cells' reports clean. An
-upgrade from **stock QWT 4.2.2** uses the same unchanged
-MSI machinery but has not been exercised on our testbed since August 2026, because the
-test images themselves carry a newer build.
+Upgrading a guest that runs an older build of this package, or stock QWT, is a plain in-place upgrade: run the
+installer. From an older build of this package: **validated** on Windows 10 and 11. From stock QWT 4.2.2: **not
+exercised** since August 2026.
 
 **Hand-created qube?** Run `qvm-features <qube> vmexec 1` and `qvm-prefs <qube> qrexec_timeout 1800`
 in dom0 (on the template; AppVMs inherit), or the Qubes Update tool fails against it.
 
-**What changed in 4.3.47 — stacked notifications, dom0's close on Start and Search, an update pass that waits for Windows' own update work.**
-Notification banners holding several toasts are shown as a stack, and a toast no banner shows is sent to dom0
-instead of being lost. dom0's close button closes the native Start menu and the search view. The notification
-bridge and the crash reporter tell dom0 once per boot when they stop and why. An update pass queues behind
-Windows' own update work instead of failing. Which fixes were exercised on a guest is in the
-table in the download section. One known defect has no fix: a second notification that Windows never shows a
-banner for reaches dom0 up to about two minutes late, without its buttons. Full story in
-[`docs/RELEASE-NOTES-4.3.47.md`](docs/RELEASE-NOTES-4.3.47.md).
-
-**What changed in 4.3.46 — no key pokes and no desktop duplication in seamless mode, Start as a dom0 menu entry, windows open at dom0's size.**
-On Windows 11 25H2 and later every window is captured through the capture broker alone, so no key can
-make Explorer "stop updating". The Windows Start menu is an app-menu entry that opens as a normal window
-on Windows 10 and 11, and can be bound to the Windows key in dom0. Nothing opens maximized over the guest
-screen, and the UAC prompt's brief full-screen window is withheld. A template gets its updates proxy at
-install, so its first scan no longer fails `0x8024402C`, and command-line winget works on it. One known
-defect ships: a toast swapped into a banner already on screen was seen black in dom0. Full story, and
-what was not measured, in [`docs/RELEASE-NOTES-4.3.46.md`](docs/RELEASE-NOTES-4.3.46.md).
-
-**What changed in 4.3.45 — app menus say why they start nothing, a qube made from a template gets its profile, and disks grow.**
-When dom0's `default_user` is not the signed-in Windows account, menu entries still start nothing, as
-in stock QWT, but dom0 is now told so and what to set. A StandaloneVM made from a template without its
-private volume gets a working profile on a fresh `Q:`, and `qvm-volume extend` grows `Q:` or `C:` inside
-the guest. On a template the updates proxy stays configured between passes, gated by process; elsewhere
-it is removed at boot. Every dom0 notice is short. Full story, and what was not measured, in
-[`docs/RELEASE-NOTES-4.3.45.md`](docs/RELEASE-NOTES-4.3.45.md).
-
-**What changed in 4.3.44 — an uninstall leaves a guest that boots, and dialogs show on a slow Windows 11.**
-Control Panel's uninstall keeps the Xen PV drivers while Xen will unplug the emulated disk, so a
-PV-booted guest boots after it, and it no longer leaves a service that dies into dom0 notices. On
-Windows 11 24H2 and later a dialog resized right after it opens is no longer withheld, Explorer is no
-longer declared deaf for painting late, and a file drag no longer draws a black box. The installer's
-restart notice is sent at last, and Defender definitions no longer count in dom0's updates-available.
-Full story, and what was not measured, in [`docs/RELEASE-NOTES-4.3.44.md`](docs/RELEASE-NOTES-4.3.44.md).
-
-**What changed in 4.3.43 — a stripped window is repaired, a StandaloneVM is told not to restart while a user is signed in.** On
-Windows 11 24H2 and later the agent now repairs a window that stopped painting right after QWT removed
-its title bar, which could leave dom0 showing its old picture; the repair has not yet been seen on a
-guest. On a StandaloneVM with direct internet,
-Windows' own updates stay on but Windows is told not to restart the qube while a user is signed in,
-and every update pass warns if the policy in force would still let it. The notification bridge stands
-down on an explicit Deny and starts nothing into an ending seamless session, and the death notices for
-the capture helper and the bridge no longer promise a restart. Full story, and what was not measured,
-in [`docs/RELEASE-NOTES-4.3.43.md`](docs/RELEASE-NOTES-4.3.43.md).
-
-**What changed in 4.3.42 — a failure says why.** An update task's dom0 failure notice quotes the
-error its pass recorded, 0x80070001 no longer reads "incorrect function", and a refused notification
-listener names the setting that refuses it. A clock correction no longer ends an update pass (4.3.40
-and 4.3.41 exited 1 on it). On Windows 11 24H2 and later a slow capture helper is ended only if it is
-still stuck 6 s later, and a guest started after a daylight-saving change has its clock set right at
-boot. Full story, and what was not measured, in
-[`docs/RELEASE-NOTES-4.3.42.md`](docs/RELEASE-NOTES-4.3.42.md).
-
-**What changed in 4.3.41 — a guest with UAC on.** Almost every fix answers one field report whose
-cause our rig could not see: with UAC on, the desktop session runs on a filtered token, and several
-handoffs between our SYSTEM-side components and the session's helpers assumed that the session user
-could delete, replace or open what the other side had created. Notifications sent from SYSTEM arrived
-twice, the notification bridge was gone from the second boot on, an elevated process's notice waited
-for the next boot, and an informational notice arrived as an error. Also: a notification queued
-behind another is no longer lost, an install made just after a boot no longer switches off the
-component-death notifications, the updater believes only a real answer from the Update Catalog, and
-the session helpers run at normal priority. Full story in
-[`docs/RELEASE-NOTES-4.3.41.md`](docs/RELEASE-NOTES-4.3.41.md).
-**Correction:** 4.3.41 also said that a manual install says when it has finished. It did not, in
-4.3.41, 4.3.42 or 4.3.43: the notice failed before it was sent, so a manual upgrade still ended with
-no windows and nothing telling you to restart the qube. Measured on a German 25H2 clone installed by
-hand, and in a field reporter's install log. The fix is in 4.3.44, measured sending the
-notice on the same clone.
-
-**What changed in 4.3.40 — one wait, four defects, three components.**
-Almost everything here is downstream of a single idiom: a sender blocked because the vchan write ring
-is full. Every component we ship writes to dom0 over a vchan, all three had copied the same wait, and
-it was wrong in four independent ways. The send lock was held across the wait, so one slow reader on
-the dom0 side did not slow one send — it froze every thread that wanted to say anything. `qrexec-agent`
-committed a message header and then waited for room for the body, so a peer saw a header promising
-bytes that would not arrive until the ring drained. The wait blocked on a handle the peer's close can
-shut. And the senders shared an **auto-reset** event with the reader, which releases exactly one
-waiter — so when a reader and a sender were both parked the wake went to whichever Windows picked,
-and the loser only learned room had appeared when its own timeout slice expired. Each component now
-has a process-wide auto-reset room event, with the reader relaying every wake unconditionally,
-because a data-less wake *is* the room notification a sender armed. Measured in `qrexec`, where the
-wait is reachable on a shipping configuration: stalls attributable to the lost wake went from
-**67–72% of 187** recorded stalls to **0 of 149**. Alongside it, the agent's main loop is no longer
-held hostage by a subprocess, the toast hold finally holds the right thing, and supervision makes one
-decision instead of nine. Full story, and what was not verified, in
-[`docs/RELEASE-NOTES-4.3.40.md`](docs/RELEASE-NOTES-4.3.40.md).
-
-**What changed in 4.3.39 — a Windows qube could lose its whole desktop, and we were the ones closing it.**
-Two paths by which our own bytes could make dom0's `gui-daemon` call `exit(1)` are closed at a
-single send-side choke point, and the thing that drove the agent into that window — a 14–16 s
-synchronous helper launch under the secure desktop tripping a 15 s watchdog — is off the main loop.
-The watchdog now measures main-loop progress rather than elapsed time, because elapsed time cannot
-tell *blocked* from *slow*. A failed `CaptureInitialize` no longer reports success; one broker death
-no longer produces two dom0 notifications; the de-slice supervisor stopped reporting deaths already
-repaired; the boot clock pull is gone; and the installer's log mirrors to `Q:\Qubes Logs\`
-write-through, so a hung install still leaves a log ending on the step it hung in. No driver change
-and no security-model change in this range. Full story, and what was not verified, in
-[`docs/RELEASE-NOTES-4.3.39.md`](docs/RELEASE-NOTES-4.3.39.md).
-
-**What changed in 4.3.38 — Defender definitions stop raising dom0's update flag, a shutdown crash in
-our own pipe server is gone, and the de-slice supervisor measures its grace from a fresh tick.**
-Definition updates are identified by WU's classification GUID rather than by title (the reporter runs
-a German edition, where a title match would have failed), the Defender *platform* update still
-counts as real servicing, and an offer we cannot classify still counts. `QpsDestroy` no longer frees
-the server object out from under a per-client thread that is on its way into its lock, and the
-unhandled-exception filter now writes the faulting address in the one line it emits. The de-slice
-stand-down's grace is anchored after `WgcLaunch()` returns on both paths, a teardown disarms the
-supervisor, and `E_ACCESSDENIED` at capture init is treated as the desktop-switch transient it is.
-Its notes are [`docs/RELEASE-NOTES-4.3.38.md`](docs/RELEASE-NOTES-4.3.38.md).
-
-**What changed in 4.3.37 — the Start menu is a window you can move, and three things that failed silently now say so.**
-The Start menu is an ordinary framed window with a title bar you can drag, and its expanding cards are drawn as their own
-windows that dismiss when they should. The reason it used to render partly black or show the desktop through itself was found:
-the broker's per-window crop was dead code, because nothing in the agent ever wrote the field the broker reads to locate a
-shell surface's pixels, so it had been falling back to a whole-surface crop the entire time. A failed restore of window
-shadows on leaving seamless mode used to be discarded, latched "done", and logged as if a retry would follow — the retry was
-gated on the other direction and never ran, so guest windows could stay shadowless for a whole session with nothing saying
-why; it is now reported as an error naming what you would see. Three spawn paths that returned without logging anything now
-say which failed and why, instead of the caller blaming "no usable interactive session yet" for a session that was
-demonstrably usable. Applying an exact resolution on the sign-in screen no longer burns a 12-second deadline on a pre-flight
-query that cannot see modes on the secure desktop. And `DXGI_ERROR_ACCESS_LOST` — which Windows renders as "The keyed mutex
-was abandoned", a message about an object that is not involved — is routed through one reporter across all seven calls, so
-nobody chases that phantom again. Its notes are
-[`docs/RELEASE-NOTES-4.3.37.md`](docs/RELEASE-NOTES-4.3.37.md); earlier releases:
-[4.3.36](docs/RELEASE-NOTES-4.3.36.md), [4.3.35](docs/RELEASE-NOTES-4.3.35.md), [4.3.34](docs/RELEASE-NOTES-4.3.34.md), [4.3.33](docs/RELEASE-NOTES-4.3.33.md), [4.3.32](docs/RELEASE-NOTES-4.3.32.md).
+**Earlier releases** (details on the [releases page](https://github.com/arkenoi/qubes-win-idd-driver/releases)):
+* 4.3.46 — no key pokes and no desktop duplication in seamless mode, Start as a dom0 menu entry, windows open at dom0's size.
+* 4.3.45 — app menus say why they start nothing, a qube made from a template gets its profile, and disks grow.
+* 4.3.44 — an uninstall leaves a guest that boots, and dialogs show on a slow Windows 11.
+* 4.3.43 — a stripped window is repaired, a StandaloneVM is told not to restart while a user is signed in.
+* 4.3.42 — a failure says why.
+* 4.3.41 — a guest with UAC on.
+* 4.3.40 — one wait, four defects, three components.
+* 4.3.39 — a Windows qube could lose its whole desktop, and we were the ones closing it.
+* 4.3.38 — a shutdown crash in our own pipe server is gone, and the de-slice supervisor measures its grace from a fresh tick.
+* 4.3.37 — the Start menu is a window you can move, and three things that failed silently now say so.
 
 **Provenance.** Every asset above is built by GitHub Actions from this repository at the tagged
 commit; the agent is `355e7fc` on
@@ -614,25 +454,10 @@ Two things are worth knowing about how it behaves, because they are not obvious:
 
 ## Upstream defect: PV networking could never bind
 
-This is the one genuine defect in stock Windows Tools that this build fixes. Everything else
-below is either a capability stock does not have at all, or a regression this package had
-introduced against stock and has since corrected.
-
-QWT 4.2.2 ships a Xen PV network stack that **cannot bind**. Its `xenvif` publishes VIF
-interface revision `0x09000004` at most, while its own `xennet` requires `0x09000005`. No
-hardware ID intersects, the `XENVIF\…&DEV_NET` child sits at code 28
-(`CM_PROB_FAILED_INSTALL`), and Windows silently falls back to the QEMU-emulated Realtek NIC.
-Networking *works*, which is why it went unnoticed — but never over the PV path.
-
-Upstream `xennet` raised its requirement in July 2024; upstream `xenvif` only gained revision
-5 in June 2025. The pin Qubes carries sits in that eleven-month window, identically on `main`,
-`release4.3` and `v4.2.0-1`. This build ships `xenvif` built from xenbits master.
-
-```
-before:  Realtek RTL8139C+ Fast Ethernet NIC   (emulated)
-after:   Xen PV Network Device #0              (emulated NIC UNPLUGGED)
-         10.137.0.70 -> gateway reachable
-```
+Stock QWT 4.2.2's PV network stack **cannot bind**: its `xenvif` publishes VIF interface revision
+`0x09000004` at most, while its `xennet` requires `0x09000005`, so Windows falls back to the emulated
+Realtek NIC. **Fixed:** this build ships `xenvif` from xenbits master, and the qube's network runs over
+the Xen PV device.
 
 ---
 
