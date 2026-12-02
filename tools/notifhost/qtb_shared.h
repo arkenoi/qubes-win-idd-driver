@@ -204,6 +204,38 @@ inline void BLogW(const wchar_t* fmt, ...)
 inline void BLogE(const wchar_t* fmt, ...)
 { va_list ap; va_start(ap, fmt); BLogV(L"[ERROR] ", fmt, ap); va_end(ap); }
 
+// EVERY [ERROR] LINE ALSO GOES TO dom0, as windows-utils log.c's LogToConsole does for our other programs:
+// xencons_monitor serves the qube's Xen PV console as a message pipe only SYSTEM and Administrators can
+// open, and dom0 logs the console outside the qube. One open attempt, PIPE_NOWAIT, one write well under the
+// pipe's 1024-byte buffer, close - it cannot stall the line it copies, and it logs nothing itself. A copy
+// that does not go through (no console yet, a user token) is counted; the next one that does says how many.
+// Printable ASCII on one line: dom0 terminals render that file.
+inline void QtbConsoleLine(const wchar_t* line)
+{
+    static volatile LONG missed = 0;
+    HANDLE p = CreateFileW(L"\\\\.\\pipe\\ProtectedPrefix\\Administrators\\xencons\\default", GENERIC_WRITE, 0,
+                           nullptr, OPEN_EXISTING, 0, nullptr);
+    if (p == INVALID_HANDLE_VALUE) { InterlockedIncrement(&missed); return; }
+    DWORD mode = PIPE_READMODE_BYTE | PIPE_NOWAIT;
+    if (!SetNamedPipeHandleState(p, &mode, nullptr, nullptr)) { CloseHandle(p); InterlockedIncrement(&missed); return; }
+    LONG lost = InterlockedExchange(&missed, 0);
+    char out[560];
+    int n = _snprintf_s(out, 64, _TRUNCATE, "\r\nQWT %S ", g_logName + (g_logName[0] == L'\\' ? 1 : 0));
+    size_t o = n > 0 ? (size_t)n : strlen(out);
+    for (const wchar_t* c = line; *c && o < 400; c++)
+        out[o++] = (*c == L'\r' || *c == L'\n') ? ' ' : ((*c >= 0x20 && *c <= 0x7e) ? (char)*c : '?');
+    while (o > 0 && out[o - 1] == ' ') o--;
+    if (lost > 0)
+    {
+        _snprintf_s(out + o, sizeof(out) - o - 2, _TRUNCATE, " (%ld earlier error line(s) of this process not copied)", lost);
+        o += strlen(out + o);
+    }
+    out[o++] = '\r'; out[o++] = '\n';
+    DWORD wr = 0;
+    if (!WriteFile(p, out, (DWORD)o, &wr, nullptr) || wr != (DWORD)o) InterlockedExchangeAdd(&missed, lost + 1);
+    CloseHandle(p);
+}
+
 inline void BLogV(const wchar_t* tag, const wchar_t* fmt, va_list ap)
 {
     static std::wstring path;
@@ -222,6 +254,7 @@ inline void BLogV(const wchar_t* tag, const wchar_t* fmt, va_list ap)
                        st.wSecond, tag ? tag : L"");
     vswprintf(line + off, RTL_NUMBER_OF(line) - off - 2, fmt, ap);
     wcscat_s(line, L"\r\n");
+    if (tag && wcscmp(tag, L"[ERROR] ") == 0) QtbConsoleLine(line);
     // rotate at ~1 MB so a chatty failure can never eat the disk
     WIN32_FILE_ATTRIBUTE_DATA fad;
     if (GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &fad) && fad.nFileSizeLow > 1024 * 1024)
