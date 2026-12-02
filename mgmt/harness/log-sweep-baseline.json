@@ -335,8 +335,8 @@
   {
    "issue": "adr-toasts-13-settle-hold",
    "max_per_boot": 8,
-   "reason": "The settle hold's two ends (docs/ADR-toasts.md 13): closed at a shown banner's new frame (ToastHoldNoteFrame) or window event (ToastHoldNoteChanged), released by the tracking pass (ToastHoldDecide) when a read has named the cards. One line per TRANSITION and never per frame - the frames held are counted and reported as 'after N held' on the resume line. toast-hold-grade.py's mapped_at reads this pair to tell a held window from one showing the toast that just repainted it, so these lines are evidence, not noise. QGATOASTGATELATE (the 3 s bound, or no free slot) is deliberately NOT declared, so it surfaces.",
-   "regex": "^agent\\|[IWE]\\|ToastHold(Decide|NoteChanged|NoteFrame): QGATOASTGATE hwnd=0xH frames (gated|resumed)",
+   "reason": "The settle hold's two ends (docs/ADR-toasts.md 13): closed at a shown banner's new frame (ToastHoldNoteFrame), window event (ToastHoldNoteChanged), or a mapped stack's crop finding no run of its cards (ToastHoldGateNoRun), released by the tracking pass (ToastHoldDecide) when a read has named the cards. One line per TRANSITION and never per frame - the frames held are counted and reported as 'after N held' on the resume line. toast-hold-grade.py's mapped_at reads this pair to tell a held window from one showing the toast that just repainted it, so these lines are evidence, not noise. QGATOASTGATELATE (the 3 s bound, or no free slot) is deliberately NOT declared, so it surfaces.",
+   "regex": "^agent\\|[IWE]\\|ToastHold(Decide|NoteChanged|NoteFrame|GateNoRun): QGATOASTGATE hwnd=0xH frames (gated|resumed)",
    "status": "expected"
   },
   {
