@@ -1723,7 +1723,7 @@
    "reason": "Jev: insufficient-evidence 0.43 on the corpus (below 0.5) - a human decision is owed [carried from 2026-10-07T06:29:25Z, not seen in these reports]",
    "status": "unsettled"
   },
-  "agent|W|Init: Failed to read 'StagingGrant' config value, using default (TRUE)": {
+  "agent|W|Init: Failed to read 'StagingGrant' config value (0xH), using default (TRUE)": {
    "family": "agent",
    "level": "W",
    "max_per_boot": 1,
