@@ -128,6 +128,9 @@ if [ -z "$captured" ]; then
     exit 3
 fi
 echo "capture method: $captured" >&2
+# Asked again after the grab: an excluded notification that arrived meanwhile refuses it.
+why=$(sudo -u "$DOMUSER" env DBUS_SESSION_BUS_ADDRESS="$BUS" /usr/local/libexec/win-idd-notify-guard 2>&1) || {
+    echo "refused after the grab: $why" >&2; exit 4; }
 
 # Geometry is best effort and must never abort the capture: the PNG is the point. It also
 # requires xwininfo, which dom0 may not have - absence is not an error.

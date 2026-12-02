@@ -136,6 +136,13 @@ for id in $(xwininfo -root -tree 2>/dev/null | grep -oE '0x[0-9a-f]+' | sort -u)
         rm -f "$OUT/pop-$n.png"
     fi
 done
+# Asked again after the grabs: an excluded notification that arrived during the walk takes every
+# bubble grabbed with it.
+if [ "$bubbles" = 1 ] && ! why=$(/usr/local/libexec/win-idd-notify-guard 2>&1); then
+    awk '$2 == "dom0-notification" {print $1}' "$OUT/manifest.txt" | while read -r f; do rm -f "$OUT/$f"; done
+    grep -v ' dom0-notification ' "$OUT/manifest.txt" > "$OUT/m.tmp"; mv "$OUT/m.tmp" "$OUT/manifest.txt"
+    echo "# dom0-notification skipped: $why" >> "$OUT/manifest.txt"
+fi
 POPINNER
 tar -C "$TMP" -cf - .
 EOF
@@ -172,6 +179,9 @@ echo "service rc=$? against $T; manifest:"
 tar -xOf "$CHK/p.tar" ./manifest.txt 2>/dev/null | sed 's/^/  /'
 if tar -xOf "$CHK/p.tar" ./manifest.txt 2>/dev/null | grep -q ' dom0-notification '; then
     echo "check PASSED: the bubble was captured as dom0-notification"
+elif tar -xOf "$CHK/p.tar" ./manifest.txt 2>/dev/null | grep -q '^# dom0-notification skipped:'; then
+    echo "check NOT RUN: the notification guard withheld every bubble (the skipped line above says why);"
+    echo "  install dom0/20 and turn the notification log on at \"always\", then run this again"
 else
     echo "check FAILED: no dom0-notification capture - the daemon's bubble does not carry the"
     echo "  NOTIFICATION window type; tell the agent, and paste:  $(cat "$CHK/err.txt" 2>/dev/null | head -3)"

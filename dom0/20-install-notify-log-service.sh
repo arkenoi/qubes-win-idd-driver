@@ -30,11 +30,12 @@
 # EXCLUDED APPS (owner 2026-12-02: «hardcode exclusions for notifications from telegram, signal,
 # viber»). A row whose app_id, app_name, icon_id, summary or body names one of EXCLUDED, any case,
 # is never returned. This installer also installs $GUARD, which the capture services (07, 19)
-# run before any pixel leaves dom0: exit 0 = no excluded notification can be on screen; 10 = one
-# can (logged under 2 min ago, or under 1 h ago with no expiry); 3 = it cannot tell (logging off,
-# not "always", or no log). 19 then drops every dom0 bubble and 07 refuses, so on 3 too.
-# Which column carries a messenger's name once a qube's notification proxy relays it is not
-# measured; the guard reads them all.
+# run before any pixel leaves dom0 and again after the grab: exit 0 = no excluded notification can
+# be on screen; 10 = one can (logged under 2 min ago or within its own expiry plus 10 s, or under
+# 1 h ago with no expiry; dom0's own /expire-timeout is not read); 3 = it cannot tell (logging
+# off, not "always", or no log). 19 then drops every dom0 bubble and 07 refuses, so on 3 too.
+# NOT MEASURED: whether any column names the messenger once a qube's notification proxy relays it
+# (app_name is "Qube: <qube>", summary "<qube>: <text>"); if none does, the guard says clear.
 #
 # Usage:   sudo ./20-install-notify-log-service.sh
 # Remove:  sudo rm /etc/qubes-rpc/local.WinNotifyLog /etc/qubes/policy.d/30-win-idd-notifylog.policy \
@@ -51,14 +52,14 @@ mkdir -p "$(dirname "$GUARD")"
 cat > "$GUARD" <<'EOF'
 #!/usr/bin/python3
 # win-idd-notify-guard - see dom0/20-install-notify-log-service.sh in the repo.
-import os, re, sqlite3, subprocess, sys, time
+import os, pwd, re, sqlite3, subprocess, sys, time
 EXCLUDED = re.compile(r"telegram|signal|viber", re.I)
 xq = lambda p: subprocess.run(["xfconf-query", "-c", "xfce4-notifyd", "-p", p],
                               capture_output=True, text=True).stdout.strip()
 logging, level = xq("/notification-log"), xq("/log-level")
 if logging != "true" or level != "always":
     print("cannot tell: /notification-log=%s /log-level=%s" % (logging or "unset", level or "unset")); sys.exit(3)
-db = os.path.expanduser("~/.cache/xfce4/notifyd/log.sqlite")
+db = os.path.join(pwd.getpwuid(os.getuid()).pw_dir, ".cache/xfce4/notifyd/log.sqlite")
 if not os.access(db, os.R_OK):
     print("cannot tell: no %s" % db); sys.exit(3)
 con = sqlite3.connect("file:%s?mode=ro" % db, uri=True, timeout=5)
@@ -68,7 +69,8 @@ for ts, exp, *text in con.execute("SELECT timestamp, expire_timeout, app_id, app
     t = ts / 1e6 if ts > 1e14 else ts / 1e3 if ts > 1e11 else ts       # us, ms or s by magnitude
     age = now - t
     if age > 3600: break
-    if (age < 120 or exp == 0) and any(v and EXCLUDED.search(str(v)) for v in text):
+    shown = exp == 0 or age < max(120, (exp or 0) / 1000 + 10)    # expire_timeout is in ms; 0 = never
+    if shown and any(v and EXCLUDED.search(str(v)) for v in text):
         print("excluded notification may be on screen (%d s ago)" % age); sys.exit(10)
 print("clear"); sys.exit(0)
 EOF
