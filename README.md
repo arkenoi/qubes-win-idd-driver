@@ -62,7 +62,7 @@ toast-hold test's stored runs.
 | Crash reporter, one record at a time | **no** | Measured on PowerShell 7 only; Windows ships 5.1. |
 | Crash reporter, duplicate reports in an AppVM | **no** | Measured once, offline. |
 | Updater count by installed identity | **no** | Replayed offline; a re-presented update cannot be staged. |
-| Over-cropped first frames | **yes, once, on 4.3.48 (agent code as in 4.3.47)** | A read that found no card yet logged QGATOASTNOCARD and retried. 33 ms later it cropped to the card's own insets, and the banner mapped at 364x157 after the hold. One run, at debug log level. |
+| Over-cropped first frames | **yes, on 4.3.48 and test builds (agent code as in 4.3.47)** | A read that found no card yet logged QGATOASTNOCARD and retried. 33 ms later it cropped to the card's own insets, and the banner mapped at 364x157 after the hold. The same in 4 earlier misses over 3 stored runs on builds carrying the fix; none in 4.3.47's acceptance. |
 | A program started from inside the qube runs as its caller; a SYSTEM caller naming another account is refused | **yes, by hand on 4.3.48 (core-agent as in 4.3.47)** | A call from the user's session ran its program as that user. The agent logged that the named Administrator account is not used. A SYSTEM caller naming another account was refused with one ERROR line. The sign-out race is not measured. |
 | Installer closed by the Restart Manager; a deferred notice's kind and text | **no** | Landed; no run read for them. |
 
