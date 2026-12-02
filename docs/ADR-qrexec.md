@@ -157,10 +157,21 @@ hung while calls from dom0 kept working.
 3. A client that connected and has already left counts as connected. What it wrote is still read.
 4. A new client carries its host's reference before any other thread can find it.
 5. A pipe server that cannot be created at start, or that cannot open at the hello (§2), is a hard failure. The
-   agent logs the reason at ERROR and leaves it in the notification store, so dom0 is told at the next start. It
-   then powers the qube off at once, with the reason, which Windows records as event 1074. These fail only in a
-   qube that is already broken: the server's creation fails only on a memory allocation, and regular resource
-   exhaustion does not reach them this early (owner 2026-11-28).
+   agent logs the step and the error at ERROR, in its log and on the console, keeps a record in `Q:\Qubes State`, and
+   sends dom0 a notice through notifhost: "qrexec agent pipe failure (error 0x...)" and what happens next (owner
+   2026-12-02). What follows depends on when it fails:
+   - At boot (the hello that creates this boot's volatile key): the agent waits for the notice's call at most
+     120 s, then powers the qube off with the reason, which Windows records as event 1074. The wait never grows.
+   - Later in the boot: the agent ends once, with the service-specific code 0x20514720, so the service manager
+     restarts it; a second failure in the same boot leaves it up, where calls from dom0 still work and calls made
+     inside the qube fail. The death reporter does not count that end: the 7024 with this code, and the 7031
+     within 2 s of it, are ignored.
+   - A notice dom0 did not show is sent again, 1 s rising to 30 s over ten tries, then every 30 s. Never at boot,
+     never after dom0 refused it, and never delaying the power-off. A notice whose helper ran untracked counts
+     as maybe shown, so it is not resent.
+   - A record whose notice was not shown is sent at the next start as a warning.
+   These fail only in a qube that is already broken: the server's creation fails only on a memory allocation, and
+   regular resource exhaustion does not reach them this early (owner 2026-11-28).
 
 **Cost.** A client that opens the first pipe and leaves costs one error line where it used to stop the loop.
 
