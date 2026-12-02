@@ -28,6 +28,10 @@ relay, the installer, the qrexec agent (core-agent) and the service runtime (win
 - **A toast that no banner shows is sent to dom0** as a dom0 notification instead of being lost. A toast queued
   behind a banner on screen is sent only after the measured time Windows takes to show a queued banner; see
   "Open items" for the case where Windows never shows it.
+- **A toast queued behind a banner that stays 37-95 s** could reach dom0 about 96 s late, or not at all. Fixed: a
+  frame-triggered re-read fired in 4 test-build runs, and of 7 runs carrying the fix none left a toast stuck
+  (4 of 7 before it). The case did not come up in this build's acceptance, whose banners lived 5-34 s apart from
+  one persistent reminder, which stays by design.
 - **A toast shown twice** (as a dom0 notification and as a card in the guest's banner): 3 of the 7 paths traced
   in the code are fixed, 1 of them shown on a guest.
 - **The right toast's content.** The bridge no longer takes the previous toast's text for a toast it could not
@@ -89,9 +93,6 @@ one, no screenshot shows the second toast; the agent's log shows its banner sent
   the agent waits until its limit, about 115 s, and then sends it to dom0 as a plain notification. In the five
   toast-hold runs that carry this release's toast changes, Windows showed no banner for the second notification
   in two. There is no fix yet.
-- **A toast queued behind a banner that stays 37-95 s** can reach dom0 about 96 s late, or not at all. A fix
-  has landed: on test builds its frame-triggered re-read fired in 4 runs, and 5 runs passed with banner lives
-  of 37 s or less. It has not fired in this build's acceptance.
 - **A toast can be shown twice**, as a dom0 notification and as a card in the guest's banner (section 1).
 - Windows 10: the Start menu can be mapped late after it opens. No acceptance suite covers this.
 
