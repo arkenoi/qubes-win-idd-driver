@@ -10,6 +10,8 @@ failed." Status was decided by Jev per entry, not by keyword matching; my own ma
 classified entries whose head said OPEN as closed. Full text is in git history if ever needed.
 
 ## History
+- TOASTBANNERTWINHASNOIDENTITY - RETIRED by the owner 2026-12-03 («retire ... why it is even a bug?»; «If faulty code is no longer there and measurements show no regression, it is retirable as is»): agent 7447ed2 removed the fail-open maps (no-identity, no-record, verdict-pending); only a bridge exit still maps one (QGATOASTHOLDLATE reason=bridge-exited); toast-hold 54434104 clean twice.
+- TOASTHOLDENDSDOUBLE - RETIRED by the owner 2026-12-03, same ruling: four of five ends fixed by agent 7447ed2 + 5c0e9014, the fifth is a bridge death, none seen in a live session since 11-25; toast-hold 54434104 clean twice.
 - COLDBOOTHALTABORTEDASTART - FIXED dc058c6d (quick-upgrade qu_coldboot), shipped v4.3.46; its NEXT met: build-4.3.47.1620's supervision L1 logged `our automatic services: no start pending 2 s after the session` (2026-11-29 23:22:10Z). [closed 2026-11-30]
 - WU8024402CSURVIVESARESTART - CLOSED BY DECISION (ADR-updater 11), re-closed by the owner 2026-11-28 «re-close. will reopen if needed»: template first contact fixed by 1dbde0b3 (ADR-updater 18 point 1), shipped v4.3.46, confirmed by the reporter on 26H2 (GWECK row 47, post 241); not yet confirmed on his 25H2; c2516b56 withdrawn. [closed 2026-11-28]
 - QGADIRECTSUPPRESSFALSENOTICE - FIXED agent 84f74ab, shipped v4.3.44; its open pair (broker-death notice 70 s before the window notice) decided by the owner 2026-11-28: «BROKER DEATH IS SEVERE ERROR, NOT A NORMAL PATH. Yes, keep it.» (ADR-windows 12). [closed 2026-11-28]
