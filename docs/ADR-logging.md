@@ -164,24 +164,28 @@ console line is a copy of it, and the copy can be lost.
 5. **A line the console did not take** waits, in `log.c`, in a queue of eight per process and goes, oldest
    first, with the next write that goes through; a line pushed out of a full queue is counted and the count
    goes as its own line. The PowerShell copies queue nothing: `log.ps1` counts what it could not copy and says
-   so on its next copy; the installer's and the reporter's calls do not carry that count.
+   so on its next copy.
 6. **Before a power-off.** A process that powers the qube off calls `LogConsoleDrain(<bound>)` after its last
    ERROR line: retries every 100 ms until the queue is empty or the bound is reached, never longer. The at-boot
    power-off of the pipe-failure rule is the caller (register HARDFAILATPIPESTART); its bound is set and
    measured there.
+   Items 5 and 6 are decided and not yet in the shipped tree: they are windows-utils `877110f` (branch
+   `qa-1202-hf6`), and their caller is the at-boot power-off of the hard-failure build. Until they land, `log.c`
+   drops a line the console did not take, counts it, and names the count on its next copied line.
 7. **Readers.** `tools/qcon` drops these lines from what it matches prompts against and from its silence
    detection; its transcript keeps them.
 
 Measured 2026-12-02. win11r-con (build 46927628548) and win10-con (build 46930424341), SYSTEM processes: 35 of
 35 expected lines in dom0's console log each - a normal line, a 30-line burst, a line written while the
 monitor process was suspended (delivered after resume), lines after a resume and after a monitor restart, the
-child-scope call; the lines written while the monitor was busy or stopped were dropped and counted. Each copy
-cost what an uncopied line costs (45-80 ms per process on Win10, about 190 ms on Win11; a PowerShell copy is
-about 2.5 ms a line, about 60 ms when the monitor is frozen). Boot order on win10-con: QrexecAgent's process
+child-scope call; the lines written while the monitor was busy or stopped were dropped and counted. A process's
+run took the same time whether the console took its lines or not (45-80 ms per process on Win10, about 190 ms on
+Win11; a PowerShell copy about 2.5 ms a line, about 60 ms when the monitor is frozen); no run without the copy was
+taken. Boot order on win10-con: QrexecAgent's process
 started 19:11:56.768, xencons_monitor's 19:11:57.576, its pipe later still - the reason for items 5 and 6. With a
 guest logging an error every ~0.4 s, `qcon diag` returned rc=2 (prompt buried) until item 7; after it, 10/10 with
 186 copied lines in the transcript. Not yet measured: the queue and the drain on a guest, the installer's and the
-reporter's copy on a real error, a copy from a process whose own log file cannot be written.
+reporter's copy on a real error and whether those two carry `log.ps1`'s count, a copy from a process whose own log file cannot be written.
 
 **Decision (2026-10-25): the acceptance log volume's DEVICE SET has one owner and four named
 phases** — `priming` / `graded` / `answer` / `none` — composed whole by
