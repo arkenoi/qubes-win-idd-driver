@@ -684,12 +684,8 @@ campaign". All four are false as of 2026-10-24: `supervision-gate` is the fifth 
    the call for exactly QDB_WAIT_TIMEOUT_MS, and only a genuinely stuck call is abandoned. A first
    cut also cancelled the stuck I/O so every path reclaimed its allocation; asked whether that was
    overengineered Jev said yes (0.64) and rated the cancel at exactly chance (0.50), so the simpler
-   shape stands (0.43 vs 0.24). PROVEN OFFLINE by `tools/tests/qdbwait-bound-selftest.sh`, which
-   extracts the shipped function on every run and drives it over a pthreads Win32 shim: ANSWERS -> 0
-   with the handle closed, ABSENT -> 1460 after retrying and within the budget, SILENT -> 1460 with
-   "running but not answering" logged, STOPPED -> 1223, stop-while-stuck -> 1223 in 300 ms, and the
-   PRE-FIX function HANGS on SILENT and is killed at 25 s. STILL OWED: one build and a re-run of
-   L10, which must now produce the 7023 naming 1460 it could not produce before. Receipts:
+   shape stands (0.43 vs 0.24). STILL OWED: one build and a re-run of L10, which must now produce
+   the 7023 naming 1460 it could not produce before. Receipts:
    scratchpad/l10-postmortem/, scratchpad/jev-qdb{bound,simple,review*}-out.json.
 4. A clean boot and a clean shutdown produce ZERO notifications and no `DEATH` line (the negative control).
    **RUNNER: supervision-e2e L2**, over N shutdown/boot cycles: one agent per boot, zero deaths at a
