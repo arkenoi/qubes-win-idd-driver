@@ -213,7 +213,7 @@ def literal_keys_at(rev, path, repo, prefix, tail):
     really is new."""
     rel = path[len(prefix):] if prefix and path.startswith(prefix) else path
     out = subprocess.run(["git", "-C", repo or ROOT, "show", "%s:%s" % (rev, rel)],
-                         capture_output=True, text=True)
+                         capture_output=True, text=True, errors="replace")
     if out.returncode != 0:
         return set()
     # EVERY run, not just the longest, BECAUSE THE DIFF SEES ONLY THE LINES IT TOUCHED. A call
@@ -245,7 +245,7 @@ def goingdown_tail(repo, head):
         spec = "%s:%s" % (head, rel)
         tried.append(spec)
         out = subprocess.run(["git", "-C", repo or ROOT, "show", spec],
-                             capture_output=True, text=True)
+                             capture_output=True, text=True, errors="replace")
         if out.returncode != 0:
             continue
         m = re.search(r'#\s*define\s+QGA_GOINGDOWN_TAIL\s+L"((?:[^"\\]|\\.)*)"', out.stdout)
@@ -279,7 +279,9 @@ def added_log_literals(since, head, repo=None, prefix=""):
            # adds two. A pathspec naming only the parent's directory names cannot match a path
            # inside a submodule, which is rooted at the submodule.
            "src"]
-    out = subprocess.run(cmd, capture_output=True, text=True)
+    # Not every source file is UTF-8 (core-agent f59d7ff adds a 0xb3 byte), and a strict decode ended the leg with
+    # a traceback and rc=1, the exit a REFUSE uses.
+    out = subprocess.run(cmd, capture_output=True, text=True, errors="replace")
     if out.returncode != 0:
         raise RuntimeError("git diff %s..%s failed: %s" % (since, head, (out.stderr or "").strip()))
     # ONE HUNK'S ADDED LINES ARE SCANNED AS ONE TEXT, for the same reason C concatenates adjacent
