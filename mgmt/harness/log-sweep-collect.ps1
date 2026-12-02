@@ -626,8 +626,20 @@ if (-not $NoEvents) {
         for ($qi = 0; $qi -lt $ids.Count; $qi += 22) {   # 22 ids + StartTime = 23, the maximum
             $grp = @($ids[$qi..([Math]::Min($qi + 21, $ids.Count - 1))])
             $nchunks++
+            # A RECORD WINDOWS CANNOT FORMAT IS STILL A RECORD. On Win10 the SCM's 7024 after our own
+            # service-specific stop carries an insert Windows cannot resolve: Get-WinEvent returns the record
+            # with a placeholder message and writes a bare EventLogException beside it, and under Stop that
+            # one record made the whole channel "unreadable" (WIN10EVTPARAMINSERT). By the exception's type,
+            # never its text; any other error still fails the channel.
+            $cerr = $null
             try {
-                foreach ($rr in @(Get-WinEvent -FilterHashtable @{ LogName = $log; Id = $grp; StartTime = $sinceL } -ErrorAction Stop)) { $recs.Add($rr) }
+                $got = @(Get-WinEvent -FilterHashtable @{ LogName = $log; Id = $grp; StartTime = $sinceL } -ErrorAction SilentlyContinue -ErrorVariable cerr)
+                foreach ($rr in $got) { $recs.Add($rr) }
+                foreach ($x in @($cerr)) {
+                    if ($x.FullyQualifiedErrorId -like 'NoMatchingEventsFound*') { continue }
+                    if ($got.Count -gt 0 -and $x.Exception.GetType() -eq [System.Diagnostics.Eventing.Reader.EventLogException]) { continue }
+                    throw $x.Exception
+                }
             } catch {
                 # "No events were found" is how this channel says zero for THIS chunk; any other failure
                 # is the channel being unreadable and must not be rounded down to zero.
@@ -656,7 +668,14 @@ if (-not $NoEvents) {
                 $prov = [string]$r.ProviderName
                 $keep = $true
                 if ($log -eq 'Application' -and $r.Id -in @(1000, 1001, 1026)) { $keep = ($msg -match $OurExeRx) }
-                elseif ($log -eq 'System' -and $r.Id -ge 7000 -and $r.Id -lt 8000) { $keep = ($msg -match $OurSvcRx) }
+                elseif ($log -eq 'System' -and $r.Id -ge 7000 -and $r.Id -lt 8000) {
+                    $keep = ($msg -match $OurSvcRx)
+                    if (-not $keep) {
+                        # an unformattable SCM record's message is a placeholder; its first two fields are the service and the code
+                        $fields = try { (@($r.Properties) | Select-Object -First 2 | ForEach-Object { [string]$_.Value }) -join ' | ' } catch { '' }
+                        if ($fields -match $OurSvcRx) { $keep = $true; $msg = $fields }
+                    }
+                }
                 elseif ($log -like 'Microsoft-Windows-TaskScheduler*') { $keep = ($msg -match $OurTaskRx) }
                 elseif ($log -eq 'System' -and $r.Id -eq 12) { $keep = ($prov -eq 'Microsoft-Windows-Kernel-General') }
                 elseif ($log -eq 'System' -and $r.Id -eq 1001) { $keep = ($prov -like '*BugCheck*') }
@@ -706,8 +725,11 @@ if (-not $NoEvents) {
             # window with NO id filter, and the channel's own listing. Both are RECORDED, and neither
             # is a wipe detector - see the note on event 104 below the predicate.
             $anyid = -1; $lgEn = '?'; $lgRec = -1
-            try { $anyid = @(Get-WinEvent -FilterHashtable @{ LogName = $log; StartTime = $sinceL } -MaxEvents 2000 -ErrorAction Stop).Count }
-            catch { if ($_.FullyQualifiedErrorId -like 'NoMatchingEventsFound*') { $anyid = 0 } }   # the id, not the localized text
+            $aerr = $null
+            try {
+                $anyid = @(Get-WinEvent -FilterHashtable @{ LogName = $log; StartTime = $sinceL } -MaxEvents 2000 -ErrorAction SilentlyContinue -ErrorVariable aerr).Count
+                if ($anyid -eq 0 -and @($aerr | Where-Object { $_.FullyQualifiedErrorId -notlike 'NoMatchingEventsFound*' }).Count -gt 0) { $anyid = -1 }   # the id, not the localized text
+            } catch { $anyid = -1 }
             try { $l0 = Get-WinEvent -ListLog $log -ErrorAction Stop; $lgEn = [string]$l0.IsEnabled; $lgRec = [long]$l0.RecordCount } catch { }
             $ev.Add("EV NONE [$log] raw=$raw kept=0 chunks=$nchunks anyid=$anyid enabled=$lgEn records=$lgRec")
             # MUSTOCCUR, NOT Required. `Required` says three different things in this one file:

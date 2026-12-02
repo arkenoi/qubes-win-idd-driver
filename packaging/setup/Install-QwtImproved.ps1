@@ -1237,9 +1237,20 @@ function Assert-NoServiceStartedByMsi {
     foreach ($entry in $started) {
         $svc = ($entry -split '=')[0]
         $rec = @()
+        # The SCM names a service by its DISPLAY name, in the message and as the record's first field. On Win10
+        # a 7024 after our own service-specific stop cannot be formatted: the record comes back with a
+        # placeholder message and a bare EventLogException beside it, so only that error is tolerated, by type.
+        $disp = "$((Get-Service -Name $svc -ErrorAction SilentlyContinue).DisplayName)"
+        if (-not $disp) { $disp = $svc }
         try {
-            $ev = Get-WinEvent -FilterHashtable @{ LogName = 'System'; Id = 7023, 7024, 7031, 7034, 7036; StartTime = (Get-Date).AddMinutes(-15) } -ErrorAction Stop |
-                  Where-Object { $_.Message -like "*$svc*" } | Sort-Object TimeCreated
+            $everr = $null
+            $all = @(Get-WinEvent -FilterHashtable @{ LogName = 'System'; Id = 7023, 7024, 7031, 7034, 7036; StartTime = (Get-Date).AddMinutes(-15) } -ErrorAction SilentlyContinue -ErrorVariable everr)
+            foreach ($x in @($everr)) {
+                if ($x.FullyQualifiedErrorId -like 'NoMatchingEventsFound*') { continue }
+                if ($all.Count -gt 0 -and $x.Exception.GetType() -eq [System.Diagnostics.Eventing.Reader.EventLogException]) { continue }
+                throw $x.Exception
+            }
+            $ev = $all | Where-Object { "$($_.Message)" -like "*$disp*" -or "$(@($_.Properties)[0].Value)" -eq $disp } | Sort-Object TimeCreated
             foreach ($e in $ev) { $rec += "$($e.Id)@$($e.TimeCreated.ToString('HH:mm:ss'))" }
         } catch { $rec += 'System log unreadable' }
         $recov = 'recovery unknown'
