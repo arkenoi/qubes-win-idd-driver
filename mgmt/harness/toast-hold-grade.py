@@ -1029,8 +1029,10 @@ class Grader:
                 # Queued is ungraded only while the harness may have cleared it before the shell's turn: when the owed-banner
                 # wait ran to its deadline with this id undecided, the toast had its chance before the clear and got no banner.
                 w = next((w for w in self.waits if label in (w.get("labels") or []) and "owed_rc" in w), None)
+                # A queued toast Windows never shows is TOASTNOBANNERCLAIMSQUEUED, deferred past this acceptance by the
+                # owner (2026-12-03: «we defer for a reason»): reported as DEFERRED, never a FAIL that stops the campaign.
                 if q and w and w["owed_rc"] == 2 and str(nid) in [str(x) for x in w.get("owed_undecided") or []]:
-                    return "LOST", (f"queued behind id={q.kv['behind']} when that banner (hwnd={q.hwnd}) was destroyed "
+                    return "DEFERRED", (f"queued behind id={q.kv['behind']} when that banner (hwnd={q.hwnd}) was destroyed "
                                     f"(QGATOASTQUEUED), and still without a banner decision when the harness's owed-banner wait "
                                     f"reached its deadline, before the history was cleared (waits.jsonl owed_rc=2)")
                 if q:
@@ -1251,6 +1253,8 @@ class Grader:
             gating = label in GATING[self.hold_build]
             if cls in ("INSTRUMENT", "UNLISTED", "NO-BANNER", "AMBIGUOUS"):
                 self.row(label, f"INSTRUMENT {text}")
+            elif cls == "DEFERRED":
+                self.row(label, f"DEFERRED TOASTNOBANNERCLAIMSQUEUED (owner 2026-12-03): {text}")
             elif gating:
                 if exp is None:
                     self.row(label, f"INSTRUMENT no expectation for label {label} on hold_build={self.hold_build}: {text}")
