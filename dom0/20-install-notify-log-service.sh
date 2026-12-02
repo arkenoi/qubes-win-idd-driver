@@ -27,13 +27,53 @@
 # timestamp is the column as the daemon wrote it; tab, CR, LF and backslash in text are escaped
 # as \t \r \n \\.
 #
+# EXCLUDED APPS (owner 2026-12-02: «hardcode exclusions for notifications from telegram, signal,
+# viber»). A row whose app_id, app_name, icon_id, summary or body names one of EXCLUDED, any case,
+# is never returned. This installer also installs $GUARD, which the capture services (07, 19)
+# run before any pixel leaves dom0: exit 0 = no excluded notification can be on screen; 10 = one
+# can (logged under 2 min ago, or under 1 h ago with no expiry); 3 = it cannot tell (logging off,
+# not "always", or no log). 19 then drops every dom0 bubble and 07 refuses, so on 3 too.
+# Which column carries a messenger's name once a qube's notification proxy relays it is not
+# measured; the guard reads them all.
+#
 # Usage:   sudo ./20-install-notify-log-service.sh
-# Remove:  sudo rm /etc/qubes-rpc/local.WinNotifyLog /etc/qubes/policy.d/30-win-idd-notifylog.policy
+# Remove:  sudo rm /etc/qubes-rpc/local.WinNotifyLog /etc/qubes/policy.d/30-win-idd-notifylog.policy \
+#                  /usr/local/libexec/win-idd-notify-guard
 set -uo pipefail
 
 SVC=/etc/qubes-rpc/local.WinNotifyLog
 POLICY=/etc/qubes/policy.d/30-win-idd-notifylog.policy
+GUARD=/usr/local/libexec/win-idd-notify-guard
 CALLER=win-idd-mgmt
+
+# The guard: run as the desktop user with DBUS_SESSION_BUS_ADDRESS set. One line on stdout.
+mkdir -p "$(dirname "$GUARD")"
+cat > "$GUARD" <<'EOF'
+#!/usr/bin/python3
+# win-idd-notify-guard - see dom0/20-install-notify-log-service.sh in the repo.
+import os, re, sqlite3, subprocess, sys, time
+EXCLUDED = re.compile(r"telegram|signal|viber", re.I)
+xq = lambda p: subprocess.run(["xfconf-query", "-c", "xfce4-notifyd", "-p", p],
+                              capture_output=True, text=True).stdout.strip()
+logging, level = xq("/notification-log"), xq("/log-level")
+if logging != "true" or level != "always":
+    print("cannot tell: /notification-log=%s /log-level=%s" % (logging or "unset", level or "unset")); sys.exit(3)
+db = os.path.expanduser("~/.cache/xfce4/notifyd/log.sqlite")
+if not os.access(db, os.R_OK):
+    print("cannot tell: no %s" % db); sys.exit(3)
+con = sqlite3.connect("file:%s?mode=ro" % db, uri=True, timeout=5)
+now = time.time()
+for ts, exp, *text in con.execute("SELECT timestamp, expire_timeout, app_id, app_name, icon_id, summary, body "
+                                  "FROM notifications ORDER BY timestamp DESC LIMIT 500"):
+    t = ts / 1e6 if ts > 1e14 else ts / 1e3 if ts > 1e11 else ts       # us, ms or s by magnitude
+    age = now - t
+    if age > 3600: break
+    if (age < 120 or exp == 0) and any(v and EXCLUDED.search(str(v)) for v in text):
+        print("excluded notification may be on screen (%d s ago)" % age); sys.exit(10)
+print("clear"); sys.exit(0)
+EOF
+chmod 755 "$GUARD"
+echo "Installed $GUARD"
 
 [ "$(id -u)" -eq 0 ] || { echo "Run with sudo." >&2; exit 1; }
 for tool in python3 xfconf-query; do
@@ -73,12 +113,14 @@ fi
 # Read as the daemon's own user: the database is that user's, and nothing here may leave a file in
 # its directory the daemon cannot write.
 sudo -u "$DOMUSER" python3 - "$DB" "Qube: $VM" <<'PY'
-import sqlite3, sys, time
+import re, sqlite3, sys, time
 db, app = sys.argv[1:3]
+EXCLUDED = re.compile(r"telegram|signal|viber", re.I)
 con = sqlite3.connect("file:%s?mode=ro" % db, uri=True, timeout=5)
-rows = con.execute(
-    "SELECT timestamp, expire_timeout, summary, body FROM notifications "
-    "WHERE app_name = ? ORDER BY timestamp DESC LIMIT 200", (app,)).fetchall()
+rows = [r[:4] for r in con.execute(
+    "SELECT timestamp, expire_timeout, summary, body, app_id, icon_id FROM notifications "
+    "WHERE app_name = ? ORDER BY timestamp DESC LIMIT 200", (app,))
+    if not any(v and EXCLUDED.search(str(v)) for v in r[2:])]
 esc = lambda s: ("" if s is None else str(s)).replace("\\", "\\\\").replace("\t", "\\t").replace("\r", "\\r").replace("\n", "\\n")
 out = ["# now_unix_us=%d rows=%d" % (time.time_ns() // 1000, len(rows))]
 out += ["\t".join(esc(v) for v in r) for r in rows]

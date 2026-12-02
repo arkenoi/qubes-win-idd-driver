@@ -24,9 +24,9 @@
 # seen. The service exits 0 whenever the walk ran, with no capture too: "no popup" is an answer.
 #
 # SECURITY. Target = the qrexec +argument, gated by the win-idd-testbed tag, as 04. vm-override
-# returns only the target's windows. dom0-notification returns every bubble on screen, whichever
-# qube's message it carries - the bubbles' rectangles only, strictly less than local.WinFullScreen,
-# which hands the same caller the whole desktop.
+# returns only the target's windows. dom0-notification returns the bubbles on screen only while
+# dom0/20's guard says no Telegram, Signal or Viber notification can be among them; without the
+# guard, or when it cannot tell, no bubble is returned.
 #
 # Remove:  sudo rm /etc/qubes-rpc/local.WinPopupShot /etc/qubes/policy.d/30-win-idd-popupshot.policy
 set -uo pipefail
@@ -101,12 +101,21 @@ if dbus-send --session --print-reply --reply-timeout=2000 --dest=org.freedesktop
 fi
 monitor=$(xset q 2>/dev/null | sed -n 's/^ *Monitor is \([A-Za-z]*\).*/\1/p' | head -1)
 echo "# screen ${SW:-?} ${SH:-?} saver=$saver monitor=${monitor:-unknown}" > "$OUT/manifest.txt"
+# No dom0 bubble leaves dom0 unless dom0/20's guard says no excluded app's notification (Telegram,
+# Signal, Viber) can be on screen; a guard that is missing or cannot tell drops them all.
+bubbles=1
+if [ -x /usr/local/libexec/win-idd-notify-guard ]; then
+    why=$(/usr/local/libexec/win-idd-notify-guard 2>&1) || bubbles=0
+else
+    why="no guard (install dom0/20-install-notify-log-service.sh)"; bubbles=0
+fi
+[ "$bubbles" = 1 ] || echo "# dom0-notification skipped: $why" >> "$OUT/manifest.txt"
 n=0
 for id in $(xwininfo -root -tree 2>/dev/null | grep -oE '0x[0-9a-f]+' | sort -u); do
     props=$(xprop -id "$id" _QUBES_VMNAME _NET_WM_WINDOW_TYPE 2>/dev/null)
     owner=$(printf '%s\n' "$props" | sed -n 's/^_QUBES_VMNAME(STRING) = "\(.*\)"$/\1/p')
     if [ "$owner" = "$TARGETVM" ]; then rule=vm-override
-    elif [ -z "$owner" ] && printf '%s\n' "$props" | grep -q '_NET_WM_WINDOW_TYPE_NOTIFICATION'; then rule=dom0-notification
+    elif [ "$bubbles" = 1 ] && [ -z "$owner" ] && printf '%s\n' "$props" | grep -q '_NET_WM_WINDOW_TYPE_NOTIFICATION'; then rule=dom0-notification
     else continue; fi
     r=$(pop_rect "$id") || continue
     read -r x y w h m o <<< "$r"
