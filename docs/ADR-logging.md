@@ -162,14 +162,16 @@ console line is a copy of it, and the copy can be lost.
    may throw out of a logger. A connection is never held: the monitor writes console input to every
    connection.
 5. **A line the console did not take** waits, in `log.c`, in a queue of eight per process and goes, oldest
-   first, with the next write that goes through; a line pushed out of a full queue is counted and the count
-   goes as its own line. The PowerShell copies queue nothing: `log.ps1` counts what it could not copy and says
+   first, with the next line that goes through; a line pushed out of a full queue is counted and the count
+   goes as its own line. A send writes the whole queue over ONE connection: a second open right after a write
+   finds the pipe still busy, so a send that reopened per line moved one line a call and a backlog never shrank
+   (measured, 877110f). The PowerShell copies queue nothing: `log.ps1` counts what it could not copy and says
    so on its next copy.
 6. **Before a power-off.** A process that powers the qube off calls `LogConsoleDrain(<bound>)` after its last
    ERROR line: retries every 100 ms until the queue is empty or the bound is reached, never longer. The at-boot
    power-off of the pipe-failure rule is the caller (register HARDFAILATPIPESTART); its bound is set and
    measured there.
-   Items 5 and 6 are decided and not yet in the shipped tree: they are windows-utils `877110f` (branch
+   Items 5 and 6 are decided and not yet in the shipped tree: they are windows-utils `982d166` (branch
    `qa-1202-hf6`), and their caller is the at-boot power-off of the hard-failure build. Until they land, `log.c`
    drops a line the console did not take, counts it, and names the count on its next copied line.
 7. **Readers.** `tools/qcon` drops these lines from what it matches prompts against and from its silence
@@ -184,7 +186,11 @@ Win11; a PowerShell copy about 2.5 ms a line, about 60 ms when the monitor is fr
 taken. Boot order on win10-con: QrexecAgent's process
 started 19:11:56.768, xencons_monitor's 19:11:57.576, its pipe later still - the reason for items 5 and 6. With a
 guest logging an error every ~0.4 s, `qcon diag` returned rc=2 (prompt buried) until item 7; after it, 10/10 with
-186 copied lines in the transcript. Not yet measured: the queue and the drain on a guest, the installer's and the
+186 copied lines in the transcript. The queue and the drain, win10-conq (build 46939761229, windows-utils 982d166),
+one SYSTEM process calling the library: three lines written with the console service stopped went, oldest first,
+with the first line after its start; of eleven written with it stopped, the oldest three were dropped and the count
+line said 3; a drain of those nine took 10 ms; a drain with the console stopped returned at its bound (2030 ms for
+2000). Not yet measured: the queue and the drain on Win11, the drain from its real caller, the installer's and the
 reporter's copy on a real error and whether those two carry `log.ps1`'s count, a copy from a process whose own log file cannot be written.
 
 **Decision (2026-10-25): the acceptance log volume's DEVICE SET has one owner and four named
