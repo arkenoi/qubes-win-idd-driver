@@ -396,11 +396,12 @@ function Write-Log {
     try { Add-Content -LiteralPath $script:LogFile -Value $line -Encoding UTF8 } catch { }
     Write-MirrorLine $line
     # ERROR and FATAL also go to dom0 through the qube's PV console: log.ps1's QwtConsoleLine, shipped beside this script,
-    # called in a child scope so none of its names land here. Each call is its own scope, so a copy that does not go
-    # through is not counted into the next one.
+    # called in a child scope so none of its names land here. Nothing in it may throw out of the logger.
     if ($Level -eq 'ERROR' -or $Level -eq 'FATAL') {
-        $sink = Join-Path $PSScriptRoot 'log.ps1'
-        if (Test-Path -LiteralPath $sink) { try { & { param($p, $l) . $p; QwtConsoleLine 'qwt-improved-install' $l } $sink $line } catch { } }
+        try {
+            $sink = Join-Path $PSScriptRoot 'log.ps1'
+            if (Test-Path -LiteralPath $sink) { & { param($p, $l) . $p; QwtConsoleLine 'qwt-improved-install' $l } $sink $line }
+        } catch { }
     }
 }
 
