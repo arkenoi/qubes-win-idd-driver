@@ -356,10 +356,8 @@ static bool PublishCard(int i, ID3D11Texture2D* full, int texW, int texH, const 
         const int lx = s->ReqCardX - wr.left, ly = s->ReqCardY - wr.top;
         if (lx >= 0 && ly >= 0 && lx + w <= texW && ly + h <= texH) {
             cropX = lx; cropY = ly;
-        } else if (s->ReqCardValid == WGCBRK_CARD_TOAST) {
-            return false;   // a toast's frame from before its banner reached this size or place: wait for one that fits
         }
-        // Out of the texture, any other shell surface: keep the agent's inset rather than publish a wrong rectangle.
+        // Out of the texture: keep the agent's inset rather than publish a wrong rectangle.
         // The card is genuinely outside what this capture covers (the 1392-vs-1440 case), and
         // a clamped crop would be pixels from the wrong place, which is worse than none.
     }
