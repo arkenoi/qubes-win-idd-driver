@@ -77,7 +77,7 @@ OUR_EXES_RE = re.compile(
     r"(?i)\b(gui-agent|gui-watchdog|wgcbroker|notifhost|etwproxy|qrexec-agent|qrexec-wrapper|qrexec-client-vm|"
     r"qubesdb-daemon|qwtng-netsetup|network-setup|relocate-dir|set-gui-mode|file-receiver|qubes-updates-relay|"
     r"disable-autosleep|toastfire|winid|bind-dirs)(\.exe)?\b")
-OUR_SERVICES_RE = re.compile(r"(?i)(QdbDaemon|QrexecAgent|QubesGuiWatchdog|QgaWatchdog|QwtngNetSetup|Qubes [A-Za-z ]*(DB|qrexec|GUI|PV NIC)|Qubes Windows Tools)")
+OUR_SERVICES_RE = re.compile(r"(?i)(QdbDaemon|QrexecAgent|QubesDB daemon|Qubes RPC agent|QubesGuiWatchdog|QgaWatchdog|QwtngNetSetup|Qubes [A-Za-z ]*(DB|qrexec|GUI|PV NIC)|Qubes Windows Tools)")
 OUR_TASKS_RE = re.compile(r"(?i)\\?(Qwt[A-Za-z]+|Qubes[A-Za-z]+)")
 
 # INFO lines that are always worth a signature (the task's always-suspicious list, plus the words the agent

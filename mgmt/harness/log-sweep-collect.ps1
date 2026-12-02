@@ -108,7 +108,7 @@ $StrayLogRootFiles = @('C:\qubes-win-idd-setup.log', 'C:\qubes-de-firstlogon.log
 $StrayLogRootGlobs = @('relocate-dir-*.log', 'qubes-*.log', 'qwt-*.log')
 $StrayLogRx = '(?i)^(Qubes[A-Za-z]*(-[A-Za-z]+)?|qubes-[a-z-]+|qwt-[a-z-]+|agent|relay-handler|dism[a-z-]*|vmexec|vmupdate-shim)\.log$'
 $OurExeRx = '(?i)\b(gui-agent|gui-watchdog|wgcbroker|notifhost|etwproxy|qrexec-agent|qrexec-wrapper|qrexec-client-vm|qubesdb-daemon|qwtng-netsetup|network-setup|relocate-dir|set-gui-mode|file-receiver|qubes-updates-relay|disable-autosleep|toastfire|winid|bind-dirs)(\.exe)?\b'
-$OurSvcRx = '(?i)(QdbDaemon|QrexecAgent|QubesGuiWatchdog|QgaWatchdog|QwtngNetSetup|Qubes [A-Za-z ]*(DB|qrexec|GUI|PV NIC)|Qubes Windows Tools)'
+$OurSvcRx = '(?i)(QdbDaemon|QrexecAgent|QubesDB daemon|Qubes RPC agent|QubesGuiWatchdog|QgaWatchdog|QwtngNetSetup|Qubes [A-Za-z ]*(DB|qrexec|GUI|PV NIC)|Qubes Windows Tools)'
 $OurTaskRx = '(?i)\\?(Qwt[A-Za-z]+|Qubes[A-Za-z]+)'
 # the lines a PARTIAL pull keeps besides head and tail (mirrors the analyzer's selection)
 $KeepRx = '-[WE]\] |(?i)\b(died|death|relaunch|restart|crash|fallback|falls back|timed out|timeout|refus|stuck|hung|LOST|ANOMALY|A6LEAK|QGAHANDSHAKE|vchan client|disconnect|not running|going down|exited with code|is gone|to exit|preshutdown|terminat|backing off|exiting)\b|\[(WARN|ERROR|FATAL)\]|=== RESULT ===|FAIL|CRASH|WARN'
