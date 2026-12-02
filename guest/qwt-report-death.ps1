@@ -759,14 +759,18 @@ $script:QwtShutdownNearProbe = {
 # boot after its trigger pipe failed, for the SCM to restart it. The agent told that failure through its own notice, so this
 # 7024, and the 7031/7034 the SCM writes for the same end, are no death: reporting them would tell the user twice.
 $script:QwtDeathQrexecPipeRecovery = [uint32]0x20514720L
-# Is there such a 7024 of service $display within QwtDeathAdoptSec of $at? Only a record read says yes: a failed read is $false,
-# and the 7031/7034 is reported - missing data must not buy silence.
+# Is there such a 7024 of service $display within QwtQrexecRecoverySec of $at? Only a record read says yes: a failed read is
+# $false, and the 7031/7034 is reported - missing data must not buy silence.
+# MEASURED (win10, 2026-11-28, the watchdog's service-specific stop 0x20514710 under the same recovery config): the SCM
+# writes the 7024 first and the 7031 next, the same TimeCreated to the tick. 2 s is shorter than the 5 s restart, so a
+# death of the restarted agent can never fall inside it; QwtDeathAdoptSec (30 s) could.
+$script:QwtQrexecRecoverySec = 2
 $script:QwtQrexecRecoveryNearProbe = {
     param([string]$display, [datetime]$at)
     try {
         $u = $at.ToUniversalTime()
-        $from = $u.AddSeconds(-[int]$script:QwtDeathAdoptSec).ToString('yyyy-MM-ddTHH:mm:ss.fffZ')
-        $to = $u.AddSeconds([int]$script:QwtDeathAdoptSec).ToString('yyyy-MM-ddTHH:mm:ss.fffZ')
+        $from = $u.AddSeconds(-$script:QwtQrexecRecoverySec).ToString('yyyy-MM-ddTHH:mm:ss.fffZ')
+        $to = $u.AddSeconds($script:QwtQrexecRecoverySec).ToString('yyyy-MM-ddTHH:mm:ss.fffZ')
         $x = ("*[System[Provider[@Name='Service Control Manager'] and EventID=7024 and TimeCreated[@SystemTime>='$from' and " +
               "@SystemTime<='$to']]][EventData[Data[@Name='param1']='$display']]")
         foreach ($e in @(& $script:QwtDeathReadEvents 'System' $x 8)) {
@@ -1100,12 +1104,12 @@ function ConvertFrom-QwtDeathEvent {
             if ($r.exe -eq 'qrexec-agent.exe') {
                 if ($eventId -eq 7024 -and $null -ne $r.code -and [uint32]$r.code -eq $script:QwtDeathQrexecPipeRecovery) {
                     $r.ours = $false; $r.ignore = $true
-                    $r.reason = "service '$display' ended itself after its trigger pipe failed (service error $($r.code)) - its own notice told it"
+                    $r.reason = "service '$display' ended itself after its trigger pipe failed (service error $($r.code)) - handled by the agent's own notice path"
                     return $r
                 }
                 if ($eventId -in 7031, 7034 -and $timeKnown -and (& $script:QwtQrexecRecoveryNearProbe "$($named['param1'])" $time)) {
                     $r.ours = $false; $r.ignore = $true
-                    $r.reason = "service '$display' stopped at its own pipe-recovery exit (its 7024 carries $($script:QwtDeathQrexecPipeRecovery)) - its own notice told it"
+                    $r.reason = "service '$display' stopped at its own pipe-recovery exit (its 7024 carries $($script:QwtDeathQrexecPipeRecovery)) - handled by the agent's own notice path"
                     return $r
                 }
             }
