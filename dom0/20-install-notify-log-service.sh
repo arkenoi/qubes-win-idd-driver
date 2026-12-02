@@ -4,9 +4,11 @@
 # when, with what text. No pixels.
 #
 # SCOPE IS DECIDED IN dom0. Only a qube tagged win-idd-testbed may be named, and only rows whose
-# app_name is exactly "Qube: <that qube>" are read: dom0's notification proxy sets that column from
-# the qrexec source (tools/notify-proxy/README.md), so a qube cannot write another qube's. The
-# select itself carries the filter; no other qube's row, nor a count of them, leaves dom0.
+# app_id is exactly "Qube: <that qube>" are read. Measured on dom0 2026-12-02 (xfce4-notifyd
+# 0.9.6): a notification relayed from a qube is logged with app_id "Qube: <qube>", app_name empty,
+# icon_id "appvm-<label>", summary "<qube>: <text>"; dom0's notification proxy takes the qube from
+# the qrexec source, so a qube cannot write another qube's. The select itself carries the filter;
+# no other qube's row, nor a count of them, leaves dom0.
 #
 # WHY. The render witnesses find a bubble by its picture. The log says which notification was ours
 # and when it arrived. A row is the daemon's RECEIPT, not a painted bubble: during Do Not Disturb
@@ -18,8 +20,8 @@
 # call. Set it in the notification settings, Log tab: log notifications "always", applications
 # "all"; then `xfconf-query -c xfce4-notifyd -lv | grep log` shows the values. The service exits 3
 # unless /notification-log is true and /log-level reads "always" (an unset level is refused: its
-# default is not read here). Zero rows with both set is still not a negative until one real guest
-# notification has been seen under "Qube: <vm>" - that app_name is the README's, not measured.
+# default is not read here). timestamp is in microseconds and expire_timeout in milliseconds (the
+# same measurement).
 #
 # OUTPUT (stdout, UTF-8 text):
 #   # now_unix_us=<dom0 clock> rows=<n>
@@ -34,8 +36,8 @@
 # be on screen; 10 = one can (logged under 2 min ago or within its own expiry plus 10 s, or under
 # 1 h ago with no expiry; dom0's own /expire-timeout is not read); 3 = it cannot tell (logging
 # off, not "always", or no log). 19 then drops every dom0 bubble and 07 refuses, so on 3 too.
-# NOT MEASURED: whether any column names the messenger once a qube's notification proxy relays it
-# (app_name is "Qube: <qube>", summary "<qube>: <text>"); if none does, the guard says clear.
+# LIMIT, MEASURED: a relayed row carries only the qube's name (app_id, icon_id, summary prefix), never
+# the sending app's. The guard sees a messenger only if its own summary or body text names it.
 #
 # Usage:   sudo ./20-install-notify-log-service.sh
 # Remove:  sudo rm /etc/qubes-rpc/local.WinNotifyLog /etc/qubes/policy.d/30-win-idd-notifylog.policy \
@@ -119,8 +121,8 @@ db, app = sys.argv[1:3]
 EXCLUDED = re.compile(r"telegram|signal|viber", re.I)
 con = sqlite3.connect("file:%s?mode=ro" % db, uri=True, timeout=5)
 rows = [r[:4] for r in con.execute(
-    "SELECT timestamp, expire_timeout, summary, body, app_id, icon_id FROM notifications "
-    "WHERE app_name = ? ORDER BY timestamp DESC LIMIT 200", (app,))
+    "SELECT timestamp, expire_timeout, summary, body, app_name, icon_id FROM notifications "
+    "WHERE app_id = ? ORDER BY timestamp DESC LIMIT 200", (app,))
     if not any(v and EXCLUDED.search(str(v)) for v in r[2:])]
 esc = lambda s: ("" if s is None else str(s)).replace("\\", "\\\\").replace("\t", "\\t").replace("\r", "\\r").replace("\n", "\\n")
 out = ["# now_unix_us=%d rows=%d" % (time.time_ns() // 1000, len(rows))]
@@ -138,7 +140,7 @@ chmod 0644 "$POLICY"
 echo "Installed $SVC"
 echo "Installed $POLICY (caller: $CALLER)"
 
-# ---- ONE CHECK ON THIS dom0: a row under a testbed qube's app_name comes back, another does not --
+# ---- ONE CHECK ON THIS dom0: a row under a testbed qube's app_id comes back, another does not ----
 T=$(qvm-ls --raw-data --tags win-idd-testbed --fields NAME 2>/dev/null | head -1)
 [ -n "$T" ] || { echo "check SKIPPED: no qube carries the win-idd-testbed tag"; exit 0; }
 DOMUSER=$(getent passwd 1000 | cut -d: -f1)
@@ -166,7 +168,7 @@ printf '%s\n' "$OUT" | head -3 | sed 's/^/  /'
 if ! printf '%s\n' "$OUT" | grep -qF "Qube: $T"; then
     echo "check FAILED: $T's row did not come back - tell the agent, and paste the lines above"
 elif printf '%s\n' "$OUT" | grep -qF "Qube: not-$T"; then
-    echo "check FAILED: another app_name's row came back - the filter leaks; do not use the service"
+    echo "check FAILED: another app_id's row came back - the filter leaks; do not use the service"
 else
     echo "check PASSED: $T's row came back and the other one did not"
 fi
