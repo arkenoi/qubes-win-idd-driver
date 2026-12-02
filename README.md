@@ -55,7 +55,7 @@ verified.
 | Crash reporter, a new death in an AppVM taken for an old one | **yes, by hand on 4.3.47.1636** |
 | Updater count by installed identity | **no** |
 | Over-cropped first frames | **yes, on 4.3.48 and test builds** |
-| A program started from inside the qube runs as its caller; a SYSTEM caller naming another account is refused | **yes, by hand on 4.3.48** |
+| A program started from inside the qube runs as its caller; a SYSTEM caller naming another account is refused | **yes, by hand on 4.3.47.1636** |
 | Installer closed by the Restart Manager; a deferred notice's kind and text | **no** |
 
 **Notifications (agent, notification bridge)**
