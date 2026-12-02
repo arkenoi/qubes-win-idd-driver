@@ -25,7 +25,7 @@
 #
 # SECURITY. Target = the qrexec +argument, gated by the win-idd-testbed tag, as 04. vm-override
 # returns only the target's windows. dom0-notification returns the bubbles on screen only while
-# dom0/20's guard says no Telegram, Signal or Viber notification can be among them; without the
+# dom0/20's guard says every notification that can be among them came from a testbed qube; without the
 # guard, or when it cannot tell, no bubble is returned.
 #
 # Remove:  sudo rm /etc/qubes-rpc/local.WinPopupShot /etc/qubes/policy.d/30-win-idd-popupshot.policy
@@ -101,8 +101,8 @@ if dbus-send --session --print-reply --reply-timeout=2000 --dest=org.freedesktop
 fi
 monitor=$(xset q 2>/dev/null | sed -n 's/^ *Monitor is \([A-Za-z]*\).*/\1/p' | head -1)
 echo "# screen ${SW:-?} ${SH:-?} saver=$saver monitor=${monitor:-unknown}" > "$OUT/manifest.txt"
-# No dom0 bubble leaves dom0 unless dom0/20's guard says no excluded app's notification (Telegram,
-# Signal, Viber) can be on screen; a guard that is missing or cannot tell drops them all.
+# No dom0 bubble leaves dom0 unless dom0/20's guard says every notification that can be on screen
+# came from a qube tagged win-idd-testbed; a guard that is missing or cannot tell drops them all.
 bubbles=1
 if [ -x /usr/local/libexec/win-idd-notify-guard ]; then
     why=$(/usr/local/libexec/win-idd-notify-guard 2>&1) || bubbles=0
@@ -136,7 +136,7 @@ for id in $(xwininfo -root -tree 2>/dev/null | grep -oE '0x[0-9a-f]+' | sort -u)
         rm -f "$OUT/pop-$n.png"
     fi
 done
-# Asked again after the grabs: an excluded notification that arrived during the walk takes every
+# Asked again after the grabs: a non-testbed notification that arrived during the walk takes every
 # bubble grabbed with it.
 if [ "$bubbles" = 1 ] && ! why=$(/usr/local/libexec/win-idd-notify-guard 2>&1); then
     awk '$2 == "dom0-notification" {print $1}' "$OUT/manifest.txt" | while read -r f; do rm -f "${OUT:?}/${f:?}"; done
@@ -170,7 +170,7 @@ for p in $(pgrep -u "$DOMUSER" -x xfce4-session); do
 done
 [ -n "$BUS" ] || BUS="unix:path=/run/user/$(id -u "$DOMUSER")/bus"
 sudo -u "$DOMUSER" env DISPLAY="${DISPLAY:-:0}" DBUS_SESSION_BUS_ADDRESS="$BUS" \
-    notify-send -t 8000 "win-idd popup check" "local.WinPopupShot should capture this bubble" \
+    notify-send -a "Qube: $T" -t 8000 "win-idd popup check" "local.WinPopupShot should capture this bubble" \
     || { echo "check SKIPPED: notify-send failed"; exit 0; }
 sleep 2
 CHK=$(mktemp -d)

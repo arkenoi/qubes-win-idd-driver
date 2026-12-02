@@ -74,8 +74,8 @@ done
 [ -n "$XA" ] || { echo "ERROR: no usable X session for $DOMUSER on $DISP" >&2; exit 2; }
 X=(sudo -u "$DOMUSER" env DISPLAY="$DISP" XAUTHORITY="$XA")
 
-# No desktop leaves dom0 unless dom0/20's guard says no excluded app's notification (Telegram,
-# Signal, Viber) can be on screen; a guard that is missing or cannot tell refuses the capture.
+# No desktop leaves dom0 unless dom0/20's guard says every notification that can be on screen came
+# from a qube tagged win-idd-testbed; a guard that is missing or cannot tell refuses the capture.
 BUS=""
 for p in $(pgrep -u "$DOMUSER" -x xfce4-session); do
     BUS=$(tr '\0' '\n' < "/proc/$p/environ" 2>/dev/null | sed -n 's/^DBUS_SESSION_BUS_ADDRESS=//p' | head -1)
@@ -128,7 +128,7 @@ if [ -z "$captured" ]; then
     exit 3
 fi
 echo "capture method: $captured" >&2
-# Asked again after the grab: an excluded notification that arrived meanwhile refuses it.
+# Asked again after the grab: a non-testbed notification that arrived meanwhile refuses it.
 why=$(sudo -u "$DOMUSER" env DBUS_SESSION_BUS_ADDRESS="$BUS" /usr/local/libexec/win-idd-notify-guard 2>&1) || {
     echo "refused after the grab: $why" >&2; exit 4; }
 

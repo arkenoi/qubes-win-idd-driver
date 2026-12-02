@@ -29,15 +29,16 @@
 # timestamp is the column as the daemon wrote it; tab, CR, LF and backslash in text are escaped
 # as \t \r \n \\.
 #
-# EXCLUDED APPS (owner 2026-12-02: «hardcode exclusions for notifications from telegram, signal,
-# viber»). A row whose app_id, app_name, icon_id, summary or body names one of EXCLUDED, any case,
-# is never returned. This installer also installs $GUARD, which the capture services (07, 19)
-# run before any pixel leaves dom0 and again after the grab: exit 0 = no excluded notification can
-# be on screen; 10 = one can (logged under 2 min ago or within its own expiry plus 10 s, or under
-# 1 h ago with no expiry; dom0's own /expire-timeout is not read); 3 = it cannot tell (logging
-# off, not "always", or no log). 19 then drops every dom0 bubble and 07 refuses, so on 3 too.
-# LIMIT, MEASURED: a relayed row carries only the qube's name (app_id, icon_id, summary prefix), never
-# the sending app's. The guard sees a messenger only if its own summary or body text names it.
+# ONLY TESTBED NOTIFICATIONS (owner 2026-12-02: «only testbed-tagged qubes are allowed»). This
+# installer also installs $GUARD, which the capture services (07, 19) run before any pixel leaves
+# dom0 and again after the grab: exit 0 = every notification that can be on screen came from a
+# qube tagged win-idd-testbed; 10 = one from anywhere else (another qube, or dom0 itself) can be;
+# 3 = it cannot tell (logging off, not "always", no log, or the tagged qubes unreadable). 19 then
+# drops every dom0 bubble and 07 refuses, on 3 too. "Can be on screen" = logged within its own
+# expiry plus 10 s, within 2 min when it gave none (-1; dom0's /expire-timeout is not read), within
+# 1 h when it never expires (0). The guard's answer never names the qube. A relayed row carries only
+# the qube's name, never the sending app's (one notify-send row from win-idd-mgmt, 2026-12-02), so
+# the source qube is the only key the log offers.
 #
 # Usage:   sudo ./20-install-notify-log-service.sh
 # Remove:  sudo rm /etc/qubes-rpc/local.WinNotifyLog /etc/qubes/policy.d/30-win-idd-notifylog.policy \
@@ -59,26 +60,29 @@ mkdir -p "$(dirname "$GUARD")"
 cat > "$GUARD" <<'EOF'
 #!/usr/bin/python3
 # win-idd-notify-guard - see dom0/20-install-notify-log-service.sh in the repo.
-import os, pwd, re, sqlite3, subprocess, sys, time
-EXCLUDED = re.compile(r"telegram|signal|viber", re.I)
+import os, pwd, sqlite3, subprocess, sys, time
 xq = lambda p: subprocess.run(["xfconf-query", "-c", "xfce4-notifyd", "-p", p],
                               capture_output=True, text=True).stdout.strip()
 logging, level = xq("/notification-log"), xq("/log-level")
 if logging != "true" or level != "always":
     print("cannot tell: /notification-log=%s /log-level=%s" % (logging or "unset", level or "unset")); sys.exit(3)
+tagged = subprocess.run(["qvm-ls", "--raw-data", "--tags", "win-idd-testbed", "--fields", "NAME"],
+                        capture_output=True, text=True)
+if tagged.returncode != 0:
+    print("cannot tell: the win-idd-testbed qubes could not be listed"); sys.exit(3)
+allowed = {"Qube: " + n for n in tagged.stdout.split()}
 db = os.path.join(pwd.getpwuid(os.getuid()).pw_dir, ".cache/xfce4/notifyd/log.sqlite")
 if not os.access(db, os.R_OK):
     print("cannot tell: no %s" % db); sys.exit(3)
 con = sqlite3.connect("file:%s?mode=ro" % db, uri=True, timeout=5)
 now = time.time()
-for ts, exp, *text in con.execute("SELECT timestamp, expire_timeout, app_id, app_name, icon_id, summary, body "
-                                  "FROM notifications ORDER BY timestamp DESC LIMIT 500"):
-    t = ts / 1e6 if ts > 1e14 else ts / 1e3 if ts > 1e11 else ts       # us, ms or s by magnitude
-    age = now - t
+for ts, exp, app_id in con.execute("SELECT timestamp, expire_timeout, app_id FROM notifications "
+                                   "ORDER BY timestamp DESC LIMIT 500"):
+    age = now - ts / 1e6                                   # timestamp in us, expire_timeout in ms
     if age > 3600: break
-    shown = exp == 0 or age < max(120, (exp or 0) / 1000 + 10)    # expire_timeout is in ms; 0 = never
-    if shown and any(v and EXCLUDED.search(str(v)) for v in text):
-        print("excluded notification may be on screen (%d s ago)" % age); sys.exit(10)
+    shown = exp == 0 or age < ((exp / 1000 + 10) if exp and exp > 0 else 120)
+    if shown and app_id not in allowed:
+        print("a notification from outside the testbed may be on screen (%d s ago)" % age); sys.exit(10)
 print("clear"); sys.exit(0)
 EOF
 chmod 755 "$GUARD" && echo "Installed $GUARD" || { echo "FAILED to install $GUARD" >&2; exit 1; }
@@ -116,14 +120,12 @@ fi
 # Read as the daemon's own user: the database is that user's, and nothing here may leave a file in
 # its directory the daemon cannot write.
 sudo -u "$DOMUSER" python3 - "$DB" "Qube: $VM" <<'PY'
-import re, sqlite3, sys, time
+import sqlite3, sys, time
 db, app = sys.argv[1:3]
-EXCLUDED = re.compile(r"telegram|signal|viber", re.I)
 con = sqlite3.connect("file:%s?mode=ro" % db, uri=True, timeout=5)
-rows = [r[:4] for r in con.execute(
-    "SELECT timestamp, expire_timeout, summary, body, app_name, icon_id FROM notifications "
-    "WHERE app_id = ? ORDER BY timestamp DESC LIMIT 200", (app,))
-    if not any(v and EXCLUDED.search(str(v)) for v in r[2:])]
+rows = con.execute(
+    "SELECT timestamp, expire_timeout, summary, body FROM notifications "
+    "WHERE app_id = ? ORDER BY timestamp DESC LIMIT 200", (app,)).fetchall()
 esc = lambda s: ("" if s is None else str(s)).replace("\\", "\\\\").replace("\t", "\\t").replace("\r", "\\r").replace("\n", "\\n")
 out = ["# now_unix_us=%d rows=%d" % (time.time_ns() // 1000, len(rows))]
 out += ["\t".join(esc(v) for v in r) for r in rows]
