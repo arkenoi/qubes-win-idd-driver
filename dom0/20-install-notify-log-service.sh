@@ -47,6 +47,11 @@ POLICY=/etc/qubes/policy.d/30-win-idd-notifylog.policy
 GUARD=/usr/local/libexec/win-idd-notify-guard
 CALLER=win-idd-mgmt
 
+[ "$(id -u)" -eq 0 ] || { echo "Run with sudo." >&2; exit 1; }
+for tool in python3 xfconf-query; do
+    command -v "$tool" >/dev/null || { echo "Missing in dom0: $tool" >&2; exit 1; }
+done
+
 # The guard: run as the desktop user with DBUS_SESSION_BUS_ADDRESS set. One line on stdout.
 mkdir -p "$(dirname "$GUARD")"
 cat > "$GUARD" <<'EOF'
@@ -74,13 +79,7 @@ for ts, exp, *text in con.execute("SELECT timestamp, expire_timeout, app_id, app
         print("excluded notification may be on screen (%d s ago)" % age); sys.exit(10)
 print("clear"); sys.exit(0)
 EOF
-chmod 755 "$GUARD"
-echo "Installed $GUARD"
-
-[ "$(id -u)" -eq 0 ] || { echo "Run with sudo." >&2; exit 1; }
-for tool in python3 xfconf-query; do
-    command -v "$tool" >/dev/null || { echo "Missing in dom0: $tool" >&2; exit 1; }
-done
+chmod 755 "$GUARD" && echo "Installed $GUARD" || { echo "FAILED to install $GUARD" >&2; exit 1; }
 
 cat > "$SVC" <<'EOF'
 #!/bin/bash

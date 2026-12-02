@@ -139,7 +139,7 @@ done
 # Asked again after the grabs: an excluded notification that arrived during the walk takes every
 # bubble grabbed with it.
 if [ "$bubbles" = 1 ] && ! why=$(/usr/local/libexec/win-idd-notify-guard 2>&1); then
-    awk '$2 == "dom0-notification" {print $1}' "$OUT/manifest.txt" | while read -r f; do rm -f "$OUT/$f"; done
+    awk '$2 == "dom0-notification" {print $1}' "$OUT/manifest.txt" | while read -r f; do rm -f "${OUT:?}/${f:?}"; done
     grep -v ' dom0-notification ' "$OUT/manifest.txt" > "$OUT/m.tmp"; mv "$OUT/m.tmp" "$OUT/manifest.txt"
     echo "# dom0-notification skipped: $why" >> "$OUT/manifest.txt"
 fi
