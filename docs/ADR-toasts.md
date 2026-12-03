@@ -604,7 +604,8 @@ without its default click when the click is not carried; dom0's click then only 
 the body click back path? when it does, lets make open button», then «record this solution to ADR». The reason: the owner
 clicked the body of a forwarded toast whose actions were `default:com,b0:com,b1:com`; it closed and no `ActionInvoked`
 reached the bridge, whose reader logs every frame it gets (TOASTBODYCLICKNOOP, win11r-fix CLICK-2), while its buttons
-worked. Which of dom0's daemon and the proxy drops it is not established. "Requested the body click" is the plan's `hasDefault`: the toast's own
+worked. The proxy relays every key the daemon invokes alike, `default` included (qubes-notification-proxy
+`notification-proxy-server.rs` 100-118, read from source), so the body click is never invoked by dom0's daemon. "Requested the body click" is the plan's `hasDefault`: the toast's own
 `launch`/`activationType` gave a click the bridge can carry (protocol with a launchable URI, or foreground through a
 known activator). Only then does the wire list gain one more action after the app's buttons, key `open`, label `Open`
 (`toastactions.h` `kOpenKey`, `ToastActFlatten`); a click on it is carried out exactly as the body click
