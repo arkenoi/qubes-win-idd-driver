@@ -259,9 +259,10 @@ inline void BLogV(const wchar_t* tag, const wchar_t* fmt, va_list ap)
     if (tag && wcscmp(tag, L"[ERROR] ") == 0) QtbConsoleLine(line);
     if (path.empty()) return;   // no directory: the console copy is all this line gets, never a stray file
     // ONE HANDLE, HELD (2026-12-03). Opening, appending and closing per line cost 120 ms a line at the median (225 ms max)
-    // on win11r-fix's log directory, against 3.5 ms through a held writer (slot-probe logcost, 40 lines on a same-size
-    // copy of bridge.log): a pass that logs ten lines spent over a second on its log, on the thread that forwards toasts,
-    // and the owner heard the guest's toast sound seconds before dom0 showed it. The rotation and the staleness check run
+    // on win11r-fix's log directory - the HARNESS's FAT log volume (Z:\qwt-logs, LogSafeFlush=1) - against 3.5 ms through a
+    // held writer (slot-probe logcost, 40 lines on a same-size copy of bridge.log): a pass that logs ten lines spent over a
+    // second on its log, on the thread that forwards toasts. The product's own directory (Q:\Qubes Logs, NTFS) measured
+    // 0.2 ms a line at the median on win11r-flush: there the held handle saves little. The rotation and the staleness check run
     // every 64 lines: another writer (a second notifhost process) may have rotated the file, leaving this handle on the
     // renamed `.old` - its size then differs from the path's, and the handle is reopened. FILE_SHARE_DELETE lets either
     // side rename while the other holds a handle.
