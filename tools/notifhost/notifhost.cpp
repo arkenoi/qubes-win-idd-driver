@@ -5436,11 +5436,16 @@ static int BridgeMain()
         ULONGLONG listFetchAt = 0, listItemsAt = 0;   // LISTCOST: the pass in parts - fetch, per-toast work, send
         if (doList)
         {
-        nextFloorList = now + kFloorMs;
-        toastSignaled = false;
-        retryPending = false;
-        lastListTick = now;
-        walRetryAt = 0;
+        // A verdict pass routes only the kept toasts that have an answer: the listing's schedule - the floor, the 2 s
+        // retry every other unseen toast rests on, the WAL retry - stays the last listing's.
+        if (!fastVerdict)
+        {
+            nextFloorList = now + kFloorMs;
+            toastSignaled = false;
+            retryPending = false;
+            lastListTick = now;
+            walRetryAt = 0;
+        }
         try
         {
             bool departed = false;
@@ -5501,7 +5506,14 @@ static int BridgeMain()
                 {
                     for (auto const& kv : awaited)
                         if (!seen.count(kv.first) && (VerdictKnown(kv.first) || (g_hold && HoldPeek(kv.first) != TH_VERDICT_PENDING)))
-                            cands.push_back(kv.second);
+                        {
+                            // Only while the guest still holds it: a toast its app withdrew after the listing is not sent (the
+                            // re-listing this pass replaces would not have found it); the next listing drops it from `awaited`.
+                            bool held = false;
+                            try { held = listener.GetNotification(kv.first) != nullptr; } catch (...) {}
+                            if (held) cands.push_back(kv.second);
+                            else BLog(L"await id=%u: no longer in the guest's center when its verdict landed - not sent", kv.first);
+                        }
                 }
                 else for (auto const& un : list)
                 {
@@ -5704,7 +5716,7 @@ static int BridgeMain()
                 }
                 // prune failure counters for ids no longer pending (forwarded, given up, or gone
                 // from the center) - keeps `fwdFails` no larger than `fresh` across polls
-                if (!fwdFails.empty())
+                if (!fwdFails.empty() && !fastVerdict)   // a verdict pass's `fresh` is not every pending toast
                 {
                     std::unordered_set<uint32_t> pending;
                     for (auto const& e : fresh) pending.insert(e.id);
