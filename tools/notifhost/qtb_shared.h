@@ -258,10 +258,31 @@ inline void BLogV(const wchar_t* tag, const wchar_t* fmt, va_list ap)
     wcscat_s(line, L"\r\n");
     if (tag && wcscmp(tag, L"[ERROR] ") == 0) QtbConsoleLine(line);
     if (path.empty()) return;   // no directory: the console copy is all this line gets, never a stray file
-    // rotate at ~1 MB so a chatty failure can never eat the disk
-    WIN32_FILE_ATTRIBUTE_DATA fad;
-    if (GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &fad) && fad.nFileSizeLow > 1024 * 1024)
-        MoveFileExW(path.c_str(), (path + L".old").c_str(), MOVEFILE_REPLACE_EXISTING);
+    // ONE HANDLE, HELD (2026-12-03). Opening, appending and closing per line cost 120 ms a line at the median (225 ms max)
+    // on win11r-fix's log directory, against 3.5 ms through a held writer (slot-probe logcost, 40 lines on a same-size
+    // copy of bridge.log): a pass that logs ten lines spent over a second on its log, on the thread that forwards toasts,
+    // and the owner heard the guest's toast sound seconds before dom0 showed it. The rotation and the staleness check run
+    // every 64 lines: another writer (a second notifhost process) may have rotated the file, leaving this handle on the
+    // renamed `.old` - its size then differs from the path's, and the handle is reopened. FILE_SHARE_DELETE lets either
+    // side rename while the other holds a handle.
+    static SRWLOCK s_lock = SRWLOCK_INIT;
+    static HANDLE s_f = INVALID_HANDLE_VALUE;
+    static unsigned s_lines = 0;
+    const std::string u = Utf8(line);
+    AcquireSRWLockExclusive(&s_lock);
+    if (s_f != INVALID_HANDLE_VALUE && (s_lines++ % 64) == 0)
+    {
+        WIN32_FILE_ATTRIBUTE_DATA fad;
+        LARGE_INTEGER own;
+        const bool atPath = GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &fad) != 0;
+        const ULONGLONG pathSize = atPath ? ((ULONGLONG)fad.nFileSizeHigh << 32) | fad.nFileSizeLow : 0;
+        if (!atPath || !GetFileSizeEx(s_f, &own) || (ULONGLONG)own.QuadPart != pathSize || pathSize > 1024 * 1024)
+        {
+            CloseHandle(s_f); s_f = INVALID_HANDLE_VALUE;
+            // rotate at ~1 MB so a chatty failure can never eat the disk
+            if (pathSize > 1024 * 1024) MoveFileExW(path.c_str(), (path + L".old").c_str(), MOVEFILE_REPLACE_EXISTING);
+        }
+    }
     // FILE_SHARE_WRITE + bounded retry (2026-09-05): with share-READ-only, two concurrent
     // writers (the main loop's SENT vs the shadow worker's CLASSIFY since 5133293, or a
     // second notifhost process: --restore-banners / relay) collide in ERROR_SHARING_VIOLATION
@@ -271,18 +292,21 @@ inline void BLogV(const wchar_t* tag, const wchar_t* fmt, va_list ap)
     // WriteFile an atomic append, so write-sharing is safe; the short retry covers an external
     // reader holding a deny-write handle for a moment. A drop after retries still exits
     // silently - logging cannot be allowed to fail the caller.
-    HANDLE f = INVALID_HANDLE_VALUE;
-    for (int attempt = 0; attempt < 5; attempt++)
+    for (int attempt = 0; s_f == INVALID_HANDLE_VALUE && attempt < 5; attempt++)
     {
-        f = CreateFileW(path.c_str(), FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE,
-                        nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-        if (f != INVALID_HANDLE_VALUE || GetLastError() != ERROR_SHARING_VIOLATION) break;
+        s_f = CreateFileW(path.c_str(), FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                          nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (s_f != INVALID_HANDLE_VALUE) { s_lines = 1; break; }
+        if (GetLastError() != ERROR_SHARING_VIOLATION) break;
         Sleep(2);
     }
-    if (f == INVALID_HANDLE_VALUE) return;
-    std::string u = Utf8(line);
-    DWORD wr; WriteFile(f, u.data(), (DWORD)u.size(), &wr, nullptr);
-    CloseHandle(f);
+    if (s_f != INVALID_HANDLE_VALUE)
+    {
+        DWORD wr;
+        // a failed write (the volume went away, the handle went bad) drops this line and reopens on the next
+        if (!WriteFile(s_f, u.data(), (DWORD)u.size(), &wr, nullptr)) { CloseHandle(s_f); s_f = INVALID_HANDLE_VALUE; }
+    }
+    ReleaseSRWLockExclusive(&s_lock);
 }
 
 // EVERY LINE DECLARES, including the routine ones. Leaving INFO untagged kept a vocabulary alive in
