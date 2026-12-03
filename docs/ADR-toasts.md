@@ -700,9 +700,26 @@ agent's 60 s `QGANOTIFNOTREADY` ERROR stays for it (Jev 0.49 against 0.49, no ve
 
 ## 13. Stacked toasts
 
-**Status.** ACCEPTED (owner, 2026-11-24). AMENDED (owner, 2026-11-28).
+**Status.** ACCEPTED (owner, 2026-11-24). AMENDED (owner, 2026-11-28; 2026-12-03, the banner slot).
 
 **Decision.**
+
+**Amended by the owner, 2026-12-03 (the banner slot):** «so the slot is freed if it occupant went out the dom0 way,
+and thats it. we keep the long hold as residue», «we just dismiss everything dom0 routed early», «i think we should not
+implement the whole thing for fallback toast path. let it wait just like windows does», and «the decision stands long
+term».
+- The shell has one banner window for normal toasts; a toast queued behind the banner in it waits until that banner
+  leaves. A forwarded toast's banner is never mapped, yet it held that slot as a hidden banner (95-132 s on Win11
+  runs, minutes on Win10).
+- A toast the bridge forwarded leaves the guest once dom0 has acknowledged it: the bridge removes it from the guest's
+  notifications, which frees the slot. Every dom0-routed toast, including one forwarded without its plan (the agent's
+  claim, the allowlist shortcut) or without its body click: it loses what dom0 did not get.
+- A toast shown in a guest window (the window path) keeps the slot for as long as Windows shows it, and a toast queued
+  behind it waits, as on Windows. Past the no-banner scan's bounds the queued toast is claimed and goes to dom0
+  ("Claim, no timer" below), and is then removed from the guest like any forwarded toast. That long hold is the
+  accepted residue, not a defect.
+- Not built, by decision: pressing a window-path toast's card in the Notification Center so its banner can leave
+  early, and keeping its frame in dom0 (probed feasible on Win11, 2026-12-03).
 
 **Amended by the owner, 2026-11-28:** «amend ADR 13. It was based on wrong assumption that non-seamless mode
 properly stacks. so we just stack them if there is more than one at a time. just make sure there are no duplicates in
