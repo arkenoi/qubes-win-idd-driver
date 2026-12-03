@@ -1222,6 +1222,456 @@
    "status": "unsettled",
    "max_per_boot": null,
    "reason": "NEVER OBSERVED (core-agent 3ef685a, fix A + fix B, is in no build yet), AND DELIBERATELY NOT SILENCED: if it fires, error_lines_undeclared still breaches. core-agent/src/user-mismatch-notify.c:492 NotifyUserMismatch: the notice process is terminated - no notice. In wait-for-logon's log and in the wrapper's."
+  },
+  {
+   "regex": "^bridge\\|E\\|[^|]*: STDIO own path unreadable \\(",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEW in hf6 (qrexec pipe failure at start, merged 1316a9b1; build-4.3.48.1657), DELIBERATELY NOT SILENCED: written only on the pipe-failure path or by notifhost as that notice's sender, never by a healthy boot. Source tools/notifhost/notifhost.cpp:3486. Jev failure_path 1.00."
+  },
+  {
+   "regex": "^bridge\\|E\\|[^|]*: STDIO CreateProcess\\(relay\\) failed",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEW in hf6 (qrexec pipe failure at start, merged 1316a9b1; build-4.3.48.1657), DELIBERATELY NOT SILENCED: written only on the pipe-failure path or by notifhost as that notice's sender, never by a healthy boot. Source tools/notifhost/notifhost.cpp:3495. Jev failure_path 1.00."
+  },
+  {
+   "regex": "^bridge\\|E\\|[^|]*: STDIO per-boot key:",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEW in hf6 (qrexec pipe failure at start, merged 1316a9b1; build-4.3.48.1657), DELIBERATELY NOT SILENCED: written only on the pipe-failure path or by notifhost as that notice's sender, never by a healthy boot. Source tools/notifhost/notifhost.cpp:5976, tools/notifhost/notifhost.cpp:5999. Jev insufficient 0.10 (under the floor - not a verdict; unsettled silences nothing)."
+  },
+  {
+   "regex": "^bridge\\|E\\|[^|]*: STDIO state directory not held \\(",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEW in hf6 (qrexec pipe failure at start, merged 1316a9b1; build-4.3.48.1657), DELIBERATELY NOT SILENCED: written only on the pipe-failure path or by notifhost as that notice's sender, never by a healthy boot. Source tools/notifhost/notifhost.cpp:6018. Jev failure_path 0.92."
+  },
+  {
+   "regex": "^bridge\\|E\\|[^|]*: STDIO state directory is not a LocalSystem-owned directory - sent without the record's delete",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEW in hf6 (qrexec pipe failure at start, merged 1316a9b1; build-4.3.48.1657), DELIBERATELY NOT SILENCED: written only on the pipe-failure path or by notifhost as that notice's sender, never by a healthy boot. Source tools/notifhost/notifhost.cpp:6023. Jev failure_path 0.98."
+  },
+  {
+   "regex": "^bridge\\|E\\|[^|]*: STDIO --ack-deletes",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEW in hf6 (qrexec pipe failure at start, merged 1316a9b1; build-4.3.48.1657), DELIBERATELY NOT SILENCED: written only on the pipe-failure path or by notifhost as that notice's sender, never by a healthy boot. Source tools/notifhost/notifhost.cpp:6036. Jev failure_path 0.13 (under the floor - not a verdict; unsettled silences nothing)."
+  },
+  {
+   "regex": "^bridge\\|E\\|[^|]*: STDIO record not opened \\(",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEW in hf6 (qrexec pipe failure at start, merged 1316a9b1; build-4.3.48.1657), DELIBERATELY NOT SILENCED: written only on the pipe-failure path or by notifhost as that notice's sender, never by a healthy boot. Source tools/notifhost/notifhost.cpp:6044. Jev failure_path 1.00."
+  },
+  {
+   "regex": "^bridge\\|E\\|[^|]*: STDIO record is not a plain file owned by LocalSystem - nothing is deleted",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEW in hf6 (qrexec pipe failure at start, merged 1316a9b1; build-4.3.48.1657), DELIBERATELY NOT SILENCED: written only on the pipe-failure path or by notifhost as that notice's sender, never by a healthy boot. Source tools/notifhost/notifhost.cpp:6050. Jev failure_path 1.00."
+  },
+  {
+   "regex": "^bridge\\|E\\|[^|]*: STDIO --attempt missing or not N hex - the per-boot key is not written",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEW in hf6 (qrexec pipe failure at start, merged 1316a9b1; build-4.3.48.1657), DELIBERATELY NOT SILENCED: written only on the pipe-failure path or by notifhost as that notice's sender, never by a healthy boot. Source tools/notifhost/notifhost.cpp:6064. Jev failure_path 0.97."
+  },
+  {
+   "regex": "^bridge\\|E\\|[^|]*: STDIO sender lock failed \\(",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEW in hf6 (qrexec pipe failure at start, merged 1316a9b1; build-4.3.48.1657), DELIBERATELY NOT SILENCED: written only on the pipe-failure path or by notifhost as that notice's sender, never by a healthy boot. Source tools/notifhost/notifhost.cpp:6092. Jev failure_path 1.00."
+  },
+  {
+   "regex": "^bridge\\|E\\|[^|]*: STDIO events not created - the notice is not sent",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEW in hf6 (qrexec pipe failure at start, merged 1316a9b1; build-4.3.48.1657), DELIBERATELY NOT SILENCED: written only on the pipe-failure path or by notifhost as that notice's sender, never by a healthy boot. Source tools/notifhost/notifhost.cpp:6096. Jev failure_path 1.00."
+  },
+  {
+   "regex": "^bridge\\|E\\|[^|]*: STDIO no connection to dom0 - the notice is not sent, summary=",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEW in hf6 (qrexec pipe failure at start, merged 1316a9b1; build-4.3.48.1657), DELIBERATELY NOT SILENCED: written only on the pipe-failure path or by notifhost as that notice's sender, never by a healthy boot. Source tools/notifhost/notifhost.cpp:6099. Jev failure_path 1.00."
+  },
+  {
+   "regex": "^bridge\\|E\\|[^|]*: STDIO dom0 acknowledged the notice and the record was not deleted \\(",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEW in hf6 (qrexec pipe failure at start, merged 1316a9b1; build-4.3.48.1657), DELIBERATELY NOT SILENCED: written only on the pipe-failure path or by notifhost as that notice's sender, never by a healthy boot. Source tools/notifhost/notifhost.cpp:6115. Jev failure_path 0.92."
+  },
+  {
+   "regex": "^bridge\\|E\\|[^|]*: NOTIFY stdio: sent ok=N summary=",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEW in hf6 (qrexec pipe failure at start, merged 1316a9b1; build-4.3.48.1657), DELIBERATELY NOT SILENCED: written only on the pipe-failure path or by notifhost as that notice's sender, never by a healthy boot. Source tools/notifhost/notifhost.cpp:6120. Jev failure_path 0.42 (under the floor - not a verdict; unsettled silences nothing)."
+  },
+  {
+   "regex": "^bridge\\|W\\|[^|]*: NOTIFY stdio: sent ok=N summary=",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEW in hf6 (qrexec pipe failure at start, merged 1316a9b1; build-4.3.48.1657), DELIBERATELY NOT SILENCED: written only on the pipe-failure path or by notifhost as that notice's sender, never by a healthy boot. Source tools/notifhost/notifhost.cpp:6121. Jev failure_path 0.26 (under the floor - not a verdict; unsettled silences nothing)."
+  },
+  {
+   "regex": "^bridge\\|E\\|[^|]*: STDIO dom0 answered error",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEW in hf6 (qrexec pipe failure at start, merged 1316a9b1; build-4.3.48.1657), DELIBERATELY NOT SILENCED: written only on the pipe-failure path or by notifhost as that notice's sender, never by a healthy boot. Source tools/notifhost/notifhost.cpp:6126. Jev failure_path 0.94."
+  },
+  {
+   "regex": "^bridge\\|E\\|[^|]*: STDIO no acknowledgement - the notice may have been shown, summary=",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEW in hf6 (qrexec pipe failure at start, merged 1316a9b1; build-4.3.48.1657), DELIBERATELY NOT SILENCED: written only on the pipe-failure path or by notifhost as that notice's sender, never by a healthy boot. Source tools/notifhost/notifhost.cpp:6130. Jev failure_path 0.94."
+  },
+  {
+   "regex": "^bridge\\|E\\|[^|]*: STDIO without --notify - nothing to send",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEW in hf6 (qrexec pipe failure at start, merged 1316a9b1; build-4.3.48.1657), DELIBERATELY NOT SILENCED: written only on the pipe-failure path or by notifhost as that notice's sender, never by a healthy boot. Source tools/notifhost/notifhost.cpp:6375. Jev failure_path 0.68 (under the floor - not a verdict; unsettled silences nothing)."
+  },
+  {
+   "regex": "^qrexec\\|E\\|[^|]*: qubesdb answered, but this qube's /name is absent or not a qube name: the agent cannot start",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEW in hf6 (qrexec pipe failure at start, merged 1316a9b1; build-4.3.48.1657), DELIBERATELY NOT SILENCED: written only on the pipe-failure path or by notifhost as that notice's sender, never by a healthy boot. Source core-agent/src/qrexec-agent/qrexec-agent.c:364. Jev failure_path 0.98."
+  },
+  {
+   "regex": "^qrexec\\|E\\|[^|]*: CreateMutexW\\(Global\\\\\\\\QubesQrexecPipeFailureSender\\)",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEW in hf6 (qrexec pipe failure at start, merged 1316a9b1; build-4.3.48.1657), DELIBERATELY NOT SILENCED: written only on the pipe-failure path or by notifhost as that notice's sender, never by a healthy boot. Source core-agent/src/qrexec-agent/qrexec-agent.c:1747. Jev failure_path 0.58 (under the floor - not a verdict; unsettled silences nothing)."
+  },
+  {
+   "regex": "^qrexec\\|E\\|[^|]*: the pipe-failure sender lock could not be waited on \\(wait result 0x",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEW in hf6 (qrexec pipe failure at start, merged 1316a9b1; build-4.3.48.1657), DELIBERATELY NOT SILENCED: written only on the pipe-failure path or by notifhost as that notice's sender, never by a healthy boot. Source core-agent/src/qrexec-agent/qrexec-agent.c:1761. Jev failure_path 1.00."
+  },
+  {
+   "regex": "^qrexec\\|E\\|[^|]*: ReleaseMutex\\(pipe-failure sender lock\\)",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEW in hf6 (qrexec pipe failure at start, merged 1316a9b1; build-4.3.48.1657), DELIBERATELY NOT SILENCED: written only on the pipe-failure path or by notifhost as that notice's sender, never by a healthy boot. Source core-agent/src/qrexec-agent/qrexec-agent.c:1770. Jev failure_path 0.68 (under the floor - not a verdict; unsettled silences nothing)."
+  },
+  {
+   "regex": "^qrexec\\|E\\|[^|]*: EnablePrivilege\\(SeShutdownPrivilege\\) for the power-off",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEW in hf6 (qrexec pipe failure at start, merged 1316a9b1; build-4.3.48.1657), DELIBERATELY NOT SILENCED: written only on the pipe-failure path or by notifhost as that notice's sender, never by a healthy boot. Source core-agent/src/qrexec-agent/qrexec-agent.c:1785. Jev failure_path 0.79."
+  },
+  {
+   "regex": "^qrexec\\|E\\|[^|]*: InitiateShutdownW\\(power off\\)",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEW in hf6 (qrexec pipe failure at start, merged 1316a9b1; build-4.3.48.1657), DELIBERATELY NOT SILENCED: written only on the pipe-failure path or by notifhost as that notice's sender, never by a healthy boot. Source core-agent/src/qrexec-agent/qrexec-agent.c:1793. Jev failure_path 0.96."
+  },
+  {
+   "regex": "^qrexec\\|E\\|[^|]*: RegCreateKeyExW\\(QrexecHelloThisBoot\\): a pipe failure at this hello is the hard kind",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEW in hf6 (qrexec pipe failure at start, merged 1316a9b1; build-4.3.48.1657), DELIBERATELY NOT SILENCED: written only on the pipe-failure path or by notifhost as that notice's sender, never by a healthy boot. Source core-agent/src/qrexec-agent/qrexec-agent.c:1819. Jev failure_path 0.96."
+  },
+  {
+   "regex": "^qrexec\\|E\\|[^|]*: RegSetValueExW\\(QrexecHelloThisBoot\\\\\\\\Boot\\)",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEW in hf6 (qrexec pipe failure at start, merged 1316a9b1; build-4.3.48.1657), DELIBERATELY NOT SILENCED: written only on the pipe-failure path or by notifhost as that notice's sender, never by a healthy boot. Source core-agent/src/qrexec-agent/qrexec-agent.c:1829. Jev failure_path 0.88."
+  },
+  {
+   "regex": "^qrexec\\|E\\|[^|]*: RegOpenKeyExW\\(Qubes Tools\\) for the install-resume marker: read as absent",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEW in hf6 (qrexec pipe failure at start, merged 1316a9b1; build-4.3.48.1657), DELIBERATELY NOT SILENCED: written only on the pipe-failure path or by notifhost as that notice's sender, never by a healthy boot. Source core-agent/src/qrexec-agent/qrexec-agent.c:1834. Jev failure_path 0.89."
+  },
+  {
+   "regex": "^qrexec\\|E\\|[^|]*: RegDeleteValueW\\(QrexecInstallResume\\): the next boot's first hello is not at boot either",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEW in hf6 (qrexec pipe failure at start, merged 1316a9b1; build-4.3.48.1657), DELIBERATELY NOT SILENCED: written only on the pipe-failure path or by notifhost as that notice's sender, never by a healthy boot. Source core-agent/src/qrexec-agent/qrexec-agent.c:1844. Jev failure_path 0.85."
+  },
+  {
+   "regex": "^qrexec\\|E\\|[^|]*: RegQueryValueExW\\(QrexecInstallResume\\): read as absent",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEW in hf6 (qrexec pipe failure at start, merged 1316a9b1; build-4.3.48.1657), DELIBERATELY NOT SILENCED: written only on the pipe-failure path or by notifhost as that notice's sender, never by a healthy boot. Source core-agent/src/qrexec-agent/qrexec-agent.c:1847. Jev failure_path 0.92."
+  },
+  {
+   "regex": "^qrexec\\|E\\|[^|]*: GetSecurityInfo\\(owner\\)",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEW in hf6 (qrexec pipe failure at start, merged 1316a9b1; build-4.3.48.1657), DELIBERATELY NOT SILENCED: written only on the pipe-failure path or by notifhost as that notice's sender, never by a healthy boot. Source core-agent/src/qrexec-agent/qrexec-agent.c:1878. Jev failure_path 0.42 (under the floor - not a verdict; unsettled silences nothing)."
+  },
+  {
+   "regex": "^qrexec\\|E\\|[^|]*: ConvertStringSecurityDescriptorToSecurityDescriptorW\\(Qubes State\\)",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEW in hf6 (qrexec pipe failure at start, merged 1316a9b1; build-4.3.48.1657), DELIBERATELY NOT SILENCED: written only on the pipe-failure path or by notifhost as that notice's sender, never by a healthy boot. Source core-agent/src/qrexec-agent/qrexec-agent.c:1896. Jev failure_path 0.70."
+  },
+  {
+   "regex": "^qrexec\\|E\\|[^|]*: CreateDirectoryW\\(Q:\\\\\\\\Qubes State\\): the record is not kept",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEW in hf6 (qrexec pipe failure at start, merged 1316a9b1; build-4.3.48.1657), DELIBERATELY NOT SILENCED: written only on the pipe-failure path or by notifhost as that notice's sender, never by a healthy boot. Source core-agent/src/qrexec-agent/qrexec-agent.c:1898. Jev failure_path 0.98."
+  },
+  {
+   "regex": "^qrexec\\|E\\|[^|]*: CreateFileW\\(Q:\\\\\\\\Qubes State\\): the record is not kept",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEW in hf6 (qrexec pipe failure at start, merged 1316a9b1; build-4.3.48.1657), DELIBERATELY NOT SILENCED: written only on the pipe-failure path or by notifhost as that notice's sender, never by a healthy boot. Source core-agent/src/qrexec-agent/qrexec-agent.c:1907. Jev failure_path 0.98."
+  },
+  {
+   "regex": "^qrexec\\|E\\|[^|]*: GetFileInformationByHandle\\(Q:\\\\\\\\Qubes State\\): the record is not kept",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEW in hf6 (qrexec pipe failure at start, merged 1316a9b1; build-4.3.48.1657), DELIBERATELY NOT SILENCED: written only on the pipe-failure path or by notifhost as that notice's sender, never by a healthy boot. Source core-agent/src/qrexec-agent/qrexec-agent.c:1910. Jev failure_path 0.96."
+  },
+  {
+   "regex": "^qrexec\\|E\\|[^|]*: Q:\\\\\\\\Qubes State is not ours \\(attributes 0x",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEW in hf6 (qrexec pipe failure at start, merged 1316a9b1; build-4.3.48.1657), DELIBERATELY NOT SILENCED: written only on the pipe-failure path or by notifhost as that notice's sender, never by a healthy boot. Source core-agent/src/qrexec-agent/qrexec-agent.c:1917. Jev failure_path 0.98."
+  },
+  {
+   "regex": "^qrexec\\|E\\|[^|]*: GetFileInformationByHandle\\(pipe-failure record\\)",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEW in hf6 (qrexec pipe failure at start, merged 1316a9b1; build-4.3.48.1657), DELIBERATELY NOT SILENCED: written only on the pipe-failure path or by notifhost as that notice's sender, never by a healthy boot. Source core-agent/src/qrexec-agent/qrexec-agent.c:1933. Jev failure_path 0.66 (under the floor - not a verdict; unsettled silences nothing)."
+  },
+  {
+   "regex": "^qrexec\\|E\\|[^|]*: SetFileInformationByHandle\\(delete pipe-failure record\\)",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEW in hf6 (qrexec pipe failure at start, merged 1316a9b1; build-4.3.48.1657), DELIBERATELY NOT SILENCED: written only on the pipe-failure path or by notifhost as that notice's sender, never by a healthy boot. Source core-agent/src/qrexec-agent/qrexec-agent.c:1956. Jev failure_path 0.79."
+  },
+  {
+   "regex": "^qrexec\\|E\\|[^|]*: CreateFileW\\(qrexec-pipe-failure\\.txt\\)",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEW in hf6 (qrexec pipe failure at start, merged 1316a9b1; build-4.3.48.1657), DELIBERATELY NOT SILENCED: written only on the pipe-failure path or by notifhost as that notice's sender, never by a healthy boot. Source core-agent/src/qrexec-agent/qrexec-agent.c:2039. Jev failure_path 0.73."
+  },
+  {
+   "regex": "^qrexec\\|E\\|[^|]*: ReadFile\\(qrexec-pipe-failure\\.txt\\)",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEW in hf6 (qrexec pipe failure at start, merged 1316a9b1; build-4.3.48.1657), DELIBERATELY NOT SILENCED: written only on the pipe-failure path or by notifhost as that notice's sender, never by a healthy boot. Source core-agent/src/qrexec-agent/qrexec-agent.c:2045. Jev failure_path 0.67 (under the floor - not a verdict; unsettled silences nothing)."
+  },
+  {
+   "regex": "^qrexec\\|E\\|[^|]*: the record line is",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEW in hf6 (qrexec pipe failure at start, merged 1316a9b1; build-4.3.48.1657), DELIBERATELY NOT SILENCED: written only on the pipe-failure path or by notifhost as that notice's sender, never by a healthy boot. Source core-agent/src/qrexec-agent/qrexec-agent.c:2071. Jev failure_path 0.56 (under the floor - not a verdict; unsettled silences nothing)."
+  },
+  {
+   "regex": "^qrexec\\|E\\|[^|]*: ConvertStringSecurityDescriptorToSecurityDescriptorW\\(record\\)",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEW in hf6 (qrexec pipe failure at start, merged 1316a9b1; build-4.3.48.1657), DELIBERATELY NOT SILENCED: written only on the pipe-failure path or by notifhost as that notice's sender, never by a healthy boot. Source core-agent/src/qrexec-agent/qrexec-agent.c:2075. Jev failure_path 0.62 (under the floor - not a verdict; unsettled silences nothing)."
+  },
+  {
+   "regex": "^qrexec\\|E\\|[^|]*: CreateFileW\\(qrexec-pipe-failure\\.tmp\\): the record is not kept",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEW in hf6 (qrexec pipe failure at start, merged 1316a9b1; build-4.3.48.1657), DELIBERATELY NOT SILENCED: written only on the pipe-failure path or by notifhost as that notice's sender, never by a healthy boot. Source core-agent/src/qrexec-agent/qrexec-agent.c:2092. Jev failure_path 0.96."
+  },
+  {
+   "regex": "^qrexec\\|E\\|[^|]*: WriteFile\\(qrexec-pipe-failure\\.tmp\\): the record is not kept",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEW in hf6 (qrexec pipe failure at start, merged 1316a9b1; build-4.3.48.1657), DELIBERATELY NOT SILENCED: written only on the pipe-failure path or by notifhost as that notice's sender, never by a healthy boot. Source core-agent/src/qrexec-agent/qrexec-agent.c:2095. Jev failure_path 0.92."
+  },
+  {
+   "regex": "^qrexec\\|E\\|[^|]*: WriteFile\\(qrexec-pipe-failure\\.tmp\\) short: the record is not kept",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEW in hf6 (qrexec pipe failure at start, merged 1316a9b1; build-4.3.48.1657), DELIBERATELY NOT SILENCED: written only on the pipe-failure path or by notifhost as that notice's sender, never by a healthy boot. Source core-agent/src/qrexec-agent/qrexec-agent.c:2097. Jev failure_path 1.00."
+  },
+  {
+   "regex": "^qrexec\\|E\\|[^|]*: FlushFileBuffers\\(qrexec-pipe-failure\\.tmp\\): the record is not kept",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEW in hf6 (qrexec pipe failure at start, merged 1316a9b1; build-4.3.48.1657), DELIBERATELY NOT SILENCED: written only on the pipe-failure path or by notifhost as that notice's sender, never by a healthy boot. Source core-agent/src/qrexec-agent/qrexec-agent.c:2099. Jev failure_path 0.96."
+  },
+  {
+   "regex": "^qrexec\\|E\\|[^|]*: SetFileInformationByHandle\\(delete qrexec-pipe-failure\\.tmp\\)",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEW in hf6 (qrexec pipe failure at start, merged 1316a9b1; build-4.3.48.1657), DELIBERATELY NOT SILENCED: written only on the pipe-failure path or by notifhost as that notice's sender, never by a healthy boot. Source core-agent/src/qrexec-agent/qrexec-agent.c:2103. Jev failure_path 0.79."
+  },
+  {
+   "regex": "^qrexec\\|E\\|[^|]*: MoveFileExW\\(qrexec-pipe-failure\\.tmp, qrexec-pipe-failure\\.txt\\): the record is not kept",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEW in hf6 (qrexec pipe failure at start, merged 1316a9b1; build-4.3.48.1657), DELIBERATELY NOT SILENCED: written only on the pipe-failure path or by notifhost as that notice's sender, never by a healthy boot. Source core-agent/src/qrexec-agent/qrexec-agent.c:2110. Jev failure_path 0.97."
+  },
+  {
+   "regex": "^qrexec\\|E\\|[^|]*: per-boot key:",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEW in hf6 (qrexec pipe failure at start, merged 1316a9b1; build-4.3.48.1657), DELIBERATELY NOT SILENCED: written only on the pipe-failure path or by notifhost as that notice's sender, never by a healthy boot. Source core-agent/src/qrexec-agent/qrexec-agent.c:2164, core-agent/src/qrexec-agent/qrexec-agent.c:2173, core-agent/src/qrexec-agent/qrexec-agent.c:2190, core-agent/src/qrexec-agent/qrexec-agent.c:2201. Jev failure_path 0.44 (under the floor - not a verdict; unsettled silences nothing)."
+  },
+  {
+   "regex": "^qrexec\\|E\\|[^|]*: per-boot key: Restarted unreadable \\(error 0x",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEW in hf6 (qrexec pipe failure at start, merged 1316a9b1; build-4.3.48.1657), DELIBERATELY NOT SILENCED: written only on the pipe-failure path or by notifhost as that notice's sender, never by a healthy boot. Source core-agent/src/qrexec-agent/qrexec-agent.c:2231. Jev failure_path 1.00."
+  },
+  {
+   "regex": "^qrexec\\|E\\|[^|]*: no sender: the agent's own directory could not be read \\(error 0x",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEW in hf6 (qrexec pipe failure at start, merged 1316a9b1; build-4.3.48.1657), DELIBERATELY NOT SILENCED: written only on the pipe-failure path or by notifhost as that notice's sender, never by a healthy boot. Source core-agent/src/qrexec-agent/qrexec-agent.c:2359. Jev failure_path 1.00."
+  },
+  {
+   "regex": "^qrexec\\|E\\|[^|]*: no sender: notifhost\\.exe is not beside the agent \\(",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEW in hf6 (qrexec pipe failure at start, merged 1316a9b1; build-4.3.48.1657), DELIBERATELY NOT SILENCED: written only on the pipe-failure path or by notifhost as that notice's sender, never by a healthy boot. Source core-agent/src/qrexec-agent/qrexec-agent.c:2364. Jev failure_path 1.00."
+  },
+  {
+   "regex": "^qrexec\\|E\\|[^|]*: no sender: the notice's command line could not be built",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEW in hf6 (qrexec pipe failure at start, merged 1316a9b1; build-4.3.48.1657), DELIBERATELY NOT SILENCED: written only on the pipe-failure path or by notifhost as that notice's sender, never by a healthy boot. Source core-agent/src/qrexec-agent/qrexec-agent.c:2375. Jev failure_path 1.00."
+  },
+  {
+   "regex": "^qrexec\\|E\\|[^|]*: the attempt mark could not be written: this notice may be told once more at this boot's restart",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEW in hf6 (qrexec pipe failure at start, merged 1316a9b1; build-4.3.48.1657), DELIBERATELY NOT SILENCED: written only on the pipe-failure path or by notifhost as that notice's sender, never by a healthy boot. Source core-agent/src/qrexec-agent/qrexec-agent.c:2397. Jev failure_path 1.00."
+  },
+  {
+   "regex": "^qrexec\\|E\\|[^|]*: the pipe-failure notice was not sent \\(error 0x",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEW in hf6 (qrexec pipe failure at start, merged 1316a9b1; build-4.3.48.1657), DELIBERATELY NOT SILENCED: written only on the pipe-failure path or by notifhost as that notice's sender, never by a healthy boot. Source core-agent/src/qrexec-agent/qrexec-agent.c:2428. Jev failure_path 1.00."
+  },
+  {
+   "regex": "^qrexec\\|E\\|[^|]*: the trigger pipe is down: the agent ends now so the service manager restarts it \\(once this boot\\)",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEW in hf6 (qrexec pipe failure at start, merged 1316a9b1; build-4.3.48.1657), DELIBERATELY NOT SILENCED: written only on the pipe-failure path or by notifhost as that notice's sender, never by a healthy boot. Source core-agent/src/qrexec-agent/qrexec-agent.c:2458. Jev failure_path 1.00."
+  },
+  {
+   "regex": "^qrexec\\|E\\|[^|]*: the agent stays up with the trigger pipe down: calls from dom0 still work, calls made inside the qube fail; restart the qube",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEW in hf6 (qrexec pipe failure at start, merged 1316a9b1; build-4.3.48.1657), DELIBERATELY NOT SILENCED: written only on the pipe-failure path or by notifhost as that notice's sender, never by a healthy boot. Source core-agent/src/qrexec-agent/qrexec-agent.c:2461. Jev failure_path 1.00."
+  },
+  {
+   "regex": "^qrexec\\|E\\|[^|]*: the pipe failure could not be shown in dom0; it is recorded here only, and the qube powers off",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEW in hf6 (qrexec pipe failure at start, merged 1316a9b1; build-4.3.48.1657), DELIBERATELY NOT SILENCED: written only on the pipe-failure path or by notifhost as that notice's sender, never by a healthy boot. Source core-agent/src/qrexec-agent/qrexec-agent.c:2475. Jev failure_path 1.00."
+  },
+  {
+   "regex": "^qrexec\\|E\\|[^|]*: the pipe failure's notice may have been shown in dom0; the qube powers off",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEW in hf6 (qrexec pipe failure at start, merged 1316a9b1; build-4.3.48.1657), DELIBERATELY NOT SILENCED: written only on the pipe-failure path or by notifhost as that notice's sender, never by a healthy boot. Source core-agent/src/qrexec-agent/qrexec-agent.c:2477. Jev failure_path 0.98."
+  },
+  {
+   "regex": "^qrexec\\|E\\|[^|]*: the power-off was refused: the agent takes the mid-session path",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEW in hf6 (qrexec pipe failure at start, merged 1316a9b1; build-4.3.48.1657), DELIBERATELY NOT SILENCED: written only on the pipe-failure path or by notifhost as that notice's sender, never by a healthy boot. Source core-agent/src/qrexec-agent/qrexec-agent.c:2485. Jev failure_path 1.00."
+  },
+  {
+   "regex": "^qrexec\\|E\\|[^|]*: the episode mark could not be set: an agent restarted by something else may tell this failure once more",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEW in hf6 (qrexec pipe failure at start, merged 1316a9b1; build-4.3.48.1657), DELIBERATELY NOT SILENCED: written only on the pipe-failure path or by notifhost as that notice's sender, never by a healthy boot. Source core-agent/src/qrexec-agent/qrexec-agent.c:2522. Jev failure_path 1.00."
+  },
+  {
+   "regex": "^qrexec\\|E\\|[^|]*: a file that is not ours holds the record's name: this notice is not kept",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEW in hf6 (qrexec pipe failure at start, merged 1316a9b1; build-4.3.48.1657), DELIBERATELY NOT SILENCED: written only on the pipe-failure path or by notifhost as that notice's sender, never by a healthy boot. Source core-agent/src/qrexec-agent/qrexec-agent.c:2563. Jev failure_path 1.00."
+  },
+  {
+   "regex": "^qrexec\\|E\\|[^|]*: a pipe failure record waits, and the per-boot key is unusable: its warning waits for a later start",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEW in hf6 (qrexec pipe failure at start, merged 1316a9b1; build-4.3.48.1657), DELIBERATELY NOT SILENCED: written only on the pipe-failure path or by notifhost as that notice's sender, never by a healthy boot. Source core-agent/src/qrexec-agent/qrexec-agent.c:2675. Jev failure_path 1.00."
+  },
+  {
+   "regex": "^qrexec\\|E\\|[^|]*: the waiting record's warning waits for a start with a sender",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEW in hf6 (qrexec pipe failure at start, merged 1316a9b1; build-4.3.48.1657), DELIBERATELY NOT SILENCED: written only on the pipe-failure path or by notifhost as that notice's sender, never by a healthy boot. Source core-agent/src/qrexec-agent/qrexec-agent.c:2711. Jev failure_path 0.92."
+  },
+  {
+   "regex": "^qrexec\\|E\\|[^|]*: the pipe-failure notice call has not ended after",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEW in hf6 (qrexec pipe failure at start, merged 1316a9b1; build-4.3.48.1657), DELIBERATELY NOT SILENCED: written only on the pipe-failure path or by notifhost as that notice's sender, never by a healthy boot. Source core-agent/src/qrexec-agent/qrexec-agent.c:2728. Jev failure_path 0.97."
+  },
+  {
+   "regex": "^qrexec\\|E\\|[^|]*: the acknowledged record could not be deleted \\(error 0x",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEW in hf6 (qrexec pipe failure at start, merged 1316a9b1; build-4.3.48.1657), DELIBERATELY NOT SILENCED: written only on the pipe-failure path or by notifhost as that notice's sender, never by a healthy boot. Source core-agent/src/qrexec-agent/qrexec-agent.c:2761. Jev failure_path 1.00."
+  },
+  {
+   "regex": "^qrexec\\|W\\|[^|]*: the pipe-failure notice was refused by dom0: not sent again",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEW in hf6 (qrexec pipe failure at start, merged 1316a9b1; build-4.3.48.1657), DELIBERATELY NOT SILENCED: written only on the pipe-failure path or by notifhost as that notice's sender, never by a healthy boot. Source core-agent/src/qrexec-agent/qrexec-agent.c:2778. Jev failure_path 1.00."
+  },
+  {
+   "regex": "^qrexec\\|W\\|[^|]*: the pipe-failure notice was not shown in dom0: sent again in",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEW in hf6 (qrexec pipe failure at start, merged 1316a9b1; build-4.3.48.1657), DELIBERATELY NOT SILENCED: written only on the pipe-failure path or by notifhost as that notice's sender, never by a healthy boot. Source core-agent/src/qrexec-agent/qrexec-agent.c:2783. Jev failure_path 1.00."
+  },
+  {
+   "regex": "^qrexec\\|W\\|[^|]*: the pipe-failure notice is still not shown in dom0: sent again every",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEW in hf6 (qrexec pipe failure at start, merged 1316a9b1; build-4.3.48.1657), DELIBERATELY NOT SILENCED: written only on the pipe-failure path or by notifhost as that notice's sender, never by a healthy boot. Source core-agent/src/qrexec-agent/qrexec-agent.c:2785. Jev failure_path 1.00."
+  },
+  {
+   "regex": "^qrexec\\|E\\|[^|]*: the pipe-failure notice's resend found no sender: not sent again",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEW in hf6 (qrexec pipe failure at start, merged 1316a9b1; build-4.3.48.1657), DELIBERATELY NOT SILENCED: written only on the pipe-failure path or by notifhost as that notice's sender, never by a healthy boot. Source core-agent/src/qrexec-agent/qrexec-agent.c:2805. Jev failure_path 1.00."
+  },
+  {
+   "regex": "^qrexec\\|E\\|[^|]*: trigger pipe not opened: its accept loop ended \\(error 0x",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEW in hf6 (qrexec pipe failure at start, merged 1316a9b1; build-4.3.48.1657), DELIBERATELY NOT SILENCED: written only on the pipe-failure path or by notifhost as that notice's sender, never by a healthy boot. Source core-agent/src/qrexec-agent/qrexec-agent.c:3090. Jev failure_path 1.00."
+  },
+  {
+   "regex": "^qrexec\\|E\\|[^|]*: the trigger pipe's accept loop ended \\(error 0x",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEW in hf6 (qrexec pipe failure at start, merged 1316a9b1; build-4.3.48.1657), DELIBERATELY NOT SILENCED: written only on the pipe-failure path or by notifhost as that notice's sender, never by a healthy boot. Source core-agent/src/qrexec-agent/qrexec-agent.c:3170. Jev failure_path 0.92."
+  },
+  {
+   "regex": "^qrexec\\|E\\|[^|]*: create pipe security descriptor: the trigger pipe is not opened",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEW in hf6 (qrexec pipe failure at start, merged 1316a9b1; build-4.3.48.1657), DELIBERATELY NOT SILENCED: written only on the pipe-failure path or by notifhost as that notice's sender, never by a healthy boot. Source core-agent/src/qrexec-agent/qrexec-agent.c:3646. Jev failure_path 1.00."
+  },
+  {
+   "regex": "^qrexec\\|E\\|[^|]*: the pipe security descriptor came back empty: the trigger pipe is not opened",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEW in hf6 (qrexec pipe failure at start, merged 1316a9b1; build-4.3.48.1657), DELIBERATELY NOT SILENCED: written only on the pipe-failure path or by notifhost as that notice's sender, never by a healthy boot. Source core-agent/src/qrexec-agent/qrexec-agent.c:3653. Jev failure_path 1.00."
+  },
+  {
+   "regex": "^qrexec\\|E\\|[^|]*: create pipe server: the trigger pipe is not opened",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEW in hf6 (qrexec pipe failure at start, merged 1316a9b1; build-4.3.48.1657), DELIBERATELY NOT SILENCED: written only on the pipe-failure path or by notifhost as that notice's sender, never by a healthy boot. Source core-agent/src/qrexec-agent/qrexec-agent.c:3675. Jev failure_path 1.00."
+  },
+  {
+   "regex": "^qrexec\\|E\\|[^|]*: create pipe server thread: the trigger pipe is not opened",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEW in hf6 (qrexec pipe failure at start, merged 1316a9b1; build-4.3.48.1657), DELIBERATELY NOT SILENCED: written only on the pipe-failure path or by notifhost as that notice's sender, never by a healthy boot. Source core-agent/src/qrexec-agent/qrexec-agent.c:3704. Jev failure_path 1.00."
   }
  ],
  "signatures": {
@@ -5244,5 +5694,5 @@
   }
  },
  "version": 1,
- "preaccounted_at": "8320f8fd3348224da3823c0826d56b1a453b8f1c"
+ "preaccounted_at": "c255a70183e89ae84e9b97856a0fb60ce63fcaaa"
 }
