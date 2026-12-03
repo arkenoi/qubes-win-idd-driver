@@ -5206,6 +5206,12 @@ static int BridgeMain()
     struct ListedToast { uint32_t id; std::wstring aumid, app, title, body; bool listed, windowOnly; };
     std::unordered_map<uint32_t, ListedToast> awaited;
     bool verdictWoke = false;
+    // Answered: the classifier's verdict is stored, or - not allowlisted - its record left pending (the agent's claim).
+    // An allowlisted record is BORN bridge, so its record says nothing: taken on every verdict pass, it would count a
+    // pass each time and, at kVerdictMaxPasses, go to dom0 without a plan (ToastActListingDecide's ForwardBlind).
+    auto AwaitAnswered = [](ListedToast const& t) {
+        return VerdictKnown(t.id) || (!t.listed && g_hold && HoldPeek(t.id) != TH_VERDICT_PENDING);
+    };
     ULONGLONG lastListTick = 0;
 
     for (;;)
@@ -5424,7 +5430,7 @@ static int BridgeMain()
             verdictWoke = false;
             bool any = false;
             for (auto const& kv : awaited)
-                if (VerdictKnown(kv.first) || (g_hold && HoldPeek(kv.first) != TH_VERDICT_PENDING)) { any = true; break; }
+                if (AwaitAnswered(kv.second)) { any = true; break; }
             fastVerdict = any && primed && !toastSignaled && !walRetryDue;
         }
         bool doList = !anyPush || toastSignaled || walRetryDue || fastVerdict;
@@ -5455,9 +5461,9 @@ static int BridgeMain()
                 list = ListToastsOrDepart(listener, &departed);
                 if (departed) continue;   // the loop top reads the stop file or the agent's mutex and leaves
                 listN = list.Size();
+                failStreak = 0;   // a good listing ends a streak; a verdict pass lists nothing
             }
             listFetchAt = GetTickCount64();
-            failStreak = 0;
             // First good poll after a failed baseline: seed `seen` with the whole current center
             // and forward NOTHING this pass (the backlog predates us). This is the legacy `primed`
             // guard, mirrored, so a failed baseline can never replay the backlog to dom0.
@@ -5504,16 +5510,18 @@ static int BridgeMain()
                 std::vector<ListedToast> cands;
                 if (fastVerdict)
                 {
+                    std::vector<uint32_t> gone;
                     for (auto const& kv : awaited)
-                        if (!seen.count(kv.first) && (VerdictKnown(kv.first) || (g_hold && HoldPeek(kv.first) != TH_VERDICT_PENDING)))
+                        if (!seen.count(kv.first) && AwaitAnswered(kv.second))
                         {
                             // Only while the guest still holds it: a toast its app withdrew after the listing is not sent (the
-                            // re-listing this pass replaces would not have found it); the next listing drops it from `awaited`.
+                            // re-listing this pass replaces would not have found it).
                             bool held = false;
                             try { held = listener.GetNotification(kv.first) != nullptr; } catch (...) {}
                             if (held) cands.push_back(kv.second);
-                            else BLog(L"await id=%u: no longer in the guest's center when its verdict landed - not sent", kv.first);
+                            else { gone.push_back(kv.first); BLog(L"await id=%u: no longer in the guest's center when its verdict landed - not sent", kv.first); }
                         }
+                    for (uint32_t id : gone) awaited.erase(id);
                 }
                 else for (auto const& un : list)
                 {
