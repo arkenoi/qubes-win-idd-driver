@@ -5962,12 +5962,12 @@ static DWORD WINAPI RelayPump(LPVOID p)
 #define PIPE_FAILURE_RECORD       L"Q:\\Qubes State\\qrexec-pipe-failure.txt"
 #define PIPE_FAILURE_SENDER_MUTEX L"Global\\QubesQrexecPipeFailureSender"
 
-// A QWORD into the per-boot key. Volatile: the key exists already, and the option never makes it persistent.
+// A QWORD into the per-boot key, which the agent made. OPENED, never created: a volatile create of the full path makes
+// every missing key on it volatile, the Qubes Tools configuration key included (build-4.3.48.1657's clean installs).
 static bool HelloKeyWriteQword(const wchar_t* name, uint64_t value)
 {
     HKEY k = nullptr;
-    LSTATUS s = RegCreateKeyExW(HKEY_LOCAL_MACHINE, QREXEC_HELLO_BOOT_KEY, 0, nullptr, REG_OPTION_VOLATILE,
-                                KEY_SET_VALUE | KEY_WOW64_64KEY, nullptr, &k, nullptr);
+    LSTATUS s = RegOpenKeyExW(HKEY_LOCAL_MACHINE, QREXEC_HELLO_BOOT_KEY, 0, KEY_SET_VALUE | KEY_WOW64_64KEY, &k);
     if (s == ERROR_SUCCESS)
     {
         s = RegSetValueExW(k, name, 0, REG_QWORD, reinterpret_cast<const BYTE*>(&value), sizeof(value));

@@ -791,10 +791,17 @@ $script:TaskName = 'QwtImprovedSetup'
 # entry and again before every QrexecAgent start; a failure is one ERROR line and the stage goes on.
 function New-QrexecHelloBootKey {
     param([Parameter(Mandatory)][string]$Site)
-    $sub = 'SOFTWARE\Invisible Things Lab\Qubes Tools\QrexecHelloThisBoot'
+    # THE PARENT PERSISTENT, ONLY THE LEAF VOLATILE. RegCreateKeyEx creates every missing key of a path with the options
+    # it is given, so one volatile create of the full path on a clean guest - no Qubes Tools key yet - made
+    # 'Invisible Things Lab' and 'Qubes Tools' volatile: the MSI then wrote QWT's whole configuration into keys that
+    # vanish at the next restart, and every clean install of build-4.3.48.1657 ended in Windows recovery.
     try {
         $hklm = [Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive]::LocalMachine, [Microsoft.Win32.RegistryView]::Registry64)
-        $key = $hklm.CreateSubKey($sub, [Microsoft.Win32.RegistryKeyPermissionCheck]::ReadWriteSubTree, [Microsoft.Win32.RegistryOptions]::Volatile)
+        $parent = $hklm.CreateSubKey($script:InstallResumeKey)
+        if ($null -eq $parent) { throw 'CreateSubKey of the Qubes Tools key returned no key' }
+        try {
+            $key = $parent.CreateSubKey('QrexecHelloThisBoot', [Microsoft.Win32.RegistryKeyPermissionCheck]::ReadWriteSubTree, [Microsoft.Win32.RegistryOptions]::Volatile)
+        } finally { $parent.Close() }
         if ($null -eq $key) { throw 'CreateSubKey returned no key' }
         try {
             if ($null -eq $key.GetValue('Boot', $null)) {
