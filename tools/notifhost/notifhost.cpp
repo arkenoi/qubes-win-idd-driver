@@ -236,6 +236,10 @@ static std::vector<uint32_t> g_etwIds;  // ids from ETW records since the main l
 // A wake that asks for a listing (a verdict landed, a dismissal to apply, the push source or the connection changed).
 // The ETW thread's wake does NOT: the main loop decides from the queued ids.
 static volatile LONG g_listWanted = 0;
+// A verdict landed (VerdictStorePut). The main loop sends the toasts that waited for it from what their listing kept,
+// without listing again (owner 2026-12-03: «send it immediately when the verdict arrives»); it lists only when no kept
+// toast has its answer.
+static volatile LONG g_verdictWake = 0;
 
 // Agent-liveness check - a BACKUP only. The agent's shutdown writes the ProgramData stop file
 // (NotifBridgeRequestStop), which the main loop polls every pass; THAT is the primary channel.
@@ -2217,8 +2221,8 @@ static void VerdictStorePut(uint32_t id, int route, ToastActPlan const& plan, st
     // Only where forwarding exists (seamless mode: the hold) and only when THIS claim turned the record window for want
     // of the connection (Opus audit of 6b680299, N4): a record already decided needs nothing from here.
     if (forDom0 && dead && wrote && HoldSeamless()) InterlockedExchange(&g_needConnX, 1);
-    InterlockedExchange(&g_listWanted, 1);
-    if (g_mainWake) SetEvent(g_mainWake);   // a toast may be waiting for this verdict: re-list now, not on a tick
+    InterlockedExchange(&g_verdictWake, 1);
+    if (g_mainWake) SetEvent(g_mainWake);   // a toast may be waiting for this verdict: sent now, not on a tick
 }
 // Returns true and fills *out when a verdict exists. Otherwise counts this pass. The count decides only where NOBODY
 // ELSE CAN: with the agent's hold running (HoldAgentWatches) a non-allowlisted toast is never given up by it - the agent
@@ -2240,6 +2244,14 @@ static bool VerdictLookup(uint32_t id, VerdictEntry* out, int* passes)
     if (g_verdict.passes.size() > 4096) g_verdict.passes.clear();   // bounded independently of route
     *passes = ++g_verdict.passes[id];
     return false;
+}
+
+// Whether the classifier has answered for `id` - read-only: VerdictLookup counts a pass on a miss.
+static bool VerdictKnown(uint32_t id)
+{
+    if (!g_verdict.init) return false;
+    CsGuard g(&g_verdict.lock);
+    return g_verdict.route.count(id) != 0;
 }
 
 // A decided toast keeps nothing: its id is marked seen by the caller and will never be looked up
@@ -5189,6 +5201,11 @@ static int BridgeMain()
     }
     bool consentChanged = true;   // checked once at entry, then on every change of its keys
     bool retryPending = false;    // the last listing left a toast UNSEEN for a retry (verdict pending / forward failed)
+    // A toast listed while its verdict was pending, as its listing read it: the verdict's wake routes and sends it from
+    // here (no fetch, no per-toast reads). Erased when routed; a listing drops the ids that left the center.
+    struct ListedToast { uint32_t id; std::wstring aumid, app, title, body; bool listed, windowOnly; };
+    std::unordered_map<uint32_t, ListedToast> awaited;
+    bool verdictWoke = false;
     ULONGLONG lastListTick = 0;
 
     for (;;)
@@ -5398,10 +5415,22 @@ static int BridgeMain()
         const bool walRetryDue = (walRetryAt != 0 && now >= walRetryAt);
         const bool walTriggered = pushHit || walRetryDue;
         bool sawNew = false;
-        bool doList = !anyPush || toastSignaled || walRetryDue;
+        // A VERDICT LANDED: the toasts kept in `awaited` that now have one are routed and sent from what their listing read
+        // - no fetch, no per-toast reads - unless something else asked for a listing, which routes them too. A verdict for
+        // a toast no listing has kept yet (it landed before the listing reached it) needs nothing: that listing routes it.
+        bool fastVerdict = false;
+        if (verdictWoke)
+        {
+            verdictWoke = false;
+            bool any = false;
+            for (auto const& kv : awaited)
+                if (VerdictKnown(kv.first) || (g_hold && HoldPeek(kv.first) != TH_VERDICT_PENDING)) { any = true; break; }
+            fastVerdict = any && primed && !toastSignaled && !walRetryDue;
+        }
+        bool doList = !anyPush || toastSignaled || walRetryDue || fastVerdict;
         // What asked for this listing (rest-zero M1: in the ~90 s after a toast burst a system thread in this process woke
         // ~80/s; the LIST lines say how many listings ran then and why). One line per listing - none at rest.
-        const wchar_t* listTrig = pushHit ? L"etw" : walRetryDue ? L"retry" : toastSignaled ? L"wake" : L"floor";
+        const wchar_t* listTrig = fastVerdict ? L"verdict" : pushHit ? L"etw" : walRetryDue ? L"retry" : toastSignaled ? L"wake" : L"floor";
         UINT listN = 0;
         const ULONGLONG listT0 = GetTickCount64();
         ULONGLONG listFetchAt = 0, listItemsAt = 0;   // LISTCOST: the pass in parts - fetch, per-toast work, send
@@ -5415,9 +5444,13 @@ static int BridgeMain()
         try
         {
             bool departed = false;
-            auto list = ListToastsOrDepart(listener, &departed);
-            if (departed) continue;   // the loop top reads the stop file or the agent's mutex and leaves
-            listN = list.Size();
+            winrt::Windows::Foundation::Collections::IVectorView<WinUserNotification> list{ nullptr };   // null on a verdict pass
+            if (!fastVerdict)
+            {
+                list = ListToastsOrDepart(listener, &departed);
+                if (departed) continue;   // the loop top reads the stop file or the agent's mutex and leaves
+                listN = list.Size();
+            }
             listFetchAt = GetTickCount64();
             failStreak = 0;
             // First good poll after a failed baseline: seed `seen` with the whole current center
@@ -5461,7 +5494,16 @@ static int BridgeMain()
                                       : L"MODE non-seamless - every toast takes the window path");
                     }
                 }
-                for (auto const& un : list)
+                // TWO STAGES: reading a listed toast (once per listing), then routing it. A verdict pass skips the first: it
+                // routes the kept toasts whose answer landed, from what their listing read.
+                std::vector<ListedToast> cands;
+                if (fastVerdict)
+                {
+                    for (auto const& kv : awaited)
+                        if (!seen.count(kv.first) && (VerdictKnown(kv.first) || (g_hold && HoldPeek(kv.first) != TH_VERDICT_PENDING)))
+                            cands.push_back(kv.second);
+                }
+                else for (auto const& un : list)
                 {
                     uint32_t id = un.Id();
                     if (seen.count(id)) continue;
@@ -5519,6 +5561,16 @@ static int BridgeMain()
                         BLog(L"skip id=%u aumid=%s title='%s' (window path; non-seamless mode)", id, aumid.c_str(), title.c_str());
                         continue;
                     }
+                    cands.push_back({ id, aumid, app, title, (sep == std::wstring::npos) ? std::wstring() : tb.substr(sep + 1), listed, windowOnly });
+                }
+                for (auto const& c : cands)
+                {
+                    const uint32_t id = c.id;
+                    const std::wstring& aumid = c.aumid;
+                    const std::wstring& app = c.app;
+                    const std::wstring& title = c.title;
+                    const bool listed = c.listed, windowOnly = c.windowOnly;
+                    const bool wasAwaited = awaited.erase(id) != 0;   // put back below while its verdict is still pending
                     VerdictEntry ve;          // the classifier's verdict + action plan, when it has one (else window, no actions)
                     bool blind = false;       // an allowlisted toast forwarded without a verdict (the shortcut's contract, loud)
                     {
@@ -5572,6 +5624,9 @@ static int BridgeMain()
                         {
                             // No verdict yet. Leave it UNSEEN so the next pass reconsiders it; this is the same retry that
                             // already stops a failed forward from dropping a toast. Nothing blocks and nothing is lost.
+                            // KEPT: its verdict's wake sends it from here. Said once, at the listing that first kept it.
+                            awaited[id] = c;
+                            if (wasAwaited) { retryPending = true; continue; }
                             if (agentWatches && !listed)
                                 BLog(L"await id=%u aumid=%s (verdict pending: the classifier's answer or the agent's claim decides it)", id, aumid.c_str());
                             else
@@ -5641,7 +5696,7 @@ static int BridgeMain()
                     // too (its default click only if the activator was already cached: the plan never waited for it).
                     NewToast nt;
                     nt.id = id; nt.aumid = aumid; nt.app = app; nt.title = title;
-                    nt.body = (sep == std::wstring::npos) ? L"" : tb.substr(sep + 1);
+                    nt.body = c.body;
                     nt.allowlisted = listed;
                     nt.verdictTick = ve.putTick;   // 0 when VerdictLookup missed (blind): ve keeps its initialiser
                     if (!blind) { nt.row = ve.row; if (ve.route == ToastRouteBridge && ve.plan.ok) { nt.plan = ve.plan; nt.clsid = ve.clsid; } }
@@ -5785,17 +5840,20 @@ static int BridgeMain()
                         BLog(L"ANOMALY id=%u: a toast with choice buttons went to dom0 without them, the choice is lost", e.id);
                 }
             }
+            if (!fastVerdict)   // a verdict pass fetched nothing: what left the center is read by the next listing
             {
                 std::unordered_set<uint32_t> listed;
                 for (auto const& un : list) listed.insert(un.Id());
                 HoldMarkUnlisted(listed);
+                for (auto it = awaited.begin(); it != awaited.end(); )
+                { if (listed.count(it->first)) ++it; else it = awaited.erase(it); }
             }
             // bound the seen-set: INTERSECT with what is still in the center. A plain rebuild
             // from the center would re-mark ids deliberately left unseen for the fail-open
             // retry (silently cancelling it); intersection only ever DROPS ids that left the
             // center, so retry candidates stay unseen and the bound still holds (the result
             // is no larger than the center listing).
-            if (seen.size() > 500)
+            if (seen.size() > 500 && !fastVerdict)
             {
                 std::unordered_set<uint32_t> keep;
                 for (auto const& un : list)
@@ -5915,6 +5973,7 @@ static int BridgeMain()
             // A push, the agent's claim, or queued work that asked for a listing (g_listWanted). The ETW thread's wake
             // alone does not: the queued ids decide at the top of the next pass.
             toastSignaled = (k == iToast && toastEvt) || (k == iClaim && g_holdClaimEvt) || (InterlockedExchange(&g_listWanted, 0) != 0);
+            if (InterlockedExchange(&g_verdictWake, 0) != 0) verdictWoke = true;
             if (k == iStop && stopChg) FindNextChangeNotification(stopChg);           // the stop file is read at the top
             if (k == iCons && consentEvt) consentChanged = true;
             MSG msg;
