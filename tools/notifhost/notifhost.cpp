@@ -4987,7 +4987,10 @@ static int BridgeMain()
     // (default-not-carried) loses what dom0 did not get. Kept, it would later take the slot as a hidden banner anyway.
     // A WINDOW-path toast is not touched: «let it wait just like windows does» - it waits in the one slot as on Windows.
     auto releaseSlot = [&listener](uint32_t id) {
-        try { listener.RemoveNotification(id); BLog(L"SLOT id=%u released: removed from the guest after the dom0 ack", id); }
+        // ms=: the call runs on the listing thread, inside the pass that sent the toast (passes 3.9-5.0 s with it, 0.7-8.2 s
+        // without it, win11r 12-03 - whole-second stamps cannot say what it adds).
+        const ULONGLONG t0 = GetTickCount64();
+        try { listener.RemoveNotification(id); BLog(L"SLOT id=%u released: removed from the guest after the dom0 ack ms=%llu", id, GetTickCount64() - t0); }
         catch (winrt::hresult_error const& e) { BLogE(L"SLOT id=%u not released: RemoveNotification threw 0x%08lX", id, (unsigned long)e.code().value); }
         catch (...) { BLogE(L"SLOT id=%u not released: RemoveNotification threw", id); }
     };
