@@ -613,8 +613,10 @@ SEEN (win11r-open 2026-12-03, build b84bb4bf): with a bridge-added `open` button
 saw TWO Open buttons - so dom0's daemon shows the `default` action as a visible "Open" button, and the added one was
 removed. The owner clicked the left one on CLICK-OPEN-1 and the bridge carried it out (`ACTION id=20 key=default` ->
 `ACTEXEC ... result=OK`, the same second); that build logged both buttons as `default`, so which one it was is inferred
-from list order. NOT YET MEASURED: a click on the single Open button of a build without the added one. A click on the
-body itself only closes the notification. A toast with no carried body click has no Open button.
+from list order. MEASURED (win11r-flush 2026-12-03, build a76ec6f8, no added button): CLICK-OPEN-2 (`actions=default:com`)
+showed the owner ONE Open button; their click: `ACTION id=20 key=default` -> `ACTEXEC ... result=OK`, the same second. A
+click on the body itself only closes the notification. A toast with no carried body click has no Open button.
+Confirmed by the owner 2026-12-03 as written.
 
 **Current state, 2026-11-25 - not decisions.** Rows marked "measured" come from the bridge's `CLASSIFY`/`SENT` lines in
 the rig's run data; the rest are read from `tools/notifhost/toastactions.h` and not yet seen on a guest.
@@ -723,7 +725,7 @@ agent's 60 s `QGANOTIFNOTREADY` ERROR stays for it (Jev 0.49 against 0.49, no ve
 **Amended by the owner, 2026-12-03 (the banner slot):** «so the slot is freed if it occupant went out the dom0 way,
 and thats it. we keep the long hold as residue», «we just dismiss everything dom0 routed early», «i think we should not
 implement the whole thing for fallback toast path. let it wait just like windows does», and «the decision stands long
-term».
+term». This wording confirmed by the owner, 2026-12-03.
 - The shell has one banner window for normal toasts; a toast queued behind the banner in it waits until that banner
   leaves. A forwarded toast's banner is never mapped, yet it held that slot as a hidden banner (95-132 s on Win11
   runs, minutes on Win10).
