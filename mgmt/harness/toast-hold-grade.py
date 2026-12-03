@@ -1244,6 +1244,7 @@ class Grader:
         self.bridge = parse_bridge(self.bridge_lines, self.ref_now, self.guest_tz)
         self.run_level()
         summary = []
+        prev_cls = None   # the class of the toast fired just before: the banner ahead (ADR-toasts 13 residue split)
         for f in self.fires:
             label = f["label"]
             cls, text = self.grade_fire(f) if clock_ok else ("INSTRUMENT", "clock not tied - see CLOCK")
@@ -1255,12 +1256,18 @@ class Grader:
                   and (mid := re.search(r"\bid=(\d+)\b", text))
                   and any(f"QGATOASTNOBANNER id={mid.group(1)} " in l and "claim bound 115500 ms" in l and "claim window->bridge WON by the agent" in l
                           for l in self.agent_lines)):
-                # The toast Windows never showed, claimed for dom0 at the no-banner cap (QGATOASTNOBANNER): the shape of
-                # TOASTNOBANNERCLAIMSQUEUED, deferred past this acceptance by the owner 2026-12-03. Measured: every FAIL of
+                # The toast Windows never showed, claimed for dom0 at the no-banner cap (QGATOASTNOBANNER). Measured: every FAIL of
                 # win10-thold-46888209700-20261202-145727 at the 115.5 s cap (S3i-2, S3ii-1, S3iii-2, S3iv-1) is this line plus
                 # OK-BRIDGED. Only the cap: S2 there was claimed at its 4.5 s bound with nothing ahead - not this record, a FAIL.
                 # The id is the bridge's notification id, unique within one run.
-                self.row(label, f"DEFERRED TOASTNOBANNERCLAIMSQUEUED (owner 2026-12-03): claimed for dom0 at the no-banner cap - {text}")
+                # ADR-toasts 13, the banner slot (owner 2026-12-03): behind a banner SHOWN in a guest window the toast waits,
+                # as on Windows - the accepted residue, a row that does not gate. Behind a toast that went to dom0 it is a
+                # FAIL: the bridge removes a forwarded toast from the guest on dom0's ack, which frees the slot. The banner
+                # ahead is the toast fired just before this one; OK-WINDOW is the only class that says it was shown.
+                if prev_cls == "OK-WINDOW":
+                    self.row(label, f"RESIDUE ADR-toasts 13 (owner 2026-12-03): queued behind a shown banner, claimed for dom0 at the no-banner cap - {text}")
+                else:
+                    self.row(label, f"FAIL queued behind a toast that went to dom0 ({prev_cls or 'none fired before it'}), whose slot ADR-toasts 13 frees on dom0's ack, yet claimed for dom0 at the no-banner cap - {text} (expected {exp})")
             elif gating:
                 if exp is None:
                     self.row(label, f"INSTRUMENT no expectation for label {label} on hold_build={self.hold_build}: {text}")
@@ -1271,6 +1278,7 @@ class Grader:
             else:
                 self.row(label, f"INFO {text} (hint {CONTROL_INFO_HINT.get(label, '-')})")
             summary.append(f"{label}={cls}")
+            prev_cls = cls
         if self.hold_build == 0:
             missing = [l for l in GATING[0] if l not in {f['label'] for f in self.fires}]
             bad = [l for (l, t) in self.rows if l in GATING[0] and not t.startswith("PASS")]

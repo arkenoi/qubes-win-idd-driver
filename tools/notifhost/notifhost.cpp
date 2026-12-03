@@ -4965,8 +4965,9 @@ static int BridgeMain()
         return 3;
     }
 
-    // SLOT RELEASE (experiment exp/slot-release, owner 2026-12-03: «narrow down the case by releasing the slot
-    // immediately after the banner was sent to dom0»; the ADR is amended once this is proven). A forwarded toast's
+    // SLOT RELEASE (docs/ADR-toasts.md 13, the banner slot; owner 2026-12-03: «narrow down the case by releasing the
+    // slot immediately after the banner was sent to dom0», «the slot is freed if it occupant went out the dom0 way,
+    // and thats it»). A forwarded toast's
     // guest banner is never mapped, yet it holds the shell's banner slot: a toast fired behind it waits until that
     // hidden banner leaves - 95-132 s on Win11 runs, minutes on Win10 (findings/issues.md TOASTNOBANNERCLAIMSQUEUED).
     // Once dom0 has acknowledged the toast, its guest copy is removed. dom0 keeps the notification (the bridge sends

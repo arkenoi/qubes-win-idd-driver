@@ -718,6 +718,9 @@ term».
   behind it waits, as on Windows. Past the no-banner scan's bounds the queued toast is claimed and goes to dom0
   ("Claim, no timer" below), and is then removed from the guest like any forwarded toast. That long hold is the
   accepted residue, not a defect.
+- §5's sync has nothing left to sync for a forwarded toast: it is gone from the guest's Notification Center from
+  dom0's ack on, dismissed in dom0 or not, and dom0's copy is the only one. A toast missed in dom0 is not kept in the
+  guest either (before, an expiry in dom0 left the guest record).
 - Not built, by decision: pressing a window-path toast's card in the Notification Center so its banner can leave
   early, and keeping its frame in dom0 (probed feasible on Win11, 2026-12-03).
 
