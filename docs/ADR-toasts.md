@@ -609,11 +609,12 @@ the daemon invokes alike, `default` included (qubes-notification-proxy `notifica
 source), so a click on the body is never invoked by dom0's daemon. "Requested the body click" is the plan's
 `hasDefault`: the toast's own `launch`/`activationType` gave a click the bridge can carry (protocol with a launchable
 URI, or foreground through a known activator); such a toast is sent with the action `default`, label `Open`.
-MEASURED (win11r-open 2026-12-03): dom0's daemon shows that `default` action as a visible button labelled "Open". A
-second, bridge-added `open` button (build b84bb4bf) showed the owner two Open buttons and was removed; the owner clicked
-the left one on CLICK-OPEN-1 (`actions=default:com`) and the bridge carried it out (`ACTION id=20 key=default` ->
-`ACTEXEC ... result=OK`, the same second). So the Open button is the `default` action; a click on the body itself still
-only closes the notification. A toast with no carried body click has no Open button.
+SEEN (win11r-open 2026-12-03, build b84bb4bf): with a bridge-added `open` button on the wire beside `default`, the owner
+saw TWO Open buttons - so dom0's daemon shows the `default` action as a visible "Open" button, and the added one was
+removed. The owner clicked the left one on CLICK-OPEN-1 and the bridge carried it out (`ACTION id=20 key=default` ->
+`ACTEXEC ... result=OK`, the same second); that build logged both buttons as `default`, so which one it was is inferred
+from list order. NOT YET MEASURED: a click on the single Open button of a build without the added one. A click on the
+body itself only closes the notification. A toast with no carried body click has no Open button.
 
 **Current state, 2026-11-25 - not decisions.** Rows marked "measured" come from the bridge's `CLASSIFY`/`SENT` lines in
 the rig's run data; the rest are read from `tools/notifhost/toastactions.h` and not yet seen on a guest.
