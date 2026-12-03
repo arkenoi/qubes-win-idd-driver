@@ -1244,7 +1244,7 @@ class Grader:
         self.bridge = parse_bridge(self.bridge_lines, self.ref_now, self.guest_tz)
         self.run_level()
         summary = []
-        prev_cls = None   # the class of the toast fired just before: the banner ahead (ADR-toasts 13 residue split)
+        prev_banner = None   # the last earlier toast with a banner: "show" or "suppressed" (ADR-toasts 13 residue split)
         for f in self.fires:
             label = f["label"]
             cls, text = self.grade_fire(f) if clock_ok else ("INSTRUMENT", "clock not tied - see CLOCK")
@@ -1261,13 +1261,14 @@ class Grader:
                 # OK-BRIDGED. Only the cap: S2 there was claimed at its 4.5 s bound with nothing ahead - not this record, a FAIL.
                 # The id is the bridge's notification id, unique within one run.
                 # ADR-toasts 13, the banner slot (owner 2026-12-03): behind a banner SHOWN in a guest window the toast waits,
-                # as on Windows - the accepted residue, a row that does not gate. Behind a toast that went to dom0 it is a
-                # FAIL: the bridge removes a forwarded toast from the guest on dom0's ack, which frees the slot. The banner
-                # ahead is the toast fired just before this one; OK-WINDOW is the only class that says it was shown.
-                if prev_cls == "OK-WINDOW":
+                # as on Windows - the accepted residue, a row that does not gate. Behind a suppressed banner (a toast that
+                # went to dom0) it is a FAIL: the bridge removes a forwarded toast from the guest on dom0's ack, which frees
+                # the slot. The slot's occupant is the last earlier toast that HAD a banner, not the one fired just before:
+                # on win10-thold-46888209700 the shown S3iii-1 held the slot 5.6 min, past S3iii-2 and S3iv-1, both claimed.
+                if prev_banner == "show":
                     self.row(label, f"RESIDUE ADR-toasts 13 (owner 2026-12-03): queued behind a shown banner, claimed for dom0 at the no-banner cap - {text}")
                 else:
-                    self.row(label, f"FAIL queued behind a toast that went to dom0 ({prev_cls or 'none fired before it'}), whose slot ADR-toasts 13 frees on dom0's ack, yet claimed for dom0 at the no-banner cap - {text} (expected {exp})")
+                    self.row(label, f"FAIL queued behind a {prev_banner or 'missing'} banner, a slot ADR-toasts 13 frees on dom0's ack, yet claimed for dom0 at the no-banner cap - {text} (expected {exp})")
             elif gating:
                 if exp is None:
                     self.row(label, f"INSTRUMENT no expectation for label {label} on hold_build={self.hold_build}: {text}")
@@ -1278,7 +1279,8 @@ class Grader:
             else:
                 self.row(label, f"INFO {text} (hint {CONTROL_INFO_HINT.get(label, '-')})")
             summary.append(f"{label}={cls}")
-            prev_cls = cls
+            if (dm := re.search(r"\bdecisions=(\S+)", text)) and "hwnd=" in text:
+                prev_banner = "show" if "show" in dm.group(1) else "suppressed"
         if self.hold_build == 0:
             missing = [l for l in GATING[0] if l not in {f['label'] for f in self.fires}]
             bad = [l for (l, t) in self.rows if l in GATING[0] and not t.startswith("PASS")]
