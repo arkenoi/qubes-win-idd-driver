@@ -4965,6 +4965,20 @@ static int BridgeMain()
         return 3;
     }
 
+    // SLOT RELEASE (experiment exp/slot-release, owner 2026-12-03: «narrow down the case by releasing the slot
+    // immediately after the banner was sent to dom0»; the ADR is amended once this is proven). A forwarded toast's
+    // guest banner is never mapped, yet it holds the shell's banner slot: a toast fired behind it waits until that
+    // hidden banner leaves - 95-132 s on Win11 runs, minutes on Win10 (findings/issues.md TOASTNOBANNERCLAIMSQUEUED).
+    // Once dom0 has acknowledged the toast, its guest copy is removed. Nothing the user can act on is lost: dom0
+    // keeps the notification (the bridge sends dom0 no close for a toast that leaves the listing) and its buttons run
+    // from the bridge's own action table (ADR-toasts 11), never through the guest banner. Stored runs (Win11 n=8,
+    // History.Clear by app) showed the queued banner 0-7 s after the first toast's removal.
+    auto releaseSlot = [&listener](uint32_t id) {
+        try { listener.RemoveNotification(id); BLog(L"SLOT id=%u released: removed from the guest after the dom0 ack", id); }
+        catch (winrt::hresult_error const& e) { BLogE(L"SLOT id=%u not released: RemoveNotification threw 0x%08lX", id, (unsigned long)e.code().value); }
+        catch (...) { BLogE(L"SLOT id=%u not released: RemoveNotification threw", id); }
+    };
+
     auto allow = ReadAllowlist();
     {
         std::wstring joined;
@@ -5685,7 +5699,7 @@ static int BridgeMain()
                         // this bridge dies (a `bridge` without the ack is reopened on bridge death: nobody knows whether
                         // dom0 has it). The classifier's verdict is forgotten only now that the toast is done.
                         // One FWDWAIT per id: the batch shares a send, but each toast's verdict was stored at its own tick.
-                        if (ok) for (auto const& e : plain) { seen.insert(e.id); fwdFails.erase(e.id); VerdictForget(e.id); owned.erase(e.id); givenBack.erase(e.id); HoldVerdict(e.id, TH_VERDICT_FORWARDED, false); FwdWaitLog(e.id, e.verdictTick, tSend, tAck); }
+                        if (ok) for (auto const& e : plain) { seen.insert(e.id); fwdFails.erase(e.id); VerdictForget(e.id); owned.erase(e.id); givenBack.erase(e.id); HoldVerdict(e.id, TH_VERDICT_FORWARDED, false); FwdWaitLog(e.id, e.verdictTick, tSend, tAck); releaseSlot(e.id); }
                         else { for (auto const& e : plain) capFailed(e.id); retryPending = true; }
                         BLog(L"SENT coalesced x%u: %s%s", (UINT)plain.size(), ok ? L"OK" : L"FAIL",
                              ok ? L"" : L" (unseen, retried)");
@@ -5717,7 +5731,7 @@ static int BridgeMain()
                     bool ok = ForwardText(e.title, e.body.empty() ? e.app : e.body, e.id, NotifyKind::Info, actions, &seq);
                     const ULONGLONG tAck = GetTickCount64();
                     uint32_t dom0Id = 0;
-                    if (ok) { seen.insert(e.id); fwdFails.erase(e.id); VerdictForget(e.id); owned.erase(e.id); givenBack.erase(e.id); HoldVerdict(e.id, TH_VERDICT_FORWARDED, false); FwdWaitLog(e.id, e.verdictTick, tSend, tAck); }
+                    if (ok) { seen.insert(e.id); fwdFails.erase(e.id); VerdictForget(e.id); owned.erase(e.id); givenBack.erase(e.id); HoldVerdict(e.id, TH_VERDICT_FORWARDED, false); FwdWaitLog(e.id, e.verdictTick, tSend, tAck); releaseSlot(e.id); }
                     else { capFailed(e.id); retryPending = true; }
                     if (withActions)
                     {
