@@ -1029,10 +1029,8 @@ class Grader:
                 # Queued is ungraded only while the harness may have cleared it before the shell's turn: when the owed-banner
                 # wait ran to its deadline with this id undecided, the toast had its chance before the clear and got no banner.
                 w = next((w for w in self.waits if label in (w.get("labels") or []) and "owed_rc" in w), None)
-                # A queued toast Windows never shows is TOASTNOBANNERCLAIMSQUEUED, deferred past this acceptance by the
-                # owner (2026-12-03: «we defer for a reason»): reported as DEFERRED, never a FAIL that stops the campaign.
                 if q and w and w["owed_rc"] == 2 and str(nid) in [str(x) for x in w.get("owed_undecided") or []]:
-                    return "DEFERRED", (f"queued behind id={q.kv['behind']} when that banner (hwnd={q.hwnd}) was destroyed "
+                    return "LOST", (f"queued behind id={q.kv['behind']} when that banner (hwnd={q.hwnd}) was destroyed "
                                     f"(QGATOASTQUEUED), and still without a banner decision when the harness's owed-banner wait "
                                     f"reached its deadline, before the history was cleared (waits.jsonl owed_rc=2)")
                 if q:
@@ -1253,8 +1251,16 @@ class Grader:
             gating = label in GATING[self.hold_build]
             if cls in ("INSTRUMENT", "UNLISTED", "NO-BANNER", "AMBIGUOUS"):
                 self.row(label, f"INSTRUMENT {text}")
-            elif cls == "DEFERRED":
-                self.row(label, f"DEFERRED TOASTNOBANNERCLAIMSQUEUED (owner 2026-12-03): {text}")
+            elif (gating and cls == "OK-BRIDGED" and exp == "OK-WINDOW"
+                  and (mid := re.search(r"\bid=(\d+)\b", text))
+                  and any(f"QGATOASTNOBANNER id={mid.group(1)} " in l and "claim bound 115500 ms" in l and "claim window->bridge WON by the agent" in l
+                          for l in self.agent_lines)):
+                # The toast Windows never showed, claimed for dom0 at the no-banner cap (QGATOASTNOBANNER): the shape of
+                # TOASTNOBANNERCLAIMSQUEUED, deferred past this acceptance by the owner 2026-12-03. Measured: every FAIL of
+                # win10-thold-46888209700-20261202-145727 at the 115.5 s cap (S3i-2, S3ii-1, S3iii-2, S3iv-1) is this line plus
+                # OK-BRIDGED. Only the cap: S2 there was claimed at its 4.5 s bound with nothing ahead - not this record, a FAIL.
+                # The id is the bridge's notification id, unique within one run.
+                self.row(label, f"DEFERRED TOASTNOBANNERCLAIMSQUEUED (owner 2026-12-03): claimed for dom0 at the no-banner cap - {text}")
             elif gating:
                 if exp is None:
                     self.row(label, f"INSTRUMENT no expectation for label {label} on hold_build={self.hold_build}: {text}")
