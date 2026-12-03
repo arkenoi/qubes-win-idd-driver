@@ -2510,12 +2510,13 @@ static void ShadowClassifyWork(ShadowJob& j)
              j.id, src, etw, verdict, (DWORD)(GetTickCount64() - t0), signals.c_str(), corr, ToastActSlug(plan).c_str(),
              actSrc, plan.defaultNote ? L" default-not-carried=" : L"", plan.defaultNote ? plan.defaultNote : L"",
              clean ? L"" : L" - classification FAILED: no clean payload, fail-open window verdict");
-        // row_latency starts when the worker takes the job; the listing enqueued it earlier. A NEW line, never a field on
-        // CLASSIFY (its shape is baselined by the log sweep): the slot release waits for this verdict (ADR-toasts 13).
-        if (j.queuedTick) BLog(L"CLSWAIT id=%u prep_ms=%llu queued_ms=%llu", j.id, j.prepMs, t0 > j.queuedTick ? t0 - j.queuedTick : 0ULL);
         // Record exactly what was logged, so the route a later poll pass takes is the verdict an
         // operator can read in the log - not a second, separately-derived opinion.
         VerdictStorePut(j.id, (wcscmp(verdict, L"bridge") == 0) ? ToastRouteBridge : ToastRouteWindow, plan, actClsid, lastRow);
+        // row_latency starts when the worker takes the job; the listing enqueued it earlier. A NEW line, never a field on
+        // CLASSIFY (its shape is baselined by the log sweep). AFTER the store: logged before it, it delayed the verdict it
+        // times (win11r-fix S2 12-03: CLASSIFY :26, CLSWAIT :27, the agent's no-verdict claim won at :27.833).
+        if (j.queuedTick) BLog(L"CLSWAIT id=%u prep_ms=%llu queued_ms=%llu", j.id, j.prepMs, t0 > j.queuedTick ? t0 - j.queuedTick : 0ULL);
     }
     catch (...)
     {
@@ -3129,8 +3130,9 @@ static int ActExecMain(const wchar_t* file)
 // Reader thread: dom0 invoked `key` on its notification `dom0Id`. Finds the toast in the table, admits the click
 // under the ledger's cap and hands it to the main loop, which spawns the child. Everything unexpected is logged;
 // a refused click is a failure (the user is told), never silence.
-static void ActionInvoke(uint32_t dom0Id, std::string const& key)
+static void ActionInvoke(uint32_t dom0Id, std::string const& invoked)
 {
+    const std::string key = ToastActClickKey(invoked);   // the Open button runs the body click (toastactions.h kOpenKey)
     const wchar_t* why = nullptr;
     ToastActEntry refused;
     bool haveRefused = false;

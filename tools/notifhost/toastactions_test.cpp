@@ -217,6 +217,19 @@ int main()
 
     // ---- 3. the wire shape: Vec<String> of alternating key, label ------------------------------
     {
+        // the Open button (owner 2026-12-03, ADR-toasts 11): a plan with a body click also carries a visible Open button
+        ToastActPlan p;
+        p.ok = true;
+        p.actions.push_back({ "default", L"Open", ToastActKind::Com, L"" });
+        p.actions.push_back({ "b0", L"Later", ToastActKind::Com, L"later" });
+        p.hasDefault = true;
+        auto flat = ToastActFlatten(p);
+        Check("open button: a body click adds key 'open' labelled 'Open' after the app's buttons",
+              flat.size() == 6 && flat[4] == "open" && flat[5] == "Open");
+        Check("open button: a click on it is carried out as the body click",
+              ToastActClickKey("open") == "default" && ToastActClickKey("b0") == "b0");
+    }
+    {
         ToastActPlan p;
         p.ok = true;
         p.actions.push_back({ "default", L"Open", ToastActKind::Com, L"" });
