@@ -1245,8 +1245,11 @@ class Grader:
         self.run_level()
         summary = []
         prev_banner = None   # the last earlier toast with a banner: "show" or "suppressed" (ADR-toasts 13 residue split)
+        scenario = None      # ...of THIS scenario: S2's banner is not the slot S3i-2 queued behind (win10-ctl 12-03)
         for f in self.fires:
             label = f["label"]
+            if (sc := re.match(r"S\d+[ivx]*", label)) and sc.group(0) != scenario:
+                scenario, prev_banner = sc.group(0), None
             cls, text = self.grade_fire(f) if clock_ok else ("INSTRUMENT", "clock not tied - see CLOCK")
             exp = EXPECT[self.hold_build].get(label)
             gating = label in GATING[self.hold_build]
