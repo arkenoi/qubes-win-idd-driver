@@ -3133,6 +3133,8 @@ static int ActExecMain(const wchar_t* file)
 static void ActionInvoke(uint32_t dom0Id, std::string const& invoked)
 {
     const std::string key = ToastActClickKey(invoked);   // the Open button runs the body click (toastactions.h kOpenKey)
+    // the SENT line's summary names the plan, and the plan's `default:` entry is what put the Open button on the wire
+    if (key != invoked) BLog(L"ACTION dom0=%u key=%hs: the Open button, carried out as key=%hs", dom0Id, invoked.c_str(), key.c_str());
     const wchar_t* why = nullptr;
     ToastActEntry refused;
     bool haveRefused = false;

@@ -601,15 +601,17 @@ if we can not, then keep the list where we can not». An informational toast (no
 without its default click when the click is not carried; dom0's click then only dismisses it.
 
 **Decision (owner, 2026-12-03): a carried body click is also an Open button.** «can you distinguish if toast requested
-the body click back path? when it does, lets make open button», then «record this solution to ADR». The reason: dom0's
-daemon closes a notification on a body click and invokes nothing - the owner clicked the body of a forwarded toast whose
-actions were `default:com,b0:com,b1:com` and no `ActionInvoked` reached the bridge (TOASTBODYCLICKNOOP, win11r-fix
-CLICK-2), while its buttons worked. "Requested the body click" is the plan's `hasDefault`: the toast's own
+the body click back path? when it does, lets make open button», then «record this solution to ADR». The reason: the owner
+clicked the body of a forwarded toast whose actions were `default:com,b0:com,b1:com`; it closed and no `ActionInvoked`
+reached the bridge, whose reader logs every frame it gets (TOASTBODYCLICKNOOP, win11r-fix CLICK-2), while its buttons
+worked. Which of dom0's daemon and the proxy drops it is not established. "Requested the body click" is the plan's `hasDefault`: the toast's own
 `launch`/`activationType` gave a click the bridge can carry (protocol with a launchable URI, or foreground through a
 known activator). Only then does the wire list gain one more action after the app's buttons, key `open`, label `Open`
 (`toastactions.h` `kOpenKey`, `ToastActFlatten`); a click on it is carried out exactly as the body click
 (`ToastActClickKey` maps `open` to `default` in `ActionInvoke`). `default` stays on the wire for a daemon that does
-invoke it. A toast with no carried body click gets no Open button.
+invoke it. A toast with no carried body click gets no Open button. The proxy limits only the list's parity, not its
+length. An app button already labelled "Open" then shows beside ours. The `SENT` line's `actions=` summary still names
+the plan: its `default:` entry is what put the Open button on the wire.
 
 **Current state, 2026-11-25 - not decisions.** Rows marked "measured" come from the bridge's `CLASSIFY`/`SENT` lines in
 the rig's run data; the rest are read from `tools/notifhost/toastactions.h` and not yet seen on a guest.

@@ -177,8 +177,8 @@ constexpr size_t   kMaxLabelChars = 256;
 constexpr size_t   kMaxUriChars = 2048;
 constexpr size_t   kMaxArgChars = 4096;
 // THE OPEN BUTTON (owner 2026-12-03: «can you distinguish if toast requested the body click back path? when it does, lets
-// make open button»). dom0's daemon closes a notification on a body click and invokes nothing (TOASTBODYCLICKNOOP,
-// win11r-fix CLICK-2), so a toast whose plan carries a body click ("default") also gets a visible button under this key;
+// make open button»). A body click in dom0 closed the notification and no ActionInvoked reached the bridge (TOASTBODYCLICKNOOP,
+// win11r-fix CLICK-2 - the daemon or the proxy, one click), so a toast whose plan carries a body click ("default") also gets a visible button under this key;
 // a click on it is carried out as the body click. "default" stays on the wire for a daemon that does invoke it.
 constexpr const char* kOpenKey = "open";
 
