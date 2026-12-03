@@ -176,11 +176,6 @@ constexpr unsigned kMaxButtons = 5;         // the toast schema's own ceiling
 constexpr size_t   kMaxLabelChars = 256;
 constexpr size_t   kMaxUriChars = 2048;
 constexpr size_t   kMaxArgChars = 4096;
-// THE OPEN BUTTON (owner 2026-12-03: «can you distinguish if toast requested the body click back path? when it does, lets
-// make open button»). A body click in dom0 closed the notification and no ActionInvoked reached the bridge (TOASTBODYCLICKNOOP,
-// win11r-fix CLICK-2 - the daemon or the proxy, one click), so a toast whose plan carries a body click ("default") also gets a visible button under this key;
-// a click on it is carried out as the body click. "default" stays on the wire for a daemon that does invoke it.
-constexpr const char* kOpenKey = "open";
 
 // is_valid_action_name (qubes-notification-proxy lib.rs / server.rs), byte for byte.
 inline bool KeyValid(std::string const& k)
@@ -391,14 +386,7 @@ inline std::vector<std::string> ToastActFlatten(ToastActPlan const& p)
 {
     std::vector<std::string> flat;
     for (auto const& a : p.actions) { flat.push_back(a.key); flat.push_back(ta::Utf8(a.label)); }
-    if (p.hasDefault) { flat.push_back(ta::kOpenKey); flat.push_back("Open"); }   // after the app's own buttons
     return flat;
-}
-
-// The key a dom0 click is carried out under: the Open button IS the body click.
-inline std::string ToastActClickKey(std::string const& key)
-{
-    return key == ta::kOpenKey ? std::string("default") : key;
 }
 
 inline void ToastActPutVec(std::vector<unsigned char>& m, std::vector<std::string> const& flat)

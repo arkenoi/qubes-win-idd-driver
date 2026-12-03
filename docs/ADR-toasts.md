@@ -600,19 +600,20 @@ the buttons at all is read off the dom0 screen by that human.
 if we can not, then keep the list where we can not». An informational toast (no buttons, no input) is forwarded
 without its default click when the click is not carried; dom0's click then only dismisses it.
 
-**Decision (owner, 2026-12-03): a carried body click is also an Open button.** «can you distinguish if toast requested
-the body click back path? when it does, lets make open button», then «record this solution to ADR». The reason: the owner
-clicked the body of a forwarded toast whose actions were `default:com,b0:com,b1:com`; it closed and no `ActionInvoked`
-reached the bridge, whose reader logs every frame it gets (TOASTBODYCLICKNOOP, win11r-fix CLICK-2), while its buttons
-worked. The proxy relays every key the daemon invokes alike, `default` included (qubes-notification-proxy
-`notification-proxy-server.rs` 100-118, read from source), so the body click is never invoked by dom0's daemon. "Requested the body click" is the plan's `hasDefault`: the toast's own
-`launch`/`activationType` gave a click the bridge can carry (protocol with a launchable URI, or foreground through a
-known activator). Only then does the wire list gain one more action after the app's buttons, key `open`, label `Open`
-(`toastactions.h` `kOpenKey`, `ToastActFlatten`); a click on it is carried out exactly as the body click
-(`ToastActClickKey` maps `open` to `default` in `ActionInvoke`). `default` stays on the wire for a daemon that does
-invoke it. A toast with no carried body click gets no Open button. The proxy limits only the list's parity, not its
-length. An app button already labelled "Open" then shows beside ours. The `SENT` line's `actions=` summary still names
-the plan: its `default:` entry is what put the Open button on the wire.
+**Decision (owner, 2026-12-03): a toast that requested the body click shows an Open button in dom0 - and the carried
+`default` action already is that button.** «can you distinguish if toast requested the body click back path? when it
+does, lets make open button», then «record this solution to ADR». The reason: the owner clicked the body of a forwarded
+toast whose actions were `default:com,b0:com,b1:com`; it closed and no `ActionInvoked` reached the bridge, whose reader
+logs every frame it gets (TOASTBODYCLICKNOOP, win11r-fix CLICK-2), while its buttons worked. The proxy relays every key
+the daemon invokes alike, `default` included (qubes-notification-proxy `notification-proxy-server.rs` 100-118, read from
+source), so a click on the body is never invoked by dom0's daemon. "Requested the body click" is the plan's
+`hasDefault`: the toast's own `launch`/`activationType` gave a click the bridge can carry (protocol with a launchable
+URI, or foreground through a known activator); such a toast is sent with the action `default`, label `Open`.
+MEASURED (win11r-open 2026-12-03): dom0's daemon shows that `default` action as a visible button labelled "Open". A
+second, bridge-added `open` button (build b84bb4bf) showed the owner two Open buttons and was removed; the owner clicked
+the left one on CLICK-OPEN-1 (`actions=default:com`) and the bridge carried it out (`ACTION id=20 key=default` ->
+`ACTEXEC ... result=OK`, the same second). So the Open button is the `default` action; a click on the body itself still
+only closes the notification. A toast with no carried body click has no Open button.
 
 **Current state, 2026-11-25 - not decisions.** Rows marked "measured" come from the bridge's `CLASSIFY`/`SENT` lines in
 the rig's run data; the rest are read from `tools/notifhost/toastactions.h` and not yet seen on a guest.

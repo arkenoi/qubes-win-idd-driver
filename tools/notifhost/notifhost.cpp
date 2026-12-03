@@ -3142,11 +3142,8 @@ static int ActExecMain(const wchar_t* file)
 // Reader thread: dom0 invoked `key` on its notification `dom0Id`. Finds the toast in the table, admits the click
 // under the ledger's cap and hands it to the main loop, which spawns the child. Everything unexpected is logged;
 // a refused click is a failure (the user is told), never silence.
-static void ActionInvoke(uint32_t dom0Id, std::string const& invoked)
+static void ActionInvoke(uint32_t dom0Id, std::string const& key)
 {
-    const std::string key = ToastActClickKey(invoked);   // the Open button runs the body click (toastactions.h kOpenKey)
-    // the SENT line's summary names the plan, and the plan's `default:` entry is what put the Open button on the wire
-    if (key != invoked) BLog(L"ACTION dom0=%u key=%hs: the Open button, carried out as key=%hs", dom0Id, invoked.c_str(), key.c_str());
     const wchar_t* why = nullptr;
     ToastActEntry refused;
     bool haveRefused = false;
