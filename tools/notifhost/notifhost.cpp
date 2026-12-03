@@ -2296,6 +2296,7 @@ struct ShadowJob
     long long creationFt = 0;
     bool packaged = false;   // a packaged (PFN!App) sender: its foreground activation is UWP's, never a COM call we can make
     std::wstring payloadW;   // filled on the worker once a payload is in hand (the action plan reads it as text)
+    ULONGLONG queuedTick = 0;   // enqueued by the listing; CLSWAIT says how long it sat before the worker took it
 };
 
 static struct
@@ -2508,6 +2509,9 @@ static void ShadowClassifyWork(ShadowJob& j)
              j.id, src, etw, verdict, (DWORD)(GetTickCount64() - t0), signals.c_str(), corr, ToastActSlug(plan).c_str(),
              actSrc, plan.defaultNote ? L" default-not-carried=" : L"", plan.defaultNote ? plan.defaultNote : L"",
              clean ? L"" : L" - classification FAILED: no clean payload, fail-open window verdict");
+        // row_latency starts when the worker takes the job; the listing enqueued it earlier. A NEW line, never a field on
+        // CLASSIFY (its shape is baselined by the log sweep): the slot release waits for this verdict (ADR-toasts 13).
+        if (j.queuedTick) BLog(L"CLSWAIT id=%u queued_ms=%llu", j.id, t0 > j.queuedTick ? t0 - j.queuedTick : 0ULL);
         // Record exactly what was logged, so the route a later poll pass takes is the verdict an
         // operator can read in the log - not a second, separately-derived opinion.
         VerdictStorePut(j.id, (wcscmp(verdict, L"bridge") == 0) ? ToastRouteBridge : ToastRouteWindow, plan, actClsid, lastRow);
@@ -2616,6 +2620,7 @@ static void ShadowClassify(WinUserNotification const& un, uint32_t id, std::wstr
         j.id = id; j.aumid = aumid; j.title = tb.substr(0, tb.find(L'\x1f')); j.creationFt = creationFt;
         j.packaged = AumidPackaged(un, aumid);   // a cheap WinRT read, like the aumid: the action plan needs it
         if (!g_shadow.armed) return;                  // no worker: no verdict is stored
+        j.queuedTick = GetTickCount64();
         bool overflow = false;
         {
             CsGuard g(&g_shadow.lock);
@@ -5389,6 +5394,7 @@ static int BridgeMain()
         const wchar_t* listTrig = pushHit ? L"etw" : walRetryDue ? L"retry" : toastSignaled ? L"wake" : L"floor";
         UINT listN = 0;
         const ULONGLONG listT0 = GetTickCount64();
+        ULONGLONG listFetchAt = 0, listItemsAt = 0;   // LISTCOST: the pass in parts - fetch, per-toast work, send
         if (doList)
         {
         nextFloorList = now + kFloorMs;
@@ -5402,6 +5408,7 @@ static int BridgeMain()
             auto list = ListToastsOrDepart(listener, &departed);
             if (departed) continue;   // the loop top reads the stop file or the agent's mutex and leaves
             listN = list.Size();
+            listFetchAt = GetTickCount64();
             failStreak = 0;
             // First good poll after a failed baseline: seed `seen` with the whole current center
             // and forward NOTHING this pass (the backlog predates us). This is the legacy `primed`
@@ -5654,6 +5661,7 @@ static int BridgeMain()
                              id, kFwdFailCap);
                     }
                 };
+                listItemsAt = GetTickCount64();
                 if (fresh.empty() || g_connDead)
                 {
                     if (!fresh.empty())
@@ -5819,6 +5827,15 @@ static int BridgeMain()
             catch (...) { BLog(L"LISTENER could not be taken again after poll error %d - the one held stays", failStreak); }
         }
         BLog(L"LIST trig=%s n=%u new=%d ms=%llu", listTrig, listN, sawNew ? 1 : 0, GetTickCount64() - listT0);
+        // THE PASS IN PARTS, for a pass that listed something new: a dom0-routed toast is sent, and its banner slot
+        // released, only from a pass (ADR-toasts 13), and one such pass took 2141 ms for one toast (win11r 12-03). A NEW
+        // line, never fields on LIST: the log sweep baselines LIST's shape.
+        if (sawNew && listFetchAt && listItemsAt)
+        {
+            const ULONGLONG end = GetTickCount64();
+            BLog(L"LISTCOST fetch_ms=%llu items_ms=%llu send_ms=%llu", listFetchAt - listT0, listItemsAt - listFetchAt,
+                 end - listItemsAt);
+        }
         // A WAL-triggered listing that found nothing new may have run before its toast became listable: retry it, twice
         // at most, then rest (see walRetries).
         if (walTriggered)
