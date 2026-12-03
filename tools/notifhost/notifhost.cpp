@@ -2297,6 +2297,7 @@ struct ShadowJob
     bool packaged = false;   // a packaged (PFN!App) sender: its foreground activation is UWP's, never a COM call we can make
     std::wstring payloadW;   // filled on the worker once a payload is in hand (the action plan reads it as text)
     ULONGLONG queuedTick = 0;   // enqueued by the listing; CLSWAIT says how long it sat before the worker took it
+    ULONGLONG prepMs = 0;       // ShadowClassify's own WinRT reads on the listing thread, before the enqueue
 };
 
 static struct
@@ -2511,7 +2512,7 @@ static void ShadowClassifyWork(ShadowJob& j)
              clean ? L"" : L" - classification FAILED: no clean payload, fail-open window verdict");
         // row_latency starts when the worker takes the job; the listing enqueued it earlier. A NEW line, never a field on
         // CLASSIFY (its shape is baselined by the log sweep): the slot release waits for this verdict (ADR-toasts 13).
-        if (j.queuedTick) BLog(L"CLSWAIT id=%u queued_ms=%llu", j.id, t0 > j.queuedTick ? t0 - j.queuedTick : 0ULL);
+        if (j.queuedTick) BLog(L"CLSWAIT id=%u prep_ms=%llu queued_ms=%llu", j.id, j.prepMs, t0 > j.queuedTick ? t0 - j.queuedTick : 0ULL);
         // Record exactly what was logged, so the route a later poll pass takes is the verdict an
         // operator can read in the log - not a second, separately-derived opinion.
         VerdictStorePut(j.id, (wcscmp(verdict, L"bridge") == 0) ? ToastRouteBridge : ToastRouteWindow, plan, actClsid, lastRow);
@@ -2598,6 +2599,7 @@ static void ShadowClassify(WinUserNotification const& un, uint32_t id, std::wstr
         static std::unordered_set<uint32_t> logged;   // poll-thread only ("exactly one line")
         if (logged.size() > 1000) logged.clear();     // bound; a re-log after clear is harmless
         if (!logged.insert(id).second) return;        // retried (unforwarded) toast: already logged
+        const ULONGLONG enter = GetTickCount64();     // CLSWAIT prep_ms: id=7 (win11r 12-03) listed :58, SUPPAPI :00
         try
         {
             auto bind = un.Notification().Visual().GetBinding(KnownNotificationBindings::ToastGeneric());
@@ -2621,6 +2623,7 @@ static void ShadowClassify(WinUserNotification const& un, uint32_t id, std::wstr
         j.packaged = AumidPackaged(un, aumid);   // a cheap WinRT read, like the aumid: the action plan needs it
         if (!g_shadow.armed) return;                  // no worker: no verdict is stored
         j.queuedTick = GetTickCount64();
+        j.prepMs = j.queuedTick - enter;
         bool overflow = false;
         {
             CsGuard g(&g_shadow.lock);
