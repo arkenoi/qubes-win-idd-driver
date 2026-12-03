@@ -4973,7 +4973,11 @@ static int BridgeMain()
     // keeps the notification (the bridge sends dom0 no close for a toast that leaves the listing) and its buttons run
     // from the bridge's own action table (ADR-toasts 11), never through the guest banner. Stored runs (Win11 n=8,
     // History.Clear by app) showed the queued banner 0-7 s after the first toast's removal.
-    auto releaseSlot = [&listener](uint32_t id) {
+    // NOT A BLIND FORWARD (the agent's claim, even after the classifier answered, or an allowlisted toast the
+    // classifier never answered). dom0 got it without its plan, so its buttons exist only in the guest's card -
+    // removing it would delete the one copy the user can still act on. It stays, and holds the slot as before.
+    auto releaseSlot = [&listener](uint32_t id, bool blind) {
+        if (blind) { BLog(L"SLOT id=%u kept: forwarded blind, its guest card is the only copy with its actions", id); return; }
         try { listener.RemoveNotification(id); BLog(L"SLOT id=%u released: removed from the guest after the dom0 ack", id); }
         catch (winrt::hresult_error const& e) { BLogE(L"SLOT id=%u not released: RemoveNotification threw 0x%08lX", id, (unsigned long)e.code().value); }
         catch (...) { BLogE(L"SLOT id=%u not released: RemoveNotification threw", id); }
@@ -5422,6 +5426,7 @@ static int BridgeMain()
                     int row = 0;              // the classifier's row (0 = no verdict: an allowlisted toast forwarded blind)
                     bool allowlisted = false;
                     ULONGLONG verdictTick = 0;   // VerdictEntry::putTick, for FWDWAIT (0 = forwarded blind)
+                    bool blind = false;       // forwarded without its plan (the agent's claim, or the allowlist shortcut)
                 };
                 std::vector<NewToast> fresh;
                 // NON-SEAMLESS MODE (ADR-toasts 10): the agent says whether the hold exists right now. While it does
@@ -5622,6 +5627,7 @@ static int BridgeMain()
                     nt.body = (sep == std::wstring::npos) ? L"" : tb.substr(sep + 1);
                     nt.allowlisted = listed;
                     nt.verdictTick = ve.putTick;   // 0 when VerdictLookup missed (blind): ve keeps its initialiser
+                    nt.blind = blind;
                     if (!blind) { nt.row = ve.row; if (ve.route == ToastRouteBridge && ve.plan.ok) { nt.plan = ve.plan; nt.clsid = ve.clsid; } }
                     fresh.push_back(std::move(nt));
                 }
@@ -5699,7 +5705,7 @@ static int BridgeMain()
                         // this bridge dies (a `bridge` without the ack is reopened on bridge death: nobody knows whether
                         // dom0 has it). The classifier's verdict is forgotten only now that the toast is done.
                         // One FWDWAIT per id: the batch shares a send, but each toast's verdict was stored at its own tick.
-                        if (ok) for (auto const& e : plain) { seen.insert(e.id); fwdFails.erase(e.id); VerdictForget(e.id); owned.erase(e.id); givenBack.erase(e.id); HoldVerdict(e.id, TH_VERDICT_FORWARDED, false); FwdWaitLog(e.id, e.verdictTick, tSend, tAck); releaseSlot(e.id); }
+                        if (ok) for (auto const& e : plain) { seen.insert(e.id); fwdFails.erase(e.id); VerdictForget(e.id); owned.erase(e.id); givenBack.erase(e.id); HoldVerdict(e.id, TH_VERDICT_FORWARDED, false); FwdWaitLog(e.id, e.verdictTick, tSend, tAck); releaseSlot(e.id, e.blind); }
                         else { for (auto const& e : plain) capFailed(e.id); retryPending = true; }
                         BLog(L"SENT coalesced x%u: %s%s", (UINT)plain.size(), ok ? L"OK" : L"FAIL",
                              ok ? L"" : L" (unseen, retried)");
@@ -5731,7 +5737,7 @@ static int BridgeMain()
                     bool ok = ForwardText(e.title, e.body.empty() ? e.app : e.body, e.id, NotifyKind::Info, actions, &seq);
                     const ULONGLONG tAck = GetTickCount64();
                     uint32_t dom0Id = 0;
-                    if (ok) { seen.insert(e.id); fwdFails.erase(e.id); VerdictForget(e.id); owned.erase(e.id); givenBack.erase(e.id); HoldVerdict(e.id, TH_VERDICT_FORWARDED, false); FwdWaitLog(e.id, e.verdictTick, tSend, tAck); releaseSlot(e.id); }
+                    if (ok) { seen.insert(e.id); fwdFails.erase(e.id); VerdictForget(e.id); owned.erase(e.id); givenBack.erase(e.id); HoldVerdict(e.id, TH_VERDICT_FORWARDED, false); FwdWaitLog(e.id, e.verdictTick, tSend, tAck); releaseSlot(e.id, e.blind); }
                     else { capFailed(e.id); retryPending = true; }
                     if (withActions)
                     {
