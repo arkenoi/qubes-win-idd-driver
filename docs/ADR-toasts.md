@@ -839,15 +839,16 @@ under a held button would end X's implicit grab) queues one read of Windows' foc
 (UNMAP+MAP ovr=0); dom0 FocusOut with mode Normal or WhileGrabbed, or the window's removal (the banner window is
 reused by the next toast), returns it. A FocusOut from a keyboard grab keeps it. Any other focused element leaves the
 banner override-redirect. The read is taken once per click: a box that has not taken focus yet reads as no, and the
-next click into it promotes. Each read, promotion and return logs `QGATOASTFOCUS`; a release on a banner that is no
-longer an eligible toast (one already closing) takes no read and logs nothing.
+next click into it promotes. Each read, promotion and return logs `QGATOASTFOCUS`, with two silent paths: a release
+on a banner that is already promoted or is not an eligible toast queues no read, and a text-box read for a banner
+that closed or was promoted since the click is dropped.
 
 **Evidence.** win11r-focus, agent `c2276f0`, owner's hands, 2026-12-04 02:38-02:48: every click got dom0 focus in
 10-20 ms; at LogLevel 5, 14 key events arrived on the toast window after each of two clicks; FocusOut came ~1.2 s
 after the last key. `scratchpad/slotprobe/RESULTS-win11-1203.md`.
 win11r-prf, package 47305330942 (agent `1c2ba7d`), owner's hands, 2026-12-04 12:32-14:33, three rounds: every one of
 12 OK/Later/body/"..." clicks read "not in a text box" and left the banner override-redirect - including Later while
-a caret image showed the other stacked card's box (STACK-C) or the card's own box (STACK-D, image 51 s before the
+a caret image showed the other stacked card's box (STACK-C, image 19 min before the click) or the card's own box (STACK-D, image 51 s before the
 click) holding focus, and "..." with the caret in the box (focus moved into the opened menu, control type 50011); X
-closed its card to Notification Center with no read taken and no frame. All 22 text-box reads were promoted, dom0
+(one click, fresh single card) closed it to Notification Center with no `QGATOASTFOCUS` line and no frame. All 22 text-box reads were promoted, dom0
 focus 13-27 ms later; typed text reached the boxes. `scratchpad/slotprobe/RESULTS-focus-1204.md`.
