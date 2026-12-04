@@ -50,7 +50,7 @@ How one toast is routed (§2, §3, §7, §8, §11). §10 changes how the banner 
 ```mermaid
 flowchart TD
     A["An application raises a toast in the guest"] --> G{"Gates, read once at agent start (§7)"}
-    G -->|"legacy-toasts set, or notify-bridge off"| W["Window path: the banner is an ordinary override-redirect<br/>guest window in dom0, its buttons intact"]
+    G -->|"legacy-toasts set, or notify-bridge off"| W["Window path: the banner is an ordinary override-redirect<br/>guest window in dom0, its buttons intact<br/>(managed while the user types into it, §14)"]
     G -->|"bridge on"| H{"Bridge healthy, dom0 connection up?"}
     H -->|no| W
     H -->|yes| L{"Sender's AUMID in NotifyBridgeAllow,<br/>or in the built-in seed (§4)?"}
@@ -82,6 +82,7 @@ flowchart TD
 | 11 | A toast's buttons travel to dom0 as actions, and a dom0 click is carried out in the guest - all of them or none | ACCEPTED (owner, 2026-10-31); shipped - 4.3.36 carries seven fixes to the buttons a forwarded notification carries | 2026-10-31 |
 | 12 | An explicit Deny of notification access stops the bridge by its own reading: it says why and stands down | ACCEPTED (owner, Jev 0.95); not built | 2026-11-13 |
 | 13 | Stacked toasts | ACCEPTED (owner), AMENDED 2026-11-28 | 2026-11-24 |
+| 14 | A window-path banner the user types into is managed while it holds dom0's keyboard focus | ACCEPTED (owner, 2026-12-04); built, any-click trigger (gap below) | 2026-12-04 |
 
 Status words and the section format are defined in `docs/ADR-README.md`.
 
@@ -809,3 +810,36 @@ a verdict after the record's 3 s goes to the window path and is never forwarded)
 
 Between two stacked cards, dom0 shows a black band 2 pixels high. The rest of the transparent gap is filled with the
 card's own background.
+
+## 14. A window-path banner the user types into is managed while it holds dom0's keyboard focus
+
+**Status:** ACCEPTED (owner, 2026-12-04 «ok lets accept it», after «prototype it. i want to see this abomination
+first hand» and a hands-on prototype). Built in agent `4e5f597` (merge of `proto/toast-focus-click`).
+
+**Context.** A toast's text box (classifier row 1) keeps the window path, but typing into it worked only
+sometimes (TOASTINPUTFOCUSFLAKY). The stock gui-daemon forwards a key only when X delivers it to one of its windows
+(`xside.c:1632`); its one `XSetInputFocus` is for docked windows (`1697`); an override-redirect MAP is map and raise
+only (`3555`); crossing never touches focus (`2160`); the protocol has no guest focus request. So a click on an
+override-redirect banner never moves dom0 focus: the keys reached the guest only while another window of the same VM
+already held it, and landed in the box because the agent injects them into Windows' own focus. A managed MAP right
+after a guest click is focused by the dom0 window manager (the VM's shared `_NET_WM_USER_TIME` window, `385`,
+`1622`, was just refreshed by that click). Rejected: managed on arrival (measured: a managed toast MAP takes focus
+16 ms later with no click - it steals the user's keys); a hidden focus-holder window (a frame and a taskbar entry of
+its own, raised above the toast by a raise-on-focus window manager - owner, 2026-12-04).
+
+**Decision (the owner's accepted text).** «the window-path banner is an override-redirect guest window in dom0; while
+the user types into a text box in it (Windows focused the box after a dom0 click on the banner), it is a managed
+window, so dom0 gives it keyboard focus, and it returns to override-redirect when dom0 focus leaves it.»
+
+**As built (agent `4e5f597`).** A button-1 RELEASE on a tracked override-redirect toast (never the press: remapping
+under a held button would end X's implicit grab) makes it `g_ToastFocusWindow`; the popup decision frames it with
+the same guards as `ShellManaged=1`, the popup flip remaps it (UNMAP+MAP ovr=0); dom0 FocusOut with mode Normal or
+WhileGrabbed, or the window's removal (the banner window is reused by the next toast), returns it. A FocusOut from
+a keyboard grab keeps it. Every step logs `QGATOASTFOCUS`.
+
+**GAP (open, findings/issues.md TOASTFOCUSANYCLICK).** The trigger is any left click on the banner, not Windows
+focusing the text box: a click on a button or the body frames the banner for the moment before it closes.
+
+**Evidence.** win11r-focus, agent `c2276f0`, owner's hands, 2026-12-04 02:38-02:48: every click got dom0 focus in
+10-20 ms; at LogLevel 5, 14 key events arrived on the toast window after each of two clicks; FocusOut came ~1.2 s
+after the last key. `scratchpad/slotprobe/RESULTS-win11-1203.md`.
