@@ -522,9 +522,12 @@ logvol_salvage(){ # <img> <outdir> -> <outdir>/salvage.txt, prints the count of 
   [ -s "$img" ] || { _lv_say "[ERROR] no image at $img"; return 1; }
   mkdir -p "$out" || { _lv_say "[ERROR] could not create $out"; return 1; }
   # windows-utils lines: [yyyymmdd.hhmmss.mmm-pid:tid-L] or the pre-4.3.33 [date.time.ms-tid-L];
-  # EV event records; the BLog/PowerShell '[yyyy-mm-dd hh:mm:ss' shapes. Null bytes and CRs stripped.
+  # EV event records; the BLog/PowerShell '[yyyy-mm-dd hh:mm:ss' shapes; and the bridge's own
+  # 'hh:mm:ss [LEVEL]' (bridge.log, etw-proxy.log - tools/notifhost/qtb_shared.h), which holds its log
+  # open with no flush, so its tail is exactly the one a directory entry can miss (findings/issues.md
+  # HELDLOGHOSTREAD). Null bytes and CRs stripped.
   tr -d '\000\r' < "$img" \
-    | grep -a -oE '(\[[0-9]{8}\.[0-9]{6}\.[0-9]{3}-[0-9:]+-[A-Z]\] [^[:cntrl:]]*|EV (NONE|ERR|[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9:.]+) [^[:cntrl:]]*|\[[0-9]{4}-[0-9]{2}-[0-9]{2}[ T][0-9:.]+[^]]*\] [^[:cntrl:]]*)' \
+    | grep -a -oE '(\[[0-9]{8}\.[0-9]{6}\.[0-9]{3}-[0-9:]+-[A-Z]\] [^[:cntrl:]]*|EV (NONE|ERR|[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9:.]+) [^[:cntrl:]]*|\[[0-9]{4}-[0-9]{2}-[0-9]{2}[ T][0-9:.]+[^]]*\] [^[:cntrl:]]*|[0-9]{2}:[0-9]{2}:[0-9]{2} \[(INFO|WARN|ERROR)\] [^[:cntrl:]]*)' \
     > "$out/salvage.txt" 2>/dev/null
   n=$(wc -l < "$out/salvage.txt")
   echo "LOGVOL-SALVAGE image=$img lines=$n out=$out/salvage.txt"
