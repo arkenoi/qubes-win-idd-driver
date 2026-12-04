@@ -271,6 +271,20 @@ inline void BLogV(const wchar_t* tag, const wchar_t* fmt, va_list ap)
     static unsigned s_lines = 0;
     const std::string u = Utf8(line);
     AcquireSRWLockExclusive(&s_lock);
+    // WRITE-THROUGH WHEN LogSafeFlush IS SET, decided once, read as log.c's LogStart reads it (windows-utils' CfgReadDword
+    // from System32, root key - where the harness binder sets it). A held handle without it leaves the newest lines in the
+    // guest's cache, which a wedge never flushes (findings/issues.md HELDLOGHOSTREAD). Without LogSafeFlush nothing changes.
+    static DWORD s_flags = 0;
+    if (s_flags == 0)
+    {
+        s_flags = FILE_ATTRIBUTE_NORMAL;
+        HMODULE wu = LoadLibraryExW(L"windows-utils.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+        DWORD (__cdecl *readDword)(const wchar_t*, const wchar_t*, DWORD*, BOOL*) =
+            wu ? (DWORD (__cdecl *)(const wchar_t*, const wchar_t*, DWORD*, BOOL*))GetProcAddress(wu, "CfgReadDword") : nullptr;
+        DWORD safeFlush = 0;
+        if (readDword && readDword(nullptr, L"LogSafeFlush", &safeFlush, nullptr) == ERROR_SUCCESS && safeFlush != 0)
+            s_flags |= FILE_FLAG_WRITE_THROUGH;
+    }
     if (s_f != INVALID_HANDLE_VALUE && (s_lines++ % 64) == 0)
     {
         WIN32_FILE_ATTRIBUTE_DATA fad;
@@ -296,7 +310,7 @@ inline void BLogV(const wchar_t* tag, const wchar_t* fmt, va_list ap)
     for (int attempt = 0; s_f == INVALID_HANDLE_VALUE && attempt < 5; attempt++)
     {
         s_f = CreateFileW(path.c_str(), FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                          nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+                          nullptr, OPEN_ALWAYS, s_flags, nullptr);
         if (s_f != INVALID_HANDLE_VALUE) { s_lines = 1; break; }
         if (GetLastError() != ERROR_SHARING_VIOLATION) break;
         Sleep(2);
