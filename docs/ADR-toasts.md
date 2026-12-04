@@ -814,7 +814,8 @@ card's own background.
 ## 14. A window-path banner the user types into is managed while it holds dom0's keyboard focus
 
 **Status:** ACCEPTED (owner, 2026-12-04 «ok lets accept it», after «prototype it. i want to see this abomination
-first hand» and a hands-on prototype). Built in agent `4e5f597` (merge of `proto/toast-focus-click`).
+first hand» and a hands-on prototype). Built in agent `4e5f597` (merge of `proto/toast-focus-click`); the trigger
+narrowed to the text box in agent `1c2ba7d`.
 
 **Context.** A toast's text box (classifier row 1) keeps the window path, but typing into it worked only
 sometimes (TOASTINPUTFOCUSFLAKY). The stock gui-daemon forwards a key only when X delivers it to one of its windows
@@ -831,15 +832,22 @@ its own, raised above the toast by a raise-on-focus window manager - owner, 2026
 the user types into a text box in it (Windows focused the box after a dom0 click on the banner), it is a managed
 window, so dom0 gives it keyboard focus, and it returns to override-redirect when dom0 focus leaves it.»
 
-**As built (agent `4e5f597`).** A button-1 RELEASE on a tracked override-redirect toast (never the press: remapping
-under a held button would end X's implicit grab) makes it `g_ToastFocusWindow`; the popup decision frames it with
-the same guards as `ShellManaged=1`, the popup flip remaps it (UNMAP+MAP ovr=0); dom0 FocusOut with mode Normal or
-WhileGrabbed, or the window's removal (the banner window is reused by the next toast), returns it. A FocusOut from
-a keyboard grab keeps it. Every step logs `QGATOASTFOCUS`.
-
-**GAP (open, findings/issues.md TOASTFOCUSANYCLICK).** The trigger is any left click on the banner, not Windows
-focusing the text box: a click on a button or the body frames the banner for the moment before it closes.
+**As built (agent `1c2ba7d`).** A button-1 RELEASE on a tracked override-redirect toast (never the press: remapping
+under a held button would end X's implicit grab) queues one read of Windows' focused element on the toastcrop worker
+(UIA never runs on the vchan thread). Only when that element is an Edit inside the banner does the banner become
+`g_ToastFocusWindow`; the popup decision frames it with the same guards as `ShellManaged=1`, the popup flip remaps it
+(UNMAP+MAP ovr=0); dom0 FocusOut with mode Normal or WhileGrabbed, or the window's removal (the banner window is
+reused by the next toast), returns it. A FocusOut from a keyboard grab keeps it. Any other focused element leaves the
+banner override-redirect. The read is taken once per click: a box that has not taken focus yet reads as no, and the
+next click into it promotes. Each read, promotion and return logs `QGATOASTFOCUS`; a release on a banner that is no
+longer an eligible toast (one already closing) takes no read and logs nothing.
 
 **Evidence.** win11r-focus, agent `c2276f0`, owner's hands, 2026-12-04 02:38-02:48: every click got dom0 focus in
 10-20 ms; at LogLevel 5, 14 key events arrived on the toast window after each of two clicks; FocusOut came ~1.2 s
 after the last key. `scratchpad/slotprobe/RESULTS-win11-1203.md`.
+win11r-prf, package 47305330942 (agent `1c2ba7d`), owner's hands, 2026-12-04 12:32-14:33, three rounds: every one of
+12 OK/Later/body/"..." clicks read "not in a text box" and left the banner override-redirect - including Later while
+a caret image showed the other stacked card's box (STACK-C) or the card's own box (STACK-D, image 51 s before the
+click) holding focus, and "..." with the caret in the box (focus moved into the opened menu, control type 50011); X
+closed its card to Notification Center with no read taken and no frame. All 22 text-box reads were promoted, dom0
+focus 13-27 ms later; typed text reached the boxes. `scratchpad/slotprobe/RESULTS-focus-1204.md`.
