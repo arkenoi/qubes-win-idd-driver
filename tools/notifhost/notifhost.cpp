@@ -1591,6 +1591,24 @@ static bool EtwIpcReadRecord(HANDLE pipe)
              la.empty() ? L"-" : la.c_str(), (ULONGLONG)idn,
              ln.empty() ? L"-" : ln.c_str(), lt.empty() ? L"-" : lt.c_str(),
              lg.empty() ? L"-" : lg.c_str());
+    // THE EVENT'S OWN AGE WHEN A TOAST ID FIRST SIGNALS (findings/issues.md TOASTLATEWINDOW). With NotificationChanged
+    // unavailable the id-bearing signal is the listing's only push, and on 2026-12-03 id=16's first one was logged 10.6 s
+    // after its banner (every other run: within 2 s). ft is the EVENT_RECORD stamp taken at the source, so the age says
+    // which side held it: ~the 1 s flush = the platform emitted it late; ~the delay = our proxy or pipe held it.
+    // Logged when the id differs from the previous id-bearing record's, so once per toast unless ids interleave.
+    if (idn != 0)
+    {
+        static uint64_t lastId = 0;              // this reader thread only
+        if (idn != lastId)
+        {
+            lastId = idn;
+            FILETIME nf; GetSystemTimeAsFileTime(&nf);
+            const long long now = (long long)(((ULONGLONG)nf.dwHighDateTime << 32) | nf.dwLowDateTime);
+            char iso[40]; EtwIso(ft, iso);
+            BLog(L"ETW ID %llu first signal #%ld event=%hs age_ms=%lld", (ULONGLONG)idn, n, iso,
+                 ft > 0 ? (now - ft) / 10000 : -1LL);
+        }
+    }
     return true;
 }
 
