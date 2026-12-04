@@ -810,6 +810,9 @@ if [ "$SKIP_FEATURES" -eq 0 ]; then
       exit 1
     fi
   done
+  # The chain's next step (tools/gate-remainder.sh) refuses beside any running Windows guest, and the last
+  # feature test may leave its subject up: run 47349702602 handed over with win11de-uac Running (uac-on).
+  settle_rig "the chain's next step"
 else
   say "feature tests SKIPPED by --skip-features (say so in any report: this is not a full run)"
 fi

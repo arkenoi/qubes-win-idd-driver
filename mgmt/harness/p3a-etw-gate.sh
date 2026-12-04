@@ -831,6 +831,7 @@ printf '%-15s %-14s %-6s %-4s %-12s %-12s %-9s %-8s %-9s %-18s %-8s %-6s %s\n' \
   method class fired sig idnum row_id join src etw corr verdict push dt_s > "$TBL"
 t3canon=""; t3canonmiss=""
 declare -A T3JOIN T3CORR T3SIG    # informational-row data: feeds T3j and the T8b twin drill
+declare -A T3JOINRC T3CORRRC      # the realchoice row's join and corr, read by T3j when the informational row was released
 for m in start-shortcut com-activator bare; do
   for c in informational realchoice; do
     tt="P3A-t3-$m-$c"
@@ -905,10 +906,22 @@ for m in start-shortcut com-activator bare; do
       elif [ "$rowid" = - ]; then join=no-row
       elif [ "$idnum" = "$rowid" ]; then join=yes
       else join=MISMATCH; fi
+      # A toast dom0 acked is removed from the guest by the bridge (slot release, notifhost 2b0dca72), so its
+      # wpndb row is gone before this dump: no-row is then the product's own act, not a failed join - but only
+      # when the bridge's log says so for this id (build-4.3.48.1693 T3 rows 9, 11, 13, 14).
+      # An agent claim (no banner showed it) forwards it ~4.5 s after the listing, so the line may still be due.
+      if [ "$join" = no-row ]; then
+        for i in 1 2 3 4 5; do
+          blog_since "$L3" > "$OUT/t3-blog-$m-$c.txt" 2>/dev/null
+          grep -qa "SLOT id=$idnum released" "$OUT/t3-blog-$m-$c.txt" && { join=released; break; }
+          sleep 2
+        done
+      fi
     fi
     printf '%-15s %-14s %-6s %-4s %-12s %-12s %-9s %-8s %-9s %-18s %-8s %-6s %s\n' \
       "$m" "$c" "$fired" "$sig" "${idnum:-0}" "$rowid" "$join" "$csrc" "$cetw" "$ccorr" "$cver" "$push" "$dt" >> "$TBL"
     if [ "$c" = informational ]; then T3JOIN[$m]=$join; T3CORR[$m]=$ccorr; T3SIG[$m]=$sig; fi
+    [ "$c" = realchoice ] && { T3JOINRC[$m]=$join; T3CORRRC[$m]=$ccorr; }   # T3j's, when the informational row was released
     if [ "$m" = start-shortcut ] && [ "$c" = informational ]; then
       [ "$sig" = yes ] && [ "$csrc" = etw-sig ] && [ "$cver" = bridge ] \
         && { [ "$ccorr" = id-ok ] || [ "$ccorr" = sig-unique ]; } && t3canon=1
@@ -934,10 +947,17 @@ fi
 #       corr=sig-unique - the fallback carrying it is the §10.20.5#1 requirement;
 #   (3) corr=id-ok alongside a non-joining record is INCOHERENT (the read pinned a row the
 #       measured join contradicts - the aumid cross-check should have refused it): FAIL.
-t3jbad=""; t3joins=0; t3nonj=0
+t3jbad=""; t3joins=0; t3nonj=0; t3jung=0
 for m in start-shortcut com-activator bare; do
   j="${T3JOIN[$m]:--}"; k="${T3CORR[$m]:--}"; s="${T3SIG[$m]:--}"
   log "T3j: method=$m join=$j corr=$k sig=$s"
+  if [ "$j" = released ]; then
+    # the read pinned the row before the release (corr=id-ok is then coherent); the id join is graded on the
+    # method's realchoice row, which stays in the guest unless it reached dom0 too
+    j="${T3JOINRC[$m]:--}"; k="${T3CORRRC[$m]:--}"
+    log "T3j: method=$m informational row released after the dom0 ack - graded on its realchoice row: join=$j corr=$k"
+    [ "$j" = released ] && { log "T3j: method=$m both rows released - join ungraded for this method"; t3jung=$((t3jung+1)); continue; }
+  fi
   [ "$j" = yes ] && t3joins=$((t3joins+1))
   [ "$s" = yes ] || continue     # no signal for the row: T2/T3 grade that, the join cannot
   case "$j" in
@@ -955,7 +975,9 @@ for m in start-shortcut com-activator bare; do
   esac
 done
 if [ -z "$t3jbad" ]; then
-  if [ "$t3joins" -ge 1 ]; then
+  if [ "$t3joins" -eq 0 ] && [ "$t3jung" -ge 1 ]; then
+    verdict T3j "INSTRUMENT id join ungraded: no method left a row in the guest to join ($t3jung with both rows released after the dom0 ack)"
+  elif [ "$t3joins" -ge 1 ]; then
     verdict T3j "PASS id join VERIFIED live: notificationId == wpndb ROW id on $t3joins/3 methods; $t3nonj non-joining signalled method(s), each carried by corr=sig-unique"
   else
     verdict T3j "PASS-DATUM id join DEAD on this build (0/3 methods join) - every signalled method fell back cleanly to corr=sig-unique, the fallback carries the tier (a §10.20.2 design datum, not a defect; the id path stays first-try+retries by design)"
@@ -1359,6 +1381,10 @@ else
   sleep 10
   blog_since "$L7c" > "$OUT/t7-ctl-blog.txt"
   c7skip=$(grep -ca 'skip id=' "$OUT/t7-ctl-blog.txt" || true)
+  # The window path, not yet settled: the bridge logs this when the record reads `window` and the agent's
+  # shown mark was not there yet; under push nothing re-lists until the next toast, so the skip line may
+  # never come (build-4.3.48.1693, ids 12 and 27; owner 2026-12-04: rare, no fix). Routed window either way.
+  c7await=$(grep -ca "aumid=$CTLAUMID (window: no banner has shown it yet" "$OUT/t7-ctl-blog.txt" || true)
   # NEGATIVE must-not-forward assert -> fwd_attempts (any SENT or FWD_RTT line): a dropped
   # SENT must not hide a real forward of the control toast (see the T7 header rationale)
   c7fwd=$(fwd_attempts "$OUT/t7-ctl-blog.txt")
@@ -1370,8 +1396,10 @@ else
     verdict T7c "INSTRUMENT control toast never confirmed FIRED - skip-line half ungraded (no forward attempts seen, which IS valid), NOT a product verdict"
   elif [ "${c7skip:-0}" -ge 1 ]; then
     verdict T7c "PASS control AUMID skipped, not forwarded (skip=$c7skip fwd_attempts=$c7fwd)"
+  elif [ "${c7await:-0}" -ge 1 ]; then
+    verdict T7c "PASS control AUMID kept on the window path, not forwarded (window-await=$c7await skip=0 fwd_attempts=$c7fwd: the bridge had not read the agent's shown mark yet)"
   else
-    verdict T7c "FAIL control routing: skip=$c7skip fwd_attempts=$c7fwd"
+    verdict T7c "FAIL control routing: skip=$c7skip window-await=${c7await:-0} fwd_attempts=$c7fwd"
   fi
 fi
 
