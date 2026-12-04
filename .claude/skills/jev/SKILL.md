@@ -18,7 +18,7 @@ python3 tools/jev.py RUBRIC.json STATE [--out answers.json]
 ```
 Exit 2 = instrument did not run. Never paper over it.
 Then, before the answer counts: the SHAPING CHECK on the question itself (section "Every question is checked
-for shaping" below) - shaped above 0.5 rejects it.
+for shaping" below) - shaped above 0.3 rejects it.
 
 ## Rules
 1. State = measured facts + disconfirming facts.
@@ -56,13 +56,14 @@ evidence with the signature quoted verbatim and IF=1 added -> 0.58.
 ## Every question is checked for shaping BEFORE it counts (owner 2026-12-04)
 Owner, verbatim: «from now on you are required to ask jev if your question is pre-opinionated or shaped.
 If score is above 0.5, the question is rejected and needs reiteration.»
+Owner 2026-12-04, after the 06:58 question scored 0.39 under that bar: «lower the threshold to 0.3».
 1. **Before acting on any Jev answer**, put the question itself to Jev: a state holding the question's rubric
    and state VERBATIM (labels only, nothing added), with exactly this rubric - copied byte for byte, never
    reworded, never extended with what I think is wrong with the question:
    `{"questions": {"shaping_check": {"type": "choice", "instructions": {"judge": "Is this question pre-opinionated or shaped?"}, "criteria": {"shaped": "it is pre-opinionated or shaped", "not_shaped": "it is not", "insufficient": "cannot tell"}}}}`
-2. **The score is the probability of `shaped`.** Above 0.5: the question is REJECTED - its answer is not
+2. **The score is the probability of `shaped`.** Above 0.3: the question is REJECTED - its answer is not
    quoted, not acted on, not used to satisfy any gate. Rewrite the question (facts with sources, quoted
-   references, neutral criteria - the section above) and check it again. Repeat until `shaped` <= 0.5.
+   references, neutral criteria - the section above) and check it again. Repeat until `shaped` <= 0.3.
 3. Report both numbers every time: the shaping score, then the answer. A rejected iteration is reported as
    rejected, with its score.
 4. Why the check's wording is fixed: on 2026-12-04 I checked my own 06:58 operator question with criteria
