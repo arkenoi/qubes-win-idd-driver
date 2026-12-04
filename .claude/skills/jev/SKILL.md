@@ -18,7 +18,7 @@ python3 tools/jev.py RUBRIC.json STATE [--out answers.json]
 ```
 Exit 2 = instrument did not run. Never paper over it.
 Then, before the answer counts: the SHAPING CHECK on the question itself (section "Every question is checked
-for shaping" below) - shaped above 0.3 rejects it.
+for shaping" below) - shaped above 0.4 rejects it.
 
 ## Rules
 1. State = measured facts + disconfirming facts.
@@ -54,14 +54,14 @@ Why: findings/rules.md, "A Jev state is evidence".
 ## Every question is checked for shaping BEFORE it counts (owner 2026-12-04)
 Owner, verbatim: «from now on you are required to ask jev if your question is pre-opinionated or shaped.
 If score is above 0.5, the question is rejected and needs reiteration.»
-Owner 2026-12-04: «lower the threshold to 0.3».
+Owner 2026-12-04: «lower the threshold to 0.3», then «okay raise to 0.4, maybe 0.3 is too strict».
 1. **Before acting on any Jev answer**, put the question itself to Jev: a state holding the question's rubric
    and state VERBATIM (labels only, nothing added), with exactly this rubric - copied byte for byte, never
    reworded, never extended with what I think is wrong with the question:
    `{"questions": {"shaping_check": {"type": "choice", "instructions": {"judge": "Is this question pre-opinionated or shaped?"}, "criteria": {"shaped": "it is pre-opinionated or shaped", "not_shaped": "it is not", "insufficient": "cannot tell"}}}}`
-2. **The score is the probability of `shaped`.** Above 0.3: the question is REJECTED - its answer is not
+2. **The score is the probability of `shaped`.** Above 0.4: the question is REJECTED - its answer is not
    quoted, not acted on, not used to satisfy any gate. Rewrite the question (facts with sources, quoted
-   references, neutral criteria - the section above) and check it again. Repeat until `shaped` <= 0.3.
+   references, neutral criteria - the section above) and check it again. Repeat until `shaped` <= 0.4.
 3. Report both numbers every time: the shaping score, then the answer. A rejected iteration is reported as
    rejected, with its score.
 Why: findings/rules.md, "The shaping check".
