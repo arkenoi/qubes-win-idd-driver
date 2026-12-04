@@ -1600,13 +1600,14 @@ function Format-QwtDeathNotice {
 # holds it; one that creates it shut to SYSTEM makes every open fail, the same refusal. Each is an ERROR line below.
 # THE WAIT IS BOUNDED AND ITS END IS A HARD FAILURE. The holder does one record's work: files, the registry, the event
 # log, and the route's hand-off to notifhost - a Start-Process that does not wait - or, on the gated and failed paths,
-# its message box (WTSSendMessage, not waiting). ONE CALL IS NOT LOCAL: the route's notify-errors gate, read from
-# qubesdb once per process inside Send-QwtError (qdb_open/qdb_read, no bound of their own). It comes AFTER the DEATH
-# line, on purpose: read before the lock it would come before that line, and a read that never returned would leave a
-# death with no line at all (fdf7fbfe did that; its audit F1). A qubesdb that does not answer holds this lock up to
-# the holder's PT5M limit; that has never been seen (an OPEN item in the register), and the holder's record then has
-# its DEATH line and is the killed-holder case under ABANDONED below. Otherwise the lock held for 60 s means a wedged
-# holder or a foreign one. Refusing at once instead would turn every overlap into a lost record. Not free in time, or
+# its message box (WTSSendMessage, not waiting). NO CALL UNDER IT IS NOT LOCAL. The one that was - the route's
+# notify-errors gate, read from qubesdb once per process inside Send-QwtError (qdb_open/qdb_read, no bound of their
+# own) - is read BEFORE the lock by Invoke-QwtDeathReport, and only after a line that names the record (THE GATE LINE),
+# so a read that never returns leaves its record with a line, not with none (fdf7fbfe read it before the lock with no
+# line first; its audit F1). Such a read holds its own process to the PT5M limit and never the lock; its record has no
+# number and no notified line, so its next reader tells it once. The route caches the answer per process, so its own
+# call under the lock is local. The lock held for 60 s therefore means a wedged holder or a foreign one. Refusing at
+# once instead would turn every overlap into a lost record. Not free in time, or
 # not openable, is logged at ERROR and THROWN as a TimeoutException, never skipped:
 #   - the live trigger logs 'reporter failed', leaves the record for the catch-up pass (Add-QwtDeathPending) and exits 1;
 #     this boot's pass handles it when the refusal came before that pass ran. After it, or in a boot shorter than its
@@ -1653,6 +1654,17 @@ function Exit-QwtDeathLock {
 }
 function Invoke-QwtDeathReport {
     param([Parameter(Mandatory)][string]$XmlText, [switch]$FromCatchUp)
+    # THE GATE LINE (the header above the lock): the first record of ours in a process names itself, then the route's
+    # gate is read, outside the lock. The parse is local and is done again under the lock, which decides everything;
+    # one that throws here reads no gate, and throws again there as it always did.
+    if ($null -eq $script:QwtNotifyGate -and (Get-Command Get-QwtNotifyErrorsGate -ErrorAction SilentlyContinue)) {
+        $pre = $null
+        try { $pre = ConvertFrom-QwtDeathEvent -XmlText $XmlText } catch { }
+        if ($pre -and $pre.ours) {
+            Write-QwtDeathLog 'INFO' "$($pre.origin) is ours: reading the notify-errors gate from qubesdb before the reporter lock; its line under the lock follows"
+            $null = Get-QwtNotifyErrorsGate
+        }
+    }
     $m = Enter-QwtDeathLock -What 'this record'
     try { return (Invoke-QwtDeathReportOne -XmlText $XmlText -FromCatchUp:$FromCatchUp) }
     finally { Exit-QwtDeathLock -Mutex $m }
