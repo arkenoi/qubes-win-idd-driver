@@ -832,6 +832,7 @@ printf '%-15s %-14s %-6s %-4s %-12s %-12s %-9s %-8s %-9s %-18s %-8s %-6s %s\n' \
 t3canon=""; t3canonmiss=""
 declare -A T3JOIN T3CORR T3SIG    # informational-row data: feeds T3j and the T8b twin drill
 declare -A T3JOINRC T3CORRRC      # the realchoice row's join and corr, read by T3j when the informational row was released
+declare -A T3JGRADED              # per method, the join T3j graded (after that substitution); T8b picks its subject from it
 for m in start-shortcut com-activator bare; do
   for c in informational realchoice; do
     tt="P3A-t3-$m-$c"
@@ -956,8 +957,9 @@ for m in start-shortcut com-activator bare; do
     # method's realchoice row, which stays in the guest unless it reached dom0 too
     j="${T3JOINRC[$m]:--}"; k="${T3CORRRC[$m]:--}"
     log "T3j: method=$m informational row released after the dom0 ack - graded on its realchoice row: join=$j corr=$k"
-    [ "$j" = released ] && { log "T3j: method=$m both rows released - join ungraded for this method"; t3jung=$((t3jung+1)); continue; }
   fi
+  T3JGRADED[$m]=$j   # the join T3j graded for the method (released = both rows released, no datum); T8b reads it
+  [ "$j" = released ] && { log "T3j: method=$m both rows released - join ungraded for this method"; t3jung=$((t3jung+1)); continue; }
   [ "$j" = yes ] && t3joins=$((t3joins+1))
   [ "$s" = yes ] || continue     # no signal for the row: T2/T3 grade that, the join cannot
   case "$j" in
@@ -1381,9 +1383,8 @@ else
   sleep 10
   blog_since "$L7c" > "$OUT/t7-ctl-blog.txt"
   c7skip=$(grep -ca 'skip id=' "$OUT/t7-ctl-blog.txt" || true)
-  # The window path, not yet settled: the bridge logs this when the record reads `window` and the agent's
-  # shown mark was not there yet; under push nothing re-lists until the next toast, so the skip line may
-  # never come (build-4.3.48.1693, ids 12 and 27; owner 2026-12-04: rare, no fix). Routed window either way.
+  # Counted for the FAIL line only: the record read `window` before the agent's shown mark. The mark wakes the
+  # bridge (agent 0ceac2e, TOASTWINDOWSETTLELATE), so a window toast settles with its skip line within this wait.
   c7await=$(grep -ca "aumid=$CTLAUMID (window: no banner has shown it yet" "$OUT/t7-ctl-blog.txt" || true)
   # NEGATIVE must-not-forward assert -> fwd_attempts (any SENT or FWD_RTT line): a dropped
   # SENT must not hide a real forward of the control toast (see the T7 header rationale)
@@ -1396,8 +1397,6 @@ else
     verdict T7c "INSTRUMENT control toast never confirmed FIRED - skip-line half ungraded (no forward attempts seen, which IS valid), NOT a product verdict"
   elif [ "${c7skip:-0}" -ge 1 ]; then
     verdict T7c "PASS control AUMID skipped, not forwarded (skip=$c7skip fwd_attempts=$c7fwd)"
-  elif [ "${c7await:-0}" -ge 1 ]; then
-    verdict T7c "PASS control AUMID kept on the window path, not forwarded (window-await=$c7await skip=0 fwd_attempts=$c7fwd: the bridge had not read the agent's shown mark yet)"
   else
     verdict T7c "FAIL control routing: skip=$c7skip window-await=${c7await:-0} fwd_attempts=$c7fwd"
   fi
@@ -1486,12 +1485,16 @@ dismiss_toasts "${TFAUMID[start-shortcut]}"
 # n.Tag when the signal carries one (toastfire twins need DISTINCT tags, or Windows REPLACES
 # the first toast instead of stacking a twin). Both preconditions are build properties this
 # drill measures rather than assumes (TODO(RIG)#13).
-t8m=""
+t8m=""; t8ung=""
 for m in start-shortcut com-activator bare; do
   [ "${T3SIG[$m]:-}" = yes ] || continue
-  case "${T3JOIN[$m]:--}" in no-id|no-row|MISMATCH) t8m=$m; break;; esac
+  j=${T3JGRADED[$m]:--}
+  [ "$j" = released ] && { t8ung="$t8ung $m"; continue; }
+  case "$j" in no-id|no-row|MISMATCH) t8m=$m; break;; esac
 done
-if [ -z "$t8m" ]; then
+if [ -z "$t8m" ] && [ -n "$t8ung" ]; then
+  verdict T8b "PASS-DATUM corr=sig-ambiguous unreachable on every method T3 could grade: each joined by a unique notificationId; NOT claimed for${t8ung} (both T3 rows released after the dom0 ack - no join datum), so the twin drill was not fired for them"
+elif [ -z "$t8m" ]; then
   verdict T8b "PASS-DATUM corr=sig-ambiguous is a DEAD BRANCH on this platform: T3 MEASURED that every signalled method joins by a unique notificationId, and an id-joining signal pins exactly one wpndb row - two toasts can never look ambiguous while Windows always assigns distinct ids. The ambiguity handler (corr=sig-ambiguous -> verdict=window, never guess) is therefore unreachable via toastfire, NOT a defect. It is not a vacuous pass: (1) the never-guess invariant is proven live by T8a's norow fail-open (a signal that pins NO clean row also stays on the window floor) and by T8c's tier-down DB path; (2) the handler stays covered by code review; (3) had ANY method failed to join by id, this drill would have fired the twins and graded the verdict=window rule directly. Documented dead branch (TODO(RIG)#13: only a non-toastfire twin source with id-less signals could exercise it)"
 elif ! L8b=$(blog_len); then
   verdict T8b "INSTRUMENT blog_len unreadable before the twin burst - drill ungraded"
