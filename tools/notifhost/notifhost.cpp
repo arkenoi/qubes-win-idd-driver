@@ -5674,6 +5674,8 @@ static int BridgeMain()
                             // A WINDOW record is done only when a banner showed it - the agent's shown mark. Until then the agent may
                             // still claim it for dom0 (its no-banner scan), so it stays UNSEEN. Past the record's TTL nobody will act
                             // on it any more (the scan stops there too): said as an error, and settled.
+                            // The agent's new mark sets the claim event, so the listing that settles it runs then: under ETW push the
+                            // retry below wakes this loop and does not list.
                             LONG seq = 0;
                             ULONGLONG arrival = 0;
                             HoldPeek(id, &seq, &arrival);
@@ -5992,7 +5994,7 @@ static int BridgeMain()
             HANDLE hs[7 + kToastActInflightMax]; DWORD n = 0;
             const DWORD iToast = n; if (toastEvt) hs[n++] = toastEvt;
             const DWORD iWake = n;  if (g_mainWake) hs[n++] = g_mainWake;
-            const DWORD iClaim = n; if (g_holdClaimEvt) hs[n++] = g_holdClaimEvt;   // the agent claimed a record for dom0
+            const DWORD iClaim = n; if (g_holdClaimEvt) hs[n++] = g_holdClaimEvt;   // the agent claimed a record for dom0, or marked a window record shown
             const DWORD iStop = n;  if (stopChg) hs[n++] = stopChg;
             const DWORD iCons = n;  if (consentEvt) hs[n++] = consentEvt;
             if (g_agentAlive) hs[n++] = g_agentAlive;   // abandoned = the agent died; checked at the loop top
