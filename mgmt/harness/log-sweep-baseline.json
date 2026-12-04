@@ -146,6 +146,12 @@
    "reason": "NEVER OBSERVED, AND DELIBERATELY NOT SILENCED. tools/notifhost/notifhost.cpp NotifyOnceMain (fbf0e872, E3): the row's static past-tense line with the report's time did not fit QERR_MAX_TEXT - a defect in notifytexts.h, not in the run. The copy stays queued."
   },
   {
+   "regex": "^bridge\\|E\\|.*SLOT id=.* not released: RemoveNotification threw",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEVER OBSERVED, AND DELIBERATELY NOT SILENCED. tools/notifhost/notifhost.cpp BridgeMain releaseSlot (2b0dca72, d3671695): RemoveNotification threw for a dom0-routed toast after the dom0 ack, so its guest copy stays and can hold the shell's banner slot (TOASTNOBANNERCLAIMSQUEUED). One regex for both catch branches (with and without the HRESULT)."
+  },
+  {
    "regex": "^bridge\\|W\\|.*QGAERRBOX .* could NOT be shown as an error window \\(error .*\\); the notice is queued",
    "status": "unsettled",
    "max_per_boot": null,
