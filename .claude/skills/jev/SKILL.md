@@ -49,14 +49,12 @@ and the confidence number then measures the author's framing, not the specimen.
 7. **A verdict from a state that broke these rules is withdrawn, not quoted.** Re-ask with the corrected
    state and say both numbers. Correcting a misquote or adding a measured fact is not reshaping;
    rewording to move the number is.
-Measured 2026-11-18: one wedge state paraphrased the named-wedge signature to fit the specimen and
-used a criterion saying "interrupts off" while IF=1 sat unread in the bundle -> 0.74; the same
-evidence with the signature quoted verbatim and IF=1 added -> 0.58.
+Why: findings/rules.md, "A Jev state is evidence".
 
 ## Every question is checked for shaping BEFORE it counts (owner 2026-12-04)
 Owner, verbatim: «from now on you are required to ask jev if your question is pre-opinionated or shaped.
 If score is above 0.5, the question is rejected and needs reiteration.»
-Owner 2026-12-04, after the 06:58 question scored 0.39 under that bar: «lower the threshold to 0.3».
+Owner 2026-12-04: «lower the threshold to 0.3».
 1. **Before acting on any Jev answer**, put the question itself to Jev: a state holding the question's rubric
    and state VERBATIM (labels only, nothing added), with exactly this rubric - copied byte for byte, never
    reworded, never extended with what I think is wrong with the question:
@@ -66,10 +64,7 @@ Owner 2026-12-04, after the 06:58 question scored 0.39 under that bar: «lower t
    references, neutral criteria - the section above) and check it again. Repeat until `shaped` <= 0.3.
 3. Report both numbers every time: the shaping score, then the answer. A rejected iteration is reported as
    rejected, with its score.
-4. Why the check's wording is fixed: on 2026-12-04 I checked my own 06:58 operator question with criteria
-   that carried my diagnosis («or the rubric's criteria are written around the asker's circumstances») and
-   got 0.91 shaped; the owner's plain words on the same files gave 0.30 shaped / 0.68 not. A check whose
-   criteria I write is the same fault as the question it checks.
+Why: findings/rules.md, "The shaping check".
 
 ## Designing the workflow around a call
 

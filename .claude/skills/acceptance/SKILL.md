@@ -80,8 +80,8 @@ want it wired into acceptance. Once we see a wedge, it does not block the cut, b
 required after the campaign to clear the cut block.»
 
 - A cell is a WEDGE only when the zero-false-positive pattern wired into the settle path matches. A harness class
-  (`WEDGE-SPIN`/`-BLOCKED`/`-UNKNOWN-SHAPE`), a Jev score, a shape or a reading never makes one: on 2026-11-22
-  `class.txt` said WEDGE-SPIN on a xenbus freeze. A missing or unreadable field is NOT a wedge; Jev may veto a match,
+  (`WEDGE-SPIN`/`-BLOCKED`/`-UNKNOWN-SHAPE`), a Jev score, a shape or a reading never makes one (why: findings/rules.md,
+  "A harness class is not a wedge"). A missing or unreadable field is NOT a wedge; Jev may veto a match,
   never grant one. Until the pattern is wired in, no cell qualifies.
 - A verified wedge does not block the cut: the campaign goes on, and the cut stays blocked until ten repetitions of
   that cell - the plan's own command, same build tag - run after the campaign and pass.

@@ -81,13 +81,7 @@ dead channel again is retrying in hope; reading the log volume host-side with mt
 shell does not answer is a different instrument, and the silent channel is then graded as its own
 named finding rather than swallowed.
 
-**What this rule cost, measured 2026-11-09.** This text used to read *"A transient must not fail the
-run... Retry with backoff"*, and `mgmt/harness/matrix.sh` was written under it: three attempts with
-backoff on the installer-log fetch, its comment calling the 2026-09-09 occurrence "a transient".
-On the 4.3.40 acceptance all three attempts returned nothing, the cell graded INVALID-INSTRUMENT,
-and the retry had masked a real defect for two months - `qubes.VMShell` hangs on the subject while
-`qubes.GetDate` answers in 26 bytes with a live clock, and the installer log it could not fetch was
-sitting on the bound log volume with its `=== RESULT === {"ok":true,...}` trailer intact.
+Why: findings/rules.md, "There is no transient".
 
 **12. Check the premise before building on it.**
 State what you believe about the subject, then verify it.
