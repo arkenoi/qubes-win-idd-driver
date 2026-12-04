@@ -17,6 +17,8 @@ Every semantic judgment → tools/jev.py. Deterministic facts stay in code, then
 python3 tools/jev.py RUBRIC.json STATE [--out answers.json]
 ```
 Exit 2 = instrument did not run. Never paper over it.
+Then, before the answer counts: the SHAPING CHECK on the question itself (section "Every question is checked
+for shaping" below) - shaped above 0.5 rejects it.
 
 ## Rules
 1. State = measured facts + disconfirming facts.
