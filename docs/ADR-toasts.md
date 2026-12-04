@@ -850,5 +850,7 @@ win11r-prf, package 47305330942 (agent `1c2ba7d`), owner's hands, 2026-12-04 12:
 12 OK/Later/body/"..." clicks read "not in a text box" and left the banner override-redirect - including Later while
 a caret image showed the other stacked card's box (STACK-C, image 19 min before the click) or the card's own box (STACK-D, image 51 s before the
 click) holding focus, and "..." with the caret in the box (focus moved into the opened menu, control type 50011); X
-(one click, fresh single card) closed it to Notification Center with no `QGATOASTFOCUS` line and no frame. All 22 text-box reads were promoted, dom0
+(one click, fresh single card) closed it to Notification Center with no `QGATOASTFOCUS` line and no frame. The "..."
+menu's two choices ("Go to notification settings" opened Settings; "Turn off all notifications for toastfire" muted
+the sender) framed nothing and queued no read - the menu is its own override-redirect window, not a toast. All 22 text-box reads were promoted, dom0
 focus 13-27 ms later; typed text reached the boxes. `scratchpad/slotprobe/RESULTS-focus-1204.md`.
