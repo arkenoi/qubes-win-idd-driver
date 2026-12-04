@@ -1656,8 +1656,9 @@ function Invoke-QwtDeathReport {
     param([Parameter(Mandatory)][string]$XmlText, [switch]$FromCatchUp)
     # THE GATE LINE (the header above the lock): the first record of ours in a process names itself, then the route's
     # gate is read, outside the lock. The parse is local and is done again under the lock, which decides everything;
-    # one that throws here reads no gate, and throws again there as it always did.
-    if ($null -eq $script:QwtNotifyGate -and (Get-Command Get-QwtNotifyErrorsGate -ErrorAction SilentlyContinue)) {
+    # one that throws here reads no gate, and throws again there as it always did. The route is tested first: it defines
+    # $script:QwtNotifyGate, and without it that variable does not exist (a strict-mode caller would throw on it).
+    if ((Get-Command Get-QwtNotifyErrorsGate -ErrorAction SilentlyContinue) -and $null -eq $script:QwtNotifyGate) {
         $pre = $null
         try { $pre = ConvertFrom-QwtDeathEvent -XmlText $XmlText } catch { }
         if ($pre -and $pre.ours) {
