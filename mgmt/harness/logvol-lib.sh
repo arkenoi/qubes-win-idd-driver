@@ -736,6 +736,11 @@ try {
 } catch { Write-Output ("LOGVOL-PROOF-GUEST fail reason=write_failed dir=" + $dir); exit 1 }
 PSEOF
   out=$(QTEST_VM="$vm" timeout -k 10 180 "$LOGVOL_QTEST" pushrun "$ps" -Nonce "$nonce" 2>&1 | tr -d '\r')
+  # THE WHOLE TRANSCRIPT, kept as the bind keeps its own: on 2026-12-04 a postboot proof wrote its nonce to the
+  # volume and its VMShell child exited 0 with the peer connected, and the failure line quoted 200 characters -
+  # cmd's banner - so whether the answer was lost or printed in another shape could not be read.
+  local prooflog="${LOGVOL_DIR:-scratchpad}/logvol-proof-$vm-$tag.transcript"
+  printf '%s\n' "$out" > "$prooflog" 2>/dev/null
   line=$(printf '%s\n' "$out" | command grep -aE '^LOGVOL-PROOF-GUEST ' | tail -1)
   rm -rf "$tmp"
   case "$line" in
@@ -753,7 +758,7 @@ PSEOF
       echo "LOGVOL-PROOF fail half=guest ${line#LOGVOL-PROOF-GUEST fail }"; return 1 ;;
     *)
       # no line at all: the guest never answered, which is itself the finding and is NOT a volume fault
-      echo "LOGVOL-PROOF fail half=guest reason=no_answer_from_guest (transcript: $(printf '%s' "$out" | tr '\n' '|' | cut -c1-200))"; return 1 ;;
+      echo "LOGVOL-PROOF fail half=guest reason=no_answer_from_guest (full transcript: $prooflog; head: $(printf '%s' "$out" | tr '\n' '|' | cut -c1-200))"; return 1 ;;
   esac
   # HOST HALF: read the IMAGE, not the guest. mdir works while the guest runs and while it is wedged.
   seen=$(mdir -i "$img" -/ ::/ 2>/dev/null | command grep -ac "$nonce")
