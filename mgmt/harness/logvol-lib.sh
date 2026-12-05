@@ -559,7 +559,11 @@ logvol_bind_guest(){ # <vm> <id> - push the binder and run it; the LOGVOL-BIND l
   # read it (findings/issues.md LOGVOLBINDUPGRADE). LOGVOL_BIND_OUT names the file; otherwise it
   # goes beside the volume so it is never nowhere.
   printf '%s\n' "$out" > "$bindlog" 2>/dev/null
-  line=$(printf '%s\n' "$out" | grep -a '^LOGVOL-BIND ' | tail -1)
+  # The receipt starts a line, or follows PowerShell's CLIXML progress block on the SAME line: with -NonInteractive
+  # the first PowerShell after a boot writes "Preparing modules for first use" as #< CLIXML to stderr with no
+  # newline, and the receipt lands glued after its </Objs> (2026-12-05 smoke-win11-clean postboot: a proof that
+  # succeeded was graded "never answered"). Mid-line anywhere else is script text echoed in an error, not a receipt.
+  line=$(printf '%s\n' "$out" | sed -nE 's#^(.*</Objs>)?(LOGVOL-BIND [^<]*).*#\2#p' | tail -1)
   if [ -z "$line" ]; then
     # Say WHICH failure shape it is, because they need different fixes: a script that never
     # arrived, one that threw, or one that ran and printed nothing.
@@ -580,7 +584,7 @@ logvol_bind_guest(){ # <vm> <id> - push the binder and run it; the LOGVOL-BIND l
 logvol_unbind_guest(){ # <vm> - put LogDir and LogSafeFlush back (registry mode) or queue the reverse renames (junction)
   local vm="${1:?[ERROR] logvol_unbind_guest <vm>}" out line
   out=$(QTEST_VM="$vm" timeout -k 10 240 "$LOGVOL_QTEST" pushrun "$LOGVOL_BIND_PS1" -Restore 2>&1 | tr -d '\r')
-  line=$(printf '%s\n' "$out" | grep -a '^LOGVOL-BIND ' | tail -1)
+  line=$(printf '%s\n' "$out" | sed -nE 's#^(.*</Objs>)?(LOGVOL-BIND [^<]*).*#\2#p' | tail -1)   # glued receipt: see logvol_bind_guest
   [ -n "$line" ] || { _lv_say "[ERROR] no LOGVOL-BIND line came back from $vm"; return 1; }
   echo "$line"
   case "$line" in
@@ -744,7 +748,7 @@ PSEOF
   # cmd's banner - so whether the answer was lost or printed in another shape could not be read.
   local prooflog="${LOGVOL_DIR:-scratchpad}/logvol-proof-$vm-$tag.transcript"
   printf '%s\n' "$out" > "$prooflog" 2>/dev/null
-  line=$(printf '%s\n' "$out" | command grep -aE '^LOGVOL-PROOF-GUEST ' | tail -1)
+  line=$(printf '%s\n' "$out" | sed -nE 's#^(.*</Objs>)?(LOGVOL-PROOF-GUEST [^<]*).*#\2#p' | tail -1)   # glued receipt: see logvol_bind_guest
   rm -rf "$tmp"
   case "$line" in
     "LOGVOL-PROOF-GUEST ok"*)
