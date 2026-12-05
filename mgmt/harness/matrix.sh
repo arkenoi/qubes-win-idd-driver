@@ -94,6 +94,7 @@ family_is_dead(){ case " $DEAD_FAMILIES " in *" $1 "*) return 0 ;; *) return 1 ;
 # `if true`) while the bind is gated on LOGVOL_BIND, so LOGVOL_IMG cannot answer "does this guest's
 # registry name the stick". The restore is gated on this, not on the image.
 LOGVOL_BOUND=0
+LOGVOL_KEEP=""   # set only by the proof arm that asked ACPI; never inherited from the environment
 # Set when a cell binds and CLEARED by the restore at the foot of that cell's loop body. Declared
 # here beside LOGVOL_BOUND so it can never be read unbound, and reset by the bind itself so a value
 # can never carry from one cell into the next (Jev flagged that leak at 0.27).

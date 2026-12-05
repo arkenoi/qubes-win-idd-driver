@@ -194,12 +194,14 @@ Write-Output ("BOOTGUARD up=" + $up + " state=" + $st + " running=" + $n + " log
         elif [ "${up:-0}" -ge 300 ]; then
           log "  boot guard: uptime ${up} s, past the 300 s floor (mark ${mark:-none}): $out" >&2; printf "%s" "$lg" > "$PF_GUARD_FILE"; return 0
         fi ;;
-      *) alive || { log "  WARN the guest does not answer - not waiting for its boot guard" >&2; return 1; } ;;
+      *) alive || { log "  WARN the guest does not answer - not waiting for its boot guard" >&2; : > "$PF_GUARD_FILE"; return 1; } ;;
     esac
     sleep 5
   done
   log "  WARN the boot guard did not finish (or the guest never answered) 420 s into the wait - restarting anyway: ${out:-no answer}" >&2
-  [ -n "$lg" ] && printf "%s" "$lg" > "$PF_GUARD_FILE"
+  # NO MARK AFTER A FAILED WAIT: this boot's guard may still write after it, and the next boot would then
+  # read that growth as its own run. Empty, the next wait falls back to seen-running or the floor.
+  : > "$PF_GUARD_FILE"
   return 1
 }
 
