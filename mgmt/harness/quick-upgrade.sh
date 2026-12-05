@@ -1222,6 +1222,8 @@ qu_coldboot(){ # $1=n
     # Only the halt that follows a boot of OURS: after the install (n=1) a service the upgrade just
     # registered is Stopped/1077 until the reboot by design, and waiting for it would be wrong.
     [ "$n" -ge 2 ] && qu_ours_settled "$SUBJECT" 240
+    # Nor inside the boot guard's run (shutdown-lib.sh): run 1's boot2 halt came 48.5 s into a boot.
+    [ "$n" -ge 2 ] && qwt_boot_guard_wait "$SUBJECT" 2>&1 | while IFS= read -r _gl; do log "  $_gl"; done
     toolstack_accept "$SUBJECT" >/dev/null 2>&1
     if ! w_halt "$SUBJECT" 420 "boot$n-halt" log; then
       # THE LIVE STATE IS READ BEFORE THE KILL, never after: the kill is the end of the only specimen

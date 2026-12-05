@@ -61,6 +61,69 @@ _qwt_boottime() {
         "powershell -NoProfile -Command (Get-CimInstance Win32_OperatingSystem).LastBootUpTime.ToString('o')" 2>/dev/null \
         | tr -d '\r' | grep -aoE '[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+' | head -1
 }
+# qwt_boot_guard_wait <vm> [markfile] - THE BOOT GUARD FINISHES BEFORE A HARNESS SHUTS THE GUEST DOWN.
+# QubesAutologonGuard (install-updater-agent.ps1) starts 30 s after boot and runs ensure-autologon.ps1, which runs
+# resize-disk.ps1; a shutdown inside that run cut resize-disk's first log line between the file's creation and its
+# write (log.ps1 QwtAppendLine), and the 0-byte log made acceptance 47458565156's first remainder log-sweep DATA.
+# MEASURED in run 1 (events + guard logs): 5 harness shutdown requests landed inside the guard's run - gate-preflight's
+# three restarts (35.7, 49.3, 66.1 s of uptime), gate-remainder's settle before p3a (36.3 s) and quick-upgrade's
+# boot2 halt (48.5 s); that boot's guard first wrote at 58.7 s, so a fixed floor has no margin.
+# Done when (a) the guest has no such task (an older build, a stock or not-yet-installed guest), (b) a guard SEEN
+# running in this wait has gone, (c) with a MARKFILE, the guard log's name:size differs from the one recorded before
+# the previous shutdown - clock-free, because the guest clock jumps ~3 h early in a boot and the per-day log is
+# appended by every boot; only a caller that does every reboot itself may pass one - or (d) 300 s of uptime, 5x the
+# 58.7 s measured. Bounded at 420 s (probes 30 s); a failed wait empties the markfile, since this boot's guard may
+# still write and the next boot would read that as its own. Never probes a guest that is not Running (a qrexec call
+# STARTS a halted qube - see _qwt_boottime). Lines go to stderr. 0 done, 1 not settled or not answering.
+qwt_boot_guard_wait() {
+    local vm="$1" mf="${2:-}" out="" up lg mark="" seen=0 miss=0 root b64 st deadline=$((SECONDS + 420))
+    st=$(qvm-ls --raw-data --fields NAME,STATE 2>/dev/null | awk -F'|' -v v="$vm" '$1==v{print $2}')
+    [ "$st" = Running ] || return 0
+    root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
+    [ -n "$mf" ] && mark=$(cat "$mf" 2>/dev/null)
+    b64=$(python3 -c "import sys,base64;print(base64.b64encode(sys.argv[1].encode('utf-16-le')).decode())" '$up = [int]([Environment]::TickCount / 1000)
+$st = "" + (Get-ScheduledTask -TaskName QubesAutologonGuard -ErrorAction SilentlyContinue).State
+$n = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $_.Name -eq "powershell.exe" -and $_.CommandLine -match "ensure-autologon\.ps1|resize-disk\.ps1" }).Count
+$lg = "none"; $dir = ""
+try { $dir = (Get-ItemProperty -Path "HKLM:\SOFTWARE\Invisible Things Lab\Qubes Tools" -ErrorAction Stop).LogDir } catch { }
+if ($dir -and (Test-Path -LiteralPath $dir)) {
+  $f = @(Get-ChildItem -LiteralPath $dir -Filter "ensure-autologon.ps1-*.log" -ErrorAction SilentlyContinue | Sort-Object Name -Descending | Select-Object -First 1)
+  if ($f.Count -gt 0) { $lg = $f[0].Name + ":" + $f[0].Length } }
+Write-Output ("BOOTGUARD up=" + $up + " state=" + $st + " running=" + $n + " log=" + $lg)') || return 1
+    while [ "$SECONDS" -lt "$deadline" ]; do
+        out=$(QTEST_VM="$vm" timeout -k 5 30 "$root/tools/qtest" run "powershell -NoProfile -EncodedCommand $b64" 2>/dev/null \
+              | tr -d '\r' | grep -a "BOOTGUARD up=" | tail -1)
+        up=$(printf '%s' "$out" | sed -n 's/.*BOOTGUARD up=\([0-9]*\).*/\1/p')
+        lg=$(printf '%s' "$out" | sed -n 's/.*BOOTGUARD .* log=\([^ ]*\).*/\1/p')
+        case "$out" in
+            "") miss=$((miss + 1))
+                if [ "$miss" -ge 3 ]; then
+                    echo "qwt_boot_guard_wait: WARN $vm did not answer three probes - not waiting for its boot guard" >&2
+                    [ -n "$mf" ] && : > "$mf"; return 1
+                fi ;;
+            *" state= "*) echo "qwt_boot_guard_wait: $vm has no QubesAutologonGuard task - nothing to wait for" >&2
+                [ -n "$mf" ] && printf '%s' "$lg" > "$mf"; return 0 ;;
+            *"state=Running"*|*BOOTGUARD*" running="[1-9]*) miss=0; seen=1 ;;
+            *"BOOTGUARD up="*" running=0"*)
+                miss=0
+                if [ "$seen" = 1 ]; then
+                    echo "qwt_boot_guard_wait: $vm boot guard seen running and now finished: $out" >&2
+                elif [ -n "$mark" ] && [ "$lg" != none ] && [ "$lg" != "$mark" ]; then
+                    echo "qwt_boot_guard_wait: $vm boot guard ran this boot (log $mark -> $lg): $out" >&2
+                elif [ "${up:-0}" -ge 300 ]; then
+                    echo "qwt_boot_guard_wait: $vm uptime ${up} s, past the 300 s floor (mark ${mark:-none}): $out" >&2
+                else
+                    sleep 5; continue
+                fi
+                [ -n "$mf" ] && printf '%s' "$lg" > "$mf"; return 0 ;;
+        esac
+        sleep 5
+    done
+    echo "qwt_boot_guard_wait: WARN $vm boot guard did not finish 420 s into the wait - going on: ${out:-no answer}" >&2
+    [ -n "$mf" ] && : > "$mf"
+    return 1
+}
+
 qwt_shutdown() {
     local vm="$1" deadline="${2:-1800}" end st b0 b1
     # A QUBE THAT DOES NOT EXIST IS NOT "NOT HALTED". The poll below reads STATE out of qvm-ls and

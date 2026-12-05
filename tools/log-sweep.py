@@ -1711,13 +1711,15 @@ def parse_winutils(lf, raw_lines):
             elif prev is not None and (raw.startswith(" ") or raw.startswith("\t")):
                 prev.msg += " " + raw.strip()      # continuation of a multi-line message
                 lf.continuation += 1
-            elif prev is not None and prev.func == "DumpWindows" and DUMPWINDOWS_ROW_RE.match(raw):
+            elif prev is not None and lf.family == "agent" and DUMPWINDOWS_ROW_RE.match(raw):
                 # gui-agent DumpWindows (main.c) writes one prefixed "### Window dump:" line, then a row per
-                # watched window through LogDebugRaw - no prefix, under LogLock, so nothing interleaves.
-                # At debug level (failproof-gates holds service.gui-agent-debug) it runs every second; run 1's
-                # win11-acc failure package had 1329 such rows (all of this shape) graded unparsed, and its
-                # sweep went DATA. Counted, NOT appended: a row carries window titles and exe paths, and msg
-                # feeds signatures and the Jev wire. Any other unprefixed line there stays unparsed.
+                # watched window through LogDebugRaw - no prefix. LogLock is taken PER ROW, inside the loop, so
+                # another thread's line can land between the header and a row: keyed on the row's shape in an
+                # agent log, never on the line before it. At debug level (failproof-gates holds
+                # service.gui-agent-debug) it runs every second; run 1's win11-acc failure package had 1329 such
+                # rows (all of this shape) graded unparsed, and its sweep went DATA. Counted, NOT appended: a row
+                # carries window titles and exe paths, and msg feeds signatures and the Jev wire. Any other
+                # unprefixed line stays unparsed.
                 lf.continuation += 1
             else:
                 lf.unparsed += 1

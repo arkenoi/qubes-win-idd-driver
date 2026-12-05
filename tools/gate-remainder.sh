@@ -219,6 +219,8 @@ settle() {            # settle <vm-to-leave-alone>
     # UNDER THE PER-GUEST LOCK (lint L2). This runs BETWEEN suites, so no lock is held and nothing
     # is nested; taking it means a shutdown here can never land underneath another job's boot.
     if vm_lock "$v"; then
+      # Not inside its boot guard's run: run 1's settle before p3a halted win11-acc 36 s into a boot.
+      qwt_boot_guard_wait "$v" >>"$LOG" 2>&1 || say "    WARN $v: its boot guard had not finished (see $LOG) - halting anyway"
       qwt_shutdown "$v" 600 >>"$LOG" 2>&1 || say "    WARN $v did not halt cleanly"
       vm_unlock
     else

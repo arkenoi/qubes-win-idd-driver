@@ -155,59 +155,14 @@ $conn = 0
 for ($j = $init; $j -lt $L.Count; $j++) { if ($L[$j] -match "A vchan client has connected") { $conn = 1 } }
 Write-Output ("VCHANCONN " + $conn)'
 
-# THE BOOT GUARD FINISHES BEFORE THIS SUITE RESTARTS THE GUEST. QubesAutologonGuard (install-updater-agent.ps1)
-# starts 30 s after boot and runs ensure-autologon.ps1, which runs resize-disk.ps1; a shutdown in that window
-# cut resize-disk's first log line between the file's creation and its write (log.ps1 QwtAppendLine), and the
-# 0-byte log made acceptance 47458565156's first remainder log-sweep DATA (created 0.54 s after the preshutdown
-# of one of these restarts). That boot (run 1, events.txt): booted 13:47:04.5, the event log started at 24 s of
-# uptime, the guard's first line 58.7 s, the restart's 1074 at 66 s - so a fixed uptime floor has no margin.
-# A CLOCK-FREE RECEIPT WHERE ONE EXISTS: the guest clock jumps ~3 h early in a boot, so the task's LastRunTime cannot
-# be compared with the boot time, and its per-day log is appended by every boot. This suite does the reboots,
-# so it records that log's name:size before each one (PF_GUARD_FILE); the guard ran in THIS boot when the log
-# differs from the mark, the task is not Running and no guard script is alive. With no mark yet (the first
-# restart) or no log, a guard SEEN running in this wait counts once it stops. Past 300 s of uptime (5x the 58.7 s
-# measured) it passes whatever the log says: waiting longer proves nothing. Bounded by a 420 s deadline
-# (probes T=30); a guard still running then is said, not waited out. Its lines go to stderr: both callers
-# capture set_bits' stdout as the proof lines they parse.
-PF_GUARD_FILE=$(mktemp -u /tmp/pf-guard-XXXX); : > "$PF_GUARD_FILE"   # a file, as CTL_FILE: set_bits runs in $(...)
-boot_guard_done(){
-  local out="" up lg mark seen=0 deadline=$((SECONDS + 420)); mark=$(cat "$PF_GUARD_FILE" 2>/dev/null)
-  while [ "$SECONDS" -lt "$deadline" ]; do
-    out=$(T=30 psrun '$up = [int]([Environment]::TickCount / 1000)
-$st = "" + (Get-ScheduledTask -TaskName QubesAutologonGuard -ErrorAction SilentlyContinue).State
-$n = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $_.Name -eq "powershell.exe" -and $_.CommandLine -match "ensure-autologon\.ps1|resize-disk\.ps1" }).Count
-$lg = "none"; $dir = ""
-try { $dir = (Get-ItemProperty -Path "HKLM:\SOFTWARE\Invisible Things Lab\Qubes Tools" -ErrorAction Stop).LogDir } catch { }
-if ($dir -and (Test-Path -LiteralPath $dir)) {
-  $f = @(Get-ChildItem -LiteralPath $dir -Filter "ensure-autologon.ps1-*.log" -ErrorAction SilentlyContinue | Sort-Object Name -Descending | Select-Object -First 1)
-  if ($f.Count -gt 0) { $lg = $f[0].Name + ":" + $f[0].Length } }
-Write-Output ("BOOTGUARD up=" + $up + " state=" + $st + " running=" + $n + " log=" + $lg)' | command grep -a "BOOTGUARD up=" | tail -1)
-    up=$(printf '%s' "$out" | sed -n 's/.*BOOTGUARD up=\([0-9]*\).*/\1/p')
-    lg=$(printf '%s' "$out" | sed -n 's/.*BOOTGUARD .* log=\([^ ]*\).*/\1/p')
-    case "$out" in
-      *"state=Running"*|*BOOTGUARD*" running="[1-9]*) seen=1 ;;
-      *"BOOTGUARD up="*" running=0"*)
-        if [ "$seen" = 1 ]; then
-          log "  boot guard seen running and now finished: $out" >&2; printf "%s" "$lg" > "$PF_GUARD_FILE"; return 0
-        elif [ -n "$mark" ] && [ "$lg" != none ] && [ "$lg" != "$mark" ]; then
-          log "  boot guard ran this boot (log $mark -> $lg): $out" >&2; printf "%s" "$lg" > "$PF_GUARD_FILE"; return 0
-        elif [ "${up:-0}" -ge 300 ]; then
-          log "  boot guard: uptime ${up} s, past the 300 s floor (mark ${mark:-none}): $out" >&2; printf "%s" "$lg" > "$PF_GUARD_FILE"; return 0
-        fi ;;
-      *) alive || { log "  WARN the guest does not answer - not waiting for its boot guard" >&2; : > "$PF_GUARD_FILE"; return 1; } ;;
-    esac
-    sleep 5
-  done
-  log "  WARN the boot guard did not finish (or the guest never answered) 420 s into the wait - restarting anyway: ${out:-no answer}" >&2
-  # NO MARK AFTER A FAILED WAIT: this boot's guard may still write after it, and the next boot would then
-  # read that growth as its own run. Empty, the next wait falls back to seen-running or the floor.
-  : > "$PF_GUARD_FILE"
-  return 1
-}
+# THE BOOT GUARD FINISHES BEFORE EACH RESTART: shutdown-lib.sh qwt_boot_guard_wait (why, and the run-1 numbers, are
+# there). This suite does every reboot itself, so it passes a MARK FILE - a file, as CTL_FILE, because set_bits
+# runs in $(...) - and the wait can tell this boot's guard run from an earlier one by the guard log growing.
+PF_GUARD_FILE=$(mktemp -u /tmp/pf-guard-XXXX); : > "$PF_GUARD_FILE"
 
 set_bits(){  # <value> -> writes the bit, REBOOTS, and emits the boot-side proof lines
   write_bits "$1" >/dev/null 2>&1 || true
-  boot_guard_done || true
+  qwt_boot_guard_wait "$VM" "$PF_GUARD_FILE" || true
   qwt_shutdown "$VM" 600 >/dev/null 2>&1
   timeout 300 qvm-start "$VM" >/dev/null 2>&1
   boot_ready || { echo "BOOTREADY 0"; return 0; }   # the caller grades it; never out-waited
