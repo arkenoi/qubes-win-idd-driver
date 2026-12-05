@@ -65,9 +65,11 @@ _qwt_boottime() {
 # QubesAutologonGuard (install-updater-agent.ps1) starts 30 s after boot and runs ensure-autologon.ps1, which runs
 # resize-disk.ps1; a shutdown inside that run cut resize-disk's first log line between the file's creation and its
 # write (log.ps1 QwtAppendLine), and the 0-byte log made acceptance 47458565156's first remainder log-sweep DATA.
-# MEASURED in run 1 (events + guard logs): 5 harness shutdown requests landed inside the guard's run - gate-preflight's
-# three restarts (35.7, 49.3, 66.1 s of uptime), gate-remainder's settle before p3a (36.3 s) and quick-upgrade's
-# boot2 halt (48.5 s); that boot's guard first wrote at 58.7 s, so a fixed floor has no margin.
+# MEASURED in run 1 (events + guard logs): 5 harness shutdown requests between 35.7 and 66.1 s of uptime -
+# gate-preflight's three restarts (35.7, 49.3, 66.1 s), gate-remainder's settle before p3a (36.3 s) and quick-upgrade's
+# boot2 halt (48.5 s). The 66.1 s one cut the guard (the 0-byte log; that boot's guard first wrote at 58.7 s, so a fixed
+# floor has no margin); the 49.3 s one came 6.5 s after that boot's last guard line; the other three came before the
+# guard had logged anything, and nothing recorded shows whether its process had started.
 # Done when (a) the guest has no such task (an older build, a stock or not-yet-installed guest), (b) a guard SEEN
 # running in this wait has gone, (c) with a MARKFILE, the guard log's name:size differs from the one recorded before
 # the previous shutdown - clock-free, because the guest clock jumps ~3 h early in a boot and the per-day log is
