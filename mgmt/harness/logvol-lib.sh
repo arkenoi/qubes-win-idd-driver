@@ -584,8 +584,13 @@ logvol_bind_guest(){ # <vm> <id> - push the binder and run it; the LOGVOL-BIND l
 logvol_unbind_guest(){ # <vm> - put LogDir and LogSafeFlush back (registry mode) or queue the reverse renames (junction)
   local vm="${1:?[ERROR] logvol_unbind_guest <vm>}" out line
   out=$(QTEST_VM="$vm" timeout -k 10 240 "$LOGVOL_QTEST" pushrun "$LOGVOL_BIND_PS1" -Restore 2>&1 | tr -d '\r')
+  # THE WHOLE TRANSCRIPT, as the bind and the proof keep theirs: acceptance 47458565156's first smoke logged only
+  # "no LOGVOL-BIND line came back" at its exit restore, and whether the guest printed nothing or a receipt in
+  # another shape could not be read afterwards.
+  local unbindlog="${LOGVOL_DIR:-scratchpad}/logvol-unbind-$vm.transcript"
+  printf '%s\n' "$out" > "$unbindlog" 2>/dev/null
   line=$(printf '%s\n' "$out" | sed -nE 's#^(.*</Objs>)?(LOGVOL-BIND [^<]*).*#\2#p' | tail -1)   # glued receipt: see logvol_bind_guest
-  [ -n "$line" ] || { _lv_say "[ERROR] no LOGVOL-BIND line came back from $vm"; return 1; }
+  [ -n "$line" ] || { _lv_say "[ERROR] no LOGVOL-BIND line came back from $vm - full transcript: $unbindlog"; return 1; }
   echo "$line"
   case "$line" in
     "LOGVOL-BIND restored "*) ;;
