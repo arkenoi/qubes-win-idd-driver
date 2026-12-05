@@ -1710,6 +1710,13 @@ def parse_winutils(lf, raw_lines):
             elif prev is not None and (raw.startswith(" ") or raw.startswith("\t")):
                 prev.msg += " " + raw.strip()      # continuation of a multi-line message
                 lf.continuation += 1
+            elif prev is not None and prev.func == "DumpWindows":
+                # gui-agent DumpWindows (main.c) writes one prefixed "### Window dump:" line, then a row per
+                # watched window through LogDebugRaw - no prefix, under LogLock, so nothing interleaves.
+                # At debug level (failproof-gates holds service.gui-agent-debug) it runs every second; run 1's
+                # win11-acc failure package had 1329 such rows graded unparsed and its sweep went DATA.
+                prev.msg += " | " + raw.strip()
+                lf.continuation += 1
             else:
                 lf.unparsed += 1
             continue

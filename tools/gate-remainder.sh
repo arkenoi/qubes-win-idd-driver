@@ -643,8 +643,9 @@ fi
 # A CLEAN END LEAVES NOTHING RUNNING. Acceptance 47458565156 ended both remainder runs with $VM11 up on
 # the injector build; it was shut down by hand twice, and a guest left up makes the next quick-upgrade
 # and collect-failure refuse. A run with a failed or uncovered suite leaves its subjects alone: they
-# are evidence, read live.
-[ -z "$FAILED$UNCOVERED" ] && settle ""
+# are evidence, read live. So does a failed injector install: it prints FAIL but files no suite (failproof
+# is only SKIPPED), so FAILED alone would settle the guest the install broke.
+if [ -z "$FAILED$UNCOVERED" ] && { [ -z "$firc" ] || [ "$firc" = 0 ] || [ "$firc" = 4 ]; }; then settle ""; fi
 
 
 say "passed:$PASSED"
