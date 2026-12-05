@@ -691,6 +691,11 @@ grep -a -E '^(S[0-9][a-z0-9-]*|CLOCK|CLOCK-REF|HOLD-GATE|HOLD-IPC|BRIDGE|BRIDGE-
 thf "tunreg$RUNID" "UNREG:start-shortcut UNREG:start-shortcut:$AUMID_W UNREG:com-activator" > "$OUT/toastfire-unregister.txt" 2>&1
 for a in "$AUMID_A" "$AUMID_W" "$AUMID_C" "$AUMID_SYS"; do dismiss_toasts "$a"; done
 
+# EVERY GRADED ROW GOES TO THE LEDGER THE GATE READS, class text in column 3. Only finish's INSTRUMENT exits and the
+# download refusals wrote there, so a graded run whose sole gap is an INSTRUMENT row (S3iii-W: no toast cut) left no
+# ledger, suite_class said NONE and the gate filed exit 1 as product_fail. MEASURED 2026-12-05, build-4.3.48.1697:
+# "product FAIL=0 ungraded=1", receipt product_fail=['toast-hold-test'].
+[ -n "${TH_LEDGER:-}" ] && awk -F'|' -v o="$OUT" 'NF>=2 { l=$1; sub(/^[^|]*\|/, ""); gsub(/\t/, " "); printf "TOASTHOLD\t%s\t%s\t\t%s\n", l, $0, o }' "$OUT/verdicts.txt" >> "$TH_LEDGER"
 verdict_aggregate "$OUT/verdicts.txt" '^GRADED$'; agg=$?
 verdict_done_line "subject=$VM package=$PV commit=${SHA:0:12} role=$ROLE evidence=$OUT" | tee -a "$R"
 if [ "$agg" -eq 0 ] && [ "$grc" -eq 0 ]; then

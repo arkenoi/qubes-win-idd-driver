@@ -119,6 +119,15 @@ say() { printf '[%s] %s\n' "$(date -u +%H:%M:%S)" "$*" | tee -a "$LOG"; }
 # product_fail (Jev faultinject_class=instrument_fail 0.93).
 suite_class() {      # suite_class <label> -> FAIL (product) | INVALID (could not measure) | NONE
   local f="$WORK/$1/verdicts.tsv" fs=$'\t' col=3 v worst=NONE
+  # LOG-SWEEP HAS NO LEDGER; ITS LAST LINE DECLARES THE CLASS. log-sweep.sh's exit table: 3 DATA and 4 INCOMPLETE are
+  # "could not measure" (the acceptance skill's instrument class), 1 FINDINGS is the product. MEASURED 2026-12-05,
+  # build-4.3.48.1697: "LOGSWEEP-RESULT ... rc=3 status=DATA" over one 0-byte guest log, 0 breaches, was filed
+  # product_fail - and a product_fail is replaced only from another harness commit.
+  if [ "$1" = log-sweep ]; then
+    v=$(grep -aoE '^LOGSWEEP-RESULT .* status=[A-Z]+' "$WORK/log-sweep/sweep.log" 2>/dev/null | tail -1 | sed -E 's/.* status=//')
+    case "$v" in DATA|INCOMPLETE) echo INVALID ;; FINDINGS) echo FAIL ;; *) echo NONE ;; esac
+    return
+  fi
   # p3a-etw-gate's ledger is LABEL|TEXT (verdict-lib.sh), in the evidence dir of its last attempt (P3AO).
   [ "$1" = p3a-etw-gate ] && { f="${P3AO:-$WORK/$1}/verdicts.txt"; fs='|'; col=2; }
   declare -F verdict_class >/dev/null 2>&1 || { echo NONE; return; }
