@@ -160,20 +160,27 @@ Write-Output ("VCHANCONN " + $conn)'
 # cut resize-disk's first log line between the file's creation and its write (log.ps1 QwtAppendLine), and the
 # 0-byte log made acceptance 47458565156's first remainder log-sweep DATA (created 0.54 s after the preshutdown
 # of one of these restarts). Clock-free, as AGENT_PROOF_PS: the guest clock jumps ~3 h early in a boot, so the
-# task's LastRunTime cannot be compared with the boot time. Uptime past twice the trigger delay and no guard
-# script still running; bounded at 300 s, and a guard still running then is said, not waited out.
+# task's LastRunTime cannot be compared with the boot time, and the guard leaves no per-boot marker (its
+# "=== RESULT ===" banner goes to a per-day log every boot appends to). So this is a PROXY, not a receipt that
+# the guard ran: uptime past twice the trigger delay, the task not Running, and no guard script alive. It
+# ASSUMES the scheduler fires the 30 s trigger before 60 s of uptime; a later fire passes it unseen.
+# Bounded by a 300 s deadline (each probe T=30), and a guard still running then is said, not waited out. The
+# WARN goes to stderr: both callers capture set_bits' stdout as the proof lines they parse.
 boot_guard_done(){
-  local i out
-  for i in $(seq 1 60); do
-    out=$(psrun '$up = [int]([Environment]::TickCount / 1000)
+  local out="" up deadline=$((SECONDS + 300))
+  while [ "$SECONDS" -lt "$deadline" ]; do
+    out=$(T=30 psrun '$up = [int]([Environment]::TickCount / 1000)
+$st = "" + (Get-ScheduledTask -TaskName QubesAutologonGuard -ErrorAction SilentlyContinue).State
 $n = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $_.Name -eq "powershell.exe" -and $_.CommandLine -match "ensure-autologon\.ps1|resize-disk\.ps1" }).Count
-Write-Output ("BOOTGUARD up=" + $up + " running=" + $n)')
+Write-Output ("BOOTGUARD up=" + $up + " state=" + $st + " running=" + $n)')
+    up=$(printf '%s' "$out" | sed -n 's/.*BOOTGUARD up=\([0-9]*\).*/\1/p')
     case "$out" in
-      *"BOOTGUARD up="*" running=0"*) [ "$(printf '%s' "$out" | sed -n 's/.*BOOTGUARD up=\([0-9]*\).*/\1/p')" -ge 60 ] && return 0 ;;
+      *"state=Running"*) ;;
+      *"BOOTGUARD up="*" running=0"*) [ "${up:-0}" -ge 60 ] && return 0 ;;
     esac
     sleep 5
   done
-  log "  WARN the boot guard was still running (or the guest never answered) 300 s into the wait - restarting anyway: ${out:-no answer}"
+  log "  WARN the boot guard was still running (or the guest never answered) 300 s into the wait - restarting anyway: ${out:-no answer}" >&2
   return 1
 }
 

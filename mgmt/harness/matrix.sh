@@ -263,9 +263,11 @@ logvol_bind_now(){ # $1=vm $2=label
         # answer are both on record. A probe that got no answer does not say which of the three
         # states this is, and that conflation is what reported the wrong cause on 2026-10-25.
         # THE EXIT TRAP MUST NOT RESTORE AFTER THIS. unusable_verdict asks ACPI (primitives.sh
-        # toolstack_accept), so the trap's restore pushrun reached a guest already going down and
-        # failed in under a second; acceptance 47458565156's first smoke then reported that WARN as
-        # its cause. A subject failed here keeps the stick: it is evidence (logvol_hand_back).
+        # toolstack_accept), so the trap's restore pushrun would reach a guest already going down.
+        # Acceptance 47458565156's first smoke: ACPI accepted and the restore failed in the same second
+        # (07:37:19), and the smoke reported that WARN as its cause. NOT MEASURED which it was - the
+        # unbind then parsed '^LOGVOL-BIND ', the glued-receipt parse 663e40f5 fixed, and no unbind
+        # transcript existed - but a failed subject keeps the stick either way: it is evidence.
         LOGVOL_KEEP="$2: the unusable verdict asked $1 to power off - a failed subject keeps the stick as evidence"
         if _ue=$(unusable_verdict "$1" "$M/unusable-$2" \
                    "${CAMPAIGN_SINCE:-$(date -u -d '3 hours ago' +%Y-%m-%dT%H:%M:%SZ)}" \
