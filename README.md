@@ -21,8 +21,8 @@ Anywhere this README says "stock", it means unmodified upstream QWT 4.2.2 as shi
 
 ## Download
 
-Release **[v4.3.47-agentdaa8f9e](https://github.com/arkenoi/qubes-win-idd-driver/releases/tag/v4.3.47-agentdaa8f9e)** — agent `daa8f9e`, package `4.3.47`, built from commit `78932696`. See
-[`docs/RELEASE-NOTES-4.3.47.md`](docs/RELEASE-NOTES-4.3.47.md) for what changed and what was
+Release **[v4.3.48-agent0ceac2e](https://github.com/arkenoi/qubes-win-idd-driver/releases/tag/v4.3.48-agent0ceac2e)** — agent `0ceac2e`, package `4.3.48`, built from commit `ca96645b`. See
+[`docs/RELEASE-NOTES-4.3.48.md`](docs/RELEASE-NOTES-4.3.48.md) for what changed and what was
 verified.
 
 > **Published with no override, on a CLEAN acceptance record and a met change-scoped gate.**
@@ -33,131 +33,58 @@ verified.
 > - **All 18 modules this diff requires were covered**
 >   ([`docs/ADR-acceptance.md`](docs/ADR-acceptance.md)).
 >
-> **Known defect, no fix:** when two notifications arrive together and Windows never shows a banner for the
-> second, it reaches dom0 up to about two minutes late, as a plain dom0 notification without its buttons.
+> **Known defects, no fix:** a notification's banner can reach dom0 late (about 11 s, seen once on a test
+> build; the cause is not yet known). A notification queued behind a banner shown in the guest, for which
+> Windows then never shows a banner, reaches dom0 only after the measured queue bound, as a plain dom0
+> notification.
 
 **Which fixes were exercised on a guest** (the case the fix is for happened on a guest running the fix):
 
 | fix | exercised? |
 |---|---|
-| Queued toast sent to dom0 too early | **yes, on 4.3.47.1636** |
-| The previous toast's text taken for a toast | **scenario passed, case not shown** |
-| Toast behind a long-lived banner | **yes, on test builds** |
-| Black banner on a swap | **yes, on test builds** |
-| Toast shown twice | **1 of 7 paths** |
-| dom0's close on Start and Search | **yes, by hand on build 1633** |
-| Seamless shadows put back | **yes, on a test build** |
-| One qubesdb session (agent, network setup, PV payload) | **yes** |
-| PV disk latch keeps the QWT configuration | **yes, on 4.3.47.1636** |
-| Service process exiting before the CPU pin | **by hand only** |
-| Crash reporter, a live report before the boot's catch-up | **path ran, case not shown** |
-| Crash reporter, one record at a time | **no** |
-| Crash reporter, a new death in an AppVM taken for an old one | **yes, by hand on 4.3.47.1636** |
-| Updater count by installed identity | **no** |
-| Over-cropped first frames | **yes, on 4.3.48 and test builds** |
-| A program started from inside the qube runs as its caller; a SYSTEM caller naming another account is refused | **yes, by hand on 4.3.47.1636** |
-| Installer closed by the Restart Manager; a deferred notice's kind and text | **no** |
+| A toast dom0 has taken frees the guest's banner slot | **yes, on 4.3.48.1697** |
+| A reminder keeps its own banner and buttons | **yes, on 4.3.48.1697** |
+| Typing into a toast's text box | **yes, by hand on a test build** |
+| Windows 10: a toast left in dom0 after its banner was hidden | **yes, on a Windows 10 test build** |
+| A toast published again after the bridge's id wrap | **no (found by reading the code)** |
+| qrexec pipe failure: notice to dom0, then power-off or restart | **no (failure paths not driven)** |
+| Crash reporter reading Windows 10's event log | **not checked** |
+| PV network re-arm refused during shutdown | **not checked** |
 
 **Notifications (agent, notification bridge)**
-* A banner holding several toasts is cropped to the union of its cards, so a stack keeps every card, with the
-  2-row band Windows draws between them; a card the bridge forwarded to dom0 is kept out of the crop.
-* A blank frame never enters a painted banner's buffer; a banner's geometry and buffer are held together while
-  it is reshaped, and the repaint owed after an in-place swap gets its own wake.
-* A shown banner's new frame reaches dom0 only after a read names its cards (the settle hold); a hold kept past
-  its 3 s bound is an ERROR.
-* A toast no banner shows is claimed for dom0 and forwarded, never dropped. A toast queued behind a shown banner
-  is claimed only after the shell's measured queue times; a toast that left the listing, or that the bridge
-  wrote off to its banner, is never claimed.
-* A banner with a toast queued behind it is re-read on its next frame, not on a timer.
-* Every forward is decided by one compare-exchange on the toast's record; a classifier answer after the
-  record's 3 s is never forwarded, and classification never waits for the ETW signal.
-* The bridge no longer takes the previous toast's text for a toast it could not match on its own.
-* The bridge stays up through a platform restart, a console attach and a previous bridge still leaving; a
-  bridge that cannot forward says so and shuts down. Every bridge end that stops forwarding is one dom0
-  notice per boot, sent as a guest window when dom0 cannot be told, and once, in the past tense, at a later
-  boot.
-* A deferred notice keeps its kind and says why it had no route; the deferred-notice drain sends only what was
-  queued when it started.
-* No listing busy loop after a failed connect to dom0; the dom0 connect runs off the listing thread, and a
-  failed one with no toast waiting is not "cannot forward".
-* The notification route's boot token is minted under one lock shared with the agent.
-* The error window no longer throws comparing the console session id.
-
-**Start and Search (agent)**
-* dom0's close button closes the native Start menu, and the search view, by posting the taskbar's Start toggle.
-* Windows 10: the search box's empty window is not shown while Start is open, and a menu or flyout over Start
-  or Search is carried by its capture instead of being announced as a window.
-* A window is announced only after its caption-strip helper has exited.
-
-**Capture and display (agent)**
-* Two false capture warnings are gone (a crop fallback off an earlier frame, and "inverted DWM bounds" for a
-  zero-area rectangle); a late crop names which readiness term failed.
-* A rebuilt broker slab that no frame reached keeps its stuck clock, and no toast is painted from it.
-* Seamless shadows: your own shadow, selection-fade and animation settings are recorded and put back, not
-  overwritten.
-* The agent keeps one qubesdb session from its start, as do the network setup service and the PV network
-  payload (one per boot or apply pass, not one per read).
-
-**Crash reporting (death reporter)**
-* One record at a time across processes: the number, the already-reported check and the send are serialised,
-  and a record is "already reported" only by its own "notified to dom0" line.
-* The ledger and its watermark are replaced in one step, with a backup the reader falls back to; a line the
-  reporter cannot write is Application event 4031.
-* It writes to the one QWT log directory (LogDir, else `Q:\Qubes Logs`, else the system drive); every QWT
-  writer now asks windows-utils for that directory instead of keeping its own copy of the rule. A missing
-  `log.ps1` is an ERROR, and no record text outside printable ASCII reaches the log or a notice.
-* The template relay's task deaths are reported; a relay ended on request is not.
-* A degraded qrexec agent (Application events 4021 and 4022) is sent to dom0 as an ACTION notice.
-
-**Updates (updater, relay, installer)**
-* An update pass now queues behind Windows' own update work (its Update Orchestrator, Settings or Defender);
-  the wait ends on the installer alone, at most 3 minutes. Windows' servicing state is recorded at every scan,
-  and a "busy" refusal is named.
-* The template's relay is permanent and starts only on a TemplateVM; its record is this boot's.
-* A pass stalled during start-up says which call it is in.
-* The relay left on port 8082 is identified by its own record, and its task is stopped by process id only when
-  it is proven to be outside its task.
-* The template's relay task is stopped before msiexec and handed back enabled, like the update tasks.
-* The post-install rescan takes an update out of dom0's count only by its own installed identity.
-* An AppVM tells dom0 what Windows' own scan found, for its template.
-
-**Installer**
-* A service process that exits before the CPU pin reaches it is logged as exited, not as unconfined.
-* The ADDLOCAL-only retry no longer has the Restart Manager close the installer and our services.
-* The PV disk latch is re-armed before the power-off, and its not-armed branch no longer recreates the Qubes
-  Tools configuration key empty.
-* dom0's GUI is told before the clean-install power-off; Task Scheduler history is on before the resume
-  task's reboot.
+* A toast dom0 has taken is removed from the guest once dom0 acknowledges it, so it no longer holds Windows'
+  one banner slot and the toast queued behind it can show (4.3.47's two-minute wait).
+* A dom0-routed toast is sent when its verdict lands, not on the next listing pass, and only while the guest
+  still holds it.
+* A reminder card waits up to 30 s for its verdict, so it keeps its own banner and buttons instead of reaching
+  dom0 as a plain notification.
+* A click that puts Windows' focus in a text box inside a guest banner makes the banner a managed window until
+  dom0's focus leaves it, so typing reaches the box; a click on a button or the body changes nothing.
+* Windows 10: a banner hidden at zero height is treated as hidden, so its toast leaves dom0.
+* A toast stack whose crop finds none of its cards keeps dom0's last frame and geometry.
+* The notification ETW session is flushed when a banner starts its hold.
+* A toast published again after the bridge's 2048-id wrap is not sent to dom0 beside its own banner.
 
 **qrexec (core-agent) and the service runtime (windows-utils)**
-* Call, pipe and wrapper handling fixes in core-agent and windows-utils.
-* When dom0's `default_user` is not the signed-in Windows account, dom0 is told through the default-user
-  mismatch notice, which now says a changed `default_user` needs a restart; wait-for-logon no longer falls
-  back to another name.
-* A failed write to a program's input ends that input, not the call: the caller gets the program's exit code.
-  Output still moving after the program exits is not cut off. A lost exit code is one ERROR.
-* One wrapper that cannot be started fails its own call, not the agent; a failed start says why in words.
-* The pipe server: one client never holds the accept loop; once the first instance exists the pipe always has
-  one; a disconnect waits for its workers to end instead of killing one on a timer; a message longer than the
-  log buffer is cut, not fatal; and a series of reference, lock and read-queue fixes.
-* The first full connection table in a boot, and the first client dropped for want of memory or a thread, are
-  Application-log records.
-* `QREXEC_REMOTE_DOMAIN` is cleared after each launch, and the trigger pipe opens after the hello to the
-  daemon.
+* A trigger pipe the qrexec agent cannot create or open is a hard failure: it records it, tells dom0 ("qrexec
+  agent pipe failure (error 0x...)"), and at boot powers the qube off after at most 120 s; later in a boot it
+  restarts once. A notice dom0 did not show is sent again. The crash reporter does not count that restart.
+* The per-boot key is created under the persistent Qubes Tools key, never making that key volatile.
+* Every ERROR line from the qrexec agent, the service runtime, the notification bridge, the ETW proxy, the
+  installer and the crash reporter also goes to the Xen PV console, which dom0 logs outside the qube.
+* A service exit code in the customer range is reported as the service's own code.
 
-**Smaller fixes (agent, installer, updater)**
-* The notification bridge is adopted from the moment its task is created, and its one launch is decided on the
-  agent's main loop; a bridge that crashed before publishing its pid is reported as the death it is.
-* A toast identity read whose UI Automation call failed is an ERROR when it happens.
-* The swap gate never closes on a window the hold classed not-a-banner.
-* "vchan disconnected" while the agent is going down is informational, and the shell-up age cannot wrap.
-* A one-boot GUI-only advertise for the installer's `-RebootAtEnd` power-off.
-* A dead updater pass reads the qube class through qubesdb-client.dll, and off a template no longer reports the
-  free relay port as an anomaly.
+**Crash reporter, installer, PV network**
+* Windows 10: the crash reporter reads events without formatting them, so our own service's stop record no
+  longer fails the whole read; the notify-errors gate is read before its lock.
+* The installer finds service records by display name, and an unformattable System record no longer blinds
+  its read.
+* With the log volume's safe-flush setting the bridge's log handle is write-through.
+* The PV network shutdown re-arm check takes the previous boot as the one before this boot's own start.
 
-Everything 4.3.46 and earlier brought is carried forward; see the history below.
+Everything 4.3.47 and earlier brought is carried forward; see the history below.
 
-Full detail in [`docs/RELEASE-NOTES-4.3.47.md`](docs/RELEASE-NOTES-4.3.47.md).
+Full detail in [`docs/RELEASE-NOTES-4.3.48.md`](docs/RELEASE-NOTES-4.3.48.md).
 
 **"Updates available" again right after an update is Windows Defender, not a defect.** Microsoft republishes
 Defender definitions several times a day. Since 4.3.44 definition updates are not counted in the number dom0
@@ -165,15 +92,15 @@ is told; they are still offered, installed and recorded.
 
 | file | use it for |
 |---|---|
-| [`qubes-windows-tools-ng-4.3.47-1.agentdaa8f9ebbdea.noarch.rpm`](https://github.com/arkenoi/qubes-win-idd-driver/releases/download/v4.3.47-agentdaa8f9e/qubes-windows-tools-ng-4.3.47-1.agentdaa8f9ebbdea.noarch.rpm) | **dom0** — installs the ISO at `/usr/lib/qubes/qubes-windows-tools.iso`, auto-patches `qvm-create-windows-qube` to use it, and runs nothing in dom0 |
-| [`qwt-improved-setup.iso`](https://github.com/arkenoi/qubes-win-idd-driver/releases/download/v4.3.47-agentdaa8f9e/qwt-improved-setup.iso) | attach to a running Windows qube as a CD and run `install.cmd` elevated |
-| [`qubes-tools-4.3.47.exe`](https://github.com/arkenoi/qubes-win-idd-driver/releases/download/v4.3.47-agentdaa8f9e/qubes-tools-4.3.47.exe) | the installer on its own, if you already have a way to get a file into the guest |
-| [`SHA256SUMS.txt`](https://github.com/arkenoi/qubes-win-idd-driver/releases/download/v4.3.47-agentdaa8f9e/SHA256SUMS.txt) | checksums for all of them |
+| [`qubes-windows-tools-ng-4.3.48-1.agent0ceac2e2f44b.noarch.rpm`](https://github.com/arkenoi/qubes-win-idd-driver/releases/download/v4.3.48-agent0ceac2e/qubes-windows-tools-ng-4.3.48-1.agent0ceac2e2f44b.noarch.rpm) | **dom0** — installs the ISO at `/usr/lib/qubes/qubes-windows-tools.iso`, auto-patches `qvm-create-windows-qube` to use it, and runs nothing in dom0 |
+| [`qwt-improved-setup.iso`](https://github.com/arkenoi/qubes-win-idd-driver/releases/download/v4.3.48-agent0ceac2e/qwt-improved-setup.iso) | attach to a running Windows qube as a CD and run `install.cmd` elevated |
+| [`qubes-tools-4.3.48.exe`](https://github.com/arkenoi/qubes-win-idd-driver/releases/download/v4.3.48-agent0ceac2e/qubes-tools-4.3.48.exe) | the installer on its own, if you already have a way to get a file into the guest |
+| [`SHA256SUMS.txt`](https://github.com/arkenoi/qubes-win-idd-driver/releases/download/v4.3.48-agent0ceac2e/SHA256SUMS.txt) | checksums for all of them |
 
 The dom0 RPM is unsigned, so `qubes-dom0-update` will refuse it; install it directly:
 
 ```
-sudo rpm -i qubes-windows-tools-ng-4.3.47-1.agentdaa8f9ebbdea.noarch.rpm
+sudo rpm -i qubes-windows-tools-ng-4.3.48-1.agent0ceac2e2f44b.noarch.rpm
 ```
 
 With the RPM in place, dom0 can attach the media itself — `qvm-start <vm> --install-windows-tools`
@@ -187,6 +114,7 @@ exercised** since August 2026.
 in dom0 (on the template; AppVMs inherit), or the Qubes Update tool fails against it.
 
 **Earlier releases** (details on the [releases page](https://github.com/arkenoi/qubes-win-idd-driver/releases)):
+* 4.3.47 — stacked notifications in seamless mode, dom0's close on Start and Search, a notification bridge that reports its own ends.
 * 4.3.46 — no key pokes and no desktop duplication in seamless mode, Start as a dom0 menu entry, windows open at dom0's size.
 * 4.3.45 — app menus say why they start nothing, a qube made from a template gets its profile, and disks grow.
 * 4.3.44 — an uninstall leaves a guest that boots, and dialogs show on a slow Windows 11.
@@ -294,6 +222,10 @@ dom0 rendering, never its delivery. `qvm-features <vm> service.legacy-toasts 1` 
 behaviour regardless.
 
 Notification cards no longer show black bars between them when several stack up.
+
+Since 4.3.48 a notification dom0 has taken is removed from the guest, so the next guest banner shows without
+waiting behind it; a reminder keeps its own banner and buttons; and a click into a notification's text box
+lets you type into it.
 
 ### Windows no longer blink black when they are resized
 
