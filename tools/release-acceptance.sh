@@ -449,10 +449,14 @@ for _arm in --no-attach ""; do
   LOGVOL_SMOKE_OUT="$CAMP/logvol-smoke-$_tag" \
     ./tools/smoke/logvol-smoke.sh $_arm >>"$CAMP/logvol-smoke.log" 2>&1
   _src=$?
+  # ITS VERDICT ROW, NOT THE LOG'S LAST LINE: the smoke's EXIT cleanup prints teardown lines after the
+  # verdict (the cell smoke below had the same misquote). The out dir is per attempt (attempt_dir).
+  _svd=$(command grep -av '^PASS' "$CAMP/logvol-smoke-$_tag/verdict.tsv" 2>/dev/null | tail -1 | tr '\t' ' ' | cut -c1-300)
+  [ -n "$_svd" ] || _svd="no verdict row; the log's last line: $(tail -1 "$CAMP/logvol-smoke.log")"
   case "$_src" in
     0) say "logvol smoke ($_tag arm) PASS - $(tail -2 "$CAMP/logvol-smoke-$_tag/verdict.tsv" 2>/dev/null | tr '\t\n' '  ')" ;;
-    2) die "logvol smoke ($_tag arm) could not measure (INVALID-RIG, rc=2): $(tail -1 "$CAMP/logvol-smoke.log"). The rig, not the bind - and a campaign is not started on a rig that cannot clone and boot a golden." ;;
-    *) die "logvol smoke ($_tag arm) FAILED (rc=$_src): $(tail -1 "$CAMP/logvol-smoke.log"). This is campaign 40134888669 caught in minutes instead of after an install - fix the volume path before spending the cells." ;;
+    2) die "logvol smoke ($_tag arm) could not measure (INVALID-RIG, rc=2): $_svd. The rig, not the bind - and a campaign is not started on a rig that cannot clone and boot a golden." ;;
+    *) die "logvol smoke ($_tag arm) FAILED (rc=$_src): $_svd. This is campaign 40134888669 caught in minutes instead of after an install - fix the volume path before spending the cells." ;;
   esac
 done
 # RASMOKE-B
