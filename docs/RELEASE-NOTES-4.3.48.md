@@ -24,7 +24,10 @@ runtime (windows-utils), the crash reporter, the installer and the PV network se
   sends only a toast the guest still holds.
 - **A reminder keeps its own banner and buttons.** A reminder could reach dom0 as a plain notification without
   its actions, because the agent gave up on its verdict at the 4.5 s banner end. A reminder card now waits up
-  to 30 s for its verdict. The reminder scenario passed in this build's acceptance.
+  to 30 s for its verdict. Shown on a test build. The reminder scenario passed in this build's acceptance, but
+  its verdict came in 125 ms, so the late case did not come up.
+- **A toast Windows shows in the guest is settled by the bridge when its banner appears**, not when the next
+  toast arrives (or never, if it left first).
 - **You can type into a toast's text box.** A click that puts Windows' focus in a text box inside a guest banner
   makes the banner a managed window until dom0's focus leaves it, so your typing reaches the box. A click on a
   button or on the body leaves the banner as it was. Shown by hand on a test build (22 of 22 text-box clicks
@@ -97,7 +100,8 @@ Both harness faults were fixed and the remainder ran again from the fixed harnes
 Start menu closed in all five failproof arms.
 
 toast-hold-test: 21 rows PASS, 0 FAIL. Two rows are graded by a person from dom0 screenshots; both were read and
-match (the swapped-in toast's title after the swap; a reminder's banner without the bridged toast's card).
+match (the second toast's title in the screenshot taken after its banner showed; a reminder's banner without
+the bridged toast's card).
 
 **Open items.**
 - **A window-path toast's banner can reach dom0 late** (about 11 s once, on a test build): the bridge got the
@@ -108,7 +112,9 @@ match (the swapped-in toast's title after the swap; a reminder's banner without 
 - **A toast can be shown twice**, as a dom0 notification and as a card in the guest's banner: 5 of 7 traced
   paths are fixed.
 - In one failproof arm of the first remainder run, the run of Start's app-menu entry that closes Start
-  opened it instead. It did not recur in the five arms of the re-run; the cause is not known.
+  opened it instead.
+- Windows 10: the Start menu can be mapped late after it opens (carried from 4.3.47). No acceptance suite
+  covers this. It did not recur in the five arms of the re-run; the cause is not known.
 
 ---
 

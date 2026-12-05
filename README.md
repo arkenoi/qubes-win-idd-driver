@@ -43,7 +43,7 @@ verified.
 | fix | exercised? |
 |---|---|
 | A toast dom0 has taken frees the guest's banner slot | **yes, on 4.3.48.1697** |
-| A reminder keeps its own banner and buttons | **yes, on 4.3.48.1697** |
+| A reminder keeps its own banner and buttons | **yes, on a test build; on 4.3.48.1697 the scenario passed, case not shown** |
 | Typing into a toast's text box | **yes, by hand on a test build** |
 | Windows 10: a toast left in dom0 after its banner was hidden | **yes, on a Windows 10 test build** |
 | A toast published again after the bridge's id wrap | **no (found by reading the code)** |
