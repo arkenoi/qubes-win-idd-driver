@@ -468,12 +468,21 @@ done
 if [[ " $CELLS " == *" win11-clean "* ]] && [ "$(wc -w <<<"$CELLS")" -gt 1 ]; then
   ACC_PHASE=cell-smoke; _acc_json running
   say "cell smoke: win11-clean alone (fresh install, priming sticks, first PV boot, bind, boundary halt) before the full matrix"
+  _csl=$(wc -l 2>/dev/null < "$CAMP/smoke-win11-clean.log" || echo 0)
   MATRIX_WORK="$WORK" RELEASE_SETUP="$SETUP" RELEASE_ISO="$ISO" RELEASE_COMMIT="$HEAD" \
     CELLS="win11-clean" G10="$G10" G11="$G11" B10="$B10" B11="$B11" MATRIX_OUT="$CAMP/smoke-win11-clean" \
     POOL_SPACE_RUN="$ACCEPT_ATTEMPT" \
     ./mgmt/harness/matrix.sh >>"$CAMP/smoke-win11-clean.log" 2>&1
   _csrc=$?
-  [ "$_csrc" = 0 ] || die "cell smoke FAILED (matrix rc=$_csrc): $(tail -1 "$CAMP/smoke-win11-clean.log"). The clean cell's path is broken; the full matrix would spend hours to find the same. Artefacts: $CAMP/smoke-win11-clean"
+  # THE MATRIX'S OWN VERDICT, NOT ITS LAST LINE. The last line is whatever the exit trap printed after
+  # the verdict: acceptance 47458565156's first smoke died on the log-path proof, and this message
+  # quoted the trap's restore WARN instead, which was then registered as the defect. The log is
+  # appended across attempts, so only this run's lines (after _csl) are read.
+  if [ "$_csrc" != 0 ]; then
+    _csv=$(tail -n +"$((_csl + 1))" "$CAMP/smoke-win11-clean.log" | command grep -a -m1 'FATAL: ')
+    _csm=$(tail -n +"$((_csl + 1))" "$CAMP/smoke-win11-clean.log" | command grep -a '=== MATRIX: ' | tail -1)
+    die "cell smoke FAILED (matrix rc=$_csrc): ${_csm:-the matrix printed no === MATRIX: summary} ${_csv:+- first FATAL: $_csv}. The clean cell's path is broken; the full matrix would spend hours to find the same. Artefacts: $CAMP/smoke-win11-clean"
+  fi
   say "cell smoke PASS - $(tail -1 "$CAMP/smoke-win11-clean.log")"
 fi
 

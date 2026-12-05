@@ -262,6 +262,11 @@ logvol_bind_now(){ # $1=vm $2=label
         # first, asks ACPI last, and refuses unless the last qrexec packet type AND the toolstack's
         # answer are both on record. A probe that got no answer does not say which of the three
         # states this is, and that conflation is what reported the wrong cause on 2026-10-25.
+        # THE EXIT TRAP MUST NOT RESTORE AFTER THIS. unusable_verdict asks ACPI (primitives.sh
+        # toolstack_accept), so the trap's restore pushrun reached a guest already going down and
+        # failed in under a second; acceptance 47458565156's first smoke then reported that WARN as
+        # its cause. A subject failed here keeps the stick: it is evidence (logvol_hand_back).
+        LOGVOL_KEEP="$2: the unusable verdict asked $1 to power off - a failed subject keeps the stick as evidence"
         if _ue=$(unusable_verdict "$1" "$M/unusable-$2" \
                    "${CAMPAIGN_SINCE:-$(date -u -d '3 hours ago' +%Y-%m-%dT%H:%M:%SZ)}" \
                    "${LOGVOL_IMG:-none}" "$2: the guest never answered the log-path probe"); then
@@ -360,6 +365,11 @@ logvol_restore_now(){ # $1=label - returns 1 when the guest may still name the s
   [ "${LOGVOL_BOUND:-0}" = 1 ] || return 0
   [ -n "${LOGVOL_VM:-}" ] || return 0
   local out="$M/$1-logvol-restore.out" line cur
+  if [ -n "${LOGVOL_KEEP:-}" ]; then
+    say "  $1: LogDir left on the stick - $LOGVOL_KEEP"
+    : > "$M/$1-logvol-unrestored.marker"
+    return 1
+  fi
   # A pushrun needs a live, logged-on guest. A WEDGE is the case this stick exists for, so an
   # unreachable guest is a WARN and a marker - never an abort.
   if ! qvm-check --running "$LOGVOL_VM" >/dev/null 2>&1; then

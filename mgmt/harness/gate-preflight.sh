@@ -155,8 +155,31 @@ $conn = 0
 for ($j = $init; $j -lt $L.Count; $j++) { if ($L[$j] -match "A vchan client has connected") { $conn = 1 } }
 Write-Output ("VCHANCONN " + $conn)'
 
+# THE BOOT GUARD FINISHES BEFORE THIS SUITE RESTARTS THE GUEST. QubesAutologonGuard (install-updater-agent.ps1)
+# starts 30 s after boot and runs ensure-autologon.ps1, which runs resize-disk.ps1; a shutdown in that window
+# cut resize-disk's first log line between the file's creation and its write (log.ps1 QwtAppendLine), and the
+# 0-byte log made acceptance 47458565156's first remainder log-sweep DATA (created 0.54 s after the preshutdown
+# of one of these restarts). Clock-free, as AGENT_PROOF_PS: the guest clock jumps ~3 h early in a boot, so the
+# task's LastRunTime cannot be compared with the boot time. Uptime past twice the trigger delay and no guard
+# script still running; bounded at 300 s, and a guard still running then is said, not waited out.
+boot_guard_done(){
+  local i out
+  for i in $(seq 1 60); do
+    out=$(psrun '$up = [int]([Environment]::TickCount / 1000)
+$n = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $_.Name -eq "powershell.exe" -and $_.CommandLine -match "ensure-autologon\.ps1|resize-disk\.ps1" }).Count
+Write-Output ("BOOTGUARD up=" + $up + " running=" + $n)')
+    case "$out" in
+      *"BOOTGUARD up="*" running=0"*) [ "$(printf '%s' "$out" | sed -n 's/.*BOOTGUARD up=\([0-9]*\).*/\1/p')" -ge 60 ] && return 0 ;;
+    esac
+    sleep 5
+  done
+  log "  WARN the boot guard was still running (or the guest never answered) 300 s into the wait - restarting anyway: ${out:-no answer}"
+  return 1
+}
+
 set_bits(){  # <value> -> writes the bit, REBOOTS, and emits the boot-side proof lines
   write_bits "$1" >/dev/null 2>&1 || true
+  boot_guard_done || true
   qwt_shutdown "$VM" 600 >/dev/null 2>&1
   timeout 300 qvm-start "$VM" >/dev/null 2>&1
   boot_ready || { echo "BOOTREADY 0"; return 0; }   # the caller grades it; never out-waited

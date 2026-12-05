@@ -640,6 +640,11 @@ if [ "$fi_owns_lock" = 1 ]; then
   [ "$firc" = 0 ] && [ "$fprc" = 0 ] && logvol_hand_back "$VM11" say
   vm_unlock
 fi
+# A CLEAN END LEAVES NOTHING RUNNING. Acceptance 47458565156 ended both remainder runs with $VM11 up on
+# the injector build; it was shut down by hand twice, and a guest left up makes the next quick-upgrade
+# and collect-failure refuse. A run with a failed or uncovered suite leaves its subjects alone: they
+# are evidence, read live.
+[ -z "$FAILED$UNCOVERED" ] && settle ""
 
 
 say "passed:$PASSED"
