@@ -545,7 +545,11 @@ witness_stop(){ # <tag> <row label>: a cut counts only from a visible desktop (a
   local d="$OUT/witness" n shot
   touch "$d/$1.stop"; wait "$WITNESS_PID" 2>/dev/null
   shot=$(grep -c ' rc=0 ' "$d/$1.times" 2>/dev/null); n=$(grep -E ' visible=1 cut=[0-9]' "$d/$1.times" 2>/dev/null | wc -l)
-  if [ "${n:-0}" -ge 1 ]; then
+  if [ "${n:-0}" -ge 1 ] && [ "$1" = s3iv ]; then
+    # S3iv's question is not S3iii's swap: the reminder's banner must show ITS card only - a bridged card in it is a DOUBLE
+    # (ADR-toasts 13: a bridged toast is its own dom0 notification, never combined).
+    verdict "$2" "ATTENDED-PENDING dom0 render witness: $n toast cut(s) from ${shot:-0} visible capture(s), witness/$1-*-toast.png (per capture: witness/$1.times) - READ THEM: the banner in dom0 must show the reminder's (first toast's) title only; the bridged second toast's title in it is a DOUBLE"
+  elif [ "${n:-0}" -ge 1 ]; then
     verdict "$2" "ATTENDED-PENDING dom0 render witness: $n toast cut(s) from ${shot:-0} visible capture(s), witness/$1-*-toast.png (per capture: witness/$1.times) - READ THEM against the agent's QGATOASTSWAP/QGATOASTREPAINT: after the swap the banner in dom0 must show the second toast's title"
   else
     verdict "$2" "INSTRUMENT dom0 render witness: no toast cut from a visible screen in ${shot:-0} capture(s) (witness/$1.times) - the swap's pixel half is ungraded"
@@ -593,7 +597,11 @@ scenario "S3i-1,S3i-2"   seamless "$AUMID_A,$AUMID_SYS" "FIRE:$FA+informational+
 scenario "S3ii-1,S3ii-2" seamless "$AUMID_SYS,$AUMID_A" "FIRE:$FS+informational+--title+@SLUG1@+--tag+@TAG1@ GAP:$GAP_MS FIRE:$FA+informational+--title+@SLUG2@+--tag+@TAG2@"
 # S3iii window-path then window-path in the shared banner window: the hold unmaps the shown banner when the second toast arrives
 #     in place and maps it again for that toast - the re-map dom0 needs the buffer re-announced for (REMAP-DUMP, 2026-10-06)
-scenario "S3iii-1,S3iii-2" seamless "$AUMID_SYS,$AUMID_SYS" "FIRE:$FS+informational+--title+@SLUG1@+--tag+@TAG1@ GAP:$GAP_MS FIRE:$FS+informational+--title+@SLUG2@+--tag+@TAG2@"
+#     LONG, NOT INFORMATIONAL: the same text-only toast with duration="long" (toastfire.cpp: ~25 s, same route), so each
+#     banner outlives one dom0 witness capture. A capture lists the windows ONCE at its start (dom0/19, xwininfo -tree)
+#     and takes ~16 s; MEASURED 2026-12-05, build-4.3.48.1697: the 5.0 s and 5.9 s banners (agent MAP/DESTROY 14:38:07.18-
+#     12.15 and 12.65-18.57) fell between two listings and S3iii-W went ungraded for the third run in a row.
+scenario "S3iii-1,S3iii-2" seamless "$AUMID_SYS,$AUMID_SYS" "FIRE:$FS+long+--title+@SLUG1@+--tag+@TAG1@ GAP:$GAP_MS FIRE:$FS+long+--title+@SLUG2@+--tag+@TAG2@"
 # S3iv a persistent reminder (window path, stays on screen) and, 3 s later, a bridged toast that Windows stacks into the
 #     reminder's banner (ADR-toasts 13, findings/issues.md TOASTSTACKNOTSHOWN). The reminder's card is PriorityToastView, so
 #     the hold classes its banner not-a-banner and shows it. If dom0's copy of that banner then also shows the bridged
