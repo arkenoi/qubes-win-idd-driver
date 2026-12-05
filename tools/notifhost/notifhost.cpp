@@ -744,8 +744,14 @@ static void HoldPublish(WinUserNotification const& un, uint32_t id, std::wstring
 {
     static std::unordered_set<uint32_t> published;   // listing thread only
     if (!g_hold) return;
-    if (published.size() > 2048) published.clear();   // bound; a re-publish after a clear is harmless (newest seq wins)
+    static bool cleared = false;
+    if (published.size() > 2048) { published.clear(); cleared = true; }   // bound
     if (!published.insert(id).second) return;
+    // After a clear, an id whose record is still in the ring is not published again: a new sequence would be one the
+    // agent's banner entry never marks, and its no-banner scan would claim the toast for dom0 beside the banner
+    // (HOLDREPUBLISHDOUBLE). Before any clear this costs nothing and a restarted bridge publishes as it always did.
+    LONG liveSeq = 0;
+    if (cleared) { HoldPeek(id, &liveSeq); if (liveSeq) return; }
     std::wstring title, body;
     RawTexts(un, title, body);
     TOAST_IDENT ident;
