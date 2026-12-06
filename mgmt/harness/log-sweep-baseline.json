@@ -1678,6 +1678,12 @@
    "status": "unsettled",
    "max_per_boot": null,
    "reason": "NEW in hf6 (qrexec pipe failure at start, merged 1316a9b1; build-4.3.48.1657), DELIBERATELY NOT SILENCED: written only on the pipe-failure path or by notifhost as that notice's sender, never by a healthy boot. Source core-agent/src/qrexec-agent/qrexec-agent.c:3704. Jev failure_path 1.00."
+  },
+  {
+   "regex": "^winutils\\|W\\|start menu folder 'StartMenu' not present - skipping$",
+   "status": "expected",
+   "max_per_boot": 5,
+   "reason": "HARNESS STIMULUS, not the user path. mgmt/harness/p5-run.sh SG9 runs core-agent get-appmenus.ps1 inside a `qtest pushrun` script, whose children run as SYSTEM; SYSTEM's profile has no StartMenu folder, so Sweep('StartMenu') (~335) warns and the call lists 41 entries / 4 store apps. Every call made as dom0 makes it (dom0-callers-check, qvm-sync in the cells, run as the user) listed 79 / 33 on Win11, 86 / 32 on Win10, with no warning (acceptance 47458565156). Seen x5 in one boot of its failproof run 1, one per SG9 run - the ceiling, so a user-path occurrence above it still surfaces. Jev 2026-12-06 harness_stimulus_baseline 0.95."
   }
  ],
  "signatures": {
@@ -2176,8 +2182,8 @@
    },
    "level": "W",
    "max_per_boot": 9,
-   "reason": "Jev: insufficient-evidence 0.43 on the corpus (below 0.5) - a human decision is owed [carried from 2026-10-07T06:29:25Z, not seen in these reports]",
-   "status": "unsettled"
+   "reason": "OWNER 2026-12-06: not a bug («none of that are real bugs, retire it»). Windows refuses dom0's focus while another window holds the guest foreground; in acceptance 47458565156 14 of 15 were Start's search view in agents started with Start already open, which is an agent restart (owner: «we do not give a fuck about agent restarts»), 1 a toast banner. [was unsettled since 2026-10-07, Jev insufficient-evidence 0.43]",
+   "status": "expected"
   },
   "agent|W|Init: Failed to read 'DisableCursor' config value (0xH), using default (TRUE)": {
    "family": "agent",
