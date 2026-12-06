@@ -506,7 +506,8 @@ without a window; `system` snooze is shell-internal; an `<input>` needs a surfac
    after dom0 dismissed the notification (reasons 2 and 3; an expiry keeps it - a daemon that lists notifications still
    lets the user click), cleared on connection loss (dom0 ids are per connection, like the dismissal table). A burst
    coalesced into one dom0 notification (more than three new toasts) never carries actions: an actionable toast inside
-   it takes the window path.
+   it takes the window path. If no banner shows it there and the agent claims it, it goes to dom0 on its own row WITH the
+   plan it was routed with; a claimed toast is never coalesced (owner 2026-12-06, «okey, implement C»).
 5. **A click** (`ActionInvoked{id, key}`, the id being the one the proxy's `Id` reply gave that notification - the id
    space `Dismissed` uses too; the table entry exists before the frame is sent and learns the id from that reply) runs
    in a SHORT-LIVED CHILD PROCESS of the bridge (`notifhost --act-exec <file>`, same user and session, started with
@@ -552,7 +553,7 @@ depend on a guess.
 **Cost.** Whether dom0 shows the buttons depends on its notification daemon; on one without `actions` the user sees the
 text and acts in the guest's Notification Center, as for every forwarded toast today. A click runs under the bridge's
 token, which has no foreground rights: an activated app may not come to the front (a taskbar flash) - to be measured on
-the guest. An actionable toast inside a burst of more than three loses its dom0 rendering. The activator lookup walks
+the guest. An actionable toast inside a burst of more than three loses its dom0 rendering unless the agent claims it (rule 4). The activator lookup walks
 the Start menu once per bridge run (plus at most one refresh per 10 minutes), bounded (depth 4, 4096 shortcuts), at the
 lowest priority; a toast arriving before that scan is done and whose route depends on it waits at most 750 ms (past which
 it takes the window path that time), an informational toast never - whose default click is then missing until the
@@ -733,7 +734,8 @@ term». This wording confirmed by the owner, 2026-12-03.
   runs, minutes on Win10).
 - A toast the bridge forwarded leaves the guest once dom0 has acknowledged it: the bridge removes it from the guest's
   notifications, which frees the slot. Every dom0-routed toast, including one forwarded without its plan (the agent's
-  claim, the allowlist shortcut) or without its body click: it loses what dom0 did not get.
+  claim, except of a toast written off in a burst; the allowlist shortcut) or without its body click: it loses what
+  dom0 did not get. A toast written off in a burst and then claimed keeps the plan it was routed with (owner 2026-12-06).
 - A toast shown in a guest window (the window path) keeps the slot for as long as Windows shows it, and a toast queued
   behind it waits, as on Windows. Past the no-banner scan's bounds the queued toast is claimed and goes to dom0
   ("Claim, no timer" below), and is then removed from the guest like any forwarded toast. That long hold is the

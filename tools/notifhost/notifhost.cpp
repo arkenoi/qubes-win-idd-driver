@@ -5553,6 +5553,7 @@ static int BridgeMain()
                     std::wstring clsid;       // the sender's toast activator, when any action is a COM activation
                     int row = 0;              // the classifier's row (0 = no verdict: an allowlisted toast forwarded blind)
                     bool allowlisted = false;
+                    bool claimed = false;     // the agent's claim: always its own dom0 row, never coalesced (owner 2026-12-06, C)
                     ULONGLONG verdictTick = 0;   // VerdictEntry::putTick, for FWDWAIT (0 = forwarded blind)
                 };
                 std::vector<NewToast> fresh;
@@ -5659,6 +5660,7 @@ static int BridgeMain()
                     const bool wasAwaited = awaited.erase(id) != 0;   // put back below while its verdict is still pending
                     VerdictEntry ve;          // the classifier's verdict + action plan, when it has one (else window, no actions)
                     bool blind = false;       // an allowlisted toast forwarded without a verdict (the shortcut's contract, loud)
+                    bool claimedByAgent = false;
                     {
                         // THE ROUTE (toastactions.h ToastActListingDecide), allowlisted or not. An allowlisted toast is NO LONGER
                         // forwarded blind by the shortcut when the classifier has answered (guest finding 2026-10-07: a row-4
@@ -5687,8 +5689,8 @@ static int BridgeMain()
                                  : lr == ToastActListingRoute::AwaitVerdict ? TH_VERDICT_PENDING : TH_VERDICT_BRIDGE;
                         else if (owned.count(id))                      // read as bridge on an earlier pass (failed forward, dom0 unreachable)
                             held = TH_VERDICT_BRIDGE;
-                        else if (windowOnly || lr == ToastActListingRoute::AwaitVerdict)
-                            held = HoldPeek(id);                       // window-only: published window, turned bridge only by the agent
+                        else if (windowOnly || writtenOff.count(id) || lr == ToastActListingRoute::AwaitVerdict)
+                            held = HoldPeek(id);                       // window-only or written off: window, turned bridge only by the agent
                         else if (listed && lr == ToastActListingRoute::Window)
                         {   // an allowlisted record was born bridge and the classifier refused it: the bridge gives its own record
                             // back ONCE - written again, it would undo the agent's later no-banner claim every pass
@@ -5763,9 +5765,16 @@ static int BridgeMain()
                         owned.insert(id);
                         if (agentClaimed)
                         {
-                            blind = true;
+                            // WITH ITS PLAN when the classifier had already routed it to dom0 (owner 2026-12-06, option C): a toast
+                            // with actions written off in a burst kept its verdict, so its click and buttons ride with the claim.
+                            // Any other claim - a window-only app's included - is forwarded without a plan, as before.
+                            claimedByAgent = true;
+                            const bool withPlan = writtenOff.count(id) && !windowOnly && known && ve.route == ToastRouteBridge && ve.plan.ok;
+                            blind = !withPlan;
                             BLogE(L"CLAIM id=%u aumid=%s title='%s': the AGENT claimed this record for dom0 (its banner ended undecided, or no banner showed it): "
-                                  L"forwarded to dom0 WITHOUT a plan%s", id, aumid.c_str(), title.c_str(), known ? L"; the classifier's later answer is not applied" : L"");
+                                  L"forwarded to dom0 %s%s", id, aumid.c_str(), title.c_str(),
+                                  withPlan ? L"WITH its plan, actions=" : L"WITHOUT a plan",
+                                  withPlan ? ToastActSlug(ve.plan).c_str() : known ? L"; the classifier's later answer is not applied" : L"");
                         }
                         else if (lr == ToastActListingRoute::ForwardBlind)
                         {
@@ -5787,6 +5796,7 @@ static int BridgeMain()
                     nt.id = id; nt.aumid = aumid; nt.app = app; nt.title = title;
                     nt.body = c.body;
                     nt.allowlisted = listed;
+                    nt.claimed = claimedByAgent;
                     nt.verdictTick = ve.putTick;   // 0 when VerdictLookup missed (blind): ve keeps its initialiser
                     if (!blind) { nt.row = ve.row; if (ve.route == ToastRouteBridge && ve.plan.ok) { nt.plan = ve.plan; nt.clsid = ve.clsid; } }
                     fresh.push_back(std::move(nt));
@@ -5815,69 +5825,9 @@ static int BridgeMain()
                              id, kFwdFailCap);
                     }
                 };
-                listItemsAt = GetTickCount64();
-                if (fresh.empty() || g_connDead)
-                {
-                    if (!fresh.empty())
-                    {
-                        // Every record here reads bridge and stays the bridge's: the agent never maps it, so forwarding it when
-                        // the connection returns cannot double it. Nothing is turned window (ADR-toasts 13).
-                        // THE NEED THAT MAKES THE CONNECTION (owner 2026-11-28, quoted at the connection block): the next pass
-                        // connects once; if it cannot, the bridge says so at ERROR and shuts down, and the agent then shows
-                        // these banners. So this line is INFO - that ERROR is this end's one.
-                        needConn = true;
-                        BLog(L"%u toast(s) claimed for dom0 while dom0 is unreachable - held unforwarded (unseen); the connection "
-                             L"is made on the next pass, or the bridge shuts down", (UINT)fresh.size());
-                    }
-                    // leave `fresh` UNSEEN so they forward once the connection returns
-                }
-                else if (fresh.size() > 3)
-                {
-                    // coalesce a burst into one dom0 notification (politeness rule). guestId 0 =>
-                    // no dismiss-sync for coalesced items (documented A0 limit).
-                    // A toast WITH actions cannot be coalesced (one dom0 notification cannot carry four toasts'
-                    // buttons) and must not be forwarded half-way (rule 4): in a burst it takes the window path,
-                    // where its buttons work - the politeness bound stays exactly what it was.
-                    std::vector<NewToast> plain;
-                    for (auto& e : fresh)
-                    {
-                        if (e.plan.ok && !e.plan.actions.empty())
-                        {
-                            // While the agent watches it stays UNSEEN: the listing waits for a banner's shown mark, and an
-                            // agent claim (no banner showed it) is forwarded like any other - ADR-toasts 13, never dropped.
-                            if (HoldAgentWatches()) retryPending = true; else seen.insert(e.id);
-                            fwdFails.erase(e.id); VerdictForget(e.id); owned.erase(e.id); givenBack.erase(e.id);
-                            // Its verdict is forgotten and the classifier answers an id once (ShadowClassify), so an allowlisted
-                            // sender's record would otherwise wait for passes that only listings count - none runs on a quiet
-                            // guest under push - and the agent's claim sat parked, shown nowhere (Mythos audit 2026-12-06).
-                            if (HoldAgentWatches()) writtenOff.insert(e.id);
-                            HoldVerdict(e.id, TH_VERDICT_WINDOW, false);
-                            BLog(L"skip id=%u aumid=%s title='%s' (window path; a toast with actions inside a burst of %u is not coalesced)",
-                                 e.id, e.aumid.c_str(), e.title.c_str(), (UINT)fresh.size());
-                        }
-                        else plain.push_back(std::move(e));
-                    }
-                    if (!plain.empty())
-                    {
-                        std::wstring lines;
-                        for (auto const& e : plain) { if (!lines.empty()) lines += L"\n"; lines += e.title + L": " + e.body; }
-                        wchar_t sum[256];
-                        swprintf(sum, RTL_NUMBER_OF(sum), L"%u notifications (%s)", (UINT)plain.size(), plain[0].app.c_str());
-                        const ULONGLONG tSend = GetTickCount64();
-                        bool ok = ForwardText(sum, lines, 0);
-                        const ULONGLONG tAck = GetTickCount64();
-                        // Acknowledged by dom0: the record turns `forwarded` - the agent's suppression now stands even if
-                        // this bridge dies (a `bridge` without the ack is reopened on bridge death: nobody knows whether
-                        // dom0 has it). The classifier's verdict is forgotten only now that the toast is done.
-                        // One FWDWAIT per id: the batch shares a send, but each toast's verdict was stored at its own tick.
-                        if (ok) for (auto const& e : plain) { seen.insert(e.id); fwdFails.erase(e.id); VerdictForget(e.id); owned.erase(e.id); givenBack.erase(e.id); writtenOff.erase(e.id); HoldVerdict(e.id, TH_VERDICT_FORWARDED, false); FwdWaitLog(e.id, e.verdictTick, tSend, tAck); releaseSlot(e.id); }
-                        else { for (auto const& e : plain) capFailed(e.id); retryPending = true; }
-                        BLog(L"SENT coalesced x%u: %s%s", (UINT)plain.size(), ok ? L"OK" : L"FAIL",
-                             ok ? L"" : L" (unseen, retried)");
-                    }
-                }
-                else for (auto const& e : fresh)
-                {
+                // ONE TOAST, ONE dom0 ROW, with its plan's actions when it has any: every toast outside a burst, and inside one
+                // every toast the agent claimed (owner 2026-12-06, option C: a claim is never coalesced).
+                auto sendOne = [&](NewToast const& e) {
                     // WITH ITS ACTIONS (ADR-toasts 11) when the plan carries any: dom0 renders them if its daemon does
                     // (the guest cannot know - Jev 0.76; the stock Linux client advertises them unconditionally too).
                     const bool withActions = e.plan.ok && !e.plan.actions.empty();
@@ -5931,7 +5881,72 @@ static int BridgeMain()
                     // by the hold, so the choice is lost in dom0.
                     if (ok && ToastActSentAnomaly(e.row, actions.size() / 2))
                         BLog(L"ANOMALY id=%u: a toast with choice buttons went to dom0 without them, the choice is lost", e.id);
+                };
+                listItemsAt = GetTickCount64();
+                if (fresh.empty() || g_connDead)
+                {
+                    if (!fresh.empty())
+                    {
+                        // Every record here reads bridge and stays the bridge's: the agent never maps it, so forwarding it when
+                        // the connection returns cannot double it. Nothing is turned window (ADR-toasts 13).
+                        // THE NEED THAT MAKES THE CONNECTION (owner 2026-11-28, quoted at the connection block): the next pass
+                        // connects once; if it cannot, the bridge says so at ERROR and shuts down, and the agent then shows
+                        // these banners. So this line is INFO - that ERROR is this end's one.
+                        needConn = true;
+                        BLog(L"%u toast(s) claimed for dom0 while dom0 is unreachable - held unforwarded (unseen); the connection "
+                             L"is made on the next pass, or the bridge shuts down", (UINT)fresh.size());
+                    }
+                    // leave `fresh` UNSEEN so they forward once the connection returns
                 }
+                else if (fresh.size() > 3)
+                {
+                    // coalesce a burst into one dom0 notification (politeness rule). guestId 0 =>
+                    // no dismiss-sync for coalesced items (documented A0 limit).
+                    // A toast WITH actions cannot be coalesced (one dom0 notification cannot carry four toasts'
+                    // buttons) and must not be forwarded half-way (rule 4): in a burst it takes the window path,
+                    // where its buttons work - the politeness bound stays exactly what it was.
+                    std::vector<NewToast> plain;
+                    for (auto& e : fresh)
+                    {
+                        // The agent's claim: its own row, with its plan when it kept one - never coalesced, and never sent back to
+                        // the window path, where no banner showed it (owner 2026-12-06, option C).
+                        if (e.claimed) { sendOne(e); continue; }
+                        if (e.plan.ok && !e.plan.actions.empty())
+                        {
+                            // While the agent watches it stays UNSEEN: the listing waits for a banner's shown mark, and an
+                            // agent claim (no banner showed it) is forwarded with the plan kept here - ADR-toasts 13, never
+                            // dropped. The written-off mark makes that claim (the classifier answers an id once, so it would
+                            // otherwise wait for passes only listings count - Mythos audit 2026-12-06), and the verdict is kept
+                            // for it: forgotten when a banner shows it or the forward is acknowledged.
+                            if (HoldAgentWatches()) { retryPending = true; writtenOff.insert(e.id); }
+                            else { seen.insert(e.id); VerdictForget(e.id); }
+                            fwdFails.erase(e.id); owned.erase(e.id); givenBack.erase(e.id);
+                            HoldVerdict(e.id, TH_VERDICT_WINDOW, false);
+                            BLog(L"skip id=%u aumid=%s title='%s' (window path; a toast with actions inside a burst of %u is not coalesced)",
+                                 e.id, e.aumid.c_str(), e.title.c_str(), (UINT)fresh.size());
+                        }
+                        else plain.push_back(std::move(e));
+                    }
+                    if (!plain.empty())
+                    {
+                        std::wstring lines;
+                        for (auto const& e : plain) { if (!lines.empty()) lines += L"\n"; lines += e.title + L": " + e.body; }
+                        wchar_t sum[256];
+                        swprintf(sum, RTL_NUMBER_OF(sum), L"%u notifications (%s)", (UINT)plain.size(), plain[0].app.c_str());
+                        const ULONGLONG tSend = GetTickCount64();
+                        bool ok = ForwardText(sum, lines, 0);
+                        const ULONGLONG tAck = GetTickCount64();
+                        // Acknowledged by dom0: the record turns `forwarded` - the agent's suppression now stands even if
+                        // this bridge dies (a `bridge` without the ack is reopened on bridge death: nobody knows whether
+                        // dom0 has it). The classifier's verdict is forgotten only now that the toast is done.
+                        // One FWDWAIT per id: the batch shares a send, but each toast's verdict was stored at its own tick.
+                        if (ok) for (auto const& e : plain) { seen.insert(e.id); fwdFails.erase(e.id); VerdictForget(e.id); owned.erase(e.id); givenBack.erase(e.id); writtenOff.erase(e.id); HoldVerdict(e.id, TH_VERDICT_FORWARDED, false); FwdWaitLog(e.id, e.verdictTick, tSend, tAck); releaseSlot(e.id); }
+                        else { for (auto const& e : plain) capFailed(e.id); retryPending = true; }
+                        BLog(L"SENT coalesced x%u: %s%s", (UINT)plain.size(), ok ? L"OK" : L"FAIL",
+                             ok ? L"" : L" (unseen, retried)");
+                    }
+                }
+                else for (auto const& e : fresh) sendOne(e);
             }
             if (!fastVerdict)   // a verdict pass fetched nothing: what left the center is read by the next listing
             {
