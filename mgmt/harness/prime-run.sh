@@ -647,13 +647,15 @@ while [ $(( $(date +%s) - t0 )) -lt "$DEADLINE" ]; do
             # the intermittent "never reproduced" in 13 cycles because this reboot cured and erased
             # it. The rescue stays (a job that forgot its reboot must not cost a whole deadline),
             # but it no longer fires blind: the screen, the DIAG markers and - where xencons is
-            # already bound - the service state and SCM event log go to $OUT first, all bounded.
+            # already bound - the service state and SCM event log go to $OUT first, all bounded. So does the stage-2
+            # resume task's state and TaskScheduler record, which STAGE2RESUME's next stall needs: the System log
+            # alone took a reading of the services installed to show the resume had run (2026-11-26).
             log "    capturing rescue evidence: screen=$(screen_probe "rescue-t${el}")"
             mcopy -n -i "${DIAGIMG:-/nonexistent}" ::/prime-progress.log "$OUT/diag-markers-at-rescue.log" 2>/dev/null \
                 && log "    diag markers at rescue -> $OUT/diag-markers-at-rescue.log" \
                 || log "    no diag markers readable at rescue"
             if timeout -k 5 150 ./tools/qcon "$CHURN" \
-                   'sc query QrexecAgent & sc query QdbDaemon & sc qfailure QrexecAgent & wevtutil qe System /c:40 /rd:true /f:text /q:"*[System[Provider[@Name='"'"'Service Control Manager'"'"']]]"' \
+                   'sc query QrexecAgent & sc query QdbDaemon & sc qfailure QrexecAgent & wevtutil qe System /c:40 /rd:true /f:text /q:"*[System[Provider[@Name='"'"'Service Control Manager'"'"']]]" & schtasks /query /tn QwtImprovedSetup /v /fo list & wevtutil qe Microsoft-Windows-TaskScheduler/Operational /c:40 /rd:true /f:text /q:"*[EventData[Data[@Name='"'"'TaskName'"'"']='"'"'\QwtImprovedSetup'"'"']]"' \
                    >"$OUT/rescue-console.txt" 2>"$OUT/rescue-console.err"; then
                 log "    PV-console service dump -> $OUT/rescue-console.txt ($(wc -l <"$OUT/rescue-console.txt") lines)"
             else
