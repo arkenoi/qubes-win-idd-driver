@@ -172,6 +172,19 @@ public static class QubesLsaRead {
     static extern uint LsaRetrievePrivateData(IntPtr policy, ref LSA_UNICODE_STRING key, out IntPtr data);
     [DllImport("advapi32.dll")] static extern uint LsaClose(IntPtr policy);
     [DllImport("advapi32.dll")] static extern uint LsaFreeMemory(IntPtr p);
+    [DllImport("advapi32.dll", SetLastError=true, CharSet=CharSet.Unicode)]
+    static extern bool LogonUser(string user, string domain, string pass, int type, int provider, out IntPtr token);
+    [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
+    // Set by Present: the secret exists and is ZERO-LENGTH (how set-autologon.ps1 arms a password-less account).
+    public static bool LastEmpty;
+    // An empty secret is right only while the account's password is blank: LogonUser with "" answers
+    // 1327 (ERROR_ACCOUNT_RESTRICTION, the default blank-password policy) or succeeds (policy off);
+    // 1326 means the account has a password now, and Windows cannot sign it in with the empty secret.
+    public static bool BlankPasswordVerified(string user, string domain) {
+        IntPtr tok;
+        if (LogonUser(user, string.IsNullOrEmpty(domain) ? "." : domain, "", 2, 0, out tok)) { CloseHandle(tok); return true; }
+        return Marshal.GetLastWin32Error() == 1327;
+    }
     // true/false ONLY for a definitive answer. A failed LsaOpenPolicy or an unexpected
     // LsaRetrievePrivateData status THROWS, so the caller records "unknown" - it used to return
     // false and be reported as "no password set" (exit 2, reboot withheld) on an armed guest.
@@ -188,12 +201,15 @@ public static class QubesLsaRead {
             st = LsaRetrievePrivateData(pol, ref k, out data);
             if (st == 0xC0000034) return false; /* STATUS_OBJECT_NAME_NOT_FOUND: definitively absent */
             if (st != 0) throw new InvalidOperationException("LsaRetrievePrivateData failed, NTSTATUS 0x" + st.ToString("X8"));
-            /* The secret EXISTS: that is presence, whatever its length. set-autologon.ps1 arms a
-               password-less account (AUTOLOGONBLANKPASSWORDREFUSED, 481b415c) with a ZERO-LENGTH
-               secret, verified by LogonUser's 1327; reading Length 0 as "no password" made this
-               guard exit 2 on every boot of such a guest (death notice, reboots withheld) while
-               Windows signed it in. Measured 2026-12-06 on win11r-up, 4.3.49. */
-            return data != IntPtr.Zero;
+            /* The secret EXISTS. set-autologon.ps1 arms a password-less account (AUTOLOGONBLANKPASSWORD-
+               REFUSED, 481b415c) with a ZERO-LENGTH secret, verified by LogonUser's 1327; reading Length 0
+               as "no password" made this guard exit 2 on every boot of such a guest (death notice,
+               reboots withheld) while Windows signed it in - measured 2026-12-06 on win11r-up, 4.3.49.
+               An empty secret is reported through LastEmpty; the caller checks the blank. */
+            if (data == IntPtr.Zero) return false;
+            LSA_UNICODE_STRING v = (LSA_UNICODE_STRING)Marshal.PtrToStructure(data, typeof(LSA_UNICODE_STRING));
+            LastEmpty = v.Length == 0;
+            return true;
         } finally {
             if (data != IntPtr.Zero) LsaFreeMemory(data);
             LsaClose(pol); Marshal.FreeHGlobal(k.Buffer);
@@ -203,6 +219,13 @@ public static class QubesLsaRead {
 '@
     }
     $lsa = [QubesLsaRead]::Present('DefaultPassword')
+    if ($lsa -and [QubesLsaRead]::LastEmpty) {
+        # A password-less account's arming. Valid only while that account's password IS blank: one set
+        # after arming leaves an empty secret Windows cannot sign in with - "no password", exit 2.
+        $lsa = [bool]($user -and [QubesLsaRead]::BlankPasswordVerified($user, (Get-WL 'DefaultDomainName')))
+        if ($lsa) { Write-Output "ok     the LSA secret is EMPTY and '$user' has no password (LogonUser verified the blank)" }
+        else { Write-Output "WARN   the LSA secret is EMPTY but '$user' now has a password - autologon cannot sign it in" }
+    }
     $lsaKnown = $true
 } catch {
     # NAME WHO WE RAN AS. Owner, 2026-10-08: "how is it possible that it 'could not be verified'?"
