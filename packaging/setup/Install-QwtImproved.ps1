@@ -520,7 +520,8 @@ function Fail {
     #  - the SCM recovery a Suspend-QubesServiceRecovery disarmed before a deliberate stop: only the end of a stage
     #    re-arms it (Set-QubesServiceRecovery), so a Fail between the two left the service with NO relauncher - the
     #    restore Resume-QubesServiceRecovery was written for and nothing called (Mythos audit 2026-12-06, :4079).
-    try { Resume-QubesServiceRecovery } catch { }
+    #    It runs LAST, just before the RESULT: after the failure path's serial start and held-agent start below, for
+    #    the reason Set- is armed after the start (an armed SCM restarting a failed service behind those waits).
     if ($script:UpdTasksDisabled) {
         $prev = $ErrorActionPreference
         $ErrorActionPreference = 'Continue'
@@ -547,6 +548,7 @@ function Fail {
     if (Get-Command Start-HeldQrexecAgent -ErrorAction SilentlyContinue) {
         try { [void](Start-HeldQrexecAgent -Site 'fail-path') } catch { Write-Log "the qrexec release on the failure path failed too: $($_.Exception.Message)" 'ERROR' }
     }
+    try { Resume-QubesServiceRecovery } catch { }   # after the starts above (see the duties list)
     Emit-Result 1
 }
 # ---- FAIL-PATH-END
@@ -6850,10 +6852,10 @@ try {
     try { Clear-BootResume } catch { }
     try { Reset-AutoRunCounter } catch { }
     try { Restore-SweptBinaries } catch { }
-    try { Resume-QubesServiceRecovery } catch { }
     # ...nor the held QrexecAgent stopped (docs/ADR-boot.md 2): an exception during the device work ends a
     # stage that does not power off, so it is started here, observed, before the RESULT it is recorded in.
     try { [void](Start-HeldQrexecAgent -Site 'main-catch') } catch { Write-Log "the qrexec release in the main catch failed too: $($_.Exception.Message)" 'ERROR' }
+    try { Resume-QubesServiceRecovery } catch { }   # last, after the start above, as in Fail
     Emit-Result 1
     # ---- MAIN-CATCH-END
 }
