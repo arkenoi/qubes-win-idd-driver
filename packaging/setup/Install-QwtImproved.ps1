@@ -517,6 +517,10 @@ function Fail {
     try { Clear-BootResume } catch { }
     try { Reset-AutoRunCounter } catch { }
     try { Restore-SweptBinaries } catch { }
+    #  - the SCM recovery a Suspend-QubesServiceRecovery disarmed before a deliberate stop: only the end of a stage
+    #    re-arms it (Set-QubesServiceRecovery), so a Fail between the two left the service with NO relauncher - the
+    #    restore Resume-QubesServiceRecovery was written for and nothing called (Mythos audit 2026-12-06, :4079).
+    try { Resume-QubesServiceRecovery } catch { }
     if ($script:UpdTasksDisabled) {
         $prev = $ErrorActionPreference
         $ErrorActionPreference = 'Continue'
@@ -1070,6 +1074,8 @@ function Set-QubesServiceRecovery {
             if ($rc1 -eq 0 -and $rc2 -eq 0) {
                 Write-Log "service recovery armed for $svc (restart 5s/15s/60s, flag on)"
                 $recov[$svc] = 'armed'
+                # Armed now: a later failure path's Resume-QubesServiceRecovery must not restore the pre-stop reading over it.
+                [void]$script:RecoverySuspended.Remove($svc)
             } else {
                 # Not fatal: the install is still good, the guest just keeps the old
                 # no-recovery behaviour. Say so at WARN rather than failing the install.
@@ -6840,10 +6846,11 @@ try {
     $script:Result.ok = $false
     $script:Result.error = $msg
     # Same terminal-state duties as Fail: an unexpected exception must not leave the resume task
-    # armed (it would re-run this on every boot) or the swept-aside gui binaries missing.
+    # armed (it would re-run this on every boot) or the swept-aside gui binaries missing, or a service disarmed.
     try { Clear-BootResume } catch { }
     try { Reset-AutoRunCounter } catch { }
     try { Restore-SweptBinaries } catch { }
+    try { Resume-QubesServiceRecovery } catch { }
     # ...nor the held QrexecAgent stopped (docs/ADR-boot.md 2): an exception during the device work ends a
     # stage that does not power off, so it is started here, observed, before the RESULT it is recorded in.
     try { [void](Start-HeldQrexecAgent -Site 'main-catch') } catch { Write-Log "the qrexec release in the main catch failed too: $($_.Exception.Message)" 'ERROR' }
