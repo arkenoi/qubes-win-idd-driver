@@ -78,9 +78,9 @@ updater_gates_grade(){
   # three lines is exactly the fa5b416a (2026-10-19) discarded-ScriptBlock defect.
   local u1=0
   ug_has   "$ilog" 'relay source vouched' || u1=1
-  ug_hasre "$ilog" 'compiled relay ->'    || u1=1
+  ug_hasre "$ilog" 'placed relay ->'      || u1=1
   ug_has   "$ilog" 'relay exe vouched'    || u1=1
-  ug_gate U1 "the deploy vouched its source, compiled the relay and vouched the placed exe" "$u1" \
+  ug_gate U1 "the deploy vouched the shipped relay, placed it and vouched the placed exe" "$u1" \
     "install.log must carry all three; 'updater agent deployed' without them is the fa5b416a defect"
 
   # U2 - the placed binary is the shipped one
@@ -289,14 +289,14 @@ updater_gates_diagnose(){
     UG_DIAG="${UG_DIAG}  U1 the deploy did not build the relay:"$'\n'
     local deployed=no compiled=no
     ug_has "$ilog" 'updater agent deployed' && deployed=yes
-    ug_has "$ilog" 'compiled relay ->'      && compiled=yes
+    ug_has "$ilog" 'placed relay ->'        && compiled=yes
     if [ "$deployed" = no ] && [ "$compiled" = no ]; then
       ug_cand CONFIRMED "the updater deploy never ran at all (or its log was not captured)" \
-        "install.log carries neither 'updater agent deployed' nor 'compiled relay ->'"
+        "install.log carries neither 'updater agent deployed' nor 'placed relay ->'"
     elif [ "$deployed" = yes ] \
          && ! ug_hasre "$ilog" 'QWTRELAY|kept the previous relay exe|relay compile (failed|attempt)|could not replace'; then
       ug_cand CONFIRMED "the compile block NEVER EXECUTED - dead code (the fa5b416a shape)" \
-        "'updater agent deployed' is present, no 'compiled relay ->', and NOT ONE of the block's own failure paths logged anything: no QWTRELAY* refusal, no skip, no csc failure, no blocked move. A block that fails leaves a trace; a block that never runs leaves none."
+        "'updater agent deployed' is present, no 'placed relay ->', and NOT ONE of the block's own failure paths logged anything: no QWTRELAY* refusal, no skip, no csc failure, no blocked move. A block that fails leaves a trace; a block that never runs leaves none."
     else
       ug_cand POSSIBLE "the compile block did not execute" "another failure path below also fired"
     fi

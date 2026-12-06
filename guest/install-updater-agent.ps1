@@ -6,14 +6,14 @@
 .DESCRIPTION
   Idempotent. Run elevated by the QWT installer (writes to Program Files) or standalone for test
   with -BinDir to a writable dir. Three steps:
-    1. compile the relay from qubes-updates-relay.cs with the in-box csc (no build infra, matching
-       the winenum.cs convention) -> <BinDir>\qubes-updates-relay.exe
+    1. place the relay, built and signed in CI (qwt-full) and shipped beside this script
+       -> <BinDir>\qubes-updates-relay.exe
     2. place qubes-windows-update.ps1 -> <BinDir>
     3. register scheduled task QubesWindowsUpdateScan (SYSTEM; at boot + every -Interval) that runs
        `-Action scan` only. Scan REPORTS availability; download/install stay on-demand so the task
        never blocks or reboots the guest on its own.
 
-.PARAMETER SetupRoot  Dir holding qubes-updates-relay.cs and qubes-windows-update.ps1 (default: this script's dir).
+.PARAMETER SetupRoot  Dir holding qubes-updates-relay.exe and qubes-windows-update.ps1 (default: this script's dir).
 .PARAMETER BinDir     Install dir for the exe + agent script.
 .PARAMETER Interval   Scan cadence as an ISO-8601 duration (default PT6H).
 #>
@@ -64,14 +64,16 @@ if (-not $SetupRoot) {
 
 New-Item -ItemType Directory -Force $BinDir | Out-Null
 
-# 1. compile the relay with the in-box csc
-$csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
-$src = Join-Path $SetupRoot 'qubes-updates-relay.cs'
+# 1. place the relay. IT SHIPS BUILT AND SIGNED (qwt-full compiles guest/qubes-updates-relay.cs with our cert). It was
+# compiled here by the in-box csc until 2026-12-07, and a guest-compiled exe is unsigned: Windows then cannot cache its
+# signing level (SetCachedSigningLevel 0x241, findings/issues.md UNSIGNEDNOCACHEWIN10) and verifies it again on every
+# first start. No compile fallback: a payload without the exe is incomplete.
+$src = Join-Path $SetupRoot 'qubes-updates-relay.exe'
 $exe = Join-Path $BinDir 'qubes-updates-relay.exe'
-if (-not (Test-Path $csc)) { throw "in-box csc not found at $csc" }
-if (-not (Test-Path $src)) { throw "relay source not found at $src" }
+if (-not (Test-Path -LiteralPath $src)) { throw "relay exe not found at $src - the payload is incomplete" }
 # ---- RELAYSOURCEVOUCH-BEGIN
-# THE SOURCE WE COMPILE MUST CARRY THE CAPABILITY, AND UNTIL NOW NOTHING CHECKED IT.
+# THE SHIPPED RELAY MUST CARRY THE CAPABILITY. (Until 2026-12-07 this vouched the .cs it compiled; the history below is
+# that source's, and the stale staged payload it describes is just as possible with a staged exe.)
 # MEASURED on win11de-tup, 2026-10-22, three template-update rounds: this deploy logged
 # "updater agent deployed" and every relay launched afterwards bound the PASS'S OWN PID as its
 # listen port (600, 2880, 4184, 5548, 6688, 8228) with NO `parent=` field - the field the shipped
@@ -88,22 +90,25 @@ if (-not (Test-Path $src)) { throw "relay source not found at $src" }
 # guest. These three are the flag name the launcher passes, the positional-port rule itself, and the
 # log field - all contract. A reword or reformat of the .cs still breaks them, and nothing offline
 # checks that any more: the deploy on the first guest refuses, loudly, with the marker it misses.
+# The markers are the source's STRING LITERALS, which the compiled relay holds as UTF-16 in its user-string heap - at an
+# odd file offset as often as an even one, so the bytes are decoded at both. The positional-port rule
+# ('i == 1 && int.TryParse') is code, not a literal, and leaves no trace in a binary: test.yml's --selftest holds it.
 $vouch = @{
-    '--parent-pid'          = 'the relay must PARSE --parent-pid, or the launcher''s flag value becomes its listen port'
-    'i == 1 && int.TryParse' = 'a bare integer may be the port ONLY in the first positional slot; without that rule an unknown flag''s VALUE silently becomes the listen port (measured 2026-10-19: --parent-pid 3312 bound port 3312)'
-    'parent='               = 'the listen line must declare parent=, which is the only receipt that the shipped binary is running'
-    '"--permanent"'         = 'the relay must PARSE --permanent, which the QubesUpdatesRelay task passes; without it the template relay refuses the flag and never listens'
+    '--parent-pid'  = 'the relay must PARSE --parent-pid, or the launcher''s flag value becomes its listen port'
+    'parent='       = 'the listen line must declare parent=, which is the only receipt that the shipped binary is running'
+    '--permanent'   = 'the relay must PARSE --permanent, which the QubesUpdatesRelay task passes; without it the template relay refuses the flag and never listens'
 }
-$srcText = Get-Content -LiteralPath $src -Raw
+$srcBytes = [IO.File]::ReadAllBytes($src)
+$srcText = [Text.Encoding]::Unicode.GetString($srcBytes) + "`n" + [Text.Encoding]::Unicode.GetString($srcBytes, 1, $srcBytes.Length - 1)
 foreach ($k in $vouch.Keys) {
-    if ($srcText -notlike "*$k*") {
+    if (-not $srcText.Contains($k)) {
         throw ("QWTRELAYSTALESRC: $src does not carry '$k' - $($vouch[$k]). " +
-               "That is a STALE staged payload, not this release's relay source; compiling it would " +
+               "That is a STALE staged payload, not this release's relay; placing it would " +
                "reinstate the pid-as-port relay and every update pass would go silent. Re-stage the " +
                "setup tree from the release package and run install.cmd /updatesonly again.")
     }
 }
-Log "relay source vouched at $src (parses --parent-pid, refuses unknown flags, declares parent=)"
+Log "relay source vouched at $src (the shipped exe carries --parent-pid, --permanent, parent=)"
 # ---- RELAYSOURCEVOUCH-END
 # Serialise with the updater itself. On an UPGRADE the previous install's QubesWindowsUpdateScan
 # (boot+2 min) overlaps the resumed stage 2 (boot+1 min): the scan sets the machine-wide proxy and
@@ -676,7 +681,6 @@ if ($relayOwner -ne 0) {
 # version of this fix deleted $exe before compiling, which could strand an upgraded guest
 # with no relay at all - worse than the failure it fixed.
 $exeNew = "$exe.new"
-$cscOut = $null
 # ---- RELAYBYIMAGE-BEGIN
 # A STALE RELAY IS IDENTIFIED BY ITS BINARY, NOT BY THE PORT IT HOLDS. Everything above finds a
 # relay through Get-NetTCPConnection -LocalPort 8082, and its comment says so: "found by the PORT,
@@ -773,23 +777,15 @@ if ($stopped.Count) {
 # ("kept the previous relay exe"), which preserved a stale exe whenever something appeared to hold
 # 8082 - self-perpetuating, because the stale relay held both the port and the file. Removing that
 # branch was right; leaving its braces turned a conditional skip into an unconditional one.
-    for ($cscTry = 1; $cscTry -le 3; $cscTry++) {
-        Remove-Item $exeNew -Force -EA SilentlyContinue
-        $cscOut = & $csc /nologo /optimize /target:exe /out:"$exeNew" "$src" 2>&1
-        if ($LASTEXITCODE -eq 0 -and (Test-Path $exeNew)) { break }
-        Log "relay compile attempt $cscTry failed (rc=$LASTEXITCODE); retrying"
-        Start-Sleep -Seconds 2
-    }
-    if ($LASTEXITCODE -ne 0 -or -not (Test-Path $exeNew)) {
-        throw "relay compile failed (csc rc=$LASTEXITCODE): $((@($cscOut) | Select-Object -First 2) -join ' | ')"
-    }
+    Remove-Item $exeNew -Force -EA SilentlyContinue
+    Copy-Item -LiteralPath $src -Destination $exeNew -Force -EA Stop
     $moved = $false
     for ($mvTry = 1; $mvTry -le 3; $mvTry++) {
         try { Move-Item $exeNew $exe -Force -EA Stop; $moved = $true; break }
         catch { Start-Sleep -Seconds 2 }   # the old exe can still be releasing its handle
     }
-    if (-not $moved) { throw "relay compiled but could not replace $exe (still locked)" }
-    Log "compiled relay -> $exe"
+    if (-not $moved) { throw "relay placed but could not replace $exe (still locked)" }
+    Log "placed relay -> $exe"
     # ---- RELAYEXEVOUCH-BEGIN
     # AND THE PLACED BINARY MUST CARRY IT TOO. The source vouch above catches a stale payload; this
     # catches everything else between the source and the file that will actually be launched - a
@@ -811,7 +807,7 @@ if ($stopped.Count) {
         catch { $readErr = "$($_.Exception.Message)"; Start-Sleep -Milliseconds 500 }
     }
     if ($null -eq $bytes) {
-        throw ("QWTRELAYUNREADABLE: the relay was compiled and placed at $exe but could not be read " +
+        throw ("QWTRELAYUNREADABLE: the relay was placed at $exe but could not be read " +
                "back to vouch it after 4 attempts ($readErr). This is NOT a stale-binary refusal - " +
                "the file is there and may be fine; something is holding it. Re-run install.cmd " +
                "/updatesonly; if it repeats, find what holds $exe.")
@@ -1060,19 +1056,18 @@ if (Test-Path $alPath) {
 #    point. (mkdir/rm/tar/python3 all arrive via qubes.VMExec and are handled by the shim.)
 $shimDir = Join-Path $qt 'vmupdate-shim'
 New-Item -ItemType Directory -Force $shimDir | Out-Null
-$catSrc = Join-Path $SetupRoot 'qubes-posix-cat.cs'
+# Shipped built and signed like the relay (qwt-full, guest/qubes-posix-cat.cs); compiled here until 2026-12-07.
+$catSrc = Join-Path $SetupRoot 'qubes-posix-cat.exe'
 $catExe = Join-Path $shimDir 'cat.exe'
-if (Test-Path $catSrc) {
-    & $csc /nologo /optimize /target:exe /out:"$catExe" "$catSrc" | Out-Null
-    if ($LASTEXITCODE -ne 0) { throw "cat.exe compile failed (csc rc=$LASTEXITCODE)" }
-    # Appended, never prepended: if a real POSIX toolset is installed later, it wins.
-    $machinePath = [Environment]::GetEnvironmentVariable('Path', 'Machine')
-    if ($machinePath -notlike "*$shimDir*") {
-        [Environment]::SetEnvironmentVariable('Path', ($machinePath.TrimEnd(';') + ';' + $shimDir), 'Machine')
-        Log "added $shimDir to the machine PATH"
-    }
-    Log "compiled cat -> $catExe"
+if (-not (Test-Path -LiteralPath $catSrc)) { throw "qubes-posix-cat.exe not found at $catSrc - the payload is incomplete" }
+Copy-Item -LiteralPath $catSrc -Destination $catExe -Force -EA Stop
+# Appended, never prepended: if a real POSIX toolset is installed later, it wins.
+$machinePath = [Environment]::GetEnvironmentVariable('Path', 'Machine')
+if ($machinePath -notlike "*$shimDir*") {
+    [Environment]::SetEnvironmentVariable('Path', ($machinePath.TrimEnd(';') + ';' + $shimDir), 'Machine')
+    Log "added $shimDir to the machine PATH"
 }
+Log "placed cat -> $catExe"
 
 # 7. download-only pass, kept separate so `--download-only` can never install.
 $dlXml = $runXml -replace 'QubesWindowsUpdateRun', 'QubesWindowsUpdateDownload' `

@@ -329,15 +329,22 @@ if ($BootstrapExe -and (Test-Path -LiteralPath $BootstrapExe)) {
     Write-Warning 'no qwt-bootstrap.exe supplied: this package will NOT be found by qvm-create-windows-qube (its glob wants qubes-tools-*.exe at the root)'
 }
 
-# Windows Update agent, deployed by `install.cmd /updatesonly`: the deploy script compiles the
-# relay (in-box csc, like winenum.cs), places the agent, and registers the scheduled scan that
-# reports update availability to dom0. All three staged from guest/ (single source of truth).
-# vmupdate-shim.ps1 + VMExec.ps1 + qubes-posix-cat.cs are what make dom0's STOCK qubes-vm-update
+# Windows Update agent, deployed by `install.cmd /updatesonly`: the deploy script places the
+# relay, places the agent, and registers the scheduled scan that reports update availability to
+# dom0. The scripts are staged from guest/ (single source of truth).
+# vmupdate-shim.ps1 + VMExec.ps1 + qubes-posix-cat.exe are what make dom0's STOCK qubes-vm-update
 # (and therefore the Qubes Update GUI) able to drive this guest: dom0 injects a Python agent and
 # runs it, which Windows cannot do, so we answer the same command shapes and run our updater.
-foreach ($u in 'install-updater-agent.ps1', 'qubes-windows-update.ps1', 'qubes-updates-relay.cs', 'wu-update.ps1',
-               'vmupdate-shim.ps1', 'VMExec.ps1', 'qubes-posix-cat.cs', 'ensure-autologon.ps1') {
+foreach ($u in 'install-updater-agent.ps1', 'qubes-windows-update.ps1', 'wu-update.ps1',
+               'vmupdate-shim.ps1', 'VMExec.ps1', 'ensure-autologon.ps1') {
     Copy-Item (Need (Join-Path $RepoRoot "guest\$u") "updater agent payload ($u)") $OutDir -Force
+}
+# THE GUEST'S C# TOOLS SHIP BUILT AND SIGNED (qwt-full's updater-bins), at the root beside the two scripts that place
+# them: install-updater-agent.ps1 (the relay, cat) and pvnic-selfprime.ps1 (the PV NIC applier). The guest compiled
+# them with its in-box csc until 2026-12-07, unsigned and so uncacheable (findings/issues.md UNSIGNEDNOCACHEWIN10).
+$updaterBins = Join-Path $MsiArtifact 'updater-bins'
+foreach ($u in 'qubes-updates-relay.exe', 'qubes-posix-cat.exe', 'qwtng-netsetup.exe') {
+    Copy-Item (Need (Join-Path $updaterBins $u) "signed guest tool from the qwt-full artifact ($u)") $OutDir -Force
 }
 
 # The Start Menu app-menu entry (docs/ADR-windows.md 7.4): stage 2 runs this to write the opener and the

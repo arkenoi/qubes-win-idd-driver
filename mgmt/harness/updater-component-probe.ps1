@@ -46,7 +46,7 @@ $rPre = Sizes 'qubes-updates-relay-*.log' $rOld
 Write-Output '#INSTALLLOG#'
 if (Test-Path -LiteralPath $ilog) {
     foreach ($l in @(Get-Content -LiteralPath $ilog | Where-Object {
-        $_ -match 'relay source vouched|compiled relay ->|relay exe vouched|updater agent deployed|QWTRELAY|kept the previous relay exe|a relay is running|relay processes on our image' })) {
+        $_ -match 'relay source vouched|compiled relay ->|placed relay ->|relay exe vouched|updater agent deployed|QWTRELAY|kept the previous relay exe|a relay is running|relay processes on our image' })) {
         Write-Output $l.TrimEnd()
     }
 } else { Write-Output "(no install log at $ilog)" }

@@ -249,6 +249,14 @@ jobs:
                  ctty\src\tty\tty.c /Fo:ctty\ /Fd:ctty\ /Fe:pv-out\qubes-console-tty.exe `
                  /link /DEBUG /PDB:ctty\qubes-console-tty.pdb advapi32.lib userenv.lib
           if ($LASTEXITCODE -ne 0) { throw 'qubes-console-tty build failed' }
+          # SIGNED like the driver, with this job's cert, which the installer puts in Root and TrustedPublisher as
+          # xencons-signer.cer: an unsigned exe is verified again on every first start, since Windows cannot cache its
+          # signing level (findings/issues.md UNSIGNEDNOCACHEWIN10; it shipped unsigned until 2026-12-07).
+          $st = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin" -Recurse -Filter signtool.exe |
+                Where-Object { $_.FullName -match 'x64' } | Select-Object -First 1
+          if (-not $st) { throw 'signtool.exe not found' }
+          & $st.FullName sign /fd SHA256 /a /s My /n 'QubesIDD Test Signing' pv-out\qubes-console-tty.exe
+          if ($LASTEXITCODE -ne 0) { throw 'signtool failed on qubes-console-tty.exe' }
           Add-Content pv-out\PROVENANCE.txt -Value "qubes-console-tty.exe: xencons $env:XENCONS_RESOLVED src/tty/tty.c + patches/xencons-tty-one-connection.patch"
           Get-Item pv-out\qubes-console-tty.exe | Format-Table Name, Length
 

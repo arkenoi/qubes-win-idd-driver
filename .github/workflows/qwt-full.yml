@@ -727,6 +727,39 @@ jobs:
           }
           Get-ChildItem core-agent-bins | ForEach-Object { Write-Host "core-agent: $($_.Name) $($_.Length) bytes" }
 
+      - name: Build the guest C# tools (updates relay, posix cat, PV NIC applier)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          # BUILT HERE AND SIGNED BELOW, never on the guest. Until 2026-12-07 the guest compiled these three with its
+          # in-box csc, and an exe compiled there is unsigned: Windows cannot cache its signing level
+          # (SetCachedSigningLevel 0x241, findings/issues.md UNSIGNEDNOCACHEWIN10) and verifies it again on every first
+          # start. The SAME compiler the guest used - the .NET Framework 4 csc, C# 5 - so the sources need no change.
+          # The version file gives each the shared FileVersion and our CompanyName, the two signals
+          # tools/verify-release-package.sh reads to attribute a PE to us (OURS_VERSION, PE_UNIVERSE).
+          $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+          if (-not (Test-Path $csc)) { throw "in-box csc not found at $csc" }
+          $v = $env:QWTNG_FILEVERSION
+          if ($v -notmatch '^\d+\.\d+\.\d+\.\d+$') { throw "QWTNG_FILEVERSION is not a four-part version: '$v'" }
+          New-Item -ItemType Directory -Force updater-bins | Out-Null
+          foreach ($t in @(@('qubes-updates-relay', 'guest\qubes-updates-relay.cs', '/optimize'),
+                           @('qubes-posix-cat',     'guest\qubes-posix-cat.cs',     '/optimize'),
+                           @('qwtng-netsetup',      'guest\qwtng-netsetup.cs',      '/reference:System.ServiceProcess.dll'))) {
+            $info = "updater-bins\$($t[0]).version.cs"
+            Set-Content -LiteralPath $info -Encoding ASCII -Value @(
+              'using System.Reflection;'
+              "[assembly: AssemblyVersion(`"$v`")]"
+              "[assembly: AssemblyFileVersion(`"$v`")]"
+              "[assembly: AssemblyTitle(`"$($t[0])`")]"
+              '[assembly: AssemblyProduct("Qubes Windows Tools NG")]'
+              '[assembly: AssemblyCompany("QWT-NG (github.com/arkenoi/qubes-win-idd-driver)")]')
+            & $csc /nologo /target:exe $t[2] /debug:pdbonly "/pdb:updater-bins\$($t[0]).pdb" "/out:updater-bins\$($t[0]).exe" $t[1] $info
+            if ($LASTEXITCODE -ne 0) { throw "csc failed on $($t[1]) ($LASTEXITCODE)" }
+            $fv = (Get-Item "updater-bins\$($t[0]).exe").VersionInfo.FileVersion
+            if ($fv -ne $v) { throw "$($t[0]).exe reads FileVersion '$fv', want '$v'" }
+          }
+          Get-ChildItem updater-bins -Filter *.exe | Format-Table Name, Length
+
       - name: Sign our binaries, export sign.crt
         shell: pwsh
         env:
@@ -759,10 +792,11 @@ jobs:
           $toSign += @(Get-ChildItem helper-bins -Filter *.exe)
           $toSign += @(Get-ChildItem core-agent-bins -Filter *.exe)
           $toSign += @(Get-ChildItem deps-bins\* -Include *.exe, *.dll)
-          # 2 gui-agent + 3 helpers (wgcbroker, notifhost, etwproxy) + 16 core-agent + 5 deps:
+          $toSign += @(Get-ChildItem updater-bins -Filter *.exe)
+          # 2 gui-agent + 3 helpers (wgcbroker, notifhost, etwproxy) + 16 core-agent + 5 deps + 3 guest C# tools:
           # fewer means a bins dir went missing or a copy loop silently shrank - fail here,
           # not with an unsigned binary shipping.
-          if ($toSign.Count -lt 26) { throw "expected at least 26 binaries to sign, found $($toSign.Count)" }
+          if ($toSign.Count -lt 29) { throw "expected at least 29 binaries to sign, found $($toSign.Count)" }
           foreach ($f in $toSign) {
             & $signtool.FullName sign /fd sha256 /f cert.pfx /p $env:PFX_PASS $f.FullName
             if ($LASTEXITCODE -ne 0) { throw "signtool failed on $($f.Name)" }
@@ -980,6 +1014,11 @@ jobs:
           # missing from this list ships NOWHERE - the 2026-09-04 packaging lesson).
           New-Item -ItemType Directory -Force package-qwt-full\helper-bins | Out-Null
           Copy-Item helper-bins\wgcbroker.exe, helper-bins\notifhost.exe, helper-bins\etwproxy.exe package-qwt-full\helper-bins\ -Force
+          # SIGNED guest C# tools -> their own dir: make-setup.ps1 stages them at the setup tree's ROOT, beside the scripts
+          # that place them (install-updater-agent.ps1, pvnic-selfprime.ps1) - never bin\, whose overlay would copy over a
+          # running relay.
+          New-Item -ItemType Directory -Force package-qwt-full\updater-bins | Out-Null
+          Copy-Item updater-bins\qubes-updates-relay.exe, updater-bins\qubes-posix-cat.exe, updater-bins\qwtng-netsetup.exe package-qwt-full\updater-bins\ -Force
           # SIGNED fork core-agent binaries -> their own dir (signed in place by the signing
           # step). release-package points make-setup.ps1 -CoreAgentBins at it; make-setup
           # stages ONLY qrexec-wrapper.exe into the payload bin\ (recorded policy), the rest

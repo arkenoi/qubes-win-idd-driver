@@ -102,24 +102,15 @@ def any_value(pred):
     return lambda v: isinstance(v, dict) and any(pred(x) for x in v.values())
 
 
-# The payload's unsigned executables. Without Smart App Control (Windows 10; Windows 11 with it off)
-# SetCachedSigningLevel answers 0x241 for them, and no per-boot first-start cost was measured there
-# (UNSIGNEDNOCACHEWIN10); under Smart App Control evaluation they cache like every other executable.
-UNSIGNED_UNCACHEABLE = frozenset({'qubes-updates-relay.exe', 'qwtng-netsetup.exe', 'cat.exe'})
-
-
 def signing_level_short(v) -> bool:
-    """'cached N of M[; not cached: <exe>:<rc>, ...]' is the error form unless every executable was
-    cached, or the only ones left are names in UNSIGNED_UNCACHEABLE, each once, at exactly 0x241 -
-    and in both cases at least one was cached and the counts add up to M."""
+    """'cached N of M[; not cached: <exe>:<rc>, ...]' is the error form unless every executable was cached
+    (and at least one was). Until 2026-12-07 three guest-compiled, unsigned executables were accepted at 0x241;
+    they ship built and signed now (UNSIGNEDNOCACHEWIN10), so an uncached one is a finding again."""
     m = re.fullmatch(r'cached ([0-9]+) of ([0-9]+)(?:; not cached: (.+))?', _s(v))
     if not m:
         return True
     cached, total = int(m.group(1)), int(m.group(2))
-    left = m.group(3).split(', ') if m.group(3) else []
-    names = [x[:-len(':0x241')] for x in left if x.endswith(':0x241')]
-    return (cached < 1 or cached + len(left) != total or len(names) != len(left)
-            or len(set(names)) != len(names) or not set(names) <= UNSIGNED_UNCACHEABLE)
+    return cached < 1 or cached != total or m.group(3) is not None
 
 
 # --------------------------------------------------------------------------- the classification
@@ -238,7 +229,7 @@ ERROR_FLAGS = [
     ('autologon',               lambda v: _s(v) not in ('armed', 'skipped', 'not in payload'),
                                                                           'L1278 not-armed / L1285 error / L3384,L3416 unverified / L3409 no trailer / L3412 verify-error'),
     ('signing_level_cache',     signing_level_short,
-                                                                          'Initialize-QwtSigningLevelCache: "cached N of M; not cached: <exe>:<rc>" - under Smart App Control evaluation each executable left uncached is checked again on its first start in EVERY AppVM boot (DEFENDERFIRSTSTARTEVERYBOOT); the UNSIGNED_UNCACHEABLE names at 0x241 are not an error (UNSIGNEDNOCACHEWIN10); "cached 0 of 0" = no executable found under the install root'),
+                                                                          'Initialize-QwtSigningLevelCache: "cached N of M; not cached: <exe>:<rc>" - under Smart App Control evaluation each executable left uncached is checked again on its first start in EVERY AppVM boot (DEFENDERFIRSTSTARTEVERYBOOT); since 2026-12-07 every one ships signed, so none is excused (UNSIGNEDNOCACHEWIN10); "cached 0 of 0" = no executable found under the install root'),
 ]
 
 # Present-and-harmless, or a plain record. Listed so the drift test can prove every installer key is
