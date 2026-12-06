@@ -1069,7 +1069,7 @@ struct WpnCorr
 // stale-heartbeat deadline (the AgentGone lesson above). ANY ambiguity biases to window:
 // >1 text match, or >1 candidate row none of which text-matches.
 static WpnCorr WpnCorrelate(std::wstring const& aumid, long long creationFt,
-                            std::wstring const& title, HANDLE walEvt = nullptr)
+                            std::wstring const& title, uint32_t rowId, HANDLE walEvt = nullptr)
 {
     const int       kWpnAttempts = 3;
     const DWORD     kWpnRetrySleepMs = 150;
@@ -1116,13 +1116,27 @@ static WpnCorr WpnCorrelate(std::wstring const& aumid, long long creationFt,
         q->bind_int64(st, 2, creationFt - kWpnWindowFt);
         q->bind_int64(st, 3, creationFt + kWpnWindowFt);
         std::vector<std::string> rows;
+        std::vector<long long> rowIds;
         int rc;
         while ((rc = q->step(st)) == WPN_SQLITE_ROW && rows.size() < 16)
+        {
+            rowIds.push_back(q->column_int64(st, 0));
             rows.push_back(WpnColStr(q, st, 5));
+        }
         q->finalize(st);
         q->close_v2(db);
         if (rc != WPN_SQLITE_DONE && rc != WPN_SQLITE_ROW) { r.corr = "db-fail"; continue; }  // busy/IO: retry
         if (rows.empty()) { r.corr = "notfound"; continue; }                                  // -wal lag: retry
+        // A KNOWN ROW ID IS THE ONLY IDENTITY here too (WPNTGTTEXTMISMATCHS3III, Mythos re-audit 2026-12-06): with an
+        // earlier same-app same-title toast's row the only one committed, the title test took it as this toast's. The
+        // listener's id IS this toast's row id; with it known only that row is taken, and its absence is -wal lag.
+        if (rowId != 0)
+        {
+            for (size_t i = 0; i < rows.size(); i++)
+                if (rowIds[i] == (long long)rowId) { r.payload = rows[i]; return done("ok"); }
+            r.corr = "notfound";
+            continue;
+        }
         std::vector<size_t> match;
         for (size_t i = 0; i < rows.size(); i++)
             if (!want.empty() && WpnFirstTextW(WpnPayloadToW(rows[i])) == want) match.push_back(i);
@@ -2512,8 +2526,9 @@ static void ShadowClassifyWork(ShadowJob& j)
         // an informational toast and a reminder from one app with one title, listed in the same second - the informational
         // id=6's candidates held the reminder's signal, id 7, newest first; its row had the same app and the same first text,
         // so id 6 read corr=id-ok and row 3 from id 7's payload). A signal's id IS a row id and this toast's own row id is
-        // j.id, so a signal naming another id is another toast's: it is dropped, and with none of its own left the read is
-        // keyed on the listener's id below, exactly as when no signal has arrived yet.
+        // j.id, so a signal naming another id is another toast's: it is dropped. Whenever no survivor carries j.id, the
+        // listener's id is put FIRST (Mythos re-audit 2026-12-06: keyed only when none survived, another toast's id-less
+        // frames left the own row to a fallback narrowed by THAT toast's tag, which excludes it - window, not this row).
         if (strcmp(etw, "sig-hit") == 0 && j.id != 0)
         {
             sigs.erase(std::remove_if(sigs.begin(), sigs.end(),
@@ -2522,13 +2537,15 @@ static void ShadowClassifyWork(ShadowJob& j)
             if (sigs.empty()) etw = "sig-none";
         }
         bool listenerKeyed = false;
-        if (strcmp(etw, "sig-none") == 0 && g_etw.state == ETW_STATE_LIVE && j.id != 0)
+        if ((strcmp(etw, "sig-none") == 0 || strcmp(etw, "sig-hit") == 0) && g_etw.state == ETW_STATE_LIVE && j.id != 0 &&
+            std::none_of(sigs.begin(), sigs.end(), [&](EtwToastRec const& s) { return s.notifIdNum == (uint64_t)j.id; }))
         {
+            if (strcmp(etw, "sig-none") == 0) sigs.clear();
             EtwToastRec own{};
             own.aumid = j.aumid;
             own.notifIdNum = j.id;
             own.eventFt = j.creationFt;
-            sigs.assign(1, own);
+            sigs.insert(sigs.begin(), own);
             listenerKeyed = true;
         }
         if (strcmp(etw, "sig-hit") == 0 || listenerKeyed)
@@ -2543,7 +2560,7 @@ static void ShadowClassifyWork(ShadowJob& j)
             corr = t.corr;
             if (!t.payload.empty())                   // only on id-ok / sig-unique
             {
-                src = listenerKeyed ? "listener-id" : "etw-sig";
+                src = (listenerKeyed && strcmp(etw, "sig-none") == 0) ? "listener-id" : "etw-sig";   // a signal existed: etw-sig
                 j.payloadW = WpnPayloadToW(t.payload);
                 ToastClass k = ClassifyToastXmlBytes(t.payload.data(), t.payload.size());
                 decide(k, strcmp(t.corr, "id-ok") == 0 || strcmp(t.corr, "sig-unique") == 0);
@@ -2551,7 +2568,7 @@ static void ShadowClassifyWork(ShadowJob& j)
         }
         else                                          // no signal (sig-none/down/off): DB rung
         {
-            WpnCorr c = WpnCorrelate(j.aumid, j.creationFt, j.title, g_shadow.walEvt);
+            WpnCorr c = WpnCorrelate(j.aumid, j.creationFt, j.title, j.id, g_shadow.walEvt);
             corr = c.corr;
             if (!c.payload.empty())
             {
