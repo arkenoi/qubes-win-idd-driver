@@ -91,13 +91,20 @@ $svcExe  = Join-Path $bindir 'qwtng-netsetup.exe'
 # It was compiled here by the in-box csc until 2026-12-07, and a guest-compiled exe is unsigned: Windows then cannot
 # cache its signing level (SetCachedSigningLevel 0x241, findings/issues.md UNSIGNEDNOCACHEWIN10) and verifies it again
 # on every first start. No compile fallback: a payload without it is incomplete, and priming rolls back.
+# PUSHED ALONE (the rig-rebuild template step pushes this script by itself after the installer ran it from the setup
+# root), the installed copy in bin is used, as the log_sink block below does for log.ps1. Neither = incomplete payload.
 $svcOut  = Join-Path $PSScriptRoot 'qwtng-netsetup.exe'
 if (-not (Test-Path -LiteralPath $svcOut)) {
-    $fail['netsetup_missing'] = "qwtng-netsetup.exe is not beside this script ($svcOut) - the payload is incomplete"
+    if (Test-Path -LiteralPath $svcExe) {
+        $svcOut = $null
+        Write-Output "[INFO] qwtng-netsetup.exe is not beside this script: pushed alone, the installed copy in bin is used"
+    } else {
+        $fail['netsetup_missing'] = "qwtng-netsetup.exe is neither beside this script nor installed in bin ($svcExe) - the payload is incomplete"
+    }
 }
-else {
+if (-not $fail.ContainsKey('netsetup_missing')) {
     try {
-        # ---- NETSETUP-STOP-BEGIN  (tools/tests/procown-sites-test.ps1 extracts this block by marker)
+        # ---- NETSETUP-STOP-BEGIN
         # STOP THE OLD SERVICE THROUGH THE SCM AND WAIT FOR ITS PROCESS before touching the exe.
         # On an upgrade the service is resident (auto-start, reconciles forever), and 'sc stop'
         # returns while qwtng-netsetup.exe is still tearing down (worker inside a 2 s sleep);
@@ -121,10 +128,9 @@ else {
             Write-Output "[WARN] qwtng-netsetup.exe (pid $oldPid, the pid the SCM reported for QwtngNetSetup) still running 15 s after its service stopped - terminating that pid"
             try { $oldProc.Kill(); [void]$oldProc.WaitForExit(5000) } catch { }
         }
-        # GUARD:netsetupbyname
         # ---- NETSETUP-STOP-END
         & sc.exe delete QwtngNetSetup 2>&1 | Out-Null
-        Copy-Item $svcOut $svcExe -Force -EA Stop
+        if ($svcOut) { Copy-Item $svcOut $svcExe -Force -EA Stop }
         # 'sc delete' on a service that is still stopping only MARKS it for delete, and
         # 'sc create' then fails with 1072 (ERROR_SERVICE_MARKED_FOR_DELETE). One fixed
         # sleep is a hope, not a fix - retry over ~10 s, and on 1073 (still exists: the
@@ -149,7 +155,7 @@ else {
             # was promised is not the configured state, and this script is all-or-nothing.
             & sc.exe failure QwtngNetSetup reset= 86400 actions= restart/5000/restart/15000/restart/60000 2>&1 | Out-Null
             $rcFail = $LASTEXITCODE
-            & sc.exe failureflag QwtngNetSetup 1 2>&1 | Out-Null   # GUARD:netsetuprecov
+            & sc.exe failureflag QwtngNetSetup 1 2>&1 | Out-Null
             $rcFlag = $LASTEXITCODE
             if ($rcFail -ne 0 -or $rcFlag -ne 0) { $fail['netsetup_recovery'] = "sc failure=$rcFail failureflag=$rcFlag" }
             Write-Output ("QwtngNetSetup recovery armed=" + ($rcFail -eq 0 -and $rcFlag -eq 0) + " (restart 5s/15s/60s, non-crash flag)")
@@ -418,7 +424,7 @@ switch (Test-QwtRearmArm $stampTime $prevBoot $unclean $reportedBoot $thisBoot) 
 #     qubesdb was not up yet - exactly the early-boot window this must cover - and it
 #     misclassified StandaloneVMs. No qube class runs an interactive PV-driver install that
 #     would want the prompt; the installer re-enables nothing and needs nothing enabled.
-# ---- XBM-ENFORCE-BEGIN  (tools/tests/pvnic-xbm-verify-selftest.sh extracts this function by marker)
+# ---- XBM-ENFORCE-BEGIN
 function Enforce-XenbusMonitorOff {
     # Stop + disable, wait for the SERVICE'S OWN PROCESS, then VERIFY-AFTER (audit 2026-09-16 #20).
     # The verdict is read back from the SCM, the process list and the registry AFTER the stop; the
@@ -454,7 +460,6 @@ function Enforce-XenbusMonitorOff {
             try { $svcProc.Kill(); [void]$svcProc.WaitForExit(5000) } catch { }
         }
     }
-    # GUARD:xbmpayloadbyname
     # VERIFY-AFTER: re-enumerate everything the claim 'enforced off' rests on. $xbm is history.
     $svc   = Get-Service xenbus_monitor -EA SilentlyContinue
     $procs = @(Get-Process -Name 'xenbus_monitor*' -EA SilentlyContinue)
