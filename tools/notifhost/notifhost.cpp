@@ -170,6 +170,7 @@
 #pragma comment(lib, "advapi32.lib")
 #pragma comment(lib, "tdh.lib")       // in-box Windows SDK (TDH event decoding) - no WDK/nuget
 #pragma comment(lib, "windowsapp.lib")
+#pragma comment(lib, "version.lib")     // GetFileVersionInfoW / VerQueryValueW: BLogBirth's own FILEVERSION
 
 using namespace winrt;
 using namespace winrt::Windows::UI::Notifications;
@@ -6442,6 +6443,33 @@ static int ProbePushMain(int secs, bool sub)
     return 0;
 }
 
+// THE BRIDGE LOG'S BIRTH LINE (register BRIDGELOGHASNOVERSION). bridge.log declared no build, so the sweep could never
+// bill one of its lines to the predecessor on an upgrade. One line per process start, in the shape windows-utils
+// LogInit writes for our C programs (QWTBIRTH module= ver= pid=); tools/log-sweep.py parse_blog turns it into the init
+// record that dates the lines after it. The version is this exe's own FILEVERSION (packaging/version-stamp). One it
+// cannot read is written ver=0.0.0.0, which the sweep reads as "could not read", never as a version.
+static void BLogBirth(const wchar_t* mode)
+{
+    wchar_t self[MAX_PATH] = { 0 };
+    unsigned a = 0, b = 0, c = 0, d = 0;
+    const DWORD n = GetModuleFileNameW(nullptr, self, RTL_NUMBER_OF(self));
+    DWORD handle = 0;
+    const DWORD size = (n && n < RTL_NUMBER_OF(self)) ? GetFileVersionInfoSizeW(self, &handle) : 0;
+    if (size)
+    {
+        std::vector<BYTE> buf(size);
+        VS_FIXEDFILEINFO* fi = nullptr;
+        UINT fl = 0;
+        if (GetFileVersionInfoW(self, 0, size, buf.data()) && VerQueryValueW(buf.data(), L"\\", (void**)&fi, &fl)
+            && fi && fl >= sizeof(*fi))
+        {
+            a = HIWORD(fi->dwFileVersionMS); b = LOWORD(fi->dwFileVersionMS);
+            c = HIWORD(fi->dwFileVersionLS); d = LOWORD(fi->dwFileVersionLS);
+        }
+    }
+    BLog(L"QWTBIRTH module=notifhost ver=%u.%u.%u.%u pid=%lu mode=%s", a, b, c, d, GetCurrentProcessId(), mode);
+}
+
 // ==========================================================================================
 
 int wmain(int argc, wchar_t** argv)
@@ -6546,6 +6574,10 @@ int wmain(int argc, wchar_t** argv)
             if (i + 1 < argc && wcsncmp(argv[i + 1], L"--", 2) != 0) invokeArgs = argv[++i];
         }
     }
+    BLogBirth(bridge ? L"bridge" : relayPipe ? L"relay" : g_stdio ? L"stdio" : notifyFile ? L"notify-file"
+              : !notifySummary.empty() ? L"notify" : actExecFile ? L"act-exec" : resolveAumid ? L"resolve-activator"
+              : invokeAumid ? L"invoke-activator" : etwproxy ? L"etw-proxy" : stop ? L"stop" : restore ? L"restore-banners"
+              : probePush ? L"probe-push" : (dump || dumpdb || dumpetw) ? L"dump" : L"other");
     if (actExecFile) return ActExecMain(actExecFile);
     if (resolveAumid) return ResolveActivatorMain(resolveAumid);
     if (invokeAumid) return InvokeActivatorMain(invokeAumid, invokeArgs);

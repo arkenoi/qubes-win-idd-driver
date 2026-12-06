@@ -2011,6 +2011,24 @@ def parse_blog(lf, raw_lines, anchor):
             nxt_tod = tod
     for j, (i, hh, mi, ss, msg, raw) in enumerate(items):
         lf.lines.append(Line(lf.family, lf.name, i, dated[j], blog_level(msg), "", msg, raw))
+        # THE BRIDGE LOG'S BIRTH LINE (notifhost BLogBirth, register BRIDGELOGHASNOVERSION): one per notifhost process,
+        # after the level prefix. Bridge lines carry no pid, so line_init() bills each to the last birth at or before it.
+        body = msg.split("] ", 1)[1] if msg.startswith("[") and "] " in msg else msg
+        if body.startswith("QWTBIRTH "):
+            kv = dict(re.findall(r"(\w+)=(\S+)", body))
+            lf.module = kv.get("module") or lf.module
+            try:
+                bpid = int(kv["pid"])
+            except (KeyError, ValueError):
+                bpid = None
+            ver = _declared_version(kv.get("ver"))
+            rec = {"ts": dated[j], "pid": bpid, "uptime_s": None, "boot_time": None, "session": None,
+                   "version": ver, "module": lf.module, "birth": True}
+            if ver:
+                lf.version = ver
+            elif kv.get("ver"):
+                rec["version_unreadable"] = True
+            lf.inits.append(rec)
 
 
 # The LogDir mirror's opening line (packaging/setup/Install-QwtImproved.ps1 Write-MirrorLine, b47325e5):
@@ -2495,6 +2513,7 @@ def load_logs(logsdir, paths=None):
         if lf.family in BLOG_FAMILIES and lf.lines and all(l.ts is None for l in lf.lines) and newest:
             raw = read_lines(lf.path)
             lf.lines = []
+            lf.inits = []   # the undated pass's birth records: their ts is None, and line_init() stops at the first
             lf.scanned = lf.ignored = lf.unparsed = 0
             parse_blog(lf, raw, newest)
     # THE LEDGER (docs/ADR-logging.md item 7), collector streams only: a corpus directory or a file
