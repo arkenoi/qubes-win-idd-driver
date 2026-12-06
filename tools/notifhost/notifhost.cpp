@@ -5123,6 +5123,7 @@ static int BridgeMain()
     std::unordered_map<uint32_t, int> fwdFails;
     std::unordered_set<uint32_t> owned;   // listing thread only: ids whose record this thread has read as bridge and not yet forwarded (ADR-toasts 13)
     std::unordered_set<uint32_t> givenBack;   // listing thread only: allowlisted ids whose bridge-born record this thread turned window (once)
+    std::unordered_set<uint32_t> writtenOff;  // listing thread only: ids the burst write-off turned window; `bridge` on one is the agent's claim
     const int kFwdFailCap = 5;
     int failStreak = 0;
     ULONGLONG nextReconnect = 0;
@@ -5595,7 +5596,7 @@ static int BridgeMain()
                     }
                     if (!seamless)
                     {
-                        seen.insert(id); VerdictForget(id); owned.erase(id); givenBack.erase(id);
+                        seen.insert(id); VerdictForget(id); owned.erase(id); givenBack.erase(id); writtenOff.erase(id);
                         // A toast listed earlier in seamless mode (record pending/bridge, left unseen for a retry)
                         // is settled here too, or its stale record would pre-empt banners once seamless returns.
                         HoldVerdict(id, TH_VERDICT_WINDOW, false);
@@ -5660,8 +5661,9 @@ static int BridgeMain()
                         // Bridge with no plan this thread could carry: the agent's claim (a window-only app's record, one the
                         // classifier or the bridge made window, or a pending one).
                         const bool agentClaimed = g_hold && held == TH_VERDICT_BRIDGE &&
-                            (windowOnly || (listed ? lr == ToastActListingRoute::Window : lr != ToastActListingRoute::ForwardWithPlan));
-                        if (held == TH_VERDICT_PENDING || (held == TH_VERDICT_BRIDGE && listed && lr == ToastActListingRoute::AwaitVerdict))
+                            (windowOnly || writtenOff.count(id) ||
+                             (listed ? lr == ToastActListingRoute::Window : lr != ToastActListingRoute::ForwardWithPlan));
+                        if (held == TH_VERDICT_PENDING || (held == TH_VERDICT_BRIDGE && listed && lr == ToastActListingRoute::AwaitVerdict && !agentClaimed))
                         {
                             // No verdict yet. Leave it UNSEEN so the next pass reconsiders it; this is the same retry that
                             // already stops a failed forward from dropping a toast. Nothing blocks and nothing is lost.
@@ -5699,7 +5701,7 @@ static int BridgeMain()
                         }
                         if (held != TH_VERDICT_BRIDGE)
                         {
-                            seen.insert(id); VerdictForget(id); owned.erase(id); givenBack.erase(id);
+                            seen.insert(id); VerdictForget(id); owned.erase(id); givenBack.erase(id); writtenOff.erase(id);
                             if (held == TH_VERDICT_NONE)
                                 BLogE(L"CLAIM id=%u aumid=%s title='%s': its record left the ring before it was claimed - NOT forwarded", id, aumid.c_str(), title.c_str());
                             else if (windowOnly)
@@ -5760,7 +5762,7 @@ static int BridgeMain()
                     if (g_connDead) return;   // transient path: unlimited fail-open retry
                     if (++fwdFails[id] >= kFwdFailCap)
                     {
-                        seen.insert(id); fwdFails.erase(id); VerdictForget(id); owned.erase(id); givenBack.erase(id);
+                        seen.insert(id); fwdFails.erase(id); VerdictForget(id); owned.erase(id); givenBack.erase(id); writtenOff.erase(id);
                         // Nobody will ever forward it: the banner is the toast's only way to the user, so no agent claim
                         // takes the record back (marked before it turns window).
                         ThIpcMarkNoClaim(g_hold, id);
@@ -5801,6 +5803,10 @@ static int BridgeMain()
                             // agent claim (no banner showed it) is forwarded like any other - ADR-toasts 13, never dropped.
                             if (HoldAgentWatches()) retryPending = true; else seen.insert(e.id);
                             fwdFails.erase(e.id); VerdictForget(e.id); owned.erase(e.id); givenBack.erase(e.id);
+                            // Its verdict is forgotten and the classifier answers an id once (ShadowClassify), so an allowlisted
+                            // sender's record would otherwise wait for passes that only listings count - none runs on a quiet
+                            // guest under push - and the agent's claim sat parked, shown nowhere (Mythos audit 2026-12-06).
+                            if (HoldAgentWatches()) writtenOff.insert(e.id);
                             HoldVerdict(e.id, TH_VERDICT_WINDOW, false);
                             BLog(L"skip id=%u aumid=%s title='%s' (window path; a toast with actions inside a burst of %u is not coalesced)",
                                  e.id, e.aumid.c_str(), e.title.c_str(), (UINT)fresh.size());
@@ -5820,7 +5826,7 @@ static int BridgeMain()
                         // this bridge dies (a `bridge` without the ack is reopened on bridge death: nobody knows whether
                         // dom0 has it). The classifier's verdict is forgotten only now that the toast is done.
                         // One FWDWAIT per id: the batch shares a send, but each toast's verdict was stored at its own tick.
-                        if (ok) for (auto const& e : plain) { seen.insert(e.id); fwdFails.erase(e.id); VerdictForget(e.id); owned.erase(e.id); givenBack.erase(e.id); HoldVerdict(e.id, TH_VERDICT_FORWARDED, false); FwdWaitLog(e.id, e.verdictTick, tSend, tAck); releaseSlot(e.id); }
+                        if (ok) for (auto const& e : plain) { seen.insert(e.id); fwdFails.erase(e.id); VerdictForget(e.id); owned.erase(e.id); givenBack.erase(e.id); writtenOff.erase(e.id); HoldVerdict(e.id, TH_VERDICT_FORWARDED, false); FwdWaitLog(e.id, e.verdictTick, tSend, tAck); releaseSlot(e.id); }
                         else { for (auto const& e : plain) capFailed(e.id); retryPending = true; }
                         BLog(L"SENT coalesced x%u: %s%s", (UINT)plain.size(), ok ? L"OK" : L"FAIL",
                              ok ? L"" : L" (unseen, retried)");
@@ -5852,7 +5858,7 @@ static int BridgeMain()
                     bool ok = ForwardText(e.title, e.body.empty() ? e.app : e.body, e.id, NotifyKind::Info, actions, &seq);
                     const ULONGLONG tAck = GetTickCount64();
                     uint32_t dom0Id = 0;
-                    if (ok) { seen.insert(e.id); fwdFails.erase(e.id); VerdictForget(e.id); owned.erase(e.id); givenBack.erase(e.id); HoldVerdict(e.id, TH_VERDICT_FORWARDED, false); FwdWaitLog(e.id, e.verdictTick, tSend, tAck); releaseSlot(e.id); }
+                    if (ok) { seen.insert(e.id); fwdFails.erase(e.id); VerdictForget(e.id); owned.erase(e.id); givenBack.erase(e.id); writtenOff.erase(e.id); HoldVerdict(e.id, TH_VERDICT_FORWARDED, false); FwdWaitLog(e.id, e.verdictTick, tSend, tAck); releaseSlot(e.id); }
                     else { capFailed(e.id); retryPending = true; }
                     if (withActions)
                     {
