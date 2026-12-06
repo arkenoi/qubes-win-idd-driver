@@ -2001,12 +2001,26 @@ static WpnTarget WpnTargetedRead(uint32_t rowId, std::vector<EtwToastRec> const&
             }
             q->finalize(st);
             if (rc != WPN_SQLITE_DONE && rc != WPN_SQLITE_ROW) { sawDbFail = true; continue; }
+            // A KNOWN ROW ID IS THE ONLY IDENTITY (WPNTGTTEXTMISMATCHS3III, audit 2026-12-06: title equality was taken as
+            // identity here, and two toasts of one app may share a title). The listener's id IS this toast's row id, so with it
+            // known only the row carrying it is this toast's; the first-text test decides only when no id is known.
+            if (rowId != 0 && !rows.empty())
+            {
+                for (size_t i = 0; i < rows.size(); i++)
+                    if (rowIds[i] == (long long)rowId)
+                    {
+                        q->close_v2(db);
+                        r.payload = std::move(rows[i]);
+                        return done("sig-unique");
+                    }
+                BLog(L"WPNTGT id=%u fallback: none of %u row(s) carries this toast's id - not used", rowId, (UINT)rows.size());
+                continue;                                 // its own row may not be committed yet: the next attempt retries
+            }
             if (rows.size() == 1)
             {
                 // The window is keyed on a signal that can be an earlier toast's of the same app, whose row is then the only
-                // one committed: a lone row is this toast's only when it carries the listener's id or the listener's title.
-                if ((rowId != 0 && rowIds[0] == (long long)rowId) ||
-                    (!want.empty() && WpnFirstTextW(WpnPayloadToW(rows[0])) == want))
+                // one committed: with no id known, a lone row is this toast's only when it carries the listener's title.
+                if (!want.empty() && WpnFirstTextW(WpnPayloadToW(rows[0])) == want)
                 {
                     q->close_v2(db);
                     r.payload = std::move(rows[0]);
