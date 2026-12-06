@@ -944,10 +944,10 @@ fi
 #       DATUM, not a fail (the advisory first-<text>-vs-title check legitimately falls
 #       through to the fallback on a title-render difference - notifhost never lets a
 #       text-mismatched row earn id-ok);
-#   (2) a NON-JOINING signalled method (no-id/no-row/MISMATCH) must be SEEN taking
-#       corr=sig-unique - the fallback carrying it is the §10.20.5#1 requirement;
-#   (3) corr=id-ok alongside a non-joining record is INCOHERENT (the read pinned a row the
-#       measured join contradicts - the aumid cross-check should have refused it): FAIL.
+#   (2) a NON-JOINING signalled method (no-id/no-row/MISMATCH) must be SEEN carried: corr=id-ok
+#       (the LISTENER's id pinned the toast's own row - since d6f04230/09b90fc9 a signal naming
+#       another id is dropped and the listener id is tried first whenever no signal carries it,
+#       WPNTGTTEXTMISMATCHS3III) or corr=sig-unique (the fallback); anything else FAILs.
 t3jbad=""; t3joins=0; t3nonj=0; t3jung=0
 for m in start-shortcut com-activator bare; do
   j="${T3JOIN[$m]:--}"; k="${T3CORR[$m]:--}"; s="${T3SIG[$m]:--}"
@@ -971,18 +971,19 @@ for m in start-shortcut com-activator bare; do
       esac ;;
     no-id|no-row|MISMATCH)
       t3nonj=$((t3nonj+1))
-      if [ "$k" = id-ok ]; then t3jbad="$t3jbad $m:corr=id-ok-despite-join=$j(INCOHERENT)"
-      elif [ "$k" != sig-unique ]; then t3jbad="$t3jbad $m:non-joining($j)-not-carried-by-fallback(corr=$k)"
-      fi ;;
+      case "$k" in
+        id-ok|sig-unique) : ;;
+        *) t3jbad="$t3jbad $m:non-joining($j)-not-carried(corr=$k)" ;;
+      esac ;;
   esac
 done
 if [ -z "$t3jbad" ]; then
   if [ "$t3joins" -eq 0 ] && [ "$t3jung" -ge 1 ]; then
     verdict T3j "INSTRUMENT id join ungraded: no method left a row in the guest to join ($t3jung with both rows released after the dom0 ack)"
   elif [ "$t3joins" -ge 1 ]; then
-    verdict T3j "PASS id join VERIFIED live: notificationId == wpndb ROW id on $t3joins/3 methods; $t3nonj non-joining signalled method(s), each carried by corr=sig-unique"
+    verdict T3j "PASS id join VERIFIED live: notificationId == wpndb ROW id on $t3joins/3 methods; $t3nonj non-joining signalled method(s), each carried (listener id or fallback)"
   else
-    verdict T3j "PASS-DATUM id join DEAD on this build (0/3 methods join) - every signalled method fell back cleanly to corr=sig-unique, the fallback carries the tier (a §10.20.2 design datum, not a defect; the id path stays first-try+retries by design)"
+    verdict T3j "PASS-DATUM id join DEAD on this build (0/3 methods join) - every signalled method was carried by the listener id or the fallback (a §10.20.2 design datum, not a defect; the id path stays first-try+retries by design)"
   fi
 else
   verdict T3j "FAIL id-join incoherences:$t3jbad (see t3-table.txt; join=MISMATCH means the ETW notificationId does NOT equal the wpndb ROW id for the same toast)"
