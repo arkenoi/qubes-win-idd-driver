@@ -900,13 +900,32 @@ function Clear-BootResume {
 # only the configuration can. $null means the configuration could not be READ - missing data, never
 # mistaken for "no actions configured".
 function Read-QubesServiceRecovery {
+    # THE REGISTRY, NOT sc.exe's TEXT - guest/health-check.ps1's parse (SVC-RECOVERY-CHECK). FailureActions is the raw
+    # SERVICE_FAILURE_ACTIONS the SCM consumes (dwResetPeriod at 0; cActions at 12; the actions' offset at 16; SC_ACTION
+    # {Type, Delay} pairs), and `sc qfailure` localizes its action words: on German Windows the 'RESTART -- Delay =' match
+    # found nothing, so stored win11de-tup installs recorded 'reset=86400 actions=none' for armed services, the disarm
+    # readback passed vacuously, and Resume-'s readback could never see an action - svc_recovery_rearm_failed on every
+    # Fail there (Mythos re-audit 2026-12-06, :1036). Layout read on win11r-up QdbDaemon the same day:
+    # 80510100 00000000 00000000 03000000 14000000 01000000 88130000 ... = 86400 s, 3 x RESTART 5000/15000/60000.
+    # $null = the service key does not exist or cannot be read; no FailureActions value = no actions.
     param([Parameter(Mandatory)][string]$Name)
-    $q = (& sc.exe qfailure $Name 2>&1 | Out-String)
-    if ($LASTEXITCODE -ne 0) { return $null }
-    $reset = ([regex]::Match($q, 'RESET_PERIOD[^:]*:\s*(\d+)')).Groups[1].Value
-    $acts  = @([regex]::Matches($q, '(RESTART|RUN PROCESS|REBOOT)\s*--\s*Delay\s*=\s*(\d+)') |
-               ForEach-Object { "$($_.Groups[1].Value.ToLower())/$($_.Groups[2].Value)" })
-    return @{ reset = $(if ($reset) { $reset } else { '0' }); actions = $acts }
+    $svcKey = "HKLM:\SYSTEM\CurrentControlSet\Services\$Name"
+    try { if (-not (Test-Path -LiteralPath $svcKey)) { return $null } } catch { return $null }
+    $fa = $null
+    try { $fa = (Get-ItemProperty -LiteralPath $svcKey -Name 'FailureActions' -ErrorAction Stop).FailureActions } catch { $fa = $null }
+    $reset = 0; $acts = @()
+    if ($fa -and $fa.Count -ge 20) {
+        $reset = [BitConverter]::ToUInt32($fa, 0)
+        $cActions = [int][BitConverter]::ToUInt32($fa, 12)
+        $off = [int][BitConverter]::ToUInt32($fa, 16)
+        for ($i = 0; $i -lt $cActions -and ($off + 8 * $i + 8) -le $fa.Count; $i++) {
+            $aType = [BitConverter]::ToUInt32($fa, $off + 8 * $i)
+            $aDelay = [BitConverter]::ToUInt32($fa, $off + 8 * $i + 4)
+            $word = switch ($aType) { 1 { 'restart' } 2 { 'reboot' } 3 { 'run process' } default { $null } }   # 0 = SC_ACTION_NONE
+            if ($word) { $acts += "$word/$aDelay" }
+        }
+    }
+    return @{ reset = "$reset"; actions = $acts }
 }
 
 function Suspend-QubesServiceRecovery {
@@ -958,19 +977,15 @@ function Suspend-QubesServiceRecovery {
         return $true
     }
 
+    # The first reading, through Read-QubesServiceRecovery (the registry, locale-free - see there): this parsed sc's
+    # localized text and recorded 'actions=none' for an armed service on German Windows.
     $before = 'unreadable'
-    $qrc = -1
     try {
-        $q = (& sc.exe qfailure $Name 2>&1 | Out-String)
-        $qrc = $LASTEXITCODE
-        if ($qrc -eq 0) {
-            $reset = ([regex]::Match($q, 'RESET_PERIOD[^:]*:\s*(\d+)')).Groups[1].Value
-            $acts  = ([regex]::Matches($q, '(RESTART|RUN PROCESS|REBOOT)\s*--\s*Delay\s*=\s*(\d+)') | ForEach-Object { "$($_.Groups[1].Value.ToLower())/$($_.Groups[2].Value)" }) -join '/'
-            $before = "reset=$reset actions=$(if ($acts) { $acts } else { 'none' })"
-        } else { $before = "sc qfailure rc=$qrc" }
+        $r0 = Read-QubesServiceRecovery $Name
+        if ($null -ne $r0) { $before = "reset=$($r0.reset) actions=$(if ($r0.actions.Count) { $r0.actions -join '/' } else { 'none' })" }
     } catch { $before = "error: $($_.Exception.Message)" }
-    # Reaching here means `sc query` found the service, so a non-zero qfailure is NOT absence: the
-    # configuration could not be READ, which stays missing data and keeps the ERROR path below.
+    # Reaching here means `sc query` found the service, so an unreadable configuration is NOT absence: it
+    # stays missing data and keeps the ERROR path below.
     # '""' IS A LITERAL TWO-QUOTE TOKEN, and the reason this function never worked. Windows PowerShell 5.1 -
     # what runs on the guest - DROPS a bare "" when calling a native executable, so sc.exe received
     # `failure <svc> reset= 0 actions=` with nothing after it and answered 1639, ERROR_INVALID_COMMAND_LINE.
