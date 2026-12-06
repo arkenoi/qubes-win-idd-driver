@@ -188,9 +188,12 @@ public static class QubesLsaRead {
             st = LsaRetrievePrivateData(pol, ref k, out data);
             if (st == 0xC0000034) return false; /* STATUS_OBJECT_NAME_NOT_FOUND: definitively absent */
             if (st != 0) throw new InvalidOperationException("LsaRetrievePrivateData failed, NTSTATUS 0x" + st.ToString("X8"));
-            if (data == IntPtr.Zero) return false;
-            LSA_UNICODE_STRING v = (LSA_UNICODE_STRING)Marshal.PtrToStructure(data, typeof(LSA_UNICODE_STRING));
-            return v.Length > 0 && v.Buffer != IntPtr.Zero;
+            /* The secret EXISTS: that is presence, whatever its length. set-autologon.ps1 arms a
+               password-less account (AUTOLOGONBLANKPASSWORDREFUSED, 481b415c) with a ZERO-LENGTH
+               secret, verified by LogonUser's 1327; reading Length 0 as "no password" made this
+               guard exit 2 on every boot of such a guest (death notice, reboots withheld) while
+               Windows signed it in. Measured 2026-12-06 on win11r-up, 4.3.49. */
+            return data != IntPtr.Zero;
         } finally {
             if (data != IntPtr.Zero) LsaFreeMemory(data);
             LsaClose(pol); Marshal.FreeHGlobal(k.Buffer);
