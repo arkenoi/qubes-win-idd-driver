@@ -75,7 +75,7 @@ flowchart TD
 | 13 | A guest whose profiles live on an empty private volume says so, with the remedy | ACCEPTED (Jev 0.75) | 2026-11-15 |
 | 14 | Repairing such a guest: a fresh private volume, then power off | PROPOSED (Jev 0.75) | 2026-11-15 |
 | 15 | A volume extended in dom0 grows inside the guest, as on Linux | ACCEPTED (owner) | 2026-11-15 |
-| 16 | `qubes.WaitForSession` waits for the qube's own qubesdb `/default-user`, as on Linux; a different name from the caller is reported through the existing route; a signed-in account that does not match never ends the wait - one loud, precise error, and nothing else | ACCEPTED (owner) | 2026-11-17 |
+| 16 | `qubes.WaitForSession` waits for the qube's own qubesdb `/default-user`, as on Linux; a different name from the caller is reported through the existing route; a signed-in account that does not match never ends the wait - one loud, precise error, and nothing else; a qubesdb failure tells dom0, then powers the qube off | ACCEPTED (owner) | 2026-11-17, rule 4 2026-11-28 |
 | 17 | Nothing opens maximized by default | ACCEPTED (owner) | 2026-11-20 |
 
 Status words and the section format are defined in `docs/ADR-README.md`.
@@ -758,8 +758,16 @@ caller sent. Linux takes it from the qube's own qubesdb and never reads what the
    different account than dom0 named", with the remedy "If default_user was changed in dom0 while this qube
    runs, restart the qube." The route's once-per-boot rule for each id is the route's; nothing is added to
    it. The `default-user-mismatch` call from the session check passes today's id, code and texts.
-4. When qubesdb cannot be read, the wait is for the caller's name, and for the literal `user` (with its own E
-   line) only when the caller sent none.
+4. When qubesdb FAILS (the open fails, or the key and `/name` both fail on the same handle), there is no wait.
+   Owner 2026-11-28: «qubesdb failures are, again, fatal, we do not expect a qube to operate normally when it
+   happens and do not want any graceful fallbacks. stop building fallbacks that degrade the state.» The action,
+   asked as E10 with the options «(a) Always send the error about a qubesdb failure, skipping the qubesdb check
+   for this one notice» and «(b) Power the qube off on a qubesdb failure», is the owner's «a then b»:
+   core-agent `common/qube-fatal.c` `QubesDbFatal` sends notifhost's one-shot notice (it reads no
+   notify-errors gate), waits for it at most 120 s, then powers the qube off through `QubePowerOff`, the one
+   power-off qrexec-agent's at-boot rule also calls. The E lines that say why reach dom0's console log
+   whatever happens to the notice. An ABSENT or empty `/default-user` (qubesdb answered) is not a failure:
+   an E line and exit 1, no power-off.
 
 **Why.** The vchan load: the Windows qubesdb client reaches the LOCAL daemon over a named pipe
 (`client/qdb-client.c`, `QDB_DAEMON_LOCAL_PATH`), and the daemon answers a read from its own copy
@@ -767,9 +775,8 @@ caller sent. Linux takes it from the qube's own qubesdb and never reads what the
 vchan to dom0 (`handle_write`, `handle_rm`). So the read adds no vchan traffic. Reporting a difference
 between the caller's name and qubesdb's follows Jev (log_and_report 0.85). Two choices are NOT Jev verdicts:
 one `qdb_open` with no retry, thread or bound (Jev leaned unbounded 0.53 at confidence 0.30; the owner's rule
-is no timeout as a fix), and the fallback to the caller's name when qubesdb cannot be read (Jev leaned 0.50 at
-0.33), chosen because for dom0's callers that name IS the `default_user` dom0 holds, while a literal `user`
-would strand every qube whose `default_user` is not `user`.
+is no timeout as a fix), and what a failed read does - rule 4, the owner's decision of 2026-11-28, which
+replaced the fallback to the caller's name chosen here before.
 
 **Cost.** A qubesdb daemon that is alive but not answering holds the call: measured 2026-10-24 on
 win11r-sup, where `qdb_open` against a suspended daemon did not return within 90 s and returned 67 ms after
@@ -801,7 +808,7 @@ artifact's at every boot, `1d59043b5a7d0da6...`), fed a name on stdin as dom0 fe
 - The read this decision adds holds nothing it was measured against: in run15, 48.7 s after boot, a fresh
   `qdb_open` and read of `/default-user` took under 0.5 s (a PowerShell type compile included), and the CI
   exe's second run, its own read included, took 95 ms from cmd start to exit.
-- Not run: qubesdb unreadable (rule 4).
+- Not run: qubesdb unreadable (rule 4), in either form - the old fallback or the 2026-11-28 notice and power-off.
 
 **Open.**
 - The guest held a boot's first run of the side-loaded CI exe ~16 s (run12 E, run13; run15: 16.3 s from cmd
