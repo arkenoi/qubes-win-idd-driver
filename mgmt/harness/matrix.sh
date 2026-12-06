@@ -2158,6 +2158,10 @@ verify_installed(){ # $1=vm $2=label   - the guest must be healthy and carry OUR
   # once (back-gap stayed 2 s and "contract requires of its caller" appeared 0 times in the log),
   # which is exactly why the gap is measured rather than assumed.
   say "  $lbl: rebooting the guest, as the installer's contract requires of its caller"
+  # The boot guard finishes first (shutdown-lib.sh qwt_boot_guard_wait): in acceptance 47458565156 this request came at
+  # 42, 66 and 67 s of uptime on all 3 clean-cell boots and cut the guard each time (7 of 12 lines, resize-disk not run).
+  qwt_boot_guard_wait "$vm" 2>&1 | while IFS= read -r _gl; do say "  $lbl: $_gl"; done \
+    || say "  $lbl: WARN its boot guard had not finished - rebooting anyway"
   toolstack_accept "$vm" >/dev/null 2>&1
   if ! w_halt "$vm" 420 "$lbl-postinstall-halt" say; then
     # A GUEST THAT IGNORES THIS SHUTDOWN IS A FAILURE. It was killed here with no word said and the cell PASSed:
