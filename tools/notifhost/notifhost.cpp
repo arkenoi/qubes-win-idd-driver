@@ -2494,6 +2494,19 @@ static void ShadowClassifyWork(ShadowJob& j)
         // no signal yet, the same id-keyed targeted read runs on the listener's id (src=listener-id), ownership checked
         // against the listener aumid as for a signal; its fallback window anchors on the listener's creation time. Both
         // id and aumid come from WinRT here, so no pipe frame can steer the read.
+        // ANOTHER TOAST'S SIGNAL NEVER ANSWERS FOR THIS ONE (WPNTGTTEXTMISMATCHS3III, measured 2026-12-06 on 4.3.49.1705:
+        // an informational toast and a reminder from one app with one title, listed in the same second - the informational
+        // id=6's candidates held the reminder's signal, id 7, newest first; its row had the same app and the same first text,
+        // so id 6 read corr=id-ok and row 3 from id 7's payload). A signal's id IS a row id and this toast's own row id is
+        // j.id, so a signal naming another id is another toast's: it is dropped, and with none of its own left the read is
+        // keyed on the listener's id below, exactly as when no signal has arrived yet.
+        if (strcmp(etw, "sig-hit") == 0 && j.id != 0)
+        {
+            sigs.erase(std::remove_if(sigs.begin(), sigs.end(),
+                                      [&](EtwToastRec const& s) { return s.notifIdNum != 0 && s.notifIdNum != (uint64_t)j.id; }),
+                       sigs.end());
+            if (sigs.empty()) etw = "sig-none";
+        }
         bool listenerKeyed = false;
         if (strcmp(etw, "sig-none") == 0 && g_etw.state == ETW_STATE_LIVE && j.id != 0)
         {
