@@ -1009,6 +1009,19 @@ function Resume-QubesServiceRecovery {
     foreach ($n in $names) {
         if (-not $script:RecoverySuspended.ContainsKey($n)) { continue }
         $prior = $script:RecoverySuspended[$n]
+        # A RECORDED SERVICE MAY BE GONE BY NOW: msiexec /x on the uninstall-first branch removes QubesGuiWatchdog after
+        # Stop-QwtRuntime recorded it, and pvnic-selfprime deletes QwtngNetSetup to recreate it. Arming a name that does
+        # not exist reads back 'unreadable' and would set svc_recovery_rearm_failed (error-class) on a run that failed
+        # for another reason - the wrong cause (Mythos re-audit 2026-12-06). Absent is Suspend-'s absent, not a failure.
+        $exrc = 0
+        try { & sc.exe query $n 2>&1 | Out-Null; $exrc = $LASTEXITCODE } catch { $exrc = -1 }
+        if ($exrc -eq 1060) {
+            Write-Log "recovery re-arm for ${n}: the service is no longer installed (sc query rc=1060; prior: $prior) - nothing to restore"
+            $script:RecoveryAbsent[$n] = $true
+            $script:Result.detail.svc_recovery_absent = (($script:RecoveryAbsent.Keys | Sort-Object) -join ' ')
+            [void]$script:RecoverySuspended.Remove($n)
+            continue
+        }
         $m = [regex]::Match([string]$prior, 'reset=(\d+) actions=(.+)$')
         if ($m.Success -and $m.Groups[2].Value -ne 'none') {
             & sc.exe failure $n reset= $m.Groups[1].Value actions= $m.Groups[2].Value 2>&1 | Out-Null
@@ -4091,8 +4104,11 @@ function Invoke-Stage2 {
             # QdbDaemon/QrexecAgent running, so it could not tell our start from the MSI's.
             Start-QwtServicesSerially -AfterRetry
             # The relauncher the pre-retry stop disarmed goes back on, after the start as at the first pass. QwtngNetSetup's
-            # is not this function's: pvnic-selfprime, later in this stage, recreates that service and arms it where it does.
+            # is not Set-'s: its recorded reading is restored here, because pvnic-selfprime - later in this stage, which
+            # recreates that service and arms it - may not run (not in the payload, no csc, a failed build) and the stage
+            # then completes with no relauncher for it (Mythos re-audit 2026-12-06, :4066).
             Set-QubesServiceRecovery
+            Resume-QubesServiceRecovery -Name 'QwtngNetSetup'
             $fc = & $featureCheck $features
             $script:Result.detail.features_installed = $fc.states
         }
