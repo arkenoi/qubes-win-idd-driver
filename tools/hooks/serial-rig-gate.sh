@@ -40,7 +40,7 @@ ti = hook.get('tool_input') or {}
 # because the COMMIT MESSAGE described work on one of the harnesses, so the gate read its own
 # subject line as a launch. A message, a heredoc body and a -m argument are prose; a command is a
 # command. Strip the prose, keep everything else - in particular do NOT strip ordinary quoting, or
-# `bash -c "qvm-kill x"` would walk straight through. (# GUARD:prose)
+# `bash -c "qvm-kill x"` would walk straight through.
 SEP = re.compile(r'^[|&;()<>]+$')
 PASSIVE = re.compile(r'^(ps|grep|egrep|fgrep|pgrep|tail|head|cat|less|awk|sed|echo|printf'
                      # `cd` executes NOTHING. It was gating every inspection of a directory whose
@@ -77,8 +77,7 @@ def nl_to_sep(cmd):
     was a read-only `for` loop over harness filenames was refused, because the merged segment began
     with `python3` and the `for`-list rule therefore never looked at it. shlex.lineno does not
     survive punctuation_chars mode reliably, so the boundary is found here, by scanning. A newline
-    INSIDE quotes stays a newline - it is part of one argument, not a command break.
-    (# GUARD:newline)"""
+    INSIDE quotes stays a newline - it is part of one argument, not a command break."""
     out, q, esc = [], None, False
     for ch in cmd:
         if esc:
@@ -102,7 +101,7 @@ def segments(cmd):
     with the passive `grep` in front of it discarded. Measured 2026-09-20: that refused
     `grep -n 'a\\|b' "$(command -v qvm-shutdown)"`, a pure read, while a run held a lock.
     shlex knows about quoting; ValueError (unbalanced quotes) falls back to the whole line,
-    which is the STRICT direction - it may block, it cannot silently allow. (# GUARD:quoting)"""
+    which is the STRICT direction - it may block, it cannot silently allow."""
     lex = shlex.shlex(nl_to_sep(cmd), posix=False, punctuation_chars=True)
     lex.whitespace_split = True
     lex.commenters = ''
@@ -141,12 +140,12 @@ def is_launch(toks):
         # `command -v X` / `command -V X` LOOKS UP a path and runs nothing, so X is DATA - the rule for
         # that sits below, and stepping over `command` here made it dead code (cases C7i and C7k went
         # from allowed to refused the moment `command` joined this set). Only step over the forms that
-        # really do run the next word. (# GUARD:cmdlookup)
+        # really do run the next word.
         if toks[i] in ('command', 'builtin') and i + 1 < len(toks) and toks[i + 1] in ('-v', '-V'):
             break
         i += 1                      # `if`/`time`/`nohup` - the command is what comes after
     if i < len(toks) and toks[i] in KW_DATA:
-        return False                # (# GUARD:keyword) the rest is a word list, not a command
+        return False                # the rest is a word list, not a command
     if i >= len(toks):
         return False
     name = os.path.basename(toks[i].strip('\'"'))
@@ -156,7 +155,6 @@ def is_launch(toks):
     # `find` EXECUTES NOTHING unless asked to. Excluding it wholesale blocked reading a run's
     # evidence tree while another cell held the rig - the one moment that evidence matters. It is
     # passive unless it carries an action predicate, which is the part that runs commands.
-    # (# GUARD:findaction)
     if name == 'find' and not any(a in rest for a in ('-exec', '-execdir', '-ok', '-okdir', '-delete')):
         return False
     # `tar` is the SAME SHAPE as find, and was the fourth measured case of this over-match: on
@@ -166,7 +164,7 @@ def is_launch(toks):
     # at the top of this file is that monitoring a running job is never blocked. tar is NOT simply
     # passive, though - it has options that run a command, so it goes here with find rather than in
     # PASSIVE beside cp/mv/diff. Proven both ways with tools/tests/gate-explain.py: the plain `xf`
-    # drops, and `tar --to-command=...` still matches. (# GUARD:taraction)
+    # drops, and `tar --to-command=...` still matches.
     if name == 'tar' and not any(
             a == '-I' or a.startswith(('--to-command', '--use-compress-program', '--checkpoint-action',
                                        '--rsh-command', '--info-script', '--new-volume-script'))
@@ -177,13 +175,13 @@ def is_launch(toks):
     # `bash -n script.sh` PARSES and exits - it is the syntax check you run after editing a
     # harness, and it executes not one line of it. Measured 2026-09-20: refused while a run held a
     # lock, because the FILENAME was tools/release-acceptance.sh. -c is the executing form, so its
-    # presence disqualifies the exemption. (# GUARD:syntaxcheck)
+    # presence disqualifies the exemption.
     if name in ('bash', 'sh', 'dash', 'zsh', 'ksh') and '-n' in rest and '-c' not in rest:
         return False
     # `git add mgmt/harness/matrix.sh` names a PATH. git cannot start a qube, so for these
     # subcommands its arguments are filenames, not invocations - measured 2026-09-20, staging the
     # very fix for this class was refused. `bisect run` and `submodule foreach` DO run commands and
-    # are deliberately absent from the list. (# GUARD:git)
+    # are deliberately absent from the list.
     if name == 'git' and rest:
         sub = next((t for t in rest if not t.startswith('-')), '')
         if sub in ('add', 'rm', 'mv', 'status', 'diff', 'log', 'show', 'commit', 'checkout',
@@ -193,7 +191,7 @@ def is_launch(toks):
             return False
     # A qvm-* verb asked for its own USAGE is documentation: argparse prints and exits before
     # any action. The flag must be its OWN token - inside a quoted argument it belongs to the
-    # GUEST's command line, not to qvm-run. (# GUARD:usage)
+    # GUEST's command line, not to qvm-run.
     if name.startswith('qvm-'):
         if any(t in HELPFLAG for t in rest):
             return False
@@ -228,7 +226,7 @@ def strip_prose(cmd):
 
 if hook.get('tool_name') in ('Bash', 'BashOutput') and isinstance(ti.get('command'), str):
     text = strip_prose(ti['command'])
-    # The UNNARROWED command, kept for GUARD:lockscope only. strip_prose keeps command-position
+    # The UNNARROWED command, kept for the lock-scope check only. strip_prose keeps command-position
     # segments and drops the rest - so in `for vm in a b c; do qvm-remove $vm; done` the guest
     # NAMES are dropped and only the loop body survives. Deciding WHICH guests a launch touches
     # from that text answers "none" for exactly the shape that most needs the answer.
@@ -269,7 +267,7 @@ if not hit:
     sys.exit(0)
 # WHAT was matched, and in which surviving segment. A refusal that only says "something matched"
 # cost three wrong guesses on 2026-09-20 about which shape had tripped it; the gate knows, so it
-# says. (# GUARD:explain)
+# says.
 lo, hi = max(0, hit.start() - 40), min(len(text), hit.end() + 40)
 why = 'matched %r in: ...%s...' % (hit.group(0), text[lo:hi])
 
@@ -279,7 +277,7 @@ if os.environ.get('QWT_VMLOCK_HELD'):
 
 lockdir = os.environ.get('LOCKDIR', '/tmp')
 
-# Which guests does this launch NAME? Needed by GUARD:lockscope below, and by the rig-state
+# Which guests does this launch NAME? Needed by the lock-scope check below, and by the rig-state
 # invariant further down, so it is read once. MISSING DATA FAILS: if the rig cannot be listed,
 # named_guests stays empty and every lock refuses, which is the conservative direction.
 import subprocess as _sp
@@ -316,7 +314,6 @@ for lf in sorted(glob.glob(os.path.join(lockdir, 'qwt-vmlock-*'))):
             live_pid = m.group(1); break
     if live_pid:
         vm = os.path.basename(lf).replace('qwt-vmlock-', '')
-        # ---- GUARD:lockscope
         # A lock is PER GUEST, so it may only refuse a launch that touches THAT guest. Measured
         # 2026-09-21: removing six halted, unrelated leftovers was refused because a live job held
         # win11de-fb6 - a launch that could not have interleaved with it by any mechanism. An
@@ -339,7 +336,7 @@ for lf in sorted(glob.glob(os.path.join(lockdir, 'qwt-vmlock-*'))):
         sys.exit(2)
 
 # ---------------------------------------------------------------------------------------------
-# SECOND INVARIANT: ONE GUEST AT A TIME, whether or not anybody took a lock. (# GUARD:rigstate)
+# SECOND INVARIANT: ONE GUEST AT A TIME, whether or not anybody took a lock.
 #
 # Measured 2026-09-21, twice in one session 5.5 hours apart: every launch that produced two
 # concurrent guests was a hand-written scratch probe run straight from Bash. Those take no
@@ -369,7 +366,7 @@ def refuse(msg):
 # MISSING DATA FAILS - an unreadable rig state must not read as "nothing is running". qvm-ls is
 # called through PATH so a test can put a fake one in front of it.
 try:
-    ls = subprocess.run(['qvm-ls', '--raw-data', '--fields', 'name,state'],
+    ls = subprocess.run(['qvm-ls', '--raw-data', '--fields', 'name,state,virt_mode'],
                         capture_output=True, text=True, timeout=45)
     if ls.returncode != 0 or not ls.stdout.strip():
         raise RuntimeError((ls.stderr or '').strip()[:200] or 'empty listing')
@@ -380,7 +377,14 @@ except Exception as e:
 rows = [l.split('|') for l in ls.stdout.splitlines() if '|' in l]
 me = socket.gethostname().split('.')[0]
 known = {r[0] for r in rows if r[0]}
-running = {r[0]: r[1] for r in rows if len(r) > 1 and r[1] != 'Halted' and r[0] not in ('dom0', me)}
+# WINDOWS (HVM) GUESTS ONLY, the rule mgmt/harness/serial-rig.sh's _sr_running_guests has had since
+# 73dfb7d3: the hazard is two Windows guests interleaving qtest probes, and a firewall experiment needs
+# the PVH netvm and a PVH Linux client up beside one Windows client. This check kept counting them:
+# on 2026-12-07 it refused a launch while only the Linux qube mfw-src was up. Skip a qube only on an
+# exact pv/pvh answer; a missing or other value counts as a guest (fails closed).
+notwin = {r[0] for r in rows if len(r) > 2 and r[2].strip() in ('pv', 'pvh')}
+running = {r[0]: r[1] for r in rows
+           if len(r) > 1 and r[1] != 'Halted' and r[0] not in ('dom0', me) and r[0] not in notwin}
 if not running:
     sys.exit(0)
 # Which guests does this launch name? Qube names contain '-', so \b is useless here.
@@ -391,7 +395,9 @@ if not running:
 named = {n for n in known
          if n not in ('dom0', me)
          and re.search(r'(?<![\w.-])' + re.escape(n) + r'(?![\w.-])', text)}
-if named and named <= set(running):
+# A launch that names a PVH qube still NAMES something, so it is not the unnamed QTEST_VM case; only its
+# Windows targets must already be up.
+if named and (named - notwin) <= set(running):
     sys.exit(0)
 up = ', '.join(f"{v} ({s})" for v, s in sorted(running.items()))
 tgt = ', '.join(sorted(named)) if named else 'a guest it does not name'
