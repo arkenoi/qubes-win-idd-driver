@@ -173,9 +173,9 @@ console line is a copy of it, and the copy can be lost.
    measured there.
    Implementation state (2026-12-07): items 5 and 6 ship in v4.3.49 (windows-utils `5e9eef1`, which contains
    `982d166`). The drain's one caller is core-agent's `QubePowerOff` (`common/qube-fatal.c`, bound 10 s), used by
-   the qrexec agent's pipe-failure power-off and by `QubesDbFatal` (wait-for-logon). The console monitor's own two
-   defects - a wedge after a burst or a QdbDaemon kill, and a line lost when its writer closed before the monitor
-   accepted it - are fixed in the pv-xencons patch from package 4.3.50.1723, measured and not yet released
+   the qrexec agent's pipe-failure power-off and by `QubesDbFatal` (wait-for-logon). The shipped console monitor's two
+   defects - one pipe instance and thread leaked per short writer, and a wedge (every open busy) after a burst or a
+   QdbDaemon kill - are fixed in the pv-xencons patch from package 4.3.50.1723, measured and not yet released
    (register CONSOLEPIPEBUSYAFTERQDBKILL). A write during a burst can still be answered busy (item 4); it waits
    in the queue, and a process that exits without another line or a drain loses it.
 7. **Readers.** `tools/qcon` drops these lines from what it matches prompts against and from its silence
@@ -194,7 +194,8 @@ guest logging an error every ~0.4 s, `qcon diag` returned rc=2 (prompt buried) u
 one SYSTEM process calling the library: three lines written with the console service stopped went, oldest first,
 with the first line after its start; of eleven written with it stopped, the oldest three were dropped and the count
 line said 3; a drain of those nine took 10 ms; a drain with the console stopped returned at its bound (2030 ms for
-2000). Not yet measured: the queue and the drain on Win11, the drain from its real caller, the installer's and the
+2000). The drain on Win11 (win11r-up, 2026-12-07): after a QdbDaemon kill, three drains took 8, 10060 and 10085 ms on
+4.3.49.1717 (the later two at the 10 s bound, the monitor wedged), and 9, 0 and 0 ms on 4.3.49.1721. Not yet measured: the queue on Win11, the drain from its real caller, the installer's and the
 reporter's copy on a real error and whether those two carry `log.ps1`'s count, a copy from a process whose own log file cannot be written.
 
 **Decision (2026-10-25): the acceptance log volume's DEVICE SET has one owner and four named
