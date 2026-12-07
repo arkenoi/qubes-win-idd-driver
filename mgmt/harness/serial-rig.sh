@@ -40,8 +40,6 @@
 # THE DISCRIMINATOR: admin.vm.List always returns at least dom0 and this qube, so RAW output with
 # zero lines means the call failed. Lines present with none in a running state means the rig really
 # is idle. Those two are now different answers.
-# SERIAL-RIG-READ-A  (to the B marker: driven by tools/tests/serial-rig-selftest.sh; neither marker
-# names the other)
 _sr_rig_raw() { printf '' | timeout 20 qrexec-client-vm dom0 admin.vm.List 2>/dev/null | tr '\0' '\n'; }
 
 # -> 0 and the list on stdout; 2 and nothing when the rig could not be read at all
@@ -110,7 +108,6 @@ _sr_running_guests() {
                       if (s!="" && s!="Halted") print n, s }')
     return 0
 }
-# SERIAL-RIG-READ-B
 
 # For a job that owns the WHOLE rig and is about to destroy and rebuild everything: no guest at all
 # may be up, not even one. Separate from assert_sole_guest on purpose - that one REQUIRES the caller

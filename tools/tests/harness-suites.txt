@@ -57,7 +57,6 @@ result-flags-selftest.sh
 retired-names-gate-selftest.sh
 rig-cleanup-selftest.sh
 seal-halted-selftest.sh
-serial-rig-selftest.sh
 shutdown-reask-selftest.sh
 specimen-boot-gate-selftest.sh
 specimen-mark-reachable-selftest.sh

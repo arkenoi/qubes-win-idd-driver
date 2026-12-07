@@ -103,7 +103,7 @@ PY3
 # assert_sole_guest, whose _sr_rig_raw calls `qrexec-client-vm dom0 admin.vm.List` - measured 2026-10-26
 # with a recording stub, and the runner graded this suite TOUCHED-RIG for that one call while all four
 # of its assertions passed. A denied admin call also lands in the owner's dom0 journal. The stubs are
-# the ones serial-rig-selftest.sh uses: an all-Halted listing that NAMES this guest (the precondition
+# an all-Halted listing that NAMES this guest (the precondition
 # the comment above asks for) and a tag answer. PATH is prepended for this invocation only.
 RIGSTUB="$D/rigstub"; mkdir -p "$RIGSTUB"
 cat > "$RIGSTUB/qrexec-client-vm" <<EOF
