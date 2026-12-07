@@ -366,7 +366,7 @@ def refuse(msg):
 # MISSING DATA FAILS - an unreadable rig state must not read as "nothing is running". qvm-ls is
 # called through PATH so a test can put a fake one in front of it.
 try:
-    ls = subprocess.run(['qvm-ls', '--raw-data', '--fields', 'name,state,virt_mode'],
+    ls = subprocess.run(['qvm-ls', '--raw-data', '--fields', 'name,state'],
                         capture_output=True, text=True, timeout=45)
     if ls.returncode != 0 or not ls.stdout.strip():
         raise RuntimeError((ls.stderr or '').strip()[:200] or 'empty listing')
@@ -377,14 +377,7 @@ except Exception as e:
 rows = [l.split('|') for l in ls.stdout.splitlines() if '|' in l]
 me = socket.gethostname().split('.')[0]
 known = {r[0] for r in rows if r[0]}
-# WINDOWS (HVM) GUESTS ONLY, the rule mgmt/harness/serial-rig.sh's _sr_running_guests has had since
-# 73dfb7d3: the hazard is two Windows guests interleaving qtest probes, and a firewall experiment needs
-# the PVH netvm and a PVH Linux client up beside one Windows client. This check kept counting them:
-# on 2026-12-07 it refused a launch while only the Linux qube mfw-src was up. Skip a qube only on an
-# exact pv/pvh answer; a missing or other value counts as a guest (fails closed).
-notwin = {r[0] for r in rows if len(r) > 2 and r[2].strip() in ('pv', 'pvh')}
-running = {r[0]: r[1] for r in rows
-           if len(r) > 1 and r[1] != 'Halted' and r[0] not in ('dom0', me) and r[0] not in notwin}
+running = {r[0]: r[1] for r in rows if len(r) > 1 and r[1] != 'Halted' and r[0] not in ('dom0', me)}
 if not running:
     sys.exit(0)
 # Which guests does this launch name? Qube names contain '-', so \b is useless here.
@@ -395,6 +388,25 @@ if not running:
 named = {n for n in known
          if n not in ('dom0', me)
          and re.search(r'(?<![\w.-])' + re.escape(n) + r'(?![\w.-])', text)}
+# WINDOWS (HVM) GUESTS ONLY, the rule mgmt/harness/serial-rig.sh's _sr_running_guests has had since
+# 73dfb7d3: the hazard is two Windows guests interleaving qtest probes, and a firewall experiment needs
+# the PVH netvm and a PVH Linux client up beside one Windows client. This check kept counting them:
+# on 2026-12-07 it refused a launch while only the Linux qube mfw-src was up. Skip a qube only on an
+# exact pv/pvh answer; a timeout, refusal or other value counts as a guest (fails closed).
+# virt_mode is read with qvm-prefs for the running and named qubes only, never as a qvm-ls column: that
+# column costs one admin property call per qube, this dev qube included, and its read is refused into
+# the owner's dom0 log (measured: win-idd-mgmt came back '-').
+notwin = set()
+for n in set(running) | named:
+    try:
+        p = subprocess.run(['qvm-prefs', n, 'virt_mode'], capture_output=True, text=True, timeout=20)
+    except Exception:
+        continue
+    if p.returncode == 0 and p.stdout.strip() in ('pv', 'pvh'):
+        notwin.add(n)
+running = {n: s for n, s in running.items() if n not in notwin}
+if not running:
+    sys.exit(0)
 # A launch that names a PVH qube still NAMES something, so it is not the unnamed QTEST_VM case; only its
 # Windows targets must already be up.
 if named and (named - notwin) <= set(running):
