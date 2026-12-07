@@ -88,6 +88,21 @@ _sr_running_guests() {
         fi
         [ "$trc" != 0 ] && continue      # refused: no policy rule, so not a testbed subject
         printf '%s\n' "$tags" | grep -qx 'win-idd-testbed' || continue
+        # WINDOWS (HVM) GUESTS ONLY. The hazard is two Windows guests whose qtest probes interleave and
+        # reboot each other; a tagged unikernel netvm or Linux client runs no such probe, and a
+        # firewall experiment needs the netvm, a Linux peer and a Windows client up at once
+        # (2026-12-07: `vm_lock linux-mfw` refused on "mfw-sm(Running)"; Jev chose a Windows-only filter at 0.86).
+        # The discriminator is virt_mode, not the `os` feature: a property always has a value, while
+        # a feature can be unset on a Windows guest (Jev 0.50 on that). Windows runs only as hvm;
+        # measured: mfw-sm and linux-mfw "pvh", win11-* "hvm". Skip ONLY on an exact pv/pvh answer;
+        # a timeout or any other answer is unknown and fails closed, like the tag lookup above.
+        local vmode vrc
+        vmode=$(timeout 20 qvm-prefs "$name" virt_mode 2>/dev/null); vrc=$?
+        if [ "$vrc" = 124 ]; then
+            printf '%s(%s,virt_mode-lookup-TIMED-OUT) ' "$name" "$state"
+            continue
+        fi
+        [ "$vrc" = 0 ] && { [ "$vmode" = pvh ] || [ "$vmode" = pv ]; } && continue
         printf '%s(%s) ' "$name" "$state"
     done < <(printf '%s\n' "$raw" \
              | awk '{ n=$1; s=""
