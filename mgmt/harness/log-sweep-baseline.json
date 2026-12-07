@@ -152,6 +152,42 @@
    "reason": "NEVER OBSERVED, AND DELIBERATELY NOT SILENCED. tools/notifhost/notifhost.cpp BridgeMain releaseSlot (2b0dca72, d3671695): RemoveNotification threw for a dom0-routed toast after the dom0 ack, so its guest copy stays and can hold the shell's banner slot (TOASTNOBANNERCLAIMSQUEUED). One regex for both catch branches (with and without the HRESULT)."
   },
   {
+   "regex": "^[^|]+\\|E\\|.*QUBESDB-FATAL ",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEVER IN A PASSING RUN, AND DELIBERATELY NOT SILENCED. core-agent common/qube-fatal.c QubesDbFatal (94de6dd, owner E10 «a then b»): a qubesdb read failed; the program tells dom0, then powers the qube off - or the power-off was refused. Driven by hand once on 2026-12-07 (findings QUBESDBFATALNOTICEUNBUILT). Jev per line: unsettled 1.00."
+  },
+  {
+   "regex": "^[^|]+\\|E\\|.*qubesdb-failure notice \\(notifhost pid ",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEVER IN A PASSING RUN, AND DELIBERATELY NOT SILENCED. core-agent common/qube-fatal.c QubesDbFatal (94de6dd): the notice's outcome, or that it was still running at the power-off. Written only inside a QUBESDB-FATAL, even when the notice succeeded. Jev per line: unsettled 1.00."
+  },
+  {
+   "regex": "^[^|]+\\|E\\|.*dom0 is NOT notified of the qubesdb failure",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEVER IN A PASSING RUN, AND DELIBERATELY NOT SILENCED. core-agent common/qube-fatal.c QubesDbFatal (94de6dd): the notice could not be started (CfgReadString(InstallDir), buffer, CreateProcess(notifhost)), so dom0 hears nothing before the power-off. Jev per line: unsettled 1.00."
+  },
+  {
+   "regex": "^[^|]+\\|E\\|.*waiting for the qubesdb-failure notice",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEVER IN A PASSING RUN, AND DELIBERATELY NOT SILENCED. core-agent common/qube-fatal.c QubesDbFatal (94de6dd): the wait on the notice's process failed. Jev per line: unsettled 1.00."
+  },
+  {
+   "regex": "^[^|]+\\|E\\|.*EnablePrivilege\\(SeShutdownPrivilege\\) for the power-off",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEVER IN A PASSING RUN, AND DELIBERATELY NOT SILENCED. core-agent common/qube-fatal.c QubesDbFatal (94de6dd): the power-off after a QUBESDB-FATAL could not get its privilege. Jev per line: unsettled 1.00."
+  },
+  {
+   "regex": "^[^|]+\\|E\\|.*InitiateShutdownW\\(power off\\)",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEVER IN A PASSING RUN, AND DELIBERATELY NOT SILENCED. core-agent common/qube-fatal.c QubesDbFatal (94de6dd): the power-off call after a QUBESDB-FATAL failed. Jev per line: unsettled 1.00."
+  },
+  {
    "regex": "^bridge\\|W\\|.*QGAERRBOX .* could NOT be shown as an error window \\(error .*\\); the notice is queued",
    "status": "unsettled",
    "max_per_boot": null,
