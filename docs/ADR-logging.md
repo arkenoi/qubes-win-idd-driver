@@ -191,8 +191,7 @@ guest logging an error every ~0.4 s, `qcon diag` returned rc=2 (prompt buried) u
 one SYSTEM process calling the library: three lines written with the console service stopped went, oldest first,
 with the first line after its start; of eleven written with it stopped, the oldest three were dropped and the count
 line said 3; a drain of those nine took 10 ms; a drain with the console stopped returned at its bound (2030 ms for
-2000). The drain on Win11 (win11r-up, 2026-12-07): after a QdbDaemon kill, three drains took 8, 10060 and 10085 ms on
-4.3.49.1717 (the later two at the 10 s bound, the monitor wedged), and 9, 0 and 0 ms on 4.3.49.1721. Not yet measured: the queue on Win11, the drain from its real caller, the installer's and the
+2000). The drain on Win11: register CONSOLEPIPEBUSYAFTERQDBKILL. Not yet measured: the queue on Win11, the drain from its real caller, the installer's and the
 reporter's copy on a real error and whether those two carry `log.ps1`'s count, a copy from a process whose own log file cannot be written.
 
 **Decision (2026-10-25): the acceptance log volume's DEVICE SET has one owner and four named
