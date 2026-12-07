@@ -31,13 +31,13 @@ index cd58207..8f27821 100644
 -                                &Overlapped);
 +        // qwt-overlapped-returns: a client that connected before this call gives ERROR_PIPE_CONNECTED
 +        // and no event, so the server waited forever and made no new instance: every later open
-+        // failed ERROR_PIPE_BUSY. One that came and went gives ERROR_NO_DATA: drop the instance.
-+        // A TRUE return counts as connected too (QWT notifhost uses the same idiom).
++        // failed ERROR_PIPE_BUSY. One that wrote and closed first gives ERROR_NO_DATA with its line
++        // still buffered: read it like a connected one. A TRUE return counts as connected too.
 +        {
 +            DWORD   ConnectError = ConnectNamedPipe(Pipe, &Overlapped) ?
 +                                   ERROR_PIPE_CONNECTED : GetLastError();
 +
-+            if (ConnectError == ERROR_PIPE_CONNECTED) {
++            if (ConnectError == ERROR_PIPE_CONNECTED || ConnectError == ERROR_NO_DATA) {
 +                SetEvent(Overlapped.hEvent);
 +            } else if (ConnectError != ERROR_IO_PENDING) {
 +                CloseHandle(Pipe);
