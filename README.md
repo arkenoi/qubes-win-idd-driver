@@ -36,6 +36,8 @@ verified.
 > **Known defects:** the PV console can stop taking error lines - after QdbDaemon is killed, or after a burst of
 > log writes - so they do not reach dom0's console log; the fix is built and measured, and is in the next release.
 > A notification's banner can reach dom0 late (about 11 s, seen once on a test build; cause not yet known).
+> A notification queued behind a banner shown in the guest, for which Windows then never shows a banner, still
+> reaches dom0 only after the measured queue bound (about 130 s on a test build), now with its buttons.
 
 **Which fixes were exercised on a guest** (the case the fix is for happened on a guest running the fix):
 

@@ -111,6 +111,9 @@ S3iv: the reminder's own banner with its button, and no copy of the bridged toas
   monitor; the fix is in the next build, not in this one.
 - **A window-path toast's banner can reach dom0 late** (about 11 s once, on a test build); which side held its first
   ETW signal is not known.
+- **A toast queued behind a guest banner, which Windows then never shows, is late.** It reaches dom0 only after the
+  shell's measured queue bound (about 130 s on 4.3.49.1715), now with its buttons. Carried from 4.3.48; not in the
+  published release body.
 - **A toast can be shown twice**, as a dom0 notification and as a card in the guest's banner, on paths not yet closed.
 - Windows 10: the Start menu can be mapped late after it opens (carried from 4.3.47); the cause is not known.
 
