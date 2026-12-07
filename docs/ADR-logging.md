@@ -173,11 +173,8 @@ console line is a copy of it, and the copy can be lost.
    measured there.
    Implementation state (2026-12-07): items 5 and 6 ship in v4.3.49 (windows-utils `5e9eef1`, which contains
    `982d166`). The drain's one caller is core-agent's `QubePowerOff` (`common/qube-fatal.c`, bound 10 s), used by
-   the qrexec agent's pipe-failure power-off and by `QubesDbFatal` (wait-for-logon). The shipped console monitor's two
-   defects - one pipe instance and thread leaked per short writer, and a wedge (every open busy) after a burst or a
-   QdbDaemon kill - are fixed in the pv-xencons patch from package 4.3.50.1723, measured and not yet released
-   (register CONSOLEPIPEBUSYAFTERQDBKILL). A write during a burst can still be answered busy (item 4); it waits
-   in the queue, and a process that exits without another line or a drain loses it.
+   the qrexec agent's pipe-failure power-off and by `QubesDbFatal` (wait-for-logon). The console monitor
+   (item 2's route) is patched from package 4.3.50.1723, not yet released (register CONSOLEPIPEBUSYAFTERQDBKILL).
 7. **Readers.** `tools/qcon` drops these lines from what it matches prompts against and from its silence
    detection; its transcript keeps them.
 
