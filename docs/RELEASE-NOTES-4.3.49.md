@@ -31,7 +31,9 @@ the autologon boot guard, the PV console tty and the PV network setup.
 - **Toasts in a burst keep their buttons and their own rows.** With banners off, nine actionable toasts posted at once
   took the window path as a burst; the agent then claimed all nine for dom0, and they arrived as ONE row reading
   "9 notifications", with no buttons. A burst now keeps each toast's verdict while the agent watches; a toast the agent
-  claims is forwarded with its plan, on its own, and is never folded into a summary row.
+  claims is forwarded with its plan, on its own, and is never folded into a summary row. Measured on a test build
+  (4.3.49.1715), same stimulus: nine claimed, nine dom0 rows, each with its plan; a dom0 click on such a row is not
+  measured.
 - **A claimed toast from a burst is forwarded at once.** It could be parked as "verdict pending" with nothing left to
   wake it on a quiet guest, so it showed nowhere.
 - **One toast's text is no longer taken for another's.** With two same-title toasts from one app pending together, the
@@ -49,9 +51,9 @@ the autologon boot guard, the PV console tty and the PV network setup.
 - An account armed for autologon with an empty password (the arming tested by Windows' logon answer 1327) was read as
   "password GONE": the boot guard exited 2 at every boot, which sent dom0 a death notice and made the update path hold
   every reboot, and the agent raised a false "waiting at the sign-in screen" notice. Measured on a Windows 11 test
-  build: before, guard exit 2 and the false notice; after, guard exit 0.
+  build (4.3.49.1706): two password-less boots with no guard death, no false notice and no failed logon counted.
 - An empty secret counts only while the account's password really is blank: if a password is set later, Windows cannot
-  sign the account in with the empty secret, and the guard and the agent now say so.
+  sign the account in with the empty secret, and the guard and the agent now say so (measured on the same build).
 - The agent asks Windows that question once per process and account when the answer is "no", so UAC, lock and
   Ctrl+Alt+Del prompts cannot add up to an account lockout. Found in review; not measured.
 
