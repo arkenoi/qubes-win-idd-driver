@@ -171,9 +171,13 @@ console line is a copy of it, and the copy can be lost.
    ERROR line: retries every 100 ms until the queue is empty or the bound is reached, never longer. The at-boot
    power-off of the pipe-failure rule is the caller (register HARDFAILATPIPESTART); its bound is set and
    measured there.
-   Items 5 and 6 are decided and not yet in the shipped tree: they are windows-utils `982d166` (branch
-   `qa-1202-hf6`), and their caller is the at-boot power-off of the hard-failure build. Until they land, `log.c`
-   drops a line the console did not take, counts it, and names the count on its next copied line.
+   Implementation state (2026-12-07): items 5 and 6 ship in v4.3.49 (windows-utils `5e9eef1`, which contains
+   `982d166`). The drain's one caller is core-agent's `QubePowerOff` (`common/qube-fatal.c`, bound 10 s), used by
+   the qrexec agent's pipe-failure power-off and by `QubesDbFatal` (wait-for-logon). The console monitor's own two
+   defects - a wedge after a burst or a QdbDaemon kill, and a line lost when its writer closed before the monitor
+   accepted it - are fixed in the pv-xencons patch from package 4.3.50.1723, measured and not yet released
+   (register CONSOLEPIPEBUSYAFTERQDBKILL). A write during a burst can still be answered busy (item 4); it waits
+   in the queue, and a process that exits without another line or a drain loses it.
 7. **Readers.** `tools/qcon` drops these lines from what it matches prompts against and from its silence
    detection; its transcript keeps them.
 
