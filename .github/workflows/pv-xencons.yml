@@ -40,6 +40,7 @@ on:
   push:
     paths:
       - '.github/workflows/pv-xencons.yml'
+      - 'patches/xencons-*.patch'
 
 env:
   # /Brepro: content-hash PE TimeDateStamp so the same commit yields the same binary.
@@ -119,16 +120,22 @@ jobs:
           # xencons revision - so asserting one would fail the build for no reason. The SHA
           # pin plus PROVENANCE.txt is the traceability that matters here.
 
-      # NO PATCH STEP HERE, deliberately. This job was templated from pv-xenvif.yml, and it
-      # inherited xenvif's patch step wholesale: an `if: inputs.diagnostic` guard under a
-      # comment insisting the step "MUST NOT be gated on `diagnostic`", describing a
-      # feature-ctrl-ring bug that breaks xennet's MiniportRestart. None of that is about
-      # xencons - there is no NIC, no control ring and no xennet in this driver. The step
-      # applied `patches/xencons-enable-diag.patch`, which has never existed in this repo, and
-      # grepped `src\xencons\frontend.c` and `src\xencons\receiver.c`, neither of which exists
-      # in the xencons tree (its sources sit at the repo root, and it has no receiver at all).
-      # So the step could only ever throw, and only for someone who passed diagnostic=true -
-      # a landmine that looked like a supported option. Upstream xencons builds unpatched.
+      # THE MONITOR'S TWO UNCHECKED OVERLAPPED RETURNS (findings/issues.md CONSOLEPIPEBUSYAFTERQDBKILL).
+      # ConnectionThread waited on a ReadFile that had already failed (writer gone), so every short
+      # writer leaked a thread and a pipe instance: 275 handles after 275 lines on a fresh guest.
+      # ServerThread waited on a ConnectNamedPipe that returned ERROR_PIPE_CONNECTED, which sets no
+      # event, so it made no new instance and every later open failed 231 - from 2 s after a
+      # QdbDaemon kill no ERROR line reached dom0's console log. Unconditional, never a diagnostic.
+      - name: Patch the xencons monitor (overlapped returns)
+        shell: pwsh
+        working-directory: xencons
+        run: |
+          $ErrorActionPreference = 'Stop'
+          git apply --verbose ..\repo\patches\xencons-monitor-overlapped-returns.patch
+          if ($LASTEXITCODE -ne 0) { throw 'xencons-monitor-overlapped-returns.patch did not apply' }
+          foreach ($m in 'qwt-overlapped-returns', 'ERROR_PIPE_CONNECTED', 'GetLastError() != ERROR_IO_PENDING') {
+            if (-not (Select-String -Path src\monitor\monitor.c -Pattern $m -SimpleMatch -Quiet)) { throw "marker '$m' missing after the patch" }
+          }
 
       - name: Build xencons via its own build.ps1
         shell: pwsh
@@ -201,6 +208,7 @@ jobs:
           }
           $prov = @(
             "xencons built from xenbits $env:XENCONS_REF @ $env:XENCONS_RESOLVED",
+            "xencons_monitor: + patches/xencons-monitor-overlapped-returns.patch",
             "reason: QWT vendors no xencons at all, which is why XENBUS\\VEN_XP0001&DEV_CONS sits at",
             "        CM code 28 on every guest. Built to give an OUT-OF-BAND diagnostic channel: when a",
             "        guest wedges we lose qrexec, window capture and the event log at once (measured",

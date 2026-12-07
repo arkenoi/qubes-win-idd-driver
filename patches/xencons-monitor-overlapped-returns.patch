@@ -1,0 +1,49 @@
+diff --git a/src/monitor/monitor.c b/src/monitor/monitor.c
+index cd58207..8f27821 100644
+--- a/src/monitor/monitor.c
++++ b/src/monitor/monitor.c
+@@ -385,11 +385,15 @@ ConnectionThread(
+     LeaveCriticalSection(&Console->CriticalSection);
+ 
+     for (;;) {
+-        (VOID) ReadFile(Connection->Pipe,
+-                        Buffer,
+-                        sizeof(Buffer),
+-                        NULL,
+-                        &Overlapped);
++        // qwt-overlapped-returns: a read that fails at once (the writer already closed) never signals
++        // the event, so waiting on it parked this thread and its pipe instance forever.
++        if (!ReadFile(Connection->Pipe,
++                      Buffer,
++                      sizeof(Buffer),
++                      NULL,
++                      &Overlapped) &&
++            GetLastError() != ERROR_IO_PENDING)
++            break;
+ 
+         Object = WaitForMultipleObjects(ARRAYSIZE(Handle),
+                                         Handle,
+@@ -500,8 +504,21 @@ ServerThread(
+         if (Pipe == INVALID_HANDLE_VALUE)
+             goto fail4;
+ 
+-        (VOID) ConnectNamedPipe(Pipe,
+-                                &Overlapped);
++        // qwt-overlapped-returns: a client that connected before this call gives ERROR_PIPE_CONNECTED
++        // and no event, so the server waited forever and made no new instance: every later open
++        // failed ERROR_PIPE_BUSY. One that came and went gives ERROR_NO_DATA: drop the instance.
++        // A TRUE return counts as connected too (QWT notifhost uses the same idiom).
++        {
++            DWORD   ConnectError = ConnectNamedPipe(Pipe, &Overlapped) ?
++                                   ERROR_PIPE_CONNECTED : GetLastError();
++
++            if (ConnectError == ERROR_PIPE_CONNECTED) {
++                SetEvent(Overlapped.hEvent);
++            } else if (ConnectError != ERROR_IO_PENDING) {
++                CloseHandle(Pipe);
++                continue;
++            }
++        }
+ 
+         Object = WaitForMultipleObjects(ARRAYSIZE(Handle),
+                                         Handle,
