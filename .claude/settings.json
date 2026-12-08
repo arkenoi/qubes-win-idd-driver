@@ -89,6 +89,17 @@
         ]
       },
       {
+        "matcher": "AskUserQuestion",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"$CLAUDE_PROJECT_DIR/tools/hooks/image-read-gate.sh\"",
+            "timeout": 15,
+            "statusMessage": "Checking an image was opened before asking a person to read one"
+          }
+        ]
+      },
+      {
         "matcher": "Bash",
         "hooks": [
           {
@@ -174,6 +185,16 @@
             "command": "bash \"$CLAUDE_PROJECT_DIR/tools/hooks/evidence-receipt-gate.sh\"",
             "timeout": 15,
             "statusMessage": "Checking golden-recreation claims have verify output and screenshots"
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"$CLAUDE_PROJECT_DIR/tools/hooks/image-read-gate.sh\"",
+            "timeout": 15,
+            "statusMessage": "Checking an image was opened before handing image reading to a person"
           }
         ]
       }
