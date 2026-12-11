@@ -57,6 +57,11 @@ $FeatureNames = @(
   'Recall', 'WorkFolders-Client', 'Printing-XPSServices-Features', 'Windows-Defender-Default-Definitions',
   'MicrosoftWindowsPowerShellV2Root', 'MicrosoftWindowsPowerShellV2'
 )
+# DEFENDER=keep builds (BUILD.txt line "defender: keep", written by build-tiny11sc.sh) leave Defender as Windows ships
+# it: its default definitions stay and its scheduled tasks stay enabled. A missing line is the default build: dropped.
+$KeepDefender = $false
+try { $KeepDefender = [bool](@(Get-Content -LiteralPath (Join-Path $Root 'BUILD.txt') -ErrorAction Stop) -match '^defender: keep\s*$') } catch { }
+if ($KeepDefender) { $FeatureNames = @($FeatureNames | Where-Object { $_ -ne 'Windows-Defender-Default-Definitions' }) }
 # Provisioned apps: EVERYTHING goes except these. An allowlist, so an app a later build adds is
 # removed too. Store + StorePurchaseApp + App Installer (winget) are the way apps come back;
 # SecHealthUI is serviced by the cumulative update (version 1000.<build>) and stays with it.
@@ -133,12 +138,12 @@ foreach ($f in $FeatureNames) {
 }
 
 # ---- 4. Defender's scheduled tasks (its services were disabled in the image before first boot) --
-try {
+if ($KeepDefender) { Log 'Defender kept by this build (DEFENDER=keep): its scheduled tasks stay enabled' } else { try {
   foreach ($t in @(Get-ScheduledTask -TaskPath '\Microsoft\Windows\Windows Defender\' -ErrorAction Stop)) {
     try { Disable-ScheduledTask -InputObject $t -ErrorAction Stop | Out-Null; Record 'task' ($t.TaskPath + $t.TaskName) ''; Log "  disabled task $($t.TaskPath)$($t.TaskName)" }
     catch { Log "  task $($t.TaskName): $($_.Exception.Message)" 'WARN' }
   }
-} catch { Log "Defender tasks: $($_.Exception.Message)" 'WARN' }
+} catch { Log "Defender tasks: $($_.Exception.Message)" 'WARN' } }
 
 # ---- 5. no hibernation file, no recovery environment (Winre.wim is not in the image) ------------
 & powercfg.exe /hibernate off 2>&1 | ForEach-Object { Log "  powercfg: $_" }

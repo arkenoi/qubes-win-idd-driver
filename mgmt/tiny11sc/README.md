@@ -5,7 +5,13 @@ A Windows 11 install ISO stripped to about what tiny11 core removes, with two th
 - **(a) it updates through our dom0-driven updater** like any other Windows qube (`guest/qubes-windows-update.ps1`, ADR-updater);
 - **(b) anything it removed comes back from the command line**: `C:\Windows\tiny11sc\tiny11sc.cmd`.
 
-It has **no Defender** (owner, 2026-11-21), with a best-effort way back (`tiny11sc -Component Defender`).
+It has **no Defender** by default (owner, 2026-11-21), with a best-effort way back (`tiny11sc -Component Defender`).
+`DEFENDER=keep` builds an image with Defender's antivirus, Security Center and SmartScreen left as Windows ships them
+(Smart App Control stays off on every build, and the Sense client capability is still removed; `reg/install-*-defender.reg`
+are then not merged, and `strip.ps1` keeps Defender's tasks and default definitions; `BUILD.txt` records `defender: keep`). On such a
+guest, QWT's `install.cmd /nodefender` switches real-time protection off later, verified, when Tamper Protection is off.
+Tamper Protection is ON on a stock Windows 11 (read on a German retail 26200 guest, 2026-12-11: `IsTamperProtected` True), and
+no command can turn it off: Windows Security > Virus & threat protection > Manage settings, by hand, first.
 
 Built on Linux from the stock Microsoft ISO. No Windows machine, no root:
 

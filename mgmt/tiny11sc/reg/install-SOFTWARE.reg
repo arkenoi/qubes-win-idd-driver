@@ -71,20 +71,4 @@ Windows Registry Editor Version 5.00
 [HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows\CurrentVersion\OOBE]
 "BypassNRO"=dword:00000001
 
-; ---- no Defender (owner 2026-11-21: "this one should have no defender"). Its services are disabled
-; in SYSTEM; this silences what is left of it. restore.ps1 -Component Defender reverses every line.
-
-[HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows\CurrentVersion\Run]
-"SecurityHealth"=-
-
-; hivexregedit creates one missing level, never two: the parent is spelled out.
-[HKEY_LOCAL_MACHINE\SOFTWARE\Policies\Microsoft\Windows Defender Security Center]
-
-[HKEY_LOCAL_MACHINE\SOFTWARE\Policies\Microsoft\Windows Defender Security Center\Notifications]
-"DisableNotifications"=dword:00000001
-
-[HKEY_LOCAL_MACHINE\SOFTWARE\Policies\Microsoft\Windows\System]
-"EnableSmartScreen"=dword:00000000
-
-[HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer]
-"SmartScreenEnabled"="Off"
+; ---- Defender: install-SOFTWARE-defender.reg, merged only when the build drops it (DEFENDER=drop).

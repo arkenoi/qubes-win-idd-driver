@@ -8,6 +8,10 @@
 #   EDITION="Windows 11 Pro"   the image to keep (its name stays exact: answer files select by it)
 #   WORK=<dir>                 scratch (default: next to the output); needs ~3x the source ISO
 #   KEEP_WORK=1                keep the scratch tree
+#   DEFENDER=drop|keep         drop (default, owner 2026-11-21): Defender's services are disabled in the image
+#                              before first boot (reg/install-*-defender.reg), its tasks and default definitions
+#                              go at install. keep (owner 2026-12-11, "both"): Defender stays as Windows ships it;
+#                              QWT's install.cmd /nodefender can switch it off later.
 # Needs: 7z, wimlib-imagex, hivexregedit + hivexget (hivex), xorriso. No root, no Windows.
 #
 # HOW THIS DIFFERS FROM tiny11maker / tiny11Coremaker, and why. Core cuts WinSxS and Windows
@@ -30,6 +34,11 @@ set -euo pipefail
 SRC="${1:?usage: $0 <stock-win11.iso> [out.iso]}"
 HERE="$(cd "$(dirname "$0")" && pwd)"
 EDITION="${EDITION:-Windows 11 Pro}"
+DEFENDER="${DEFENDER:-drop}"
+case "$DEFENDER" in drop|keep) ;; *) echo "DEFENDER must be drop or keep, not '$DEFENDER'" >&2; exit 1 ;; esac
+# The registry files merged into the install image; Defender's halves only when it is dropped.
+SYS_REGS=("$HERE/reg/install-SYSTEM.reg"); SW_REGS=("$HERE/reg/install-SOFTWARE.reg")
+if [ "$DEFENDER" = drop ]; then SYS_REGS+=("$HERE/reg/install-SYSTEM-defender.reg"); SW_REGS+=("$HERE/reg/install-SOFTWARE-defender.reg"); fi
 for t in 7z wimlib-imagex hivexregedit hivexget xorriso sha256sum; do
     command -v "$t" >/dev/null || { echo "need $t (Debian/Ubuntu: p7zip-full wimtools libhivex-bin libwin-hivex-perl xorriso; Fedora: p7zip-plugins wimlib-utils hivex xorriso)" >&2; exit 1; }
 done
@@ -77,7 +86,7 @@ wimlib-imagex extract "$WIM" 1 /Windows/System32/config/SYSTEM /Windows/System32
 # Record every service Start value install-SYSTEM.reg is about to change, from the hive itself,
 # so restore.ps1 writes back what THIS build shipped and never a guess.
 : > "$WORK/stage/services.orig"
-for s in $(grep -oE 'Services\\[A-Za-z0-9_]+\]' "$HERE/reg/install-SYSTEM.reg" | sed 's/Services\\//; s/\]//' | sort -u); do
+for s in $(cat "${SYS_REGS[@]}" | grep -oE 'Services\\[A-Za-z0-9_]+\]' | sed 's/Services\\//; s/\]//' | sort -u); do
     v=$(hivexget "$WORK/hives/SYSTEM" "ControlSet001\\Services\\$s" Start 2>/dev/null || true)
     [ -n "$v" ] || continue
     case "$s" in DiagTrack|dmwappushservice) g=telemetry ;; edgeupdate*) continue ;; *) g=defender ;; esac
@@ -88,14 +97,23 @@ merge() {   # merge <hive> <prefix> <regfile> - hivexregedit exits 0 on success 
     hivexregedit --merge --prefix "$2" "$1" "$3" || { echo "hivexregedit failed on $3" >&2; exit 1; }
 }
 cp "$WORK/hives/SYSTEM" "$WORK/hives/SYSTEM.orig"
-merge "$WORK/hives/SYSTEM"     'HKEY_LOCAL_MACHINE\SYSTEM'   "$HERE/reg/install-SYSTEM.reg"
-merge "$WORK/hives/SOFTWARE"   'HKEY_LOCAL_MACHINE\SOFTWARE' "$HERE/reg/install-SOFTWARE.reg"
+for r in "${SYS_REGS[@]}"; do merge "$WORK/hives/SYSTEM"   'HKEY_LOCAL_MACHINE\SYSTEM'   "$r"; done
+for r in "${SW_REGS[@]}";  do merge "$WORK/hives/SOFTWARE" 'HKEY_LOCAL_MACHINE\SOFTWARE' "$r"; done
 merge "$WORK/hives/NTUSER.DAT" 'HKEY_CURRENT_USER'           "$HERE/reg/install-DEFAULT.reg"
 # Read back, so a merge that "succeeded" without writing is caught here and not at first boot.
 chk() { local got; got=$(hivexget "$1" "$2" "$3" 2>/dev/null || true)
         [ "$got" = "$4" ] || { echo "registry check FAILED: $2\\$3 = '$got', want '$4'" >&2; exit 1; }; }
-chk "$WORK/hives/SYSTEM"   'ControlSet001\Services\WinDefend' Start '4'
-chk "$WORK/hives/SYSTEM"   'ControlSet001\Services\WdFilter'  Start '4'
+if [ "$DEFENDER" = drop ]; then
+    chk "$WORK/hives/SYSTEM"   'ControlSet001\Services\WinDefend' Start '4'
+    chk "$WORK/hives/SYSTEM"   'ControlSet001\Services\WdFilter'  Start '4'
+else
+    # Kept: Defender's start values must be exactly the source image's.
+    for s in WinDefend WdFilter WdBoot WdNisSvc SecurityHealthService; do
+        a=$(hivexget "$WORK/hives/SYSTEM.orig" "ControlSet001\\Services\\$s" Start 2>/dev/null || echo absent)
+        b=$(hivexget "$WORK/hives/SYSTEM" "ControlSet001\\Services\\$s" Start 2>/dev/null || echo absent)
+        [ "$a" = "$b" ] || { echo "registry check FAILED: DEFENDER=keep but $s Start '$a' -> '$b'" >&2; exit 1; }
+    done
+fi
 chk "$WORK/hives/SYSTEM"   'ControlSet001\Control\CI\Policy' VerifiedAndReputablePolicyState '0'
 chk "$WORK/hives/SOFTWARE" 'Microsoft\Windows\CurrentVersion\OOBE' BypassNRO '1'
 chk "$WORK/hives/SOFTWARE" 'Microsoft\Windows\CurrentVersion\ReserveManager' ShippedWithReserves '0'
@@ -119,6 +137,8 @@ for f in SetupComplete.cmd tiny11sc.cmd; do sed 's/\r*$/\r/' "$HERE/guest/$f" > 
 {
     echo "tiny11sc built $(date -u +%Y-%m-%dT%H:%M:%SZ) from $(basename "$SRC") (sha256 $(sha256sum "$SRC" | cut -d' ' -f1))"
     echo "edition: $EDITION, build $BUILD"
+    # strip.ps1 reads this line: with keep it leaves Defender's tasks and default definitions alone.
+    echo "defender: $DEFENDER"
     echo "repo: $(git -C "$HERE" rev-parse --short HEAD 2>/dev/null || echo unknown)"
 } | sed 's/$/\r/' > "$WORK/stage/BUILD.txt"
 cat > "$WORK/update.cmds" <<EOF
@@ -213,6 +233,8 @@ DELTA="${OUT%.iso}.vendor-delta.txt"
     sed -n 's/^delete --force \(--recursive \)\{0,1\}/  DELETED /p' "$WORK/update.cmds"
     echo "  ADDED   /Windows/Setup/Scripts/SetupComplete.cmd, /Windows/tiny11sc/* (strip, restore, services.orig, BUILD.txt)"
     echo "  REGISTRY merged: mgmt/tiny11sc/reg/install-{SYSTEM,SOFTWARE,DEFAULT}.reg"
+    if [ "$DEFENDER" = drop ]; then echo "  DEFENDER dropped: mgmt/tiny11sc/reg/install-{SYSTEM,SOFTWARE}-defender.reg merged"
+    else echo "  DEFENDER kept as shipped (DEFENDER=keep)"; fi
     echo "boot.wim index 2: mgmt/tiny11sc/reg/boot-SYSTEM.reg (LabConfig)"
     echo "At install time strip.ps1 removes capabilities, features and provisioned apps through DISM;"
     echo "C:\\Windows\\tiny11sc\\removed.json lists them and tiny11sc.cmd adds any back."
