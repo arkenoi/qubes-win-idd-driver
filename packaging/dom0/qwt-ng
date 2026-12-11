@@ -74,6 +74,19 @@ guest_vmshell() {   # guest_vmshell <qube> <cmd.exe line> - qubes.VMShell feeds 
     printf '%s\r\nexit\r\n' "$2" | timeout 900 qvm-run -q --pass-io --no-gui --no-autostart --service "$1" qubes.VMShell 2>/dev/null
 }
 guest_alive() { guest_vmshell "$1" 'echo QWTNG-ALIVE-%COMPUTERNAME%' | grep -aq '^QWTNG-ALIVE-[A-Za-z0-9]'; }
+# Signed in = explorer.exe runs. A CSV data row starts with the quoted image name; the echoed command line cannot.
+guest_session() { guest_vmshell "$1" 'tasklist /fi "imagename eq explorer.exe" /nh /fo csv' | tr -d '\r' | grep -aq '^"explorer\.exe","[0-9]'; }
+need_session() {   # need_session <qube> - VMShell answers before anyone signs in, a copy-in only after
+    local vm=$1 i
+    guest_session "$vm" && return 0
+    say "waiting for a user to sign in to $vm (up to 10 min)"
+    for i in $(seq 1 40); do
+        sleep 15   # not faster: per-second qrexec churn once wedged a guest (mgmt/harness/e2e-wait.sh)
+        [ "$(state "$vm")" = Running ] || die "$vm stopped while waiting for a sign-in"
+        guest_session "$vm" && return 0
+    done
+    die "nobody signed in to $vm within 10 min - sign in to it (files copied in land in that user's Documents), then run this again"
+}
 guest_run_ps() {   # guest_run_ps <qube> <script.ps1> [--key-file <local file>] [-- <PowerShell arguments>]
     # The script goes in under a name of its own (the Windows file receiver never overwrites), is found by that
     # name AND its SHA-256 under any QubesIncoming folder, run, and deleted. A key file goes the same way and its
@@ -83,6 +96,7 @@ guest_run_ps() {   # guest_run_ps <qube> <script.ps1> [--key-file <local file>] 
     while [ $# -gt 0 ]; do case "$1" in --key-file) key=$2; shift 2 ;; --) shift; args=("$@"); break ;; *) die "guest_run_ps: $1" ;; esac; done
     # Arguments are spliced into PowerShell text: parameter names and plain values only, nothing to quote.
     for a in "${args[@]}"; do [[ "$a" =~ ^-?[A-Za-z0-9.]+(-[A-Za-z0-9.]+)*$ ]] || die "guest_run_ps: refused argument"; psargs="$psargs $a"; done
+    need_session "$vm"
     tag="qwtng-$(date +%s)-$RANDOM"
     tmp=$(mktemp -d) || die mktemp
     name="$tag-$(basename "$src")"
