@@ -518,7 +518,7 @@ jobs:
             if ($h -ne $Matches[1]) { $bad += "MISMATCH $($Matches[2])" }
           }
           if ($bad.Count) { throw ($bad -join "`n") }
-          foreach ($req in 'install.cmd','Install-QwtImproved.ps1','README.txt','MANIFEST.json',
+          foreach ($req in 'install.cmd','Install-QwtImproved.ps1','Setup-Gui.ps1','README.txt','MANIFEST.json',
                            'msi\installer.msi','msi\vc_redist.x64.exe',
                            'certs\qwt-improved-testsign.cer',
                            'pvnic-selfprime.ps1','qubesdb-read.ps1','tools\qubesdb-read.exe') {

@@ -109,6 +109,16 @@ From the ISO (recommended -- no networking needed):
      the device is "already assigned", unassign it first.
   2. In the guest, open the CD drive, right-click install.cmd -> Run as
      administrator.  (Or from an elevated cmd:  D:\install.cmd )
+     The SETUP WINDOW opens: the options first (display driver, network driver,
+     update agent, application tweaks, Defender, automatic sign-in and its
+     password), then every step with what it does and a progress bar. "Show
+     details" shows the log as it is written. The window is only a front end:
+     closing it does not stop setup, and the log below is the full record.
+     During step 2 the qube's windows disappear from dom0 for a while (the GUI
+     agent is being replaced) -- the window says so before it happens.
+     With switches on the command line the window skips the options and starts
+     at once. /console runs the same install in the console window instead, and
+     /auto (unattended) never opens a window.
   3. The guest asks to restart, which under Qubes HALTS the qube (a guest-initiated
      restart destroys the domain -- on_reboot=destroy). Start it again from the Qube
      Manager, log back in, run install.cmd again -- from the CD or from
@@ -213,6 +223,19 @@ Options:
               dom0 owns that decision here. Use /noupdates only if you manage
               updates some other way - without the agent the qube reports nothing
               and the Update tool cannot drive it.
+     /nodefender
+              switch Microsoft Defender's real-time protection off: the policy
+              values (Real-Time Protection, Security Center notifications), the
+              Defender preference, and Defender's scheduled scans disabled. The
+              result is READ BACK; setup stops if protection is still on. While
+              Tamper Protection is on, Windows ignores all of this and reports
+              success, so setup refuses BEFORE it changes anything and says so:
+              switch Tamper Protection off in Windows Security > Virus & threat
+              protection > Manage settings, then run setup again. Defender's
+              service itself cannot be disabled from a running Windows; it stays
+              installed and idle. On a guest where Defender does not run at all
+              (tiny11sc) there is nothing to do and setup says so.
+     /console run setup in the console window instead of the setup window
      /acceptpvdiskupgrade
               remove an existing QWT even when the boot disk is on the PV disk
               path -- READ "UPGRADING FROM STOCK QWT" BELOW FIRST

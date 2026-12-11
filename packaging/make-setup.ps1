@@ -140,7 +140,8 @@ if ($QubesdbReadExe -and (Test-Path -LiteralPath $QubesdbReadExe)) {
 }
 
 # --- scripts + doc ---------------------------------------------------------------------
-foreach ($f in 'install.cmd', 'Install-QwtImproved.ps1', 'README.txt') {
+# Setup-Gui.ps1 is the setup window install.cmd opens for an interactive install (a front end over the installer).
+foreach ($f in 'install.cmd', 'Install-QwtImproved.ps1', 'Setup-Gui.ps1', 'README.txt') {
     Copy-Item (Join-Path $setupSrc $f) $OutDir -Force
 }
 # App HW-accel pre-tweak, run by stage 2 unless /noapptweaks. Single source of truth is

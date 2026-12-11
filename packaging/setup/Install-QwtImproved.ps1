@@ -144,6 +144,13 @@ param(
     # other way - a guest without it will neither report updates nor answer the Update GUI.
     [switch]$NoUpdaterAgent,
 
+    # /nodefender (owner 2026-12-11). Switches Microsoft Defender's real-time protection off - policy
+    # keys plus the preference, Defender's scheduled scans disabled - and VERIFIES it by effect
+    # (Get-MpComputerStatus). Under Tamper Protection Windows ignores both while reporting success
+    # (Learn, "Tamper protection overview"), so the install REFUSES before it changes anything and
+    # names the switch to turn off. A guest whose Defender is not running (tiny11sc) has nothing to do.
+    [switch]$DisableDefender,
+
     # Escape hatch only. PV disk is ON by default because stock QWT installs it by default
     # and emulated IDE is markedly slower; use this only to isolate a suspected xenvbd fault.
     [switch]$NoPvDisk,
@@ -405,6 +412,16 @@ function Write-Log {
     }
 }
 
+# THE SETUP WINDOW'S PROGRESS FEED (Setup-Gui.ps1). One INFO line `STEP <id>` at the start of each phase a user would
+# recognise; the window follows this log and maps the id to its own title and explanation. An id, never prose: the
+# window must not depend on the wording of any other line, and the id carries no locale. Ids in use (Setup-Gui.ps1
+# $Steps is the other half of this list): stage1 stage2 verify copy preflight defender certs testsigning autologon
+# stage1-done settle uninstall msi services blackout pvnet idd tweaks desktop updater finish.
+function Write-QwtStep {
+    param([Parameter(Mandatory)][string]$Id)
+    Write-Log "STEP $Id"
+}
+
 # ---- UPDATER-DEPLOY-RECORD-BEGIN  (tools/tests/wu-deploy-loud-test.ps1 extracts this function by marker)
 # A refused or failed updater deploy, as the user and dom0 are told about it (UPDATER-DEPLOY and UPDATER-DEPLOY-VERDICT in
 # Invoke-Stage2). The deploy script's message starts with its code (QWTUPD...); the cause and the remedy are TEMPLATED per code -
@@ -453,6 +470,7 @@ function Warn-DisplayBlackout {
     # The warning is printed AND logged BEFORE the stop (the console dies with the agent, the log
     # does not), then held on screen long enough to be read.
     param([int]$HoldSeconds = 12)
+    Write-QwtStep 'blackout'
     $bar = '=' * 72
     foreach ($l in @(
         '',
@@ -2406,7 +2424,7 @@ function Uninstall-ExistingQwt {
 # beside the install log on C: - never in the payload directory, which may be a CD or an ISO.
 $script:StageFlagFile = 'C:\qwt-improved-stage1.json'
 $script:CarriedFlags  = @('NoIddDriver','NoPvNetwork','NoPvDisk','NoMoveUsers',
-                          'AcceptPvDiskUpgrade','NoAppTweaks','NoUpdaterAgent','RebootAtEnd')
+                          'AcceptPvDiskUpgrade','NoAppTweaks','NoUpdaterAgent','RebootAtEnd','DisableDefender')
 
 function Get-StageFlagRecord {
     # The flag file as a hashtable, or an empty one. Shared by the switch carry and the -Auto run
@@ -2550,6 +2568,7 @@ function Invoke-Stage1 {
         if ($NoAppTweaks)      { $extra += '-NoAppTweaks' }
         if ($NoUpdaterAgent)   { $extra += '-NoUpdaterAgent' }
         if ($RebootAtEnd)      { $extra += '-RebootAtEnd' }
+        if ($DisableDefender)  { $extra += '-DisableDefender' }
         $extra += '-Auto'
         Set-BootResume -ScriptPath $self -ExtraArgs $extra
     }
@@ -2566,11 +2585,13 @@ function Invoke-Stage1 {
     # Root  : makes the self-signed publisher chain valid.
     # TrustedPublisher : stops the "install this device software?" trust prompt, which
     #                    nobody is there to click during an unattended msiexec /qn.
+    Write-QwtStep 'certs'
     [void](Import-PayloadCerts -Root $Root -Why 'stage 1')
 
     Set-GuiAgentRegistryDefaults
 
     # --- testsigning ----------------------------------------------------------------
+    Write-QwtStep 'testsigning'
     & bcdedit.exe /set testsigning on | Out-Null
     if ($LASTEXITCODE -ne 0) { Fail 'bcdedit /set testsigning on failed (Secure Boot enabled?)' }
     Write-Log 'testsigning enabled for the NEXT boot'
@@ -2616,6 +2637,7 @@ function Invoke-Stage1 {
     # Armed here with the password in hand (never carried across the reboot on the task command
     # line); stage 2 verifies it, and arms it itself when it is the first stage to run - see
     # Invoke-AutologonArming.
+    Write-QwtStep 'autologon'
     [void](Invoke-AutologonArming -Root $Root)
     # Nothing is installed yet, so a password that was given and refused stops here, loudly, rather
     # than rebooting into a sign-in screen and a stage 2 that no longer has the password.
@@ -2629,6 +2651,7 @@ function Invoke-Stage1 {
     # command line (belt and braces, and those win because they arrive as explicit arguments);
     # the manual path has nothing else, and used to silently lose them.
     Save-StageFlags
+    Write-QwtStep 'stage1-done'
 
     if ($Auto) {
         # The resume task was armed as the first act of this stage.
@@ -3310,6 +3333,7 @@ function Invoke-Stage2 {
     # A MANUAL run (no -Auto) is the user overriding the automatic cycle, so a task some earlier
     # -Auto cycle left behind is cleared here as before.
     if (-not $Auto) { Clear-BootResume }
+    Write-QwtStep 'settle'
 
     # READINESS BEFORE THE FIRST INSTALLER RUNS, not only before msiexec /i. The resume task fires
     # 30 s after boot (Set-BootResume); vc_redist.x64.exe (a Burn bundle driving MSIs) and the
@@ -3338,6 +3362,7 @@ function Invoke-Stage2 {
     # that arrives with testsigning already on, stage 2 is the ONLY stage that runs, so this is
     # the single point at which the driver publishers become trusted before msiexec installs
     # them. That is the path the 2026-08-29 hang was found on.
+    Write-QwtStep 'certs'
     [void](Import-PayloadCerts -Root $Root -Why 'stage 2, before msiexec')
 
     # --- remove any previously installed QWT ----------------------------------------
@@ -3533,6 +3558,7 @@ function Invoke-Stage2 {
             # msiexec /x re-touches the PV drivers too, so a monitor survivor here restarts the guest
             # mid-uninstall exactly as it would mid-install. Fatal, same as before the install msiexec.
             Disable-XenbusMonitor -Why 'before msiexec /x' -FatalIfSurvives | Out-Null
+            Write-QwtStep 'uninstall'
             $needReboot = Uninstall-ExistingQwt -Products $existing
             # Only products we actually tried to remove count here: a non-MSI Uninstall key
             # is logged and skipped above, and must not turn into a hard failure.
@@ -3953,6 +3979,7 @@ function Invoke-Stage2 {
         ForEach-Object { "$($_.Key)=$($_.Value)" }) -join ' ')
     Write-Log "pre-msiexec: update tasks $($script:Result.detail.upd_task_prestop)"
     # ---- UPDTASKPRESTOP-END
+    Write-QwtStep 'msi'
     $msiTries = 0
     while ($true) {
         $msiTries++
@@ -4003,6 +4030,7 @@ function Invoke-Stage2 {
         # ready; QrexecAgent is HELD for the device work (docs/ADR-boot.md 2); QubesGuiWatchdog is held for
         # the quiesce.
         Assert-NoServiceStartedByMsi
+        Write-QwtStep 'services'
         Start-QwtServicesSerially
         $script:SerialStartDone = $true
     } finally {
@@ -4401,6 +4429,7 @@ function Invoke-Stage2 {
     # network-setup.exe the task would point at.)
 
     # --- PV network fix: xenvif that can actually bind xennet -----------------------
+    Write-QwtStep 'pvnet'
     # SHIPPED BY DEFAULT (not optional): QWT 4.2.2's own xenvif tops out at VIF interface
     # REV_09000004 while its xennet requires REV_09000005, so the XENVIF NET child can
     # never bind and Windows falls back to the QEMU-emulated Realtek NIC. Measured on a
@@ -4553,6 +4582,7 @@ function Invoke-Stage2 {
     # degrades gracefully. detail.idd_driver records how far it got either way.
     $script:Result.detail.idd_driver = 'skipped (/noidd)'
     if (-not $NoIddDriver) {
+      Write-QwtStep 'idd'
       # ---- GUI-REASSERT-BEGIN  (tools/tests/procown-sites-test.ps1 extracts this block by marker)
       # RE-ASSERT the quiesce done at the end of the MSI phase. It should find nothing; if it
       # finds a live agent, something restarted it and the display surgery below would once again
@@ -4944,6 +4974,7 @@ function Invoke-Stage2 {
     # After the QWT install proper, before declaring the stage done: the policies are
     # order-independent (they apply to software installed later), and a failure here must
     # never fail the QWT install - it is an optimization, not a dependency.
+    Write-QwtStep 'tweaks'
     if ($NoAppTweaks) {
         Write-Log 'app HW-accel pre-tweak SKIPPED (/noapptweaks)'
         $script:Result.detail.app_hwaccel = 'skipped'
@@ -4991,6 +5022,7 @@ function Invoke-Stage2 {
     # frozen with no way in. dom0's own screen lock is the one that protects the machine, and a
     # guest lock would invite typing a password into an untrusted VM. Not gated by /noapptweaks:
     # this is correctness for a Qubes guest, not a cosmetic tweak.
+    Write-QwtStep 'desktop'
     $nolock = Join-Path $Root 'disable-session-lock.ps1'
     if (Test-Path -LiteralPath $nolock) {
         Write-Log 'preventing guest session lock / screen blank (dom0 owns the screen lock)'
@@ -5854,6 +5886,7 @@ public static class QdbPrime {
     # over qrexec (qubes.UpdatesProxy), so with the service held it had no network path to finish on. Here dom0 can reach the guest
     # and the scan can complete while the deploy waits. On -Auto -RebootAtEnd QrexecAgent is still held here: it starts only right
     # before the power-off, for the gui-only advertise.
+    Write-QwtStep 'updater'
     # ---- UPDATER-DEPLOY-BEGIN  (tools/tests/wu-deploy-loud-test.ps1 runs this region)
     if ($NoUpdaterAgent) {
         Write-Log 'Windows Update agent SKIPPED (/noupdates)'
@@ -6077,6 +6110,7 @@ public static class QdbPrime {
     }
     # ---- UPDATER-DEPLOY-VERDICT-END
     # Every executable is in place by now (the MSI, the updater agent), and nothing below writes one.
+    Write-QwtStep 'finish'
     Initialize-QwtSigningLevelCache
     # The next boot is the first with a dom0-local RTC, so settle the convention for it HERE, where
     # qubesdb is finally readable (the pre-flight's attempt runs before the Qubes services exist).
@@ -6542,6 +6576,68 @@ function Import-PayloadCerts {
     return $certs.Count
 }
 
+function Disable-QwtDefender {
+    # /nodefender. Nothing to do without the switch. A guest whose Defender service is absent or not
+    # running (tiny11sc ships it disabled) is recorded and left alone. Otherwise: refuse under Tamper
+    # Protection (Windows ignores every change below while reporting success), else write the policy
+    # and the preference, disable Defender's scheduled tasks, and VERIFY real-time protection is off.
+    if (-not $DisableDefender) { return }
+    Write-QwtStep 'defender'
+    $svc = Get-Service -Name 'WinDefend' -ErrorAction SilentlyContinue
+    if (-not $svc -or $svc.Status -ne 'Running') {
+        $why = if (-not $svc) { 'not installed' } else { "service $($svc.Status), start type $($svc.StartType)" }
+        Write-Log "/nodefender: Microsoft Defender is not running on this guest ($why) - nothing to switch off"
+        $script:Result.detail.defender = "not-running ($why)"
+        return
+    }
+    $st = $null
+    try { $st = Get-MpComputerStatus -ErrorAction Stop }
+    catch { Fail ("/nodefender: cannot read Defender's state ($($_.Exception.Message)), so switching it off could not be verified. " +
+                  'Not continuing. Run without /nodefender, or fix Windows Security and run again.') }
+    if ($st.IsTamperProtected) {
+        $script:Result.detail.defender = 'refused: tamper protection on'
+        Fail ('/nodefender: Tamper Protection is ON, and while it is on Windows silently ignores any program that switches ' +
+              'Defender off. Nothing has been changed. Open Windows Security > Virus & threat protection > Manage settings, ' +
+              'switch "Tamper Protection" off, then run the installer again with /nodefender. (Or run without /nodefender to keep Defender.)')
+    }
+    $policy = [ordered]@{
+        'SOFTWARE\Policies\Microsoft\Windows Defender\Real-Time Protection' = @('DisableRealtimeMonitoring', 'DisableBehaviorMonitoring',
+                                                                               'DisableOnAccessProtection', 'DisableScanOnRealtimeEnable', 'DisableIOAVProtection')
+        'SOFTWARE\Policies\Microsoft\Windows Defender Security Center\Notifications' = @('DisableNotifications')
+    }
+    $hklm = [Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive]::LocalMachine, [Microsoft.Win32.RegistryView]::Registry64)
+    foreach ($k in $policy.Keys) {
+        $key = $hklm.CreateSubKey($k)
+        try { foreach ($v in $policy[$k]) { $key.SetValue($v, 1, [Microsoft.Win32.RegistryValueKind]::DWord) } } finally { $key.Close() }
+    }
+    try {
+        Set-MpPreference -DisableRealtimeMonitoring $true -DisableBehaviorMonitoring $true -DisableIOAVProtection $true `
+                         -DisableScriptScanning $true -ErrorAction Stop
+    } catch { Write-Log "/nodefender: Set-MpPreference refused ($($_.Exception.Message)) - the policy keys above still apply; verifying" 'WARN' }
+    $tasks = @()
+    try { $tasks = @(Get-ScheduledTask -TaskPath '\Microsoft\Windows\Windows Defender\' -ErrorAction Stop) } catch { }
+    foreach ($t in $tasks) {
+        try { [void](Disable-ScheduledTask -TaskPath $t.TaskPath -TaskName $t.TaskName -ErrorAction Stop) }
+        catch { Write-Log "/nodefender: could not disable task $($t.TaskPath)$($t.TaskName): $($_.Exception.Message)" 'WARN' }
+    }
+    # Defender applies the change asynchronously: read the effect for up to 30 s. Three exits, each named.
+    $deadline = (Get-Date).AddSeconds(30)
+    do {
+        Start-Sleep -Seconds 2
+        try { $st = Get-MpComputerStatus -ErrorAction Stop } catch { $st = $null }
+    } while ($st -and $st.RealTimeProtectionEnabled -and (Get-Date) -lt $deadline)
+    if (-not $st) {
+        Fail '/nodefender: Defender''s state could not be read back after the change, so it is not verified off. Not continuing.'
+    }
+    if ($st.RealTimeProtectionEnabled) {
+        $script:Result.detail.defender = 'still-on'
+        Fail ("/nodefender: real-time protection is still ON 30 s after it was switched off (tamper protected: $($st.IsTamperProtected)). " +
+              'Windows refused the change; Qubes Windows Tools has not been installed yet. Switch it off in Windows Security and run again.')
+    }
+    $script:Result.detail.defender = "off-verified (scheduled tasks disabled: $($tasks.Count))"
+    Write-Log "/nodefender: real-time protection is OFF (read back), policy written, $($tasks.Count) Defender scheduled task(s) disabled"
+}
+
 function Assert-Stage1Preflight {
     # THE TERMINAL REFUSALS, EVALUATED BEFORE STAGE 1 MUTATES ANYTHING. Stage 2 refuses to proceed
     # on (a) an installed QWT whose version it cannot compare, (b) a package carrying an OLDER PV
@@ -6842,9 +6938,11 @@ try {
                    'guest with no boot disk at all, which was reproduced and could not be recovered ' +
                    'from inside. Use a version-bumped package, which upgrades in place.') 'WARN'
     }
+    Write-QwtStep 'verify'
     $n = Test-Payload -Root $src
     $script:Result.detail.payload_files_verified = $n
 
+    Write-QwtStep 'copy'
     Copy-Payload -Source $src -Dest $WorkDir
     # Re-verify AFTER the copy: a truncated copy from a CD is exactly the failure this
     # catches, and the installer runs from the copy, not from the source.
@@ -6864,11 +6962,18 @@ try {
         # line. Without this a manual `install.cmd /noidd` reached here with $NoIddDriver unset and
         # activated the IDD - the switch was accepted, then quietly discarded across the reboot.
         Restore-StageFlags -Bound $PSBoundParameters
+        Write-QwtStep 'stage2'
+        # Before msiexec, and again in stage 2 because an upgrade (testsigning already on) has no stage 1.
+        Disable-QwtDefender
         Invoke-Stage2 -Root $WorkDir
     } else {
         Write-Log 'testsigning is NOT active in this boot -> stage 1'
+        Write-QwtStep 'stage1'
         # Stage 2's terminal refusals, checked BEFORE stage 1 arms, trusts, or reboots anything.
+        Write-QwtStep 'preflight'
         Assert-Stage1Preflight -Root $WorkDir
+        # /nodefender's Tamper Protection refusal is terminal too, so it runs before stage 1 changes anything else.
+        Disable-QwtDefender
         Invoke-Stage1 -Root $WorkDir
     }
 } catch {
