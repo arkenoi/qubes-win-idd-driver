@@ -742,6 +742,9 @@ jobs:
           cp contrib/auto-qwt/install-qwt.bat         ~/rpmbuild/SOURCES/
           cp contrib/README-qvm-create-windows-qube.md ~/rpmbuild/SOURCES/
           cp dl/MANIFEST.json                          ~/rpmbuild/SOURCES/
+          cp packaging/dom0/qwt-ng packaging/dom0/autounattend.xml.in packaging/dom0/office-stage.sh \
+             packaging/dom0/guest/office-install.ps1 packaging/dom0/guest/office-activate.ps1 \
+             mgmt/diskprep.cmd                         ~/rpmbuild/SOURCES/
           cp packaging/rpm/qubes-windows-tools-ng.spec ~/rpmbuild/SPECS/
           rpmbuild -bb ~/rpmbuild/SPECS/qubes-windows-tools-ng.spec \
             --define "_qwtng_version ${{ steps.ver.outputs.version }}" \
@@ -762,6 +765,13 @@ jobs:
             || { echo "::error::RPM does not install the ISO at the path qvm-create-windows-qube reads"; exit 1; }
           rpm -qlp "$rpm" | grep -q 'auto-qwt/install-qwt.bat' \
             || { echo "::error::RPM is missing the qvm-create-windows-qube installer stub"; exit 1; }
+          # The dom0 tool and every file it reads (owner 2026-12-11: «all packaged into our rpm»).
+          for f in /usr/bin/qwt-ng /usr/share/qubes-windows-tools-ng/autounattend.xml.in \
+                   /usr/share/qubes-windows-tools-ng/diskprep.cmd /usr/share/qubes-windows-tools-ng/office-stage.sh \
+                   /usr/share/qubes-windows-tools-ng/guest/office-install.ps1 \
+                   /usr/share/qubes-windows-tools-ng/guest/office-activate.ps1; do
+            rpm -qlp "$rpm" | grep -qx "$f" || { echo "::error::RPM is missing $f"; exit 1; }
+          done
           # Conflicts must be declared, or installing this would silently replace a signed
           # vendor ISO with a test-signed one.
           rpm -qp --conflicts "$rpm" | grep -q 'qubes-windows-tools' \

@@ -37,10 +37,24 @@ Source0:        qwt-improved-setup.iso
 Source1:        install-qwt.bat
 Source2:        README-qvm-create-windows-qube.md
 Source3:        MANIFEST.json
+Source4:        qwt-ng
+Source5:        autounattend.xml.in
+Source6:        diskprep.cmd
+Source7:        office-install.ps1
+Source8:        office-activate.ps1
+Source9:        office-stage.sh
 
-# THIS PACKAGE SHIPS NO dom0 SCRIPTS AND RUNS NOTHING IN dom0 beyond printing the notice below.
-# It places the ISO, the auto-qwt stub and the manifest, and nothing else; the per-qube settings it
-# used to apply are printed for the administrator to apply, which is why %%post is only a banner.
+# qwt-ng (owner 2026-12-11: «all packaged into our rpm») builds a Windows qube from an install ISO and
+# installs and activates Office, from dom0 commands. It needs these to build the answer stick; they are WEAK
+# dependencies because dom0's dnf has no network: a hard Requires would make this package uninstallable
+# offline for everyone who only wants the ISO. qwt-ng names whatever is missing when it runs.
+Recommends:     xorriso
+Recommends:     dosfstools
+Recommends:     mtools
+
+# THE PACKAGE RUNS NOTHING IN dom0 beyond printing the notice below. It places the ISO, the auto-qwt
+# stub, the manifest and the qwt-ng tool with its data; qwt-ng runs only when the administrator types it.
+# The per-qube settings it used to apply are printed for the administrator, which is why %%post is a banner.
 
 %description
 Qubes Windows Tools, next generation, for Qubes OS 4.3.
@@ -73,6 +87,14 @@ install -d -m 0755 %{buildroot}%{qwtng_share}/auto-qwt
 install -m 0644 %{SOURCE1} %{buildroot}%{qwtng_share}/auto-qwt/install-qwt.bat
 install -m 0644 %{SOURCE3} %{buildroot}%{qwtng_share}/MANIFEST.json
 
+install -d -m 0755 %{buildroot}%{_bindir} %{buildroot}%{qwtng_share}/guest
+install -m 0755 %{SOURCE4} %{buildroot}%{_bindir}/qwt-ng
+install -m 0644 %{SOURCE5} %{buildroot}%{qwtng_share}/autounattend.xml.in
+install -m 0644 %{SOURCE6} %{buildroot}%{qwtng_share}/diskprep.cmd
+install -m 0644 %{SOURCE7} %{buildroot}%{qwtng_share}/guest/office-install.ps1
+install -m 0644 %{SOURCE8} %{buildroot}%{qwtng_share}/guest/office-activate.ps1
+install -m 0755 %{SOURCE9} %{buildroot}%{qwtng_share}/office-stage.sh
+
 install -d -m 0755 %{buildroot}%{_docdir}/%{name}
 install -m 0644 %{SOURCE2} %{buildroot}%{_docdir}/%{name}/README-qvm-create-windows-qube.md
 
@@ -82,6 +104,13 @@ install -m 0644 %{SOURCE2} %{buildroot}%{_docdir}/%{name}/README-qvm-create-wind
 %dir %{qwtng_share}/auto-qwt
 %{qwtng_share}/auto-qwt/install-qwt.bat
 %{qwtng_share}/MANIFEST.json
+%{_bindir}/qwt-ng
+%{qwtng_share}/autounattend.xml.in
+%{qwtng_share}/diskprep.cmd
+%dir %{qwtng_share}/guest
+%{qwtng_share}/guest/office-install.ps1
+%{qwtng_share}/guest/office-activate.ps1
+%{qwtng_share}/office-stage.sh
 %doc %{_docdir}/%{name}/README-qvm-create-windows-qube.md
 
 %post
@@ -93,6 +122,11 @@ qubes-windows-tools-ng installed.
 
 The Windows binaries in this ISO are TEST-SIGNED: the in-guest installer enables testsigning
 and trusts an unofficial certificate INSIDE THE WINDOWS GUEST. dom0 is unaffected.
+
+A NEW WINDOWS QUBE from dom0, unattended - Windows, then these tools (qwt-ng --help):
+
+  qwt-ng create <qube> --iso <[qube:]/path/to/windows.iso> [--nodefender] [--office-image ...]
+  qwt-ng office-install | office-activate | office-confirm <qube> ...   Office LTSC, offline MAK
 
 THIS PACKAGE CHANGED NOTHING IN dom0 AND TOUCHED NO QUBE. Two per-qube settings cannot be set
 from inside a guest, so apply them yourself to each Windows qube:
