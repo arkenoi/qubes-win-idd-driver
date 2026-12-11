@@ -341,6 +341,9 @@ function Start-QwtEngine {
     $psi.RedirectStandardInput = $true
     $psi.WorkingDirectory = $Root
     if ($Password) { $psi.EnvironmentVariables['QWT_AUTOLOGON_PW'] = $Password }
+    # The installer records which front end started it (RESULT detail.frontend): the window and the console
+    # leave the same log otherwise, so only this says which one a user actually got.
+    $psi.EnvironmentVariables['QWT_FRONTEND'] = 'window'
     $S.Offset = 0L
     if (Test-Path -LiteralPath $LogFile) { $S.Offset = (Get-Item -LiteralPath $LogFile).Length }
     $S.Proc = [System.Diagnostics.Process]::Start($psi)

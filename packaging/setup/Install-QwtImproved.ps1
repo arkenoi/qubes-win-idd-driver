@@ -192,6 +192,11 @@ $script:Result  = [ordered]@{
     error        = $null
     detail       = [ordered]@{}
 }
+# Which front end started this run: Setup-Gui.ps1 sets QWT_FRONTEND=window for the engine it starts; anything
+# else (install.cmd's console path, /auto, the stage-2 task) is the console. Read once and scrubbed, so no child
+# inherits it. It is the only witness of the window: both paths otherwise write the same log.
+$script:Result.detail.frontend = if ("$([Environment]::GetEnvironmentVariable('QWT_FRONTEND'))" -eq 'window') { 'window' } else { 'console' }
+[Environment]::SetEnvironmentVariable('QWT_FRONTEND', $null)
 # Whether -AutologonPassword was given on THIS command line. Read here, at script scope, because
 # inside a function $PSBoundParameters is that function's own, and because an unbound [string]
 # parameter is '' - not $null - so the value alone cannot tell "passed empty" from "not passed"

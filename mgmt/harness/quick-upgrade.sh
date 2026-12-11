@@ -1377,6 +1377,11 @@ else
       '') no "user-path install: this run's installer log has no restart-notice line (gui_restored '${gr:-none}') - the notice never ran" ;;
       *) no "user-path install: the restart notice was NOT sent - ${rn##*restart-to-finish: }" ;;
     esac
+    # A person's install.cmd opens the setup window, which starts the installer; RESULT detail.frontend is the
+    # installer's own record of that (the window and the console otherwise leave the same log).
+    fe=$(echo "$j" | grep -ao '"frontend":"[^"]*"' | head -1 | cut -d'"' -f4)
+    [ "$fe" = window ] && ok "user-path install: the setup window started the installer (RESULT frontend=window)" \
+      || no "user-path install: the setup window did NOT start the installer (RESULT frontend='${fe:-absent}')"
     po=$(grep -ac 'powering off in 2 s: this run was started by hand' "$OUT/final.cur")
     if [ "$SELF_HALTED" = 1 ] && [ "$po" -gt 0 ]; then
       ok "user-path install: the guest powered itself off after the notice"
