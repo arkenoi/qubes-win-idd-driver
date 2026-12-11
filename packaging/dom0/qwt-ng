@@ -1,0 +1,421 @@
+#!/bin/bash
+# qwt-ng - the dom0 side of qubes-windows-tools-ng: build a Windows qube and put Office on it, from dom0 commands.
+#
+#   qwt-ng create <qube> --iso <[holder:]path> [options]   a new Windows qube, Windows installed unattended from the
+#                                                          ISO, then Qubes Windows Tools; Office too with --office-image
+#   qwt-ng office-install <qube> <[holder:]image> [--product ID] [--language ll-cc]
+#   qwt-ng office-activate <qube> --key-file <dom0 file>  install a MAK; prints the INSTALLATION ID for Microsoft
+#   qwt-ng office-confirm <qube> <last5>                  type Microsoft's CONFIRMATION ID: Office activates offline
+#   qwt-ng office-status <qube>
+#
+# [holder:]path - a file in dom0 (/path), or a file in another qube (holder:/path; it is looped THERE, read-only,
+# so nothing is copied into dom0).
+#
+# NOTHING IS FETCHED. dom0 has no network: the Windows ISO, QWT (this package's ISO) and the Office image all come in
+# as files. The Office image is built in a Linux qube WITH a network by office-stage.sh, shipped next to this tool.
+#
+# Windows' own text is never read: every decision is taken on lines our guest scripts print (RESULT/IID/LIC), on the
+# QWT installer's RESULT JSON, or on a qube's power state. Guest output is untrusted: only those lines are shown,
+# stripped to printable characters.
+set -uo pipefail
+
+PROG=qwt-ng
+HERE=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
+# Installed layout, or the source tree (packaging/dom0) when run from a checkout.
+if [ -f "$HERE/autounattend.xml.in" ]; then SHARE=$HERE; else SHARE=/usr/share/qubes-windows-tools-ng; fi
+DISKPREP=$SHARE/diskprep.cmd; [ -f "$DISKPREP" ] || DISKPREP=$HERE/../../mgmt/diskprep.cmd
+QWT_ISO_DEFAULT=/usr/lib/qubes/qubes-windows-tools.iso
+# Where this runs: dom0, or (to test it) a qube allowed to drive the Admin API. A file without a holder is held here.
+if [ -f /var/lib/qubes/qubes.xml ]; then SELF=dom0; else SELF=$(qubesdb-read /name 2>/dev/null) || SELF=dom0; fi
+
+say() { printf '%s %s: %s\n' "$(date +%H:%M:%S)" "$PROG" "$*" >&2; }
+die() { say "ERROR: $*"; exit 1; }
+need_tools() {   # need_tools <cmd>=<package> ...
+    local t miss=""
+    for t in "$@"; do command -v "${t%%=*}" >/dev/null 2>&1 || miss="$miss ${t#*=}"; done
+    [ -z "$miss" ] || die "missing tools - install:$miss (dom0: sudo qubes-dom0-update$miss)"
+}
+# Guest text, made safe for a terminal: printable characters only, bounded lines.
+clean() { tr -cd '[:print:]\n' | cut -c1-300; }
+xml_esc() { local s=$1; s=${s//&/&amp;}; s=${s//</&lt;}; s=${s//>/&gt;}; s=${s//\"/&quot;}; s=${s//\'/&apos;}; printf '%s' "$s"; }
+state() { qvm-ls --raw-data --fields state "$1" 2>/dev/null; }
+
+# ---- block devices: a file becomes a loop device on its holder -------------------------------------------------
+holder_loop() {   # holder_loop <[holder:]path> ro|rw -> prints holder:loopN
+    local spec=$1 mode=$2 holder path dev ro=()
+    case "$spec" in /*) holder=$SELF; path=$spec ;; *:/*) holder=${spec%%:*}; path=${spec#*:} ;; *) die "not [holder:]/absolute/path: $spec" ;; esac
+    [ "$mode" = ro ] && ro=(-r)
+    if [ "$holder" = "$SELF" ]; then
+        [ -f "$path" ] || die "no such file: $path"
+        if [ "$SELF" = dom0 ]; then
+            dev=$(sudo losetup "${ro[@]}" -f --show -- "$path") || die "losetup $path"
+        else
+            dev=$(udisksctl loop-setup "${ro[@]}" -f "$path" 2>&1 | grep -o '/dev/loop[0-9]*' | head -1)
+            [ -n "$dev" ] || die "udisksctl loop-setup $path"
+        fi
+    else
+        case "$path" in *"'"*) die "a path with a quote: $path" ;; esac
+        dev=$(qvm-run -q --pass-io --no-gui -u root "$holder" "losetup ${ro[*]} -f --show -- '$path'" 2>/dev/null | grep -o '^/dev/loop[0-9]*' | head -1)
+        [ -n "$dev" ] || die "could not loop $path in $holder (is it there, and is $holder a Linux qube?)"
+    fi
+    printf '%s:%s\n' "$holder" "${dev#/dev/}"
+}
+holder_unloop() {   # holder_unloop holder:loopN
+    local holder=${1%%:*} dev=/dev/${1#*:}
+    if [ "$holder" = "$SELF" ]; then
+        if [ "$SELF" = dom0 ]; then sudo losetup -d "$dev"; else udisksctl loop-delete -b "$dev" >/dev/null; fi
+    else
+        qvm-run -q --no-gui -u root "$holder" "losetup -d $dev" >/dev/null 2>&1
+    fi
+}
+
+# ---- talking to Windows ----------------------------------------------------------------------------------------
+guest_vmshell() {   # guest_vmshell <qube> <cmd.exe line> - qubes.VMShell feeds cmd.exe its stdin; runs as SYSTEM
+    printf '%s\r\nexit\r\n' "$2" | timeout 900 qvm-run -q --pass-io --no-gui --no-autostart --service "$1" qubes.VMShell 2>/dev/null
+}
+guest_alive() { guest_vmshell "$1" 'echo QWTNG-ALIVE-%COMPUTERNAME%' | grep -aq '^QWTNG-ALIVE-[A-Za-z0-9]'; }
+guest_run_ps() {   # guest_run_ps <qube> <script.ps1> [--key-file <local file>] [-- <PowerShell arguments>]
+    # The script goes in under a name of its own (the Windows file receiver never overwrites), is found by that
+    # name AND its SHA-256 under any QubesIncoming folder, run, and deleted. A key file goes the same way and its
+    # path is handed to the script as -KeyFile; the script deletes it before anything else.
+    local vm=$1 src=$2; shift 2
+    local key="" args=() tag tmp name sha kname="" wrap enc a psargs=""
+    while [ $# -gt 0 ]; do case "$1" in --key-file) key=$2; shift 2 ;; --) shift; args=("$@"); break ;; *) die "guest_run_ps: $1" ;; esac; done
+    # Arguments are spliced into PowerShell text: parameter names and plain values only, nothing to quote.
+    for a in "${args[@]}"; do [[ "$a" =~ ^-?[A-Za-z0-9.]+(-[A-Za-z0-9.]+)*$ ]] || die "guest_run_ps: refused argument"; psargs="$psargs $a"; done
+    tag="qwtng-$(date +%s)-$RANDOM"
+    tmp=$(mktemp -d) || die mktemp
+    name="$tag-$(basename "$src")"
+    cp "$src" "$tmp/$name" || { rm -rf "$tmp"; die "copy $src"; }
+    sha=$(sha256sum "$tmp/$name" | cut -d' ' -f1)
+    if [ -n "$key" ]; then kname="$tag-key.txt"; (umask 077; cp "$key" "$tmp/$kname") || { rm -rf "$tmp"; die "read the key file"; }; fi
+    qvm-copy-to-vm "$vm" "$tmp/$name" ${kname:+"$tmp/$kname"} >/dev/null 2>&1 || { rm -rf "$tmp"; die "could not copy into $vm"; }
+    rm -rf "$tmp"
+    [ -n "$kname" ] && psargs="$psargs -KeyFile \$k"
+    wrap="\$ErrorActionPreference='Stop'; \$dirs=@(Get-ChildItem -Path 'C:\\Users\\*\\Documents\\QubesIncoming\\*' -Directory -EA SilentlyContinue)
+\$s=\$null; \$k=\$null
+foreach (\$d in \$dirs) { \$c=Join-Path \$d.FullName '$name'; if ((Test-Path -LiteralPath \$c) -and (Get-FileHash -LiteralPath \$c -Algorithm SHA256).Hash -eq '$sha') { \$s=\$c } }
+if ('$kname') { foreach (\$d in \$dirs) { \$c=Join-Path \$d.FullName '$kname'; if (Test-Path -LiteralPath \$c) { \$k=\$c } } }
+if (-not \$s) { if (\$k) { Remove-Item -LiteralPath \$k -Force }; 'RESULT REFUSE the pushed script was not found'; exit 2 }
+try { & \$s$psargs; \$rc=\$LASTEXITCODE } catch { 'RESULT FAILED ' + \$_.FullyQualifiedErrorId; \$rc=1 }
+Remove-Item -LiteralPath \$s -Force -EA SilentlyContinue; if (\$k) { Remove-Item -LiteralPath \$k -Force -EA SilentlyContinue }"
+    enc=$(printf '%s' "$wrap" | iconv -f UTF-8 -t UTF-16LE | base64 -w0)
+    guest_vmshell "$vm" "powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand $enc" \
+        | tr -d '\r' | grep -aE '^(RESULT|IID|LIC|STATUS|LOG|staged|setup\.exe|task) ' | clean
+}
+
+# ---- create ----------------------------------------------------------------------------------------------------
+STICK_SPEC="" STICK_IMG="" CREATE_VM="" CREATE_DONE=0
+create_cleanup() {
+    # A --required claim names a loop device that will not outlive this command: left behind, it makes the qube
+    # unstartable with only "libxenlight failed to create new domain". So it goes on EVERY exit.
+    [ -n "$CREATE_VM" ] || return 0
+    if [ -n "$STICK_SPEC" ]; then
+        qvm-device block unassign "$CREATE_VM" "$STICK_SPEC" >/dev/null 2>&1
+        qvm-features --unset "$CREATE_VM" qemu-extra-args >/dev/null 2>&1
+        if [ "$(state "$CREATE_VM")" = Halted ]; then holder_unloop "$STICK_SPEC"
+        else say "the answer stick stays looped until $CREATE_VM halts: then release /dev/${STICK_SPEC#*:} on ${STICK_SPEC%%:*}"; fi
+        STICK_SPEC=""
+    fi
+    if [ "$CREATE_DONE" = 1 ]; then rm -f "$STICK_IMG"; elif [ -n "$STICK_IMG" ]; then say "answer stick kept for diagnosis: $STICK_IMG"; fi
+}
+stick_marker() {   # install.cmd's exit code that payload\setup.cmd wrote onto the stick; read with the qube halted
+    mcopy -n -i "$STICK_IMG" ::/qwt-result.txt - 2>/dev/null | tr -cd '0-9' | head -c 6
+}
+build_stick() {   # build_stick <image> <qwt-iso> <answer-file> <setup.cmd>
+    local img=$1 iso=$2 work kb
+    work=$(mktemp -d) || die mktemp
+    mkdir -p "$work/payload/qwt"
+    xorriso -osirrox on -indev "$iso" -extract / "$work/payload/qwt" >/dev/null 2>&1 || { rm -rf "$work"; die "could not read $iso"; }
+    chmod -R u+w "$work"
+    [ -f "$work/payload/qwt/install.cmd" ] || { rm -rf "$work"; die "$iso is not a QWT-NG installer ISO (no install.cmd)"; }
+    cp "$3" "$work/Autounattend.xml" && cp "$DISKPREP" "$work/diskprep.cmd" && cp "$4" "$work/payload/setup.cmd" || { rm -rf "$work"; die "stick files"; }
+    kb=$(du -sk "$work" | cut -f1)
+    rm -f "$img"; truncate -s $(( (kb + 65536) * 1024 )) "$img" || { rm -rf "$work"; die "no room for $img"; }
+    mkfs.vfat -n QWTSETUP "$img" >/dev/null || { rm -rf "$work"; die mkfs.vfat; }
+    mcopy -s -i "$img" "$work"/* ::/ || { rm -rf "$work"; die "mcopy onto $img"; }
+    rm -rf "$work"
+}
+install_result() {   # ok | pending | <error>, from the last "=== RESULT ===" line of C:\qwt-improved-install.log
+    # Stage 1 ends in an ok RESULT too, and the qube then continues in stage 2: only an ok stage-2 RESULT is done.
+    local line
+    line=$(guest_vmshell "$1" 'findstr /b /c:"=== RESULT ===" C:\qwt-improved-install.log' | tr -d '\r' | grep -a '^=== RESULT === {' | tail -1)
+    case "$line" in
+        '') echo pending ;;
+        *'"ok":true'*) case "$line" in *'"stage":"stage2'*) echo ok ;; *) echo pending ;; esac ;;
+        *) printf '%s\n' "$line" | sed -n 's/.*"error":"\([^"]*\)".*/\1/p' | clean | head -1 | grep . || echo "failed (no error text)" ;;
+    esac
+}
+cmd_create() {
+    local vm="" iso="" image="Windows 11 Pro" locale=en-US kbd="" user=user pwfile="" class=StandaloneVM label=black
+    local mem=4096 vcpus=2 root=64 nodef=0 qwtiso=$QWT_ISO_DEFAULT flags="" office="" oprod=ProPlus2024Volume olang=en-us
+    local key="" netvm="" tags=() timeout=180 pw=""
+    vm=${1:-}; [ -n "$vm" ] && [ "${vm#-}" = "$vm" ] || die "usage: $PROG create <qube> --iso <[holder:]path> ... ($PROG --help)"; shift
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --iso) iso=$2; shift 2 ;;              --image-name) image=$2; shift 2 ;;
+            --locale) locale=$2; shift 2 ;;        --keyboard) kbd=$2; shift 2 ;;
+            --user) user=$2; shift 2 ;;            --password-file) pwfile=$2; shift 2 ;;
+            --class) class=$2; shift 2 ;;          --label) label=$2; shift 2 ;;
+            --memory) mem=$2; shift 2 ;;           --vcpus) vcpus=$2; shift 2 ;;
+            --root-size) root=$2; shift 2 ;;       --nodefender) nodef=1; shift ;;
+            --qwt-iso) qwtiso=$2; shift 2 ;;       --install-flags) flags=$2; shift 2 ;;
+            --install-key) key=$2; shift 2 ;;      --netvm) netvm=$2; shift 2 ;;
+            --tag) tags+=("$2"); shift 2 ;;        --timeout) timeout=$2; shift 2 ;;
+            --office-image) office=$2; shift 2 ;;  --office-product) oprod=$2; shift 2 ;;
+            --office-language) olang=$2; shift 2 ;;
+            *) die "create: unknown option $1" ;;
+        esac
+    done
+    [ -n "$iso" ] || die "create: --iso is required"
+    case "$class" in StandaloneVM|TemplateVM) ;; *) die "--class is StandaloneVM or TemplateVM" ;; esac
+    [[ "$user" =~ ^[A-Za-z0-9._-]{1,20}$ ]] || die "--user: letters, digits, . _ - and at most 20"
+    [[ "$timeout" =~ ^[0-9]+$ && "$mem" =~ ^[0-9]+$ && "$vcpus" =~ ^[0-9]+$ && "$root" =~ ^[0-9]+$ ]] || die "--timeout, --memory, --vcpus, --root-size are numbers"
+    [[ "$flags" =~ ^[A-Za-z/\ ]*$ ]] || die "--install-flags: install.cmd switches only"
+    [[ "$locale" =~ ^[a-z]{2,3}-[A-Za-z]{2,4}$ ]] || die "--locale like en-US"
+    if [ -n "$pwfile" ]; then
+        pw=$(head -1 "$pwfile") || die "read the password file"
+        # It reaches install.cmd as /autologon:<pw> inside the guest: cmd.exe metacharacters are refused.
+        [[ "$pw" =~ ^[A-Za-z0-9._+,@#=-]+$ ]] || die "the password may hold letters, digits and . _ + , @ # = - only"
+    fi
+    need_tools xorriso=xorriso mkfs.vfat=dosfstools mcopy=mtools python3=python3 iconv=glibc-common
+    qvm-check -q "$vm" >/dev/null 2>&1 && die "a qube named $vm already exists"
+    case "$iso" in /*) [ -f "$iso" ] || die "no such file: $iso" ;; esac
+    [ -f "$qwtiso" ] || die "no QWT ISO at $qwtiso"
+    local cname pk="" work
+    cname=$(printf '%s' "$vm" | tr -c 'A-Za-z0-9-' '-' | cut -c1-15 | sed 's/-*$//')
+    [ -n "$key" ] && pk="<ProductKey><Key>$(xml_esc "$key")</Key><WillShowUI>OnError</WillShowUI></ProductKey>"
+    work=${XDG_CACHE_HOME:-$HOME/.cache}/qwt-ng; mkdir -p "$work" || die "mkdir $work"
+    STICK_IMG=$work/$vm-answer.img
+
+    # The answer file: every @NAME@ filled, none left, and it parses - a bad answer file does not fail here, it
+    # drops Setup to its interactive pages (and a language that differs from the media's is ignored SILENTLY).
+    QWTNG_UILANG=$locale QWTNG_KBD=${kbd:-$locale} QWTNG_IMAGE=$image QWTNG_USER=$user QWTNG_PW=$pw \
+    QWTNG_CNAME=${cname:-windows} QWTNG_PK=$pk python3 -I -c '
+# intent: fill the answer file template from environment values with XML escaping and check it parses
+import os, re, sys, xml.dom.minidom
+from xml.sax.saxutils import escape
+t = open(sys.argv[1], encoding="utf-8").read()
+v = {"UILANG": os.environ["QWTNG_UILANG"], "INPUTLOCALE": os.environ["QWTNG_KBD"], "IMAGE_NAME": os.environ["QWTNG_IMAGE"],
+     "USER": os.environ["QWTNG_USER"], "PASSWORD": os.environ["QWTNG_PW"], "COMPUTERNAME": os.environ["QWTNG_CNAME"]}
+for k, x in v.items():
+    t = t.replace("@%s@" % k, escape(x, {"\"": "&quot;"}))
+t = t.replace("@PRODUCTKEY@", os.environ["QWTNG_PK"])
+left = re.findall(r"@[A-Z_]+@", t)
+if left:
+    sys.exit("unfilled placeholders: " + " ".join(sorted(set(left))))
+xml.dom.minidom.parseString(t.encode("utf-8"))
+open(sys.argv[2], "w", encoding="utf-8").write(t)
+' "$SHARE/autounattend.xml.in" "$work/$vm-Autounattend.xml" || die "answer file"
+    local sw="/auto"; [ "$nodef" = 1 ] && sw="$sw /nodefender"; [ -n "$pw" ] && sw="$sw /autologon:$pw"; [ -n "$flags" ] && sw="$sw $flags"
+    # payload\setup.cmd: install.cmd /auto powers the qube off at each stage transition and this tool starts it again.
+    # A failure is written onto the stick (the exit code and both logs) and the qube powered off, so dom0 reads it
+    # host-side, without qrexec - which does not exist until QWT is installed.
+    printf '%s\r\n' '@echo off' \
+        'echo qwt-ng first sign-in > C:\qwt-ng-firstlogon.log' \
+        "call \"%~dp0qwt\\install.cmd\" $sw >> C:\\qwt-ng-firstlogon.log 2>&1" \
+        'set RC=%ERRORLEVEL%' \
+        'echo install.cmd rc=%RC% >> C:\qwt-ng-firstlogon.log' \
+        'copy /y C:\qwt-improved-install.log "%~d0\qwt-install.log" >nul 2>&1' \
+        'copy /y C:\qwt-ng-firstlogon.log "%~d0\qwt-firstlogon.log" >nul 2>&1' \
+        '>"%~d0\qwt-result.txt" echo %RC%' \
+        'if not "%RC%"=="0" if not "%RC%"=="10" shutdown /s /t 10' \
+        > "$work/$vm-setup.cmd"
+    say "building the answer stick (answer file, QWT from $qwtiso)"
+    build_stick "$STICK_IMG" "$qwtiso" "$work/$vm-Autounattend.xml" "$work/$vm-setup.cmd"
+    rm -f "$work/$vm-Autounattend.xml" "$work/$vm-setup.cmd"
+
+    say "creating $class $vm"
+    qvm-create --class "$class" --label "$label" --property virt_mode=hvm --property kernel='' "$vm" || die "qvm-create"
+    CREATE_VM=$vm; trap create_cleanup EXIT
+    local t; for t in "${tags[@]}"; do qvm-tags "$vm" add "$t" || die "tag $t"; done
+    qvm-prefs "$vm" memory "$mem" && qvm-prefs "$vm" maxmem "$mem" && qvm-prefs "$vm" vcpus "$vcpus" \
+        && qvm-prefs "$vm" qrexec_timeout 600 && qvm-prefs "$vm" netvm '' || die "qvm-prefs"
+    qvm-volume extend "$vm:root" "${root}GiB" || die "root volume"
+    # os=Windows: dom0 treats it as Windows. timezone=localtime: the clock holds dom0's local time from the FIRST boot.
+    # vmexec=1: dom0's qvm-run commands go over qubes.VMExec, not a POSIX shell line cmd.exe cannot read.
+    qvm-features "$vm" os Windows && qvm-features "$vm" timezone localtime && qvm-features "$vm" vmexec 1 || die "qvm-features"
+
+    STICK_SPEC=$(holder_loop "$STICK_IMG" rw) || exit 1
+    qvm-device block assign --required -o frontend-dev=xvdi -o devtype=disk -o read-only=false "$vm" "$STICK_SPEC" \
+        || die "could not assign the answer stick $STICK_SPEC"
+    # WinPE has no Xen PV drivers: the stick reaches Setup as an emulated USB disk (core-admin's libvirt template
+    # passes qemu-extra-args to the stubdomain). Writable, cache=writethrough: a failure marker must reach the image.
+    qvm-features "$vm" qemu-extra-args -- "-drive file=/dev/xvdi,format=host_device,if=none,cache=writethrough,id=qwtans -device nec-usb-xhci,id=qwtusb -device usb-storage,bus=qwtusb.0,drive=qwtans,removable=on,bootindex=99" \
+        || die "qemu-extra-args"
+
+    local cd; cd=$(holder_loop "$iso" ro) || exit 1
+    say "starting $vm from $iso - Windows Setup runs by itself; its window shows the progress"
+    qvm-start "$vm" --cdrom="$cd" || { holder_unloop "$cd"; die "qvm-start"; }
+    # The wait has three exits: done (QWT answers and its stage-2 RESULT is ok); terminal (the stick or a RESULT
+    # says the installer failed, or more halts than an install has stages); the deadline. Each power-off is a
+    # Setup or installer stage: start again, without the CD.
+    local t0 now st halts=0 m r cdfree=0
+    t0=$(date +%s)
+    while :; do
+        sleep 20; now=$(date +%s)
+        st=$(state "$vm")
+        if [ "$cdfree" = 0 ] && [ "$st" = Halted ]; then holder_unloop "$cd"; cdfree=1; fi
+        case "$st" in
+            Halted)
+                m=$(stick_marker)
+                if [ -n "$m" ] && [ "$m" != 0 ] && [ "$m" != 10 ]; then
+                    say "QWT setup FAILED in $vm (install.cmd exit $m). From its log, on the stick:"
+                    mcopy -n -i "$STICK_IMG" ::/qwt-install.log - 2>/dev/null | tr -d '\r' | grep -aE '\[(ERROR|FATAL)\]|=== RESULT ===' | tail -8 | clean >&2
+                    exit 1
+                fi
+                halts=$((halts + 1))
+                [ "$halts" -le 8 ] || die "$vm halted $halts times without finishing - look at C:\\qwt-ng-firstlogon.log on its disk, or $STICK_IMG"
+                say "$vm powered off (stage $halts) - starting it again"
+                qvm-start "$vm" >/dev/null 2>&1 || say "qvm-start returned an error; the next poll decides"
+                ;;
+            Running)
+                if [ "$(qvm-features "$vm" qrexec 2>/dev/null)" = 1 ] && guest_alive "$vm"; then
+                    r=$(install_result "$vm")
+                    case "$r" in
+                        ok) say "Qubes Windows Tools is installed in $vm ($(( (now - t0) / 60 )) min)"; break ;;
+                        pending) : ;;
+                        *) die "QWT setup in $vm reports: $r" ;;
+                    esac
+                fi
+                ;;
+        esac
+        [ $(( now - t0 )) -lt $(( timeout * 60 )) ] || die "$vm not finished after $timeout min (state $st) - look at its window; --timeout raises the limit"
+    done
+    CREATE_DONE=1
+    say "shutting $vm down to take the answer stick out"
+    qvm-shutdown "$vm" >/dev/null 2>&1
+    for _ in $(seq 1 60); do [ "$(state "$vm")" = Halted ] && break; sleep 10; done
+    create_cleanup; trap - EXIT
+    if [ -n "$office" ]; then cmd_office_install "$vm" "$office" --product "$oprod" --language "$olang" || exit 1; fi
+    if [ -n "$netvm" ]; then qvm-prefs "$vm" netvm "$netvm" || say "could not set netvm $netvm"; fi
+    say "done: $vm"
+}
+
+# ---- Office ----------------------------------------------------------------------------------------------------
+cmd_office_install() {
+    local vm=${1:-} img=${2:-} prod=ProPlus2024Volume lang=en-us spec out res t0
+    [ -n "$vm" ] && [ -n "$img" ] || die "usage: $PROG office-install <qube> <[holder:]image> [--product ID] [--language ll-cc]"
+    shift 2
+    while [ $# -gt 0 ]; do case "$1" in --product) prod=$2; shift 2 ;; --language) lang=$2; shift 2 ;; *) die "office-install: $1" ;; esac; done
+    [[ "$prod" =~ ^[A-Za-z0-9]+$ && "$lang" =~ ^[a-z]{2}-[a-z]{2}$ ]] || die "bad --product or --language"
+    need_tools iconv=glibc-common
+    [ "$(state "$vm")" = Running ] || { say "starting $vm"; qvm-start "$vm" || die "qvm-start $vm"; }
+    guest_alive "$vm" || die "$vm does not answer (is Qubes Windows Tools installed?)"
+    spec=$(holder_loop "$img" ro) || exit 1
+    # Read-only: a writable attach lets Windows write System Volume Information onto the image.
+    qvm-device block attach --ro "$vm" "$spec" || { holder_unloop "$spec"; die "could not attach $spec to $vm"; }
+    sleep 10
+    say "installing Office ($prod, $lang) in $vm from the image - offline"
+    out=$(guest_run_ps "$vm" "$SHARE/guest/office-install.ps1" -- -Product "$prod" -Language "$lang")
+    printf '%s\n' "$out" | grep -E '^(RESULT|staged|setup\.exe)' | sed 's/^/  /' >&2
+    if ! printf '%s\n' "$out" | grep -q '^RESULT STARTED'; then
+        qvm-device block detach "$vm" "$spec" >/dev/null 2>&1; holder_unloop "$spec"; die "the Office installer did not start"
+    fi
+    t0=$(date +%s); res=""
+    while :; do
+        sleep 30
+        out=$(guest_run_ps "$vm" "$SHARE/guest/office-install.ps1" -- -Status)
+        res=$(printf '%s\n' "$out" | grep -m1 '^RESULT ')
+        case "$res" in
+            "RESULT RUNNING"*) [ $(( $(date +%s) - t0 )) -lt 3600 ] || { res="RESULT FAILED still running after 60 min"; break; } ;;
+            *) break ;;
+        esac
+    done
+    printf '%s\n' "$out" | grep -E '^(STATUS c2r|LIC)' | sed 's/^/  /' >&2
+    if [ "${res#RESULT DONE}" != "$res" ]; then
+        out=$(guest_run_ps "$vm" "$SHARE/guest/office-install.ps1" -- -Cleanup)
+        res=$(printf '%s\n' "$out" | grep -m1 '^RESULT ')
+        [ "$res" = "RESULT CLEANED work_left=False productkeys_left=False keylike_left=0" ] || res="RESULT FAILED cleanup: ${res:-no answer}"
+    else
+        printf '%s\n' "$out" | grep '^LOG' | tail -20 | sed 's/^/  /' >&2
+    fi
+    qvm-device block detach "$vm" "$spec" >/dev/null 2>&1 || say "detach $spec failed"
+    holder_unloop "$spec"
+    case "$res" in "RESULT CLEANED"*) say "Office is installed in $vm (not activated: $PROG office-activate)"; return 0 ;; esac
+    die "Office install in $vm: ${res:-no answer}"
+}
+cmd_office_activate() {
+    local vm=${1:-} kf="" out iid last5
+    [ -n "$vm" ] || die "usage: $PROG office-activate <qube> --key-file <dom0 file>"; shift
+    while [ $# -gt 0 ]; do case "$1" in --key-file) kf=$2; shift 2 ;; *) die "office-activate: $1" ;; esac; done
+    [ -f "$kf" ] || die "--key-file: no such file"
+    # The key is read here only to check its shape; it is never printed, logged or put on a command line.
+    grep -qE '^[A-Za-z0-9]{5}(-[A-Za-z0-9]{5}){4}[[:space:]]*$' "$kf" || die "the key file must hold one 25-character key"
+    need_tools iconv=glibc-common
+    guest_alive "$vm" || die "$vm does not answer (start it; is Qubes Windows Tools installed?)"
+    out=$(guest_run_ps "$vm" "$SHARE/guest/office-activate.ps1" --key-file "$kf")
+    printf '%s\n' "$out" | grep '^LIC' | sed 's/^/  /' >&2
+    case "$(printf '%s\n' "$out" | grep -m1 '^RESULT ')" in
+        "RESULT LICENSED"*) say "Office in $vm is already activated"; return 0 ;;
+        "RESULT IID"*) ;;
+        *) die "$(printf '%s\n' "$out" | grep -m1 '^RESULT ' || echo 'no answer from the guest')" ;;
+    esac
+    iid=$(printf '%s\n' "$out" | sed -n 's/^IID \([0-9]\{45,72\}\)$/\1/p' | head -1)
+    last5=$(printf '%s\n' "$out" | sed -n 's/^RESULT IID partial=\([A-Z0-9]\{5\}\)$/\1/p')
+    [ -n "$iid" ] && [ -n "$last5" ] || die "the guest gave no usable installation ID"
+    cat <<EOF
+
+  INSTALLATION ID for Office in $vm - give it to Microsoft's activation page or phone line:
+
+    $(printf '%s' "$iid" | sed 's/.\{7\}/& /g')
+
+  Microsoft answers with a CONFIRMATION ID (48 digits). Then, in dom0:
+
+    $PROG office-confirm $vm $last5
+
+EOF
+}
+cmd_office_confirm() {
+    local vm=${1:-} last5=${2:-} cid out
+    [ -n "$vm" ] && [[ "$last5" =~ ^[A-Z0-9]{5}$ ]] || die "usage: $PROG office-confirm <qube> <last 5 characters of the key>"
+    need_tools iconv=glibc-common
+    guest_alive "$vm" || die "$vm does not answer"
+    printf 'Confirmation ID (48 digits; spaces and dashes are ignored): ' >&2
+    IFS= read -r cid || die "no confirmation ID"
+    cid=$(printf '%s' "$cid" | tr -d ' -')
+    [[ "$cid" =~ ^[0-9]{48}$ ]] || die "a confirmation ID is 48 digits (got ${#cid} characters)"
+    out=$(guest_run_ps "$vm" "$SHARE/guest/office-activate.ps1" -- -Partial "$last5" -ConfirmationId "$cid")
+    printf '%s\n' "$out" | grep '^LIC' | sed 's/^/  /' >&2
+    case "$(printf '%s\n' "$out" | grep -m1 '^RESULT ')" in
+        "RESULT LICENSED"*) say "Office in $vm is activated" ;;
+        *0xC004F04D*) die "the confirmation ID does not fit this installation ID (mistyped, or for another one) - nothing changed" ;;
+        *) die "$(printf '%s\n' "$out" | grep -m1 '^RESULT ' || echo 'no answer from the guest')" ;;
+    esac
+}
+cmd_office_status() {
+    local vm=${1:-}; [ -n "$vm" ] || die "usage: $PROG office-status <qube>"
+    need_tools iconv=glibc-common
+    guest_alive "$vm" || die "$vm does not answer"
+    guest_run_ps "$vm" "$SHARE/guest/office-activate.ps1" -- -Status | grep -E '^(LIC|RESULT)'
+}
+
+usage() { sed -n '2,/^set -uo/p' "$0" | sed '$d; s/^# \{0,1\}//'; cat <<'EOF'
+create options:
+  --iso [holder:]path      the Windows install ISO (tiny11sc, or a Microsoft ISO)        (required)
+  --image-name NAME        the image to install, exactly as on the media   [Windows 11 Pro]
+  --locale ll-CC           MUST be the media's language, or Setup ignores the answers     [en-US]
+  --keyboard ID            input locale, e.g. de-DE or 0407:00000407                       [the locale]
+  --user NAME              the local administrator                                         [user]
+  --password-file FILE     its password (first line); none by default
+  --install-key KEY        a GENERIC install key, for media with several editions (activates nothing)
+  --class StandaloneVM|TemplateVM  [StandaloneVM]   --label COLOUR [black]   --memory MB [4096]   --vcpus N [2]
+  --root-size GiB [64]     --netvm QUBE (set at the end; the install runs with none)   --tag TAG (repeatable)
+  --nodefender             QWT switches Microsoft Defender off (refused while Tamper Protection is on)
+  --install-flags "..."    more install.cmd switches, e.g. "/noapptweaks"
+  --qwt-iso PATH           [/usr/lib/qubes/qubes-windows-tools.iso]
+  --office-image [holder:]path  then install Office from an image office-stage.sh built
+  --office-product ID [ProPlus2024Volume]   --office-language ll-cc [en-us]
+  --timeout MIN            give up after this long [180]
+EOF
+}
+
+case "${1:-}" in
+    create) shift; cmd_create "$@" ;;
+    office-install) shift; cmd_office_install "$@" ;;
+    office-activate) shift; cmd_office_activate "$@" ;;
+    office-confirm) shift; cmd_office_confirm "$@" ;;
+    office-status) shift; cmd_office_status "$@" ;;
+    -h|--help|help|'') usage ;;
+    *) die "unknown command ${1} ($PROG --help)" ;;
+esac
