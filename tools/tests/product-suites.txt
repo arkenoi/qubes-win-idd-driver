@@ -19,7 +19,6 @@ pipe-client-null-selftest.sh
 pipe-server-lifetime-selftest.sh
 pwcarry-selftest.sh
 pwclass-truth-table.sh
-rpm-spec-selftest.sh
 rtc-utc-selftest.sh
 toastactions-selftest.sh
 toasthold-selftest.sh

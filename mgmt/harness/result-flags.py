@@ -269,6 +269,8 @@ INFORMATIONAL = (
                                  # be read as the arm it was not.
     'svc_serial_start_secs', 'svc_serial_start_after_retry_secs',          # Start-QwtServicesSerially: wall time of each serialized start (the A/B's pacing measure)
     'svc_qrexec_held_secs',                                                # Start-HeldQrexecAgent / the release-site skip: how long QrexecAgent was held through the device work (docs/ADR-boot.md 2)
+    'defender',                  # /nodefender's record (off-verified / not-running); its refusals and 'still-on' Fail the run themselves
+    'frontend',                  # which front end started the run (window / console); the user-install cell grades it in quick-upgrade.sh
 )
 
 
