@@ -117,7 +117,9 @@ create_cleanup() {
         else say "the answer stick stays looped until $CREATE_VM halts: then release /dev/${STICK_SPEC#*:} on ${STICK_SPEC%%:*}"; fi
         STICK_SPEC=""
     fi
-    if [ "$CREATE_DONE" = 1 ]; then rm -f "$STICK_IMG"; elif [ -n "$STICK_IMG" ]; then say "answer stick kept for diagnosis: $STICK_IMG"; fi
+    if [ "$CREATE_DONE" = 1 ]; then rm -f "$STICK_IMG"; elif [ -n "$STICK_IMG" ] && [ -f "$STICK_IMG" ]; then
+        say "answer stick kept for diagnosis: $STICK_IMG - it holds the account password in clear (answer file and setup.cmd): delete it when done"
+    fi
 }
 stick_marker() {   # install.cmd's exit code that payload\setup.cmd wrote onto the stick; read with the qube halted
     mcopy -n -i "$STICK_IMG" ::/qwt-result.txt - 2>/dev/null | tr -cd '0-9' | head -c 6
@@ -148,7 +150,7 @@ install_result() {   # ok | pending | <error>, from the last "=== RESULT ===" li
 }
 cmd_create() {
     local vm="" iso="" image="Windows 11 Pro" locale=en-US kbd="" user=user pwfile="" class=StandaloneVM label=black
-    local mem=4096 vcpus=2 root=64 nodef=0 qwtiso=$QWT_ISO_DEFAULT flags="" office="" oprod=ProPlus2024Volume olang=en-us
+    local mem=4096 vcpus=2 root=64 private=20 nodef=0 qwtiso=$QWT_ISO_DEFAULT flags="" office="" oprod=ProPlus2024Volume olang=en-us
     local key="" netvm="" tags=() timeout=180 pw=""
     vm=${1:-}; [ -n "$vm" ] && [ "${vm#-}" = "$vm" ] || die "usage: $PROG create <qube> --iso <[holder:]path> ... ($PROG --help)"; shift
     while [ $# -gt 0 ]; do
@@ -158,7 +160,8 @@ cmd_create() {
             --user) user=$2; shift 2 ;;            --password-file) pwfile=$2; shift 2 ;;
             --class) class=$2; shift 2 ;;          --label) label=$2; shift 2 ;;
             --memory) mem=$2; shift 2 ;;           --vcpus) vcpus=$2; shift 2 ;;
-            --root-size) root=$2; shift 2 ;;       --nodefender) nodef=1; shift ;;
+            --root-size) root=$2; shift 2 ;;       --private-size) private=$2; shift 2 ;;
+            --nodefender) nodef=1; shift ;;
             --qwt-iso) qwtiso=$2; shift 2 ;;       --install-flags) flags=$2; shift 2 ;;
             --install-key) key=$2; shift 2 ;;      --netvm) netvm=$2; shift 2 ;;
             --tag) tags+=("$2"); shift 2 ;;        --timeout) timeout=$2; shift 2 ;;
@@ -170,7 +173,8 @@ cmd_create() {
     [ -n "$iso" ] || die "create: --iso is required"
     case "$class" in StandaloneVM|TemplateVM) ;; *) die "--class is StandaloneVM or TemplateVM" ;; esac
     [[ "$user" =~ ^[A-Za-z0-9._-]{1,20}$ ]] || die "--user: letters, digits, . _ - and at most 20"
-    [[ "$timeout" =~ ^[0-9]+$ && "$mem" =~ ^[0-9]+$ && "$vcpus" =~ ^[0-9]+$ && "$root" =~ ^[0-9]+$ ]] || die "--timeout, --memory, --vcpus, --root-size are numbers"
+    [[ "$timeout" =~ ^[0-9]+$ && "$mem" =~ ^[0-9]+$ && "$vcpus" =~ ^[0-9]+$ && "$root" =~ ^[0-9]+$ && "$private" =~ ^[0-9]+$ ]] \
+        || die "--timeout, --memory, --vcpus, --root-size, --private-size are numbers"
     [[ "$flags" =~ ^[A-Za-z/\ ]*$ ]] || die "--install-flags: install.cmd switches only"
     [[ "$locale" =~ ^[a-z]{2,3}-[A-Za-z]{2,4}$ ]] || die "--locale like en-US"
     if [ -n "$pwfile" ]; then
@@ -232,6 +236,10 @@ open(sys.argv[2], "w", encoding="utf-8").write(t)
     qvm-prefs "$vm" memory "$mem" && qvm-prefs "$vm" maxmem "$mem" && qvm-prefs "$vm" vcpus "$vcpus" \
         && qvm-prefs "$vm" qrexec_timeout 600 && qvm-prefs "$vm" netvm '' || die "qvm-prefs"
     qvm-volume extend "$vm:root" "${root}GiB" || die "root volume"
+    # The private volume BEFORE Windows ever starts: QWT moves C:\Users onto it at install and formats it at the size
+    # it has then. At the Qubes default of 2 GiB the move cannot complete, and every copy into the qube then fails
+    # ("getting Documents path failed with error 0x80070002") - office-* among them.
+    qvm-volume extend "$vm:private" "${private}GiB" || die "private volume"
     # os=Windows: dom0 treats it as Windows. timezone=localtime: the clock holds dom0's local time from the FIRST boot.
     # vmexec=1: dom0's qvm-run commands go over qubes.VMExec, not a POSIX shell line cmd.exe cannot read.
     qvm-features "$vm" os Windows && qvm-features "$vm" timezone localtime && qvm-features "$vm" vmexec 1 || die "qvm-features"
@@ -267,7 +275,8 @@ open(sys.argv[2], "w", encoding="utf-8").write(t)
                 halts=$((halts + 1))
                 [ "$halts" -le 8 ] || die "$vm halted $halts times without finishing - look at C:\\qwt-ng-firstlogon.log on its disk, or $STICK_IMG"
                 say "$vm powered off (stage $halts) - starting it again"
-                qvm-start "$vm" >/dev/null 2>&1 || say "qvm-start returned an error; the next poll decides"
+                # Bounded: a start that hangs would otherwise outlive every exit of this wait.
+                timeout 90 qvm-start "$vm" >/dev/null 2>&1 || say "qvm-start did not finish cleanly; the next poll decides"
                 ;;
             Running)
                 if [ "$(qvm-features "$vm" qrexec 2>/dev/null)" = 1 ] && guest_alive "$vm"; then
@@ -400,7 +409,8 @@ create options:
   --password-file FILE     its password (first line); none by default
   --install-key KEY        a GENERIC install key, for media with several editions (activates nothing)
   --class StandaloneVM|TemplateVM  [StandaloneVM]   --label COLOUR [black]   --memory MB [4096]   --vcpus N [2]
-  --root-size GiB [64]     --netvm QUBE (set at the end; the install runs with none)   --tag TAG (repeatable)
+  --root-size GiB [64]     --private-size GiB [20]
+  --netvm QUBE (set at the end; the install runs with none)   --tag TAG (repeatable)
   --nodefender             QWT switches Microsoft Defender off (refused while Tamper Protection is on)
   --install-flags "..."    more install.cmd switches, e.g. "/noapptweaks"
   --qwt-iso PATH           [/usr/lib/qubes/qubes-windows-tools.iso]

@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- qwt-ng create: the answer file for a new Windows qube. qwt-ng fills every @NAME@ below, checks that none is
-     left and that the result parses, and puts it at the root of the answer stick, an emulated USB disk that
+<!-- qwt-ng create: the answer file for a new Windows qube. qwt-ng fills every placeholder below (a capitalised name
+     between two at signs), checks that none is left and that the result parses, and puts it at the root of the answer stick, an emulated USB disk that
      Windows Setup searches for Autounattend.xml (WinPE has no Xen PV drivers, so a PV disk is invisible to it).
      Derived from the rig's measured mgmt/autounattend-win11.xml, keeping only what a user's qube needs:
      - windowsPE: Setup's language, the LabConfig keys a Qubes HVM needs (no TPM, no Secure Boot), the
