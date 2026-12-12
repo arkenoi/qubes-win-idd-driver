@@ -14,6 +14,11 @@
 # NOTHING IS FETCHED. dom0 has no network: the Windows ISO, QWT (this package's ISO) and the Office image all come in
 # as files. The Office image is built in a Linux qube WITH a network by office-stage.sh, shipped next to this tool.
 #
+# dom0 BUILDS AND PARSES NOTHING (owner 2026-12-12). The answer stick is made by stick.sh in a fresh disposable
+# qube with no network (dom0's default_dispvm, or --builder-dvm), and dom0 keeps only the finished image as a file to
+# loop and attach - the Windows ISO and the Office image may be plain files in dom0 the same way. The guest writes its
+# result onto the stick; that image is read in another fresh disposable, never in dom0. No Linux qube has to persist.
+#
 # Windows' own text is never read: every decision is taken on lines our guest scripts print (RESULT/IID/LIC), on the
 # QWT installer's RESULT JSON, or on a qube's power state. Guest output is untrusted: only those lines are shown,
 # stripped to printable characters.
@@ -24,6 +29,7 @@ HERE=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
 # Installed layout, or the source tree (packaging/dom0) when run from a checkout.
 if [ -f "$HERE/autounattend.xml.in" ]; then SHARE=$HERE; else SHARE=/usr/share/qubes-windows-tools-ng; fi
 DISKPREP=$SHARE/diskprep.cmd; [ -f "$DISKPREP" ] || DISKPREP=$HERE/../../mgmt/diskprep.cmd
+STICKSH=$SHARE/stick.sh
 QWT_ISO_DEFAULT=/usr/lib/qubes/qubes-windows-tools.iso
 # Where this runs: dom0, or (to test it) a qube allowed to drive the Admin API. A file without a holder is held here.
 if [ -f /var/lib/qubes/qubes.xml ]; then SELF=dom0; else SELF=$(qubesdb-read /name 2>/dev/null) || SELF=dom0; fi
@@ -37,7 +43,6 @@ need_tools() {   # need_tools <cmd>=<package> ...
 }
 # Guest text, made safe for a terminal: printable characters only, bounded lines.
 clean() { tr -cd '[:print:]\n' | cut -c1-300; }
-xml_esc() { local s=$1; s=${s//&/&amp;}; s=${s//</&lt;}; s=${s//>/&gt;}; s=${s//\"/&quot;}; s=${s//\'/&apos;}; printf '%s' "$s"; }
 state() { qvm-ls --raw-data --fields state "$1" 2>/dev/null; }
 
 # ---- block devices: a file becomes a loop device on its holder -------------------------------------------------
@@ -123,7 +128,8 @@ STICK_SPEC="" STICK_IMG="" CREATE_VM="" CREATE_DONE=0
 create_cleanup() {
     # A --required claim names a loop device that will not outlive this command: left behind, it makes the qube
     # unstartable with only "libxenlight failed to create new domain". So it goes on EVERY exit.
-    [ -n "$CREATE_VM" ] || return 0
+    disp_cleanup
+    if [ -z "$CREATE_VM" ]; then rm -f "$STICK_IMG"; return 0; fi   # it holds the password in clear and no qube used it
     if [ -n "$STICK_SPEC" ]; then
         qvm-device block unassign "$CREATE_VM" "$STICK_SPEC" >/dev/null 2>&1
         qvm-features --unset "$CREATE_VM" qemu-extra-args >/dev/null 2>&1
@@ -135,22 +141,35 @@ create_cleanup() {
         say "answer stick kept for diagnosis: $STICK_IMG - it holds the account password in clear (answer file and setup.cmd): delete it when done"
     fi
 }
-stick_marker() {   # install.cmd's exit code that payload\setup.cmd wrote onto the stick; read with the qube halted
-    mcopy -n -i "$STICK_IMG" ::/qwt-result.txt - 2>/dev/null | tr -cd '0-9' | head -c 6
+# ---- the answer stick: built and read OUTSIDE dom0 (stick.sh) ---------------------------------------------------
+# The disposable's name and the staged inputs are set HERE, in the main shell (DISP=qwtng-disp-$$-$RANDOM before each
+# stick_run): stick_run runs in a pipeline or $(...) - a subshell, whose variables and EXIT trap the main shell never
+# sees - and the main shell's trap must reach both on every exit, Ctrl-C included: both hold the account password.
+DISP="" STICK_DVM="" STICK_IN=""
+disp_cleanup() {
+    [ -n "$STICK_IN" ] && rm -rf "$STICK_IN"
+    [ -n "$DISP" ] || return 0; qvm-kill "$DISP" >/dev/null 2>&1; qvm-remove -f "$DISP" >/dev/null 2>&1
 }
-build_stick() {   # build_stick <image> <qwt-iso> <answer-file> <setup.cmd>
-    local img=$1 iso=$2 work kb
-    work=$(mktemp -d) || die mktemp
-    mkdir -p "$work/payload/qwt"
-    xorriso -osirrox on -indev "$iso" -extract / "$work/payload/qwt" >/dev/null 2>&1 || { rm -rf "$work"; die "could not read $iso"; }
-    chmod -R u+w "$work"
-    [ -f "$work/payload/qwt/install.cmd" ] || { rm -rf "$work"; die "$iso is not a QWT-NG installer ISO (no install.cmd)"; }
-    cp "$3" "$work/Autounattend.xml" && cp "$DISKPREP" "$work/diskprep.cmd" && cp "$4" "$work/payload/setup.cmd" || { rm -rf "$work"; die "stick files"; }
-    kb=$(du -sk "$work" | cut -f1)
-    rm -f "$img"; truncate -s $(( (kb + 65536) * 1024 )) "$img" || { rm -rf "$work"; die "no room for $img"; }
-    mkfs.vfat -n QWTSETUP "$img" >/dev/null || { rm -rf "$work"; die mkfs.vfat; }
-    mcopy -s -i "$img" "$work"/* ::/ || { rm -rf "$work"; die "mcopy onto $img"; }
-    rm -rf "$work"
+stick_run() {   # stick_run build <dir> | stick_run read <image> - stick.sh in a fresh disposable; its stdout is ours
+    local mode=$1 arg=$2 dvm remote rc
+    if [ "$SELF" != dom0 ]; then   # a qube driving the Admin API (a test): right here, as this user
+        case "$mode" in build) bash "$STICKSH" build "$arg" ;; read) bash "$STICKSH" read < "$arg" ;; esac
+        return
+    fi
+    dvm=${STICK_DVM:-$(qubes-prefs default_dispvm 2>/dev/null)}
+    [ -n "$dvm" ] || die "no disposable template to build the answer stick in: name one with --builder-dvm"
+    # Named in the main shell, so it is removed on every exit; no network: the stick carries the password.
+    [ -n "$DISP" ] || die "stick_run: no disposable name (set DISP in the main shell first)"
+    qvm-create --class DispVM --template "$dvm" --label red --property netvm='' --property auto_cleanup=True "$DISP" >/dev/null 2>&1 \
+        || die "could not create a disposable from $dvm (--builder-dvm names another)"
+    remote='d=$(mktemp -d /var/tmp/qwtng.XXXXXX) && tar -C "$d" -xf - && cd "$d" && '
+    case "$mode" in
+        build) tar -C "$arg" -cf - . ;;
+        read)  tar -cf - -C "$(dirname "$STICKSH")" stick.sh -C "$(dirname "$arg")" --transform 's|.*\.img$|stick.img|' "$(basename "$arg")" ;;
+    esac | qvm-run -q --pass-io --no-gui -u root "$DISP" "$remote$([ "$mode" = build ] && echo 'bash stick.sh build .' || echo 'bash stick.sh read < stick.img')"
+    rc=$?
+    [ "$rc" = 3 ] && die "the disposable template $dvm lacks a tool stick.sh needs (above): install it there, or --builder-dvm"
+    return $rc
 }
 install_result() {   # ok | pending | <error>, from the last "=== RESULT ===" line of C:\qwt-improved-install.log
     # Stage 1 ends in an ok RESULT too, and the qube then continues in stage 2: only an ok stage-2 RESULT is done.
@@ -181,6 +200,7 @@ cmd_create() {
             --tag) tags+=("$2"); shift 2 ;;        --timeout) timeout=$2; shift 2 ;;
             --office-image) office=$2; shift 2 ;;  --office-product) oprod=$2; shift 2 ;;
             --office-language) olang=$2; shift 2 ;;
+            --builder-dvm) STICK_DVM=$2; shift 2 ;;
             *) die "create: unknown option $1" ;;
         esac
     done
@@ -196,52 +216,35 @@ cmd_create() {
         # It reaches install.cmd as /autologon:<pw> inside the guest: cmd.exe metacharacters are refused.
         [[ "$pw" =~ ^[A-Za-z0-9._+,@#=-]+$ ]] || die "the password may hold letters, digits and . _ + , @ # = - only"
     fi
-    need_tools xorriso=xorriso mkfs.vfat=dosfstools mcopy=mtools python3=python3 iconv=glibc-common
+    need_tools tar=tar
+    [ -f "$STICKSH" ] || die "no $STICKSH"
     qvm-check -q "$vm" >/dev/null 2>&1 && die "a qube named $vm already exists"
     case "$iso" in /*) [ -f "$iso" ] || die "no such file: $iso" ;; esac
     [ -f "$qwtiso" ] || die "no QWT ISO at $qwtiso"
-    local cname pk="" work
+    local cname work in
     cname=$(printf '%s' "$vm" | tr -c 'A-Za-z0-9-' '-' | cut -c1-15 | sed 's/-*$//')
-    [ -n "$key" ] && pk="<ProductKey><Key>$(xml_esc "$key")</Key><WillShowUI>OnError</WillShowUI></ProductKey>"
+    # The values go to the builder one per line: none may hold a line break, the key only key characters.
+    [[ "$image$kbd" != *$'\n'* ]] || die "--image-name and --keyboard are one line each"
+    [[ "$key" =~ ^[A-Za-z0-9-]*$ ]] || die "--install-key: letters, digits and dashes only"
+    local sw="/auto"; [ "$nodef" = 1 ] && sw="$sw /nodefender"; [ -n "$pw" ] && sw="$sw /autologon:$pw"; [ -n "$flags" ] && sw="$sw $flags"
     work=${XDG_CACHE_HOME:-$HOME/.cache}/qwt-ng; mkdir -p "$work" || die "mkdir $work"
     STICK_IMG=$work/$vm-answer.img
+    trap create_cleanup EXIT; trap 'exit 130' INT TERM   # a signal exits through the EXIT trap too
 
-    # The answer file: every @NAME@ filled, none left, and it parses - a bad answer file does not fail here, it
-    # drops Setup to its interactive pages (and a language that differs from the media's is ignored SILENTLY).
-    QWTNG_UILANG=$locale QWTNG_KBD=${kbd:-$locale} QWTNG_IMAGE=$image QWTNG_USER=$user QWTNG_PW=$pw \
-    QWTNG_CNAME=${cname:-windows} QWTNG_PK=$pk python3 -I -c '
-# intent: fill the answer file template from environment values with XML escaping and check it parses
-import os, re, sys, xml.dom.minidom
-from xml.sax.saxutils import escape
-t = open(sys.argv[1], encoding="utf-8").read()
-v = {"UILANG": os.environ["QWTNG_UILANG"], "INPUTLOCALE": os.environ["QWTNG_KBD"], "IMAGE_NAME": os.environ["QWTNG_IMAGE"],
-     "USER": os.environ["QWTNG_USER"], "PASSWORD": os.environ["QWTNG_PW"], "COMPUTERNAME": os.environ["QWTNG_CNAME"]}
-for k, x in v.items():
-    t = t.replace("@%s@" % k, escape(x, {"\"": "&quot;"}))
-t = t.replace("@PRODUCTKEY@", os.environ["QWTNG_PK"])
-left = re.findall(r"@[A-Z_]+@", t)
-if left:
-    sys.exit("unfilled placeholders: " + " ".join(sorted(set(left))))
-xml.dom.minidom.parseString(t.encode("utf-8"))
-open(sys.argv[2], "w", encoding="utf-8").write(t)
-' "$SHARE/autounattend.xml.in" "$work/$vm-Autounattend.xml" || die "answer file"
-    local sw="/auto"; [ "$nodef" = 1 ] && sw="$sw /nodefender"; [ -n "$pw" ] && sw="$sw /autologon:$pw"; [ -n "$flags" ] && sw="$sw $flags"
-    # payload\setup.cmd: install.cmd /auto powers the qube off at each stage transition and this tool starts it again.
-    # A failure is written onto the stick (the exit code and both logs) and the qube powered off, so dom0 reads it
-    # host-side, without qrexec - which does not exist until QWT is installed.
-    printf '%s\r\n' '@echo off' \
-        'echo qwt-ng first sign-in > C:\qwt-ng-firstlogon.log' \
-        "call \"%~dp0qwt\\install.cmd\" $sw >> C:\\qwt-ng-firstlogon.log 2>&1" \
-        'set RC=%ERRORLEVEL%' \
-        'echo install.cmd rc=%RC% >> C:\qwt-ng-firstlogon.log' \
-        'copy /y C:\qwt-improved-install.log "%~d0\qwt-install.log" >nul 2>&1' \
-        'copy /y C:\qwt-ng-firstlogon.log "%~d0\qwt-firstlogon.log" >nul 2>&1' \
-        '>"%~d0\qwt-result.txt" echo %RC%' \
-        'if not "%RC%"=="0" if not "%RC%"=="10" shutdown /s /t 10' \
-        > "$work/$vm-setup.cmd"
-    say "building the answer stick (answer file, QWT from $qwtiso)"
-    build_stick "$STICK_IMG" "$qwtiso" "$work/$vm-Autounattend.xml" "$work/$vm-setup.cmd"
-    rm -f "$work/$vm-Autounattend.xml" "$work/$vm-setup.cmd"
+    # The stick - answer file, diskprep.cmd, payload\setup.cmd and QWT - is built by stick.sh OUTSIDE dom0; dom0 hands
+    # it these inputs and keeps the image it returns as a file, to loop and attach. Nothing in it is parsed here.
+    STICK_IN=$(mktemp -d) || die mktemp; in=$STICK_IN
+    ( umask 077
+      cp "$qwtiso" "$in/qwt.iso" && cp "$SHARE/autounattend.xml.in" "$in/autounattend.xml.in" && cp "$DISKPREP" "$in/diskprep.cmd" \
+        && cp "$STICKSH" "$in/stick.sh" \
+        && printf '%s\n' "$locale" "${kbd:-$locale}" "$image" "$user" "$pw" "${cname:-windows}" "$key" "$sw" > "$in/values" ) \
+        || die "could not stage the stick inputs"
+    say "building the answer stick $([ "$SELF" = dom0 ] && echo 'in a disposable qube' || echo "in $SELF") (QWT from $qwtiso)"
+    rm -f "$STICK_IMG"
+    DISP=qwtng-disp-$$-$RANDOM
+    ( umask 077; stick_run build "$in" | head -c 4294967296 > "$STICK_IMG" ); local brc=$?
+    disp_cleanup; DISP="" STICK_IN=""
+    [ "$brc" = 0 ] && [ -s "$STICK_IMG" ] || die "the answer stick was not built (exit $brc)"
 
     say "creating $class $vm"
     qvm-create --class "$class" --label "$label" --property virt_mode=hvm --property kernel='' "$vm" || die "qvm-create"
@@ -280,10 +283,14 @@ open(sys.argv[2], "w", encoding="utf-8").write(t)
         if [ "$cdfree" = 0 ] && [ "$st" = Halted ]; then holder_unloop "$cd"; cdfree=1; fi
         case "$st" in
             Halted)
-                m=$(stick_marker)
+                # What the guest wrote onto the stick is read in a fresh disposable; only its MARK/LOG lines come back.
+                DISP=qwtng-disp-$$-$RANDOM
+                r=$(stick_run read "$STICK_IMG") || die "the answer stick could not be read back after $vm powered off"
+                disp_cleanup; DISP=""
+                m=$(printf '%s\n' "$r" | sed -n 's/^MARK //p' | tr -cd '0-9' | head -c 6)
                 if [ -n "$m" ] && [ "$m" != 0 ] && [ "$m" != 10 ]; then
                     say "QWT setup FAILED in $vm (installer exit $m - stage 1 or 2). From its log, on the stick:"
-                    mcopy -n -i "$STICK_IMG" ::/qwt-install.log - 2>/dev/null | tr -d '\r' | grep -aE '\[(ERROR|FATAL)\]|=== RESULT ===' | tail -8 | clean >&2
+                    printf '%s\n' "$r" | sed -n 's/^LOG //p' | tail -8 | clean >&2
                     exit 1
                 fi
                 halts=$((halts + 1))
@@ -428,6 +435,7 @@ create options:
   --nodefender             QWT switches Microsoft Defender off (refused while Tamper Protection is on)
   --install-flags "..."    more install.cmd switches, e.g. "/noapptweaks"
   --qwt-iso PATH           [/usr/lib/qubes/qubes-windows-tools.iso]
+  --builder-dvm TEMPLATE   the disposable template the answer stick is built and read in   [dom0's default_dispvm]
   --office-image [holder:]path  then install Office from an image office-stage.sh built
   --office-product ID [ProPlus2024Volume]   --office-language ll-cc [en-us]
   --timeout MIN            give up after this long [180]

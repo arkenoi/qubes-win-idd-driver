@@ -1,0 +1,115 @@
+#!/bin/bash
+# stick.sh - the answer stick of `qwt-ng create`, built and read OUTSIDE dom0.
+#
+# dom0 builds nothing and parses nothing (owner 2026-12-12: «do we build anything directly on dom0? we should
+# not.»). qwt-ng runs this inside a fresh disposable qube with no network, as root, and removes the disposable
+# afterwards; run from a qube that drives the Admin API (to test it), it runs right there, as that user.
+#
+#   stick.sh build <dir>   <dir> holds qwt.iso, autounattend.xml.in, diskprep.cmd and values (one per line: UI
+#                          language, input locale, image name, user, password, computer name, generic install key,
+#                          install.cmd switches). Writes the stick IMAGE to stdout and nothing else.
+#   stick.sh read          a stick image on stdin, as the Windows guest left it. Prints only `MARK <digits>` (the
+#                          installer's exit code that payload\setup.cmd wrote) and `LOG <line>` (its ERROR/FATAL/
+#                          RESULT lines, last 8). Whatever the guest wrote is read HERE; dom0 gets these lines,
+#                          and filters them again.
+#
+# Needs: bash, tar, python3, mkfs.vfat (dosfstools), losetup + mount (util-linux) - root - or udisksctl as a user.
+set -uo pipefail
+die() { printf 'stick.sh: %s\n' "$*" >&2; exit 1; }
+for t in python3 mkfs.vfat; do command -v "$t" >/dev/null || { printf 'MISSING %s\n' "$t" >&2; exit 3; }; done
+ROOT=0; [ "$(id -u)" = 0 ] && ROOT=1
+[ "$ROOT" = 1 ] || command -v udisksctl >/dev/null || { printf 'MISSING udisksctl (or run as root)\n' >&2; exit 3; }
+
+loop_mount() {   # loop_mount <image> ro|rw -> prints "<loopdev> <mountpoint>"
+    local img=$1 mode=$2 dev mp
+    if [ "$ROOT" = 1 ]; then
+        dev=$(losetup $([ "$mode" = ro ] && echo -r) -f --show -- "$img") || return 1
+        mp=$(mktemp -d) || return 1
+        mount -o "$mode" "$dev" "$mp" || { losetup -d "$dev"; return 1; }
+    else
+        dev=$(udisksctl loop-setup $([ "$mode" = ro ] && echo -r) --no-user-interaction -f "$img" 2>/dev/null | grep -o '/dev/loop[0-9]*' | head -1)
+        [ -n "$dev" ] || return 1
+        sleep 1   # a desktop session may auto-mount a new loop device
+        mp=$(findmnt -n -o TARGET "$dev" 2>/dev/null | head -1)
+        [ -n "$mp" ] || mp=$(udisksctl mount --no-user-interaction -b "$dev" 2>/dev/null | sed -n 's/^Mounted .* at \(.*\)$/\1/p')
+        [ -n "$mp" ] || { udisksctl loop-delete -b "$dev" >/dev/null 2>&1; return 1; }
+    fi
+    printf '%s %s\n' "$dev" "$mp"
+}
+loop_umount() {   # loop_umount <loopdev> <mountpoint>
+    if [ "$ROOT" = 1 ]; then umount "$2" && rmdir "$2"; losetup -d "$1"
+    else udisksctl unmount --no-user-interaction -b "$1" >/dev/null 2>&1; udisksctl loop-delete --no-user-interaction -b "$1" >/dev/null 2>&1; fi
+}
+
+case "${1:-}" in
+build)
+    in=${2:?build <dir>}
+    for f in qwt.iso autounattend.xml.in diskprep.cmd values; do [ -f "$in/$f" ] || die "no $f in $in"; done
+    work=$(mktemp -d "${TMPDIR:-/var/tmp}/qwtng-stick.XXXXXX") || die mktemp
+    trap 'rm -rf "$work"' EXIT
+    mkdir -p "$work/tree/payload/qwt"
+    read -r dev mp < <(loop_mount "$in/qwt.iso" ro) || die "could not mount the QWT ISO"
+    cp -r "$mp"/. "$work/tree/payload/qwt/"; rc=$?
+    loop_umount "$dev" "$mp"
+    [ "$rc" = 0 ] || die "could not copy the QWT ISO"
+    chmod -R u+w "$work/tree"
+    [ -f "$work/tree/payload/qwt/install.cmd" ] || die "the ISO is not a QWT-NG installer ISO (no install.cmd)"
+    cp "$in/diskprep.cmd" "$work/tree/diskprep.cmd" || die diskprep.cmd
+    # The answer file: every @NAME@ filled, none left, and it parses - a bad answer file does not fail here, it
+    # drops Setup to its interactive pages (and a language that differs from the media's is ignored SILENTLY).
+    # payload\setup.cmd: install.cmd /auto powers the qube off at each stage transition and qwt-ng starts it again.
+    # A failure is written onto the stick (the exit code and both logs) and the qube powered off, so it is read
+    # host-side, without qrexec - which does not exist until QWT is installed.
+    python3 -I - "$in" "$work/tree" <<'PY' || die "answer file"
+# intent: fill the answer file template and setup.cmd from the values file with XML escaping and check it parses
+import re, sys, xml.dom.minidom
+from xml.sax.saxutils import escape
+src, dst = sys.argv[1], sys.argv[2]
+vals = open(src + "/values", encoding="utf-8").read().split("\n")
+if len(vals) < 8:
+    sys.exit("values: 8 lines expected")
+uilang, kbd, image, user, pw, cname, key, sw = vals[:8]
+t = open(src + "/autounattend.xml.in", encoding="utf-8").read()
+v = {"UILANG": uilang, "INPUTLOCALE": kbd, "IMAGE_NAME": image, "USER": user, "PASSWORD": pw, "COMPUTERNAME": cname}
+for k, x in v.items():
+    t = t.replace("@%s@" % k, escape(x, {"\"": "&quot;"}))
+pk = ("<ProductKey><Key>%s</Key><WillShowUI>OnError</WillShowUI></ProductKey>" % escape(key)) if key else ""
+t = t.replace("@PRODUCTKEY@", pk)
+left = re.findall(r"@[A-Z_]+@", t)
+if left:
+    sys.exit("unfilled placeholders: " + " ".join(sorted(set(left))))
+xml.dom.minidom.parseString(t.encode("utf-8"))
+open(dst + "/Autounattend.xml", "w", encoding="utf-8").write(t)
+setup = ["@echo off",
+         r"echo qwt-ng first sign-in > C:\qwt-ng-firstlogon.log",
+         r'call "%%~dp0qwt\install.cmd" %s >> C:\qwt-ng-firstlogon.log 2>&1' % sw,
+         "set RC=%ERRORLEVEL%",
+         r"echo install.cmd rc=%RC% >> C:\qwt-ng-firstlogon.log",
+         r'copy /y C:\qwt-improved-install.log "%~d0\qwt-install.log" >nul 2>&1',
+         r'copy /y C:\qwt-ng-firstlogon.log "%~d0\qwt-firstlogon.log" >nul 2>&1',
+         r'>"%~d0\qwt-result.txt" echo %RC%',
+         r'if not "%RC%"=="0" if not "%RC%"=="10" shutdown /s /t 10']
+open(dst + "/payload/setup.cmd", "w", encoding="ascii", newline="").write("\r\n".join(setup) + "\r\n")
+PY
+    kb=$(du -sk "$work/tree" | cut -f1)
+    truncate -s $(( (kb + 65536) * 1024 )) "$work/stick.img" || die "no room for the stick"
+    mkfs.vfat -n QWTSETUP "$work/stick.img" >/dev/null || die mkfs.vfat
+    read -r dev mp < <(loop_mount "$work/stick.img" rw) || die "could not mount the new stick"
+    cp -r "$work/tree"/. "$mp"/; rc=$?
+    sync; loop_umount "$dev" "$mp"
+    [ "$rc" = 0 ] || die "could not fill the stick"
+    cat "$work/stick.img"
+    ;;
+read)
+    work=$(mktemp -d "${TMPDIR:-/var/tmp}/qwtng-read.XXXXXX") || die mktemp
+    trap 'rm -rf "$work"' EXIT
+    head -c 4294967296 > "$work/stick.img"
+    read -r dev mp < <(loop_mount "$work/stick.img" ro) || die "could not mount the stick"
+    [ -f "$mp/qwt-result.txt" ] && printf 'MARK %s\n' "$(head -c 64 "$mp/qwt-result.txt" | tr -cd '0-9' | head -c 6)"
+    [ -f "$mp/qwt-install.log" ] && tr -d '\r' < "$mp/qwt-install.log" | grep -aE '\[(ERROR|FATAL)\]|=== RESULT ===' | tail -8 \
+        | tr -cd '[:print:]\n' | cut -c1-300 | sed 's/^/LOG /'
+    loop_umount "$dev" "$mp"
+    exit 0   # read: any other exit means the stick could not be read, never "no result yet"
+    ;;
+*) die "usage: stick.sh build <dir> | stick.sh read" ;;
+esac

@@ -126,6 +126,10 @@ qwt-ng office-status win11
   Office, about 24 with it, on our rig. `qwt-ng --help` lists the options (memory, disk sizes, locale, user, password).
 * **Files only, nothing fetched.** dom0 has no network: the Windows ISO and the Office image come in as files,
   from dom0 or from another qube (`qube:/path`, looped there, read-only, never copied into dom0).
+* **dom0 builds and parses nothing.** The answer stick (answer file + QWT) is built in a fresh disposable qube
+  with no network - dom0's `default_dispvm`, or `--builder-dvm` - and dom0 keeps only the finished image, to attach.
+  What the guest writes back onto it is read in another fresh disposable. No extra package is needed in dom0; the
+  disposable's template needs `python3` and `dosfstools`. No Linux qube has to stay around.
 * **Office image.** Build it in a Linux qube with a network with the shipped
   `/usr/share/qubes-windows-tools-ng/office-stage.sh` (copy it there with `qvm-copy-to-vm`):
   `office-stage.sh /home/user/ltsc2024.img PerpetualVL2024 <version> en-us x64`. It uses Microsoft's own

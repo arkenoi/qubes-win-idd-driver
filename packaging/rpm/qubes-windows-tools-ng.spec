@@ -44,14 +44,12 @@ Source6:        diskprep.cmd
 Source7:        office-install.ps1
 Source8:        office-activate.ps1
 Source9:        office-stage.sh
+Source10:       stick.sh
 
 # qwt-ng (owner 2026-12-11: «all packaged into our rpm») builds a Windows qube from an install ISO and
-# installs and activates Office, from dom0 commands. It needs these to build the answer stick; they are WEAK
-# dependencies because dom0's dnf has no network: a hard Requires would make this package uninstallable
-# offline for everyone who only wants the ISO. qwt-ng names whatever is missing when it runs.
-Recommends:     xorriso
-Recommends:     dosfstools
-Recommends:     mtools
+# installs and activates Office, from dom0 commands. It needs NO extra package in dom0: dom0 builds and parses
+# nothing (owner 2026-12-12) - the answer stick is built, and read back after the guest wrote to it, by stick.sh
+# in a fresh disposable qube. Until then it was built in dom0 and Recommended xorriso, dosfstools and mtools here.
 
 # THE PACKAGE RUNS NOTHING IN dom0 beyond printing the notice below. It places the ISO, the auto-qwt
 # stub, the manifest and the qwt-ng tool with its data; qwt-ng runs only when the administrator types it.
@@ -95,6 +93,7 @@ install -m 0644 %{SOURCE6} %{buildroot}%{qwtng_share}/diskprep.cmd
 install -m 0644 %{SOURCE7} %{buildroot}%{qwtng_share}/guest/office-install.ps1
 install -m 0644 %{SOURCE8} %{buildroot}%{qwtng_share}/guest/office-activate.ps1
 install -m 0755 %{SOURCE9} %{buildroot}%{qwtng_share}/office-stage.sh
+install -m 0644 %{SOURCE10} %{buildroot}%{qwtng_share}/stick.sh
 
 install -d -m 0755 %{buildroot}%{_docdir}/%{name}
 install -m 0644 %{SOURCE2} %{buildroot}%{_docdir}/%{name}/README-qvm-create-windows-qube.md
@@ -112,6 +111,7 @@ install -m 0644 %{SOURCE2} %{buildroot}%{_docdir}/%{name}/README-qvm-create-wind
 %{qwtng_share}/guest/office-install.ps1
 %{qwtng_share}/guest/office-activate.ps1
 %{qwtng_share}/office-stage.sh
+%{qwtng_share}/stick.sh
 %doc %{_docdir}/%{name}/README-qvm-create-windows-qube.md
 
 %post
