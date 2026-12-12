@@ -111,29 +111,35 @@ in dom0 (on the template; AppVMs inherit), or the Qubes Update tool fails agains
 The RPM now ships `qwt-ng`, a dom0 command that builds a whole Windows qube with nothing typed in the guest:
 
 ```
-qwt-ng create win11 --iso /home/user/Win11_English_x64.iso            # Windows + QWT, unattended
-qwt-ng create win11 --iso work:/home/user/Win11.iso --nodefender \
-       --office-image work:/home/user/ltsc2024.img                     # + Defender off, + Office LTSC
+qwt-ng create win11                       # Windows 11 + QWT, unattended; Windows is fetched from Microsoft
+qwt-ng create win11 --office --nodefender # + Office LTSC 2024 (fetched too), + Defender off
 qwt-ng office-activate win11 --key-file /home/user/office-mak.txt     # installs your MAK, prints the installation ID
 qwt-ng office-confirm win11 <last 5 characters of the key>   # asks for the confirmation ID, activates offline
 qwt-ng office-status win11
 ```
 
-* **`create`** makes a StandaloneVM (or `--class TemplateVM`), installs Windows from the ISO with an answer file,
-  then installs QWT from this package's ISO (`/usr/lib/qubes/qubes-windows-tools.iso`), and Office when
-  `--office-image` is given. Every step's success or failure is reported in dom0 - a failed installer stage,
-  either stage, ends the command with its log lines instead of waiting out the deadline. About 18 min without
-  Office, about 24 with it, on our rig. `qwt-ng --help` lists the options (memory, disk sizes, locale, user, password).
-* **Files only, nothing fetched.** dom0 has no network: the Windows ISO and the Office image come in as files,
-  from dom0 or from another qube (`qube:/path`, looped there, read-only, never copied into dom0).
+* **`create`** makes a StandaloneVM (or `--class TemplateVM`), installs Windows with an answer file, then QWT
+  from this package's ISO (`/usr/lib/qubes/qubes-windows-tools.iso`), and Office with `--office`. Every step's
+  success or failure is reported in dom0 - a failed installer stage, either stage, ends the command with its log
+  lines instead of waiting out the deadline. About 18 min without Office, about 24 with it, on our rig, plus the
+  first download. `qwt-ng --help` lists the options (memory, disk sizes, locale, user, password).
+* **One command, nothing to pick.** What `create` needs and is not given, it downloads: Windows 11 from Microsoft's
+  Media Creation Tool catalog (the file checked against the catalog's SHA-1, rebuilt into an install ISO holding
+  the one edition installed) - or from Microsoft's download page with `--windows-source web`, the current build,
+  but Microsoft bans an address for a day after a few requests - and, with `--office`, Office LTSC 2024 at the
+  newest version Microsoft lists, every file checked against Microsoft's published hash. dom0 has no network: the
+  download runs in a temporary qube with one, made from your disposable template's template and removed
+  afterwards. The files stay in dom0's `~/.cache/qwt-ng/media` and the next `create` reuses them
+  (`--refresh-media` fetches them again). The catalog's Windows build trails the website's; Windows Update
+  brings it current.
+* **Or your own files.** `--iso` and `--office-image` take files from dom0 or from another qube (`qube:/path`,
+  looped there, read-only, never copied into dom0). An Office image is built by the shipped
+  `/usr/share/qubes-windows-tools-ng/office-stage.sh` in a Linux qube with a network.
 * **dom0 builds nothing and reads no guest-written files.** The answer stick (answer file + QWT) is built in a fresh disposable qube
   with no network - dom0's `default_dispvm`, or `--builder-dvm` - and dom0 keeps only the finished image, to attach.
-  What the guest writes back onto it is read in another fresh disposable. No extra package is needed in dom0; the
-  disposable's template needs `python3` and `dosfstools`. No Linux qube has to stay around.
-* **Office image.** Build it in a Linux qube with a network with the shipped
-  `/usr/share/qubes-windows-tools-ng/office-stage.sh` (copy it there with `qvm-copy-to-vm`):
-  `office-stage.sh /home/user/ltsc2024.img PerpetualVL2024 <version> en-us x64`. It uses Microsoft's own
-  file list and checks every file's published hash.
+  What the guest writes back onto it is read in another fresh disposable. No extra package is needed in dom0;
+  the disposable's template needs `python3` and `dosfstools`, and what a download needs (wimlib, genisoimage,
+  cabextract, mtools) is installed in the temporary download qube while it runs. No Linux qube has to stay around.
 * **Activation with a MAK, offline.** The key goes in as a dom0 file, is copied into the guest and deleted there
   on first read - never on a command line. Office prints its installation ID; enter it at Microsoft's
   activation service, then run `office-confirm` with the key's last 5 characters and type the 48-digit confirmation ID at its prompt.

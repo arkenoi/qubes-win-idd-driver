@@ -1,8 +1,9 @@
 #!/bin/bash
 # qwt-ng - the dom0 side of qubes-windows-tools-ng: build a Windows qube and put Office on it, from dom0 commands.
 #
-#   qwt-ng create <qube> --iso <[holder:]path> [options]   a new Windows qube, Windows installed unattended from the
-#                                                          ISO, then Qubes Windows Tools; Office too with --office-image
+#   qwt-ng create <qube> [--office] [options]           a new Windows qube: Windows 11 installed unattended, then Qubes
+#                                                       Windows Tools; Office LTSC 2024 too with --office. Windows and
+#                                                       Office are fetched from Microsoft unless given (--iso, --office-image)
 #   qwt-ng office-install <qube> <[holder:]image> [--product ID] [--language ll-cc]
 #   qwt-ng office-activate <qube> --key-file <dom0 file>  install a MAK; prints the INSTALLATION ID for Microsoft
 #   qwt-ng office-confirm <qube> <last5>                  type Microsoft's CONFIRMATION ID: Office activates offline
@@ -11,8 +12,11 @@
 # [holder:]path - a file in dom0 (/path), or a file in another qube (holder:/path; it is looped THERE, read-only,
 # so nothing is copied into dom0).
 #
-# NOTHING IS FETCHED. dom0 has no network: the Windows ISO, QWT (this package's ISO) and the Office image all come in
-# as files. The Office image is built in a Linux qube WITH a network by office-stage.sh, shipped next to this tool.
+# dom0 FETCHES NOTHING ITSELF: it has no network. What create downloads (owner 2026-12-12: «qwt-ng script should handle
+# it all in single command») is fetched by fetch.sh in a TEMPORARY qube with a network, made from the disposable
+# template's template and removed afterwards; dom0 keeps the file in its media cache (~/.cache/qwt-ng/media). Windows
+# comes from Microsoft's Media Creation Tool catalog (default) or Microsoft's download page (--windows-source web);
+# Office from Microsoft's Office content service, at the newest version Microsoft lists for LTSC 2024.
 #
 # dom0 BUILDS AND PARSES NOTHING (owner 2026-12-12). The answer stick is made by stick.sh in a fresh disposable
 # qube with no network (dom0's default_dispvm, or --builder-dvm), and dom0 keeps only the finished image as a file to
@@ -30,6 +34,9 @@ HERE=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
 if [ -f "$HERE/autounattend.xml.in" ]; then SHARE=$HERE; else SHARE=/usr/share/qubes-windows-tools-ng; fi
 DISKPREP=$SHARE/diskprep.cmd; [ -f "$DISKPREP" ] || DISKPREP=$HERE/../../mgmt/diskprep.cmd
 STICKSH=$SHARE/stick.sh
+FETCHSH=$SHARE/fetch.sh
+GETWIN=$SHARE/get-win-iso.sh; [ -f "$GETWIN" ] || GETWIN=$HERE/../../tools/get-win-iso.sh
+MEDIA=${XDG_CACHE_HOME:-$HOME/.cache}/qwt-ng/media
 QWT_ISO_DEFAULT=/usr/lib/qubes/qubes-windows-tools.iso
 # Where this runs: dom0, or (to test it) a qube allowed to drive the Admin API. A file without a holder is held here.
 if [ -f /var/lib/qubes/qubes.xml ]; then SELF=dom0; else SELF=$(qubesdb-read /name 2>/dev/null) || SELF=dom0; fi
@@ -172,6 +179,39 @@ stick_run() {   # stick_run build <dir> | stick_run read <image> - stick.sh in a
     [ "$rc" = 3 ] && die "the disposable template $dvm lacks a tool stick.sh needs (above): install it there, or --builder-dvm"
     return $rc
 }
+
+# ---- downloads: in a TEMPORARY NETWORKED qube, never in dom0 (fetch.sh) -------------------------------------------
+fetch_run() {   # fetch_run <mode> <dom0 file> <arg>... - fetch.sh's stdout becomes <dom0 file>; the qube is removed
+    local mode=$1 out=$2 in rc dvm tpl; shift 2
+    STICK_IN=$(mktemp -d) || die mktemp; in=$STICK_IN
+    printf '%s\n' "$@" > "$in/args" && cp "$FETCHSH" "$in/fetch.sh" && cp "$SHARE/office-stage.sh" "$in/office-stage.sh" \
+        && cp "$GETWIN" "$in/get-win-iso.sh" || die "could not stage the download inputs"
+    mkdir -p "$MEDIA" || die "mkdir $MEDIA"; rm -f "$out.part"
+    if [ "$SELF" != dom0 ]; then   # a qube driving the Admin API (a test): right here, as this user
+        mkdir -p "$MEDIA/tmp"; ( cd "$in" && TMPDIR=$MEDIA/tmp bash fetch.sh "$mode" args ) > "$out.part"; rc=$?
+    else
+        # A temporary AppVM of the disposable template's template, not a DispVM: an ISO rebuild needs ~10 GiB of
+        # scratch, so its private volume is grown before it first starts. Default netvm; removed on every exit.
+        dvm=${STICK_DVM:-$(qubes-prefs default_dispvm 2>/dev/null)}
+        [ -n "$dvm" ] || die "no disposable template to take the download qube's template from: --builder-dvm"
+        tpl=$(qvm-prefs "$dvm" template 2>/dev/null) && [ -n "$tpl" ] || die "could not read the template of $dvm"
+        DISP=qwtng-net-$$-$RANDOM
+        qvm-create --class AppVM --template "$tpl" --label red "$DISP" >/dev/null 2>&1 || die "could not create a download qube from $tpl"
+        qvm-volume extend "$DISP:private" 30GiB >/dev/null || die "could not grow the private volume of $DISP"
+        tar -C "$in" -cf - . | qvm-run -q --pass-io --no-gui -u root "$DISP" \
+            'd=$(mktemp -d /home/user/qwtng.XXXXXX) && tar -C "$d" -xf - && cd "$d" && TMPDIR="$d" bash fetch.sh '"$mode"' args' > "$out.part"
+        rc=$?
+    fi
+    disp_cleanup; DISP="" STICK_IN=""
+    [ "$rc" = 3 ] && die "the download qube lacks a tool fetch.sh needs (above)"
+    [ "$rc" = 0 ] && [ -s "$out.part" ] || { rm -f "$out.part"; die "the download failed (exit $rc) - its lines are above"; }
+    mv "$out.part" "$out"
+}
+media_room() {   # media_room <GiB> - refuse before a download that the media cache's filesystem cannot hold
+    mkdir -p "$MEDIA" || die "mkdir $MEDIA"
+    local free; free=$(df -P -k "$MEDIA" | awk 'NR==2 {print int($4 / 1048576)}')
+    [ "${free:-0}" -ge "$1" ] || die "$MEDIA has ${free:-0} GiB free; this download needs $1 GiB (give --iso / --office-image instead, or make room)"
+}
 install_result() {   # ok | pending | <error>, from the last "=== RESULT ===" line of C:\qwt-improved-install.log
     # Stage 1 ends in an ok RESULT too, and the qube then continues in stage 2: only an ok stage-2 RESULT is done.
     local line
@@ -185,8 +225,8 @@ install_result() {   # ok | pending | <error>, from the last "=== RESULT ===" li
 cmd_create() {
     local vm="" iso="" image="Windows 11 Pro" locale=en-US kbd="" user=user pwfile="" class=StandaloneVM label=black
     local mem=4096 vcpus=2 root=64 private=20 nodef=0 qwtiso=$QWT_ISO_DEFAULT flags="" office="" oprod=ProPlus2024Volume olang=en-us
-    local key="" netvm="" tags=() timeout=180 pw=""
-    vm=${1:-}; [ -n "$vm" ] && [ "${vm#-}" = "$vm" ] || die "usage: $PROG create <qube> --iso <[holder:]path> ... ($PROG --help)"; shift
+    local key="" netvm="" tags=() timeout=180 pw="" wsrc=mct wlang=English getoffice=0 refresh=0
+    vm=${1:-}; [ -n "$vm" ] && [ "${vm#-}" = "$vm" ] || die "usage: $PROG create <qube> [options] ($PROG --help)"; shift
     while [ $# -gt 0 ]; do
         case "$1" in
             --iso) iso=$2; shift 2 ;;              --image-name) image=$2; shift 2 ;;
@@ -202,10 +242,13 @@ cmd_create() {
             --office-image) office=$2; shift 2 ;;  --office-product) oprod=$2; shift 2 ;;
             --office-language) olang=$2; shift 2 ;;
             --builder-dvm) STICK_DVM=$2; shift 2 ;;
+            --windows-source) wsrc=$2; shift 2 ;;  --windows-language) wlang=$2; shift 2 ;;
+            --office) getoffice=1; shift ;;        --refresh-media) refresh=1; shift ;;
             *) die "create: unknown option $1" ;;
         esac
     done
-    [ -n "$iso" ] || die "create: --iso is required"
+    case "$wsrc" in mct|web) ;; *) die "--windows-source is mct or web" ;; esac
+    [ -z "$office" ] || [ "$getoffice" = 0 ] || die "--office fetches the Office image; --office-image names one you have: one of them"
     case "$class" in StandaloneVM|TemplateVM) ;; *) die "--class is StandaloneVM or TemplateVM" ;; esac
     [[ "$user" =~ ^[A-Za-z0-9._-]{1,20}$ ]] || die "--user: letters, digits, . _ - and at most 20"
     [[ "$timeout" =~ ^[0-9]+$ && "$mem" =~ ^[0-9]+$ && "$vcpus" =~ ^[0-9]+$ && "$root" =~ ^[0-9]+$ && "$private" =~ ^[0-9]+$ ]] \
@@ -222,6 +265,32 @@ cmd_create() {
     qvm-check -q "$vm" >/dev/null 2>&1 && die "a qube named $vm already exists"
     case "$iso" in /*) [ -f "$iso" ] || die "no such file: $iso" ;; esac
     [ -f "$qwtiso" ] || die "no QWT ISO at $qwtiso"
+    [[ "$wlang" =~ ^[A-Za-z\ \(\)]+$ ]] || die "--windows-language: a language name as Microsoft's download page lists it, e.g. English"
+    # Nothing given, nothing picked: what is not there is fetched (fetch.sh) in a temporary networked qube and kept in
+    # dom0's media cache, reused by the next create until --refresh-media. The Windows install media is Microsoft's,
+    # one language - the locale's, which Setup needs the answers in anyway.
+    # The trap first: a download that dies or is interrupted takes its temporary qube with it (disp_cleanup).
+    trap create_cleanup EXIT; trap 'exit 130' INT TERM
+    if [ -z "$iso" ]; then
+        local ll; ll=$(printf '%s' "$locale" | tr A-Z a-z)
+        iso=$MEDIA/windows11-$wsrc-$ll.iso
+        if [ "$refresh" = 1 ] || [ ! -s "$iso" ]; then
+            media_room 16
+            say "fetching Windows 11 ($([ "$wsrc" = mct ] && echo "Microsoft's Media Creation Tool catalog" || echo "Microsoft's download page")) into $iso - about 5 GB, this takes a while"
+            fetch_run "windows-$wsrc" "$iso" "$([ "$wsrc" = mct ] && echo "$ll" || echo "$wlang")" "$image"
+        else say "Windows install media: $iso (fetched earlier; --refresh-media fetches it again)"; fi
+        # Microsoft's consumer media asks for a key to pick the edition. The well-known GENERIC Pro install key does
+        # that and activates nothing - the one mgmt/build-unattended-iso.sh --with-key has always used on this media.
+        [ -n "$key" ] || [ "$image" != "Windows 11 Pro" ] || key=VK7JG-NPHTM-C97JM-9MPGT-3V66T
+    fi
+    if [ "$getoffice" = 1 ]; then
+        office=$MEDIA/office-PerpetualVL2024-$olang-x64.img
+        if [ "$refresh" = 1 ] || [ ! -s "$office" ]; then
+            media_room 8
+            say "fetching Office LTSC 2024 ($olang, the newest version Microsoft lists) into $office"
+            fetch_run office "$office" PerpetualVL2024 "$olang" x64 ""
+        else say "Office image: $office (fetched earlier; --refresh-media fetches it again)"; fi
+    fi
     local cname work in
     cname=$(printf '%s' "$vm" | tr -c 'A-Za-z0-9-' '-' | cut -c1-15 | sed 's/-*$//')
     # The values go to the builder one per line: none may hold a line break, the key only key characters.
@@ -423,7 +492,12 @@ cmd_office_status() {
 
 usage() { sed -n '2,/^set -uo/p' "$0" | sed '$d; s/^# \{0,1\}//'; cat <<'EOF'
 create options:
-  --iso [holder:]path      the Windows install ISO (tiny11sc, or a Microsoft ISO)        (required)
+  --iso [holder:]path      a Windows install ISO you have         [fetched from Microsoft, kept in ~/.cache/qwt-ng/media]
+  --windows-source mct|web where to fetch it: the Media Creation Tool catalog (its build trails the website's, which
+                           Windows Update brings current) or Microsoft's download page (current build; Microsoft
+                           bans an address for a day after a few requests)                                 [mct]
+  --windows-language NAME  the download page's name for the --locale language (web only)           [English]
+  --refresh-media          fetch Windows (and Office) again even if the cache has them
   --image-name NAME        the image to install, exactly as on the media   [Windows 11 Pro]
   --locale ll-CC           MUST be the media's language, or Setup ignores the answers     [en-US]
   --keyboard ID            input locale, e.g. de-DE or 0407:00000407                       [the locale]
@@ -437,6 +511,7 @@ create options:
   --install-flags "..."    more install.cmd switches, e.g. "/noapptweaks"
   --qwt-iso PATH           [/usr/lib/qubes/qubes-windows-tools.iso]
   --builder-dvm TEMPLATE   the disposable template the answer stick is built and read in   [dom0's default_dispvm]
+  --office                 then install Office LTSC 2024, fetched from Microsoft (newest version it lists)
   --office-image [holder:]path  then install Office from an image office-stage.sh built
   --office-product ID [ProPlus2024Volume]   --office-language ll-cc [en-us]
   --timeout MIN            give up after this long [180]

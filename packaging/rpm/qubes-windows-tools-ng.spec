@@ -45,6 +45,8 @@ Source7:        office-install.ps1
 Source8:        office-activate.ps1
 Source9:        office-stage.sh
 Source10:       stick.sh
+Source11:       fetch.sh
+Source12:       get-win-iso.sh
 
 # qwt-ng (owner 2026-12-11: «all packaged into our rpm») builds a Windows qube from an install ISO and
 # installs and activates Office, from dom0 commands. It needs NO extra package in dom0: dom0 builds and parses
@@ -94,6 +96,8 @@ install -m 0644 %{SOURCE7} %{buildroot}%{qwtng_share}/guest/office-install.ps1
 install -m 0644 %{SOURCE8} %{buildroot}%{qwtng_share}/guest/office-activate.ps1
 install -m 0755 %{SOURCE9} %{buildroot}%{qwtng_share}/office-stage.sh
 install -m 0644 %{SOURCE10} %{buildroot}%{qwtng_share}/stick.sh
+install -m 0644 %{SOURCE11} %{buildroot}%{qwtng_share}/fetch.sh
+install -m 0644 %{SOURCE12} %{buildroot}%{qwtng_share}/get-win-iso.sh
 
 install -d -m 0755 %{buildroot}%{_docdir}/%{name}
 install -m 0644 %{SOURCE2} %{buildroot}%{_docdir}/%{name}/README-qvm-create-windows-qube.md
@@ -112,6 +116,8 @@ install -m 0644 %{SOURCE2} %{buildroot}%{_docdir}/%{name}/README-qvm-create-wind
 %{qwtng_share}/guest/office-activate.ps1
 %{qwtng_share}/office-stage.sh
 %{qwtng_share}/stick.sh
+%{qwtng_share}/fetch.sh
+%{qwtng_share}/get-win-iso.sh
 %doc %{_docdir}/%{name}/README-qvm-create-windows-qube.md
 
 %post
