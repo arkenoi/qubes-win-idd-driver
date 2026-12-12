@@ -772,10 +772,10 @@ jobs:
                    /usr/share/qubes-windows-tools-ng/guest/office-activate.ps1; do
             rpm -qlp "$rpm" | grep -qx "$f" || { echo "::error::RPM is missing $f"; exit 1; }
           done
-          # Conflicts must be declared, or installing this would silently replace a signed
-          # vendor ISO with a test-signed one.
-          rpm -qp --conflicts "$rpm" | grep -q 'qubes-windows-tools' \
-            || { echo "::error::RPM does not declare Conflicts: qubes-windows-tools"; exit 1; }
+          # It supersedes the legacy package in place (owner 2026-12-12): Obsoletes, so an upgrade
+          # removes qubes-windows-tools in the same transaction instead of failing on the shared ISO path.
+          rpm -qp --obsoletes "$rpm" | grep -q '^qubes-windows-tools$' \
+            || { echo "::error::RPM does not declare Obsoletes: qubes-windows-tools"; exit 1; }
           echo "== metadata =="; rpm -qip "$rpm"
           sha256sum rpm-out/*.rpm | tee rpm-out/SHA256SUMS.txt
 

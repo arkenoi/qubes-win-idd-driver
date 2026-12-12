@@ -90,8 +90,11 @@ is told; they are still offered, installed and recorded.
 The dom0 RPM is unsigned, so `qubes-dom0-update` will refuse it; install it directly:
 
 ```
-sudo rpm -i qubes-windows-tools-ng-4.3.49-1.agent4d1cd03e5830.noarch.rpm
+sudo rpm -Uvh qubes-windows-tools-ng-4.3.49-1.agent4d1cd03e5830.noarch.rpm
 ```
+
+It supersedes the legacy `qubes-windows-tools` package in place: if that is installed, the same command removes it
+and puts this ISO at its path (`rpm -i` would refuse instead, on that shared path).
 
 With the RPM in place, dom0 can attach the media itself — `qvm-start <vm> --install-windows-tools`
 hands the guest exactly this ISO as a CD.

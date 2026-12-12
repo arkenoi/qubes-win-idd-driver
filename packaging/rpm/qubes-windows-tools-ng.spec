@@ -27,11 +27,12 @@ License:        GPL-2.0-or-later
 URL:            https://github.com/arkenoi/qubes-win-idd-driver
 BuildArch:      noarch
 
-# THE ONE PATH THIS PACKAGE OWNS IS ALSO THE PATH THE OFFICIAL PACKAGE OWNS. Without this,
-# installing this RPM replaces a SIGNED vendor ISO at /usr/lib/qubes/qubes-windows-tools.iso with a
-# TEST-SIGNED one, in dom0, with nothing said - so rpm must refuse instead of resolving it quietly.
-# release-package.yml asserts it with `rpm -qp --conflicts`, which is how its absence was caught.
-Conflicts:      qubes-windows-tools
+# THE ONE PATH THIS PACKAGE OWNS IS ALSO THE PATH THE LEGACY PACKAGE OWNS, and this package SUPERSEDES
+# it in place (owner 2026-12-12: «it should supercede legacy qwt in place»): `rpm -U` / `dnf install`
+# remove qubes-windows-tools in the same transaction and say so ("Obsoleting"/"Replacing"), and %%post
+# states the ISO is test-signed. It was a Conflicts until then (58bbfd82), which made the user remove
+# the legacy package by hand first. release-package.yml asserts it with `rpm -qp --obsoletes`.
+Obsoletes:      qubes-windows-tools
 
 Source0:        qwt-improved-setup.iso
 Source1:        install-qwt.bat
