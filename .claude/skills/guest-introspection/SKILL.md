@@ -1,6 +1,7 @@
 ---
 name: guest-introspection
-description: Determine what a Windows test guest is ACTUALLY doing mid-flight - processes, phase, progress rate - instead of inferring it from silence; and READ a guest whose qrexec AGENT is dead over the PV console (tools/qcon diag) - the console has NEVER answered on a stalled (wedged) guest, 4 of 4, so a stall's evidence is host-side. Use whenever a long guest operation (DISM/CBS servicing, a large download, a feature update, a benchmark) is running and you are tempted to say "it is probably still working" or "it seems stuck". ALSO the binding procedure for the PV console (tools/qcon): read it BEFORE attaching, closing or re-attaching a guest console, and before reading anything into a console transcript.
+description: >-
+  Determine what a Windows test guest is ACTUALLY doing mid-flight - processes, phase, progress rate - instead of inferring it from silence; and READ a guest whose qrexec AGENT is dead over the PV console (tools/qcon diag) - the console has NEVER answered on a stalled (wedged) guest, 4 of 4, so a stall's evidence is host-side. Use whenever a long guest operation (DISM/CBS servicing, a large download, a feature update, a benchmark) is running and you are tempted to say "it is probably still working" or "it seems stuck". ALSO the binding procedure for the PV console (tools/qcon): read it BEFORE attaching, closing or re-attaching a guest console, and before reading anything into a console transcript.
 ---
 
 # Introspect the guest, do not guess

@@ -1,3 +1,7 @@
+---
+name: rig-logging-sweep
+description: Get the guest's logs out, and judge them. Read before collecting, grading or reporting on a run's logs.
+---
 # rig-logging-sweep — get the guest's logs out, and judge them
 
 Read before collecting, grading or reporting on a run's logs.
