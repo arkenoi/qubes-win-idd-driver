@@ -148,7 +148,8 @@ create_cleanup() {
 DISP="" STICK_DVM="" STICK_IN=""
 disp_cleanup() {
     [ -n "$STICK_IN" ] && rm -rf "$STICK_IN"
-    [ -n "$DISP" ] || return 0; qvm-kill "$DISP" >/dev/null 2>&1; qvm-remove -f "$DISP" >/dev/null 2>&1
+    # Only dom0 creates one; elsewhere a kill on the unused name would be an Admin call dom0 refuses - and logs.
+    [ -n "$DISP" ] && [ "$SELF" = dom0 ] || return 0; qvm-kill "$DISP" >/dev/null 2>&1; qvm-remove -f "$DISP" >/dev/null 2>&1
 }
 stick_run() {   # stick_run build <dir> | stick_run read <image> - stick.sh in a fresh disposable; its stdout is ours
     local mode=$1 arg=$2 dvm remote rc
