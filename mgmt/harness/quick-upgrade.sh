@@ -467,6 +467,9 @@ case "$gclass" in StandaloneVM|TemplateVM) ;; *) finish 1 "TERMINAL: golden $GOL
 qvm-create --class "$gclass" --label red --property virt_mode=hvm --property kernel='' "$SUBJECT" \
   || finish 1 "TERMINAL: could not create $SUBJECT ($gclass)"
 qvm-tags "$SUBJECT" add win-idd-testbed || finish 1 "TERMINAL: could not tag $SUBJECT"
+# A SHORT-CYCLE SUBJECT, said at creation: every consumer recreates it from its golden, so rig-cleanup.sh reclaims it
+# even as a TemplateVM, which it otherwise protects by class (27 such templates piled up by 2026-12-12).
+qvm-tags "$SUBJECT" add win-idd-subject || finish 1 "TERMINAL: could not tag $SUBJECT as a subject"
 qvm-features "$SUBJECT" os Windows
 # TIMEZONE. Without it libvirt's clock offset defaults to utc, so the emulated RTC holds TRUE UTC
 # while Windows (RealTimeIsUniversal unset, as every image here is) reads it as LOCAL - and the

@@ -41,6 +41,8 @@ log "creating $DST (class $CLASS)"
 qvm-create --class "$CLASS" --label red "$DST" || { log "FAIL: create"; exit 1; }
 # TAG IMMEDIATELY - this is the entire reason qvm-clone cannot be used. Everything below needs it.
 qvm-tags "$DST" add win-idd-testbed || { log "FAIL: tag"; exit 1; }
+# A short-cycle subject, said at creation, so rig-cleanup.sh reclaims it even as a TemplateVM.
+qvm-tags "$DST" add win-idd-subject || { log "FAIL: subject tag"; exit 1; }
 
 log "copying volumes and settings (this is the slow part)"
 python3 - "$SRC" "$DST" <<'PY' || exit 1
