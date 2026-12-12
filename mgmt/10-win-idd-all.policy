@@ -97,9 +97,10 @@ admin.vm.tag.Get                     *  win-idd-mgmt  @tag:qwt-bench            
 admin.vm.tag.List                    *  win-idd-mgmt  @tag:created-by-win-idd-mgmt  allow target=dom0
 admin.vm.tag.List                    *  win-idd-mgmt  @tag:win-idd-testbed          allow target=dom0
 admin.vm.tag.List                    *  win-idd-mgmt  @tag:qwt-bench                 allow target=dom0
-admin.vm.tag.Set                     *  win-idd-mgmt  @tag:created-by-win-idd-mgmt  allow target=dom0
-admin.vm.tag.Set                     *  win-idd-mgmt  @tag:win-idd-testbed          allow target=dom0
-admin.vm.tag.Set                     *  win-idd-mgmt  @tag:qwt-bench                 allow target=dom0
+# Only the testbed tag, and only on qubes this qube created: every grant in this file is
+# keyed on these tags, so setting them (or any tag another policy trusts) on other qubes
+# would extend all of it to them.
+admin.vm.tag.Set                     +win-idd-testbed  win-idd-mgmt  @tag:created-by-win-idd-mgmt  allow target=dom0
 admin.vm.tag.Remove                  *  win-idd-mgmt  @tag:created-by-win-idd-mgmt  allow target=dom0
 admin.vm.tag.Remove                  *  win-idd-mgmt  @tag:win-idd-testbed          allow target=dom0
 admin.vm.tag.Remove                  *  win-idd-mgmt  @tag:qwt-bench                 allow target=dom0
@@ -193,10 +194,6 @@ admin.vm.firewall.Reload             *  win-idd-mgmt  @tag:qwt-bench            
 admin.Events                         *  win-idd-mgmt  @tag:created-by-win-idd-mgmt  allow target=dom0
 admin.Events                         *  win-idd-mgmt  @tag:win-idd-testbed          allow target=dom0
 admin.Events                         *  win-idd-mgmt  @tag:qwt-bench                 allow target=dom0
-admin.vm.tag.Set                     *  win-idd-mgmt  @anyvm                        allow target=dom0
-admin.vm.tag.Remove                  *  win-idd-mgmt  @anyvm                        allow target=dom0
-admin.vm.tag.List                    *  win-idd-mgmt  @anyvm                        allow target=dom0
-admin.vm.tag.Get                     *  win-idd-mgmt  @anyvm                        allow target=dom0
 
 ## ===== the loop devices this qube exports (answer stick / install ISO) =====
 admin.vm.device.block.Available      *  win-idd-mgmt  win-idd-mgmt  allow target=dom0
