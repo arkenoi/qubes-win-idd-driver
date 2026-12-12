@@ -282,7 +282,7 @@ open(sys.argv[2], "w", encoding="utf-8").write(t)
             Halted)
                 m=$(stick_marker)
                 if [ -n "$m" ] && [ "$m" != 0 ] && [ "$m" != 10 ]; then
-                    say "QWT setup FAILED in $vm (install.cmd exit $m). From its log, on the stick:"
+                    say "QWT setup FAILED in $vm (installer exit $m - stage 1 or 2). From its log, on the stick:"
                     mcopy -n -i "$STICK_IMG" ::/qwt-install.log - 2>/dev/null | tr -d '\r' | grep -aE '\[(ERROR|FATAL)\]|=== RESULT ===' | tail -8 | clean >&2
                     exit 1
                 fi

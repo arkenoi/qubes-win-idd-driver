@@ -516,9 +516,34 @@ function Emit-Result {
     Write-Host $json
     try { Add-Content -LiteralPath $script:LogFile -Value "=== RESULT === $json" -Encoding UTF8 } catch { }
     Write-MirrorLine "=== RESULT === $json"
+    if ($Auto -and $ExitCode -notin 0, 10) { Send-FailToAnswerStick -ExitCode $ExitCode }
     exit $ExitCode
 }
 # ---- EMIT-RESULT-END
+
+# A FAILED STAGE 2 MUST REACH qwt-ng's ANSWER STICK TOO (findings/issues.md QWTNGSTAGE2SILENTFAIL). `qwt-ng create`
+# (packaging/dom0/qwt-ng) learns of a stage-1 failure from the marker payload\setup.cmd writes onto its QWTSETUP stick, and
+# of the finished install over qrexec. Stage 2 runs from the -Auto resume task, not setup.cmd, and a failure there leaves
+# no QWT and so no qrexec: dom0 waited out its whole deadline (180 min) with the qube Running and nothing said. So in a
+# stage-2 boot (testsigning active) a failing -Auto exit writes the same marker and this log onto that stick and powers
+# off; dom0's "Halted + marker" exit reports it at once. No stick (every harness path), or stage 1: nothing changes.
+function Send-FailToAnswerStick {
+    param([int]$ExitCode)
+    try {
+        if (-not (Test-TestSigningActive)) { return }   # stage 1: payload\setup.cmd reports install.cmd's exit itself
+        $vol = Get-Volume -FileSystemLabel 'QWTSETUP' -ErrorAction SilentlyContinue | Where-Object { $_.DriveLetter } | Select-Object -First 1
+        if (-not $vol) { return }
+        $stick = "$($vol.DriveLetter):\"
+        Write-Log "stage 2 failed (exit $ExitCode): reporting it on the answer stick $stick and powering off, so dom0 reads it" 'ERROR'
+        Copy-Item -LiteralPath $script:LogFile -Destination (Join-Path $stick 'qwt-install.log') -Force -ErrorAction SilentlyContinue
+        Set-Content -LiteralPath (Join-Path $stick 'qwt-result.txt') -Value "$ExitCode" -Encoding ASCII -ErrorAction Stop
+        $global:LASTEXITCODE = $null
+        try { & shutdown.exe /s /f /t 2 /c 'Qubes Windows Tools setup failed' 2>&1 | Out-Null } catch { }
+        if ($LASTEXITCODE -ne 0) { Write-Log "shutdown.exe /s /f was refused (rc '$LASTEXITCODE'): dom0 sees this failure only at its deadline" 'ERROR' }
+    } catch {
+        try { Write-Log "could not report the failure on the answer stick: $($_.Exception.Message)" 'ERROR' } catch { }
+    }
+}
 
 # ---- FAIL-PATH-BEGIN
 function Fail {
