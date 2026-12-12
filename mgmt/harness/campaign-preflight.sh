@@ -414,6 +414,13 @@ con=$("$GH_BIN" run view "$PKG" --json conclusion -q .conclusion 2>/dev/null)
 PKGSHA=$("$GH_BIN" run view "$PKG" --json headSha -q .headSha 2>/dev/null)
 [ -n "$PKGSHA" ] || die 13 "could not read the commit behind package $PKG"
 git merge-base --is-ancestor "$PKGSHA" HEAD 2>/dev/null || die 13 "${PKGSHA:0:8} is not an ancestor of HEAD"
+# THE CHECKOUT MUST BE THE COMMIT IT NAMES, SUBMODULES INCLUDED. The harness and the recorders read files from this
+# tree; on 2026-12-12 agent/ sat at 4.3.49's commit under a 4.3.50 HEAD and the acceptance record said 4.3.49.
+# `git submodule status` marks a checked-out commit that differs from the gitlink with +, an uninitialised one with -,
+# a conflict with U.
+_subs=$(git submodule status 2>&1) || die 13 "git submodule status failed: $_subs"
+_bad=$(printf '%s\n' "$_subs" | grep -E '^[-+U]')
+[ -z "$_bad" ] || die 13 "the checkout's submodules are not the commits HEAD pins - run git submodule update: $(printf '%s' "$_bad" | tr '\n' ' ')"
 # shellcheck disable=SC2086
 drift=$(git diff --name-only "$PKGSHA"..HEAD -- $PRODUCT_PATHS 2>/dev/null)
 [ -z "$drift" ] || die 13 "the product changed since the package was built: $(printf '%s' "$drift" | tr '\n' ' ')"

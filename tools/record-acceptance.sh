@@ -56,7 +56,17 @@ for r in "${RERUNS[@]}"; do [ -d "$r" ] || die "no such re-run campaign dir: $r"
 [ "${#RERUNS[@]}" -eq 0 ] || [ -n "$RERUN_REASON" ] || die "--rerun needs --rerun-reason (the record says why a failure was superseded)"
 
 cd "$(git rev-parse --show-toplevel)" || die "run from inside the repo"
-[ -n "$REL" ] || REL="$(tr -d ' \t\r\n' < agent/version)"
+# THE VERSION COMES FROM THE PACKAGE, NEVER FROM THIS CHECKOUT. It was read from agent/version here, and on
+# 2026-12-12 the checkout's agent submodule sat at 4.3.49's commit while the campaign tested a 4.3.50 ISO: the
+# record said 4.3.49 and cut-release.sh refused the build. The ISO's MANIFEST.json is the build's own word.
+if [ -z "$REL" ]; then
+  _mf=$(mktemp -d) || die "mktemp"
+  xorriso -osirrox on -indev "$ISO" -extract /MANIFEST.json "$_mf/MANIFEST.json" >/dev/null 2>&1 \
+    || { rm -rf "$_mf"; die "cannot read MANIFEST.json from $ISO (xorriso) - the release version is unprovable"; }
+  REL=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("release_version",""))' "$_mf/MANIFEST.json")
+  rm -rf "$_mf"
+  [[ "$REL" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "the ISO's MANIFEST.json gives no MAJOR.MINOR.PATCH release_version (got '$REL')"
+fi
 
 ISOSHA="$(sha256sum "$ISO" | cut -d' ' -f1)"
 
