@@ -13,7 +13,7 @@
 #
 #   * every sealed golden            <- mgmt/goldens/*.json           (the seal records on disk)
 #   * every entry fixture            <- campaign-preflight's ENTRY_FIXTURES, parsed from it
-#   * every template                 <- qvm-ls CLASS=TemplateVM, unless tagged win-idd-subject at creation
+#   * every template                 <- qvm-ls CLASS=TemplateVM, unless quick-upgrade tagged it win-idd-subject
 #   * the appvm cells' templates     <- matrix.sh's own cell_appvm arguments
 #   * dom0 and this management qube  <- never ours to touch (CLAUDE.md: off-limits)
 #   * anything RUNNING               <- refused, named, and left alone
@@ -49,7 +49,7 @@ GOLDENS_DIR="${GOLDENS_DIR:-mgmt/goldens}"
 PREFLIGHT="${PREFLIGHT:-mgmt/harness/campaign-preflight.sh}"
 MATRIX="${MATRIX:-mgmt/harness/matrix.sh}"
 TAG="${TAG:-win-idd-testbed}"
-SUBJECT_TAG=win-idd-subject   # the tag quick-upgrade.sh and clone-guest.sh put on what they create
+SUBJECT_TAG=win-idd-subject   # the tag quick-upgrade.sh puts on what it creates
 
 say(){ printf '%s %s\n' "$(date -u '+%H:%M:%S')" "$*"; }
 
@@ -73,9 +73,10 @@ if [ -r "$MATRIX" ]; then
 fi
 for k in $KEEP_EXTRA; do protected="$protected$k "; done
 
-# every TemplateVM on the rig, whatever it is called - EXCEPT a short-cycle subject. quick-upgrade.sh and
-# clone-guest.sh tag what they create $SUBJECT_TAG, and every consumer recreates it from its golden, so it is a
-# leftover like any other; goldens and the appvm cells' templates are protected above by name, tag or not.
+# every TemplateVM on the rig, whatever it is called - EXCEPT a short-cycle subject. quick-upgrade.sh tags what it
+# creates $SUBJECT_TAG (its committed consumers recreate theirs every run); a subject kept as owner data or a
+# specimen has the tag removed when it becomes one. Goldens and the appvm cells' templates are protected above by
+# name, tag or not. Read the dry run's names before --go.
 while IFS='|' read -r n c; do
   [ "$c" = TemplateVM ] || continue
   qvm-tags "$n" list 2>/dev/null | grep -qx "$SUBJECT_TAG" && continue
