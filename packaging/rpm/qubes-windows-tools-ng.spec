@@ -129,6 +129,7 @@ A NEW WINDOWS QUBE from dom0, unattended - Windows, then these tools (qwt-ng --h
   qwt-ng create <qube> --iso <[qube:]/path/to/windows.iso> [--nodefender] [--office-image ...]
   qwt-ng office-install | office-activate | office-confirm <qube> ...   Office LTSC, offline MAK
 
+BEYOND REPLACING THE LEGACY qubes-windows-tools PACKAGE (if it was installed - same ISO path),
 THIS PACKAGE CHANGED NOTHING IN dom0 AND TOUCHED NO QUBE. Two per-qube settings cannot be set
 from inside a guest, so apply them yourself to each Windows qube:
 
