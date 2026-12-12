@@ -103,6 +103,40 @@ exercised** since August 2026.
 **Hand-created qube?** Run `qvm-features <qube> vmexec 1` and `qvm-prefs <qube> qrexec_timeout 1800`
 in dom0 (on the template; AppVMs inherit), or the Qubes Update tool fails against it.
 
+### New in 4.3.50: a Windows qube, QWT and Office from dom0 commands
+
+The RPM now ships `qwt-ng`, a dom0 command that builds a whole Windows qube with nothing typed in the guest:
+
+```
+qwt-ng create win11 --iso /home/user/Win11_English_x64.iso            # Windows + QWT, unattended
+qwt-ng create win11 --iso work:/home/user/Win11.iso --nodefender \
+       --office-image work:/home/user/ltsc2024.img                     # + Defender off, + Office LTSC
+qwt-ng office-activate win11 --key-file /home/user/office-mak.txt     # installs your MAK, prints the installation ID
+qwt-ng office-confirm win11 <last 5 characters of the key>   # asks for the confirmation ID, activates offline
+qwt-ng office-status win11
+```
+
+* **`create`** makes a StandaloneVM (or `--class TemplateVM`), installs Windows from the ISO with an answer file,
+  then installs QWT from this package's ISO (`/usr/lib/qubes/qubes-windows-tools.iso`), and Office when
+  `--office-image` is given. Every step's success or failure is reported in dom0 - a failed installer stage,
+  either stage, ends the command with its log lines instead of waiting out the deadline. About 18 min without
+  Office, about 24 with it, on our rig. `qwt-ng --help` lists the options (memory, disk sizes, locale, user, password).
+* **Files only, nothing fetched.** dom0 has no network: the Windows ISO and the Office image come in as files,
+  from dom0 or from another qube (`qube:/path`, looped there, read-only, never copied into dom0).
+* **Office image.** Build it in a Linux qube with a network with the shipped
+  `/usr/share/qubes-windows-tools-ng/office-stage.sh` (copy it there with `qvm-copy-to-vm`):
+  `office-stage.sh /home/user/ltsc2024.img PerpetualVL2024 <version> en-us x64`. It uses Microsoft's own
+  file list and checks every file's published hash.
+* **Activation with a MAK, offline.** The key goes in as a dom0 file, is copied into the guest and deleted there
+  on first read - never on a command line. Office prints its installation ID; enter it at Microsoft's
+  activation service, then run `office-confirm` with the key's last 5 characters and type the 48-digit confirmation ID at its prompt.
+* **Defender.** `--nodefender` (or `install.cmd /nodefender` by hand) switches Microsoft Defender's real-time
+  protection off and checks that it is off. Windows refuses this while Tamper Protection is on, which is the
+  default on retail Windows 11: the installer then stops before changing anything and says so.
+
+**The installer has a window.** Run `install.cmd` by hand and a setup window explains each step and shows its
+progress; switches still run it in a console, and `/auto` stays unattended.
+
 **Earlier releases** (details on the [releases page](https://github.com/arkenoi/qubes-win-idd-driver/releases)):
 * 4.3.48 — dom0's notifications free the guest's banner slot, reminders keep their buttons, a toast's text box takes your typing, a broken qrexec pipe tells dom0.
 * 4.3.47 — stacked notifications in seamless mode, dom0's close on Start and Search, a notification bridge that reports its own ends.
