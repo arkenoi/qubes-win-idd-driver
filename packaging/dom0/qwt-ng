@@ -156,7 +156,8 @@ DISP="" STICK_DVM="" STICK_IN=""
 disp_cleanup() {
     [ -n "$STICK_IN" ] && rm -rf "$STICK_IN"
     # Only dom0 creates one; elsewhere a kill on the unused name would be an Admin call dom0 refuses - and logs.
-    [ -n "$DISP" ] && [ "$SELF" = dom0 ] || return 0; qvm-kill "$DISP" >/dev/null 2>&1; qvm-remove -f "$DISP" >/dev/null 2>&1
+    [ -n "$DISP" ] && [ "$SELF" = dom0 ] || return 0; qvm-kill "$DISP" >/dev/null 2>&1
+    qvm-remove -f "$DISP" >/dev/null 2>&1 || say "could not remove the temporary qube $DISP: remove it with qvm-remove $DISP"
 }
 stick_run() {   # stick_run build <dir> | stick_run read <image> - stick.sh in a fresh disposable; its stdout is ours
     local mode=$1 arg=$2 dvm remote rc
@@ -188,7 +189,7 @@ fetch_run() {   # fetch_run <mode> <dom0 file> <arg>... - fetch.sh's stdout beco
         && cp "$GETWIN" "$in/get-win-iso.sh" || die "could not stage the download inputs"
     mkdir -p "$MEDIA" || die "mkdir $MEDIA"; rm -f "$out.part"
     if [ "$SELF" != dom0 ]; then   # a qube driving the Admin API (a test): right here, as this user
-        mkdir -p "$MEDIA/tmp"; ( cd "$in" && TMPDIR=$MEDIA/tmp bash fetch.sh "$mode" args ) > "$out.part"; rc=$?
+        mkdir -p "$MEDIA/tmp"; ( cd "$in" && TMPDIR=$MEDIA/tmp bash fetch.sh "$mode" args ) | head -c 17179869184 > "$out.part"; rc=$?
     else
         # A temporary AppVM of the disposable template's template, not a DispVM: an ISO rebuild needs ~10 GiB of
         # scratch, so its private volume is grown before it first starts. Default netvm; removed on every exit.
@@ -199,7 +200,8 @@ fetch_run() {   # fetch_run <mode> <dom0 file> <arg>... - fetch.sh's stdout beco
         qvm-create --class AppVM --template "$tpl" --label red "$DISP" >/dev/null 2>&1 || die "could not create a download qube from $tpl"
         qvm-volume extend "$DISP:private" 30GiB >/dev/null || die "could not grow the private volume of $DISP"
         tar -C "$in" -cf - . | qvm-run -q --pass-io --no-gui -u root "$DISP" \
-            'd=$(mktemp -d /home/user/qwtng.XXXXXX) && tar -C "$d" -xf - && cd "$d" && TMPDIR="$d" bash fetch.sh '"$mode"' args' > "$out.part"
+            'd=$(mktemp -d /home/user/qwtng.XXXXXX) && tar -C "$d" -xf - && cd "$d" && TMPDIR="$d" bash fetch.sh '"$mode"' args' \
+            | head -c 17179869184 > "$out.part"   # bounded: the qube's output is untrusted and dom0's disk is small
         rc=$?
     fi
     disp_cleanup; DISP="" STICK_IN=""
@@ -207,10 +209,13 @@ fetch_run() {   # fetch_run <mode> <dom0 file> <arg>... - fetch.sh's stdout beco
     [ "$rc" = 0 ] && [ -s "$out.part" ] || { rm -f "$out.part"; die "the download failed (exit $rc) - its lines are above"; }
     mv "$out.part" "$out"
 }
-media_room() {   # media_room <GiB> - refuse before a download that the media cache's filesystem cannot hold
+media_room() {   # media_room <GiB in dom0> <GiB elsewhere> - refuse a download the media cache cannot hold
+    # In dom0 only the finished file lands here (the download qube holds the scratch); elsewhere fetch.sh's scratch
+    # (the ESD and the unpacked tree) is on this filesystem too.
+    local need=$1; [ "$SELF" = dom0 ] || need=$2
     mkdir -p "$MEDIA" || die "mkdir $MEDIA"
     local free; free=$(df -P -k "$MEDIA" | awk 'NR==2 {print int($4 / 1048576)}')
-    [ "${free:-0}" -ge "$1" ] || die "$MEDIA has ${free:-0} GiB free; this download needs $1 GiB (give --iso / --office-image instead, or make room)"
+    [ "${free:-0}" -ge "$need" ] || die "$MEDIA has ${free:-0} GiB free; this download needs $need GiB (give --iso / --office-image instead, or make room)"
 }
 install_result() {   # ok | pending | <error>, from the last "=== RESULT ===" line of C:\qwt-improved-install.log
     # Stage 1 ends in an ok RESULT too, and the qube then continues in stage 2: only an ok stage-2 RESULT is done.
@@ -225,7 +230,7 @@ install_result() {   # ok | pending | <error>, from the last "=== RESULT ===" li
 cmd_create() {
     local vm="" iso="" image="Windows 11 Pro" locale=en-US kbd="" user=user pwfile="" class=StandaloneVM label=black
     local mem=4096 vcpus=2 root=64 private=20 nodef=0 qwtiso=$QWT_ISO_DEFAULT flags="" office="" oprod=ProPlus2024Volume olang=en-us
-    local key="" netvm="" tags=() timeout=180 pw="" wsrc=mct wlang=English getoffice=0 refresh=0
+    local key="" netvm="" tags=() timeout=180 pw="" wsrc=mct wlang="" getoffice=0 refresh=0
     vm=${1:-}; [ -n "$vm" ] && [ "${vm#-}" = "$vm" ] || die "usage: $PROG create <qube> [options] ($PROG --help)"; shift
     while [ $# -gt 0 ]; do
         case "$1" in
@@ -265,7 +270,11 @@ cmd_create() {
     qvm-check -q "$vm" >/dev/null 2>&1 && die "a qube named $vm already exists"
     case "$iso" in /*) [ -f "$iso" ] || die "no such file: $iso" ;; esac
     [ -f "$qwtiso" ] || die "no QWT ISO at $qwtiso"
-    [[ "$wlang" =~ ^[A-Za-z\ \(\)]+$ ]] || die "--windows-language: a language name as Microsoft's download page lists it, e.g. English"
+    # The download page names languages in words, not codes: English is assumed only for en-US, never guessed.
+    if [ "$wsrc" = web ] && [ -z "$wlang" ]; then
+        [ "$locale" = en-US ] && wlang=English || die "--windows-source web with --locale $locale: name the language as Microsoft's download page lists it, --windows-language (e.g. German)"
+    fi
+    [ -z "$wlang" ] || [[ "$wlang" =~ ^[A-Za-z\ \(\)]+$ ]] || die "--windows-language: a language name as Microsoft's download page lists it, e.g. English"
     # Nothing given, nothing picked: what is not there is fetched (fetch.sh) in a temporary networked qube and kept in
     # dom0's media cache, reused by the next create until --refresh-media. The Windows install media is Microsoft's,
     # one language - the locale's, which Setup needs the answers in anyway.
@@ -275,7 +284,7 @@ cmd_create() {
         local ll; ll=$(printf '%s' "$locale" | tr A-Z a-z)
         iso=$MEDIA/windows11-$wsrc-$ll.iso
         if [ "$refresh" = 1 ] || [ ! -s "$iso" ]; then
-            media_room 16
+            media_room 7 16
             say "fetching Windows 11 ($([ "$wsrc" = mct ] && echo "Microsoft's Media Creation Tool catalog" || echo "Microsoft's download page")) into $iso - about 5 GB, this takes a while"
             fetch_run "windows-$wsrc" "$iso" "$([ "$wsrc" = mct ] && echo "$ll" || echo "$wlang")" "$image"
         else say "Windows install media: $iso (fetched earlier; --refresh-media fetches it again)"; fi
@@ -286,7 +295,7 @@ cmd_create() {
     if [ "$getoffice" = 1 ]; then
         office=$MEDIA/office-PerpetualVL2024-$olang-x64.img
         if [ "$refresh" = 1 ] || [ ! -s "$office" ]; then
-            media_room 8
+            media_room 5 8
             say "fetching Office LTSC 2024 ($olang, the newest version Microsoft lists) into $office"
             fetch_run office "$office" PerpetualVL2024 "$olang" x64 ""
         else say "Office image: $office (fetched earlier; --refresh-media fetches it again)"; fi
@@ -496,7 +505,7 @@ create options:
   --windows-source mct|web where to fetch it: the Media Creation Tool catalog (its build trails the website's, which
                            Windows Update brings current) or Microsoft's download page (current build; Microsoft
                            bans an address for a day after a few requests)                                 [mct]
-  --windows-language NAME  the download page's name for the --locale language (web only)           [English]
+  --windows-language NAME  the download page's name for the --locale language (web only)  [English for en-US]
   --refresh-media          fetch Windows (and Office) again even if the cache has them
   --image-name NAME        the image to install, exactly as on the media   [Windows 11 Pro]
   --locale ll-CC           MUST be the media's language, or Setup ignores the answers     [en-US]

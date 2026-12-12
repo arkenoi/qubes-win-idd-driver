@@ -130,8 +130,10 @@ qwt-ng office-status win11
   newest version Microsoft lists, every file checked against Microsoft's published hash. dom0 has no network: the
   download runs in a temporary qube with one, made from your disposable template's template and removed
   afterwards. The files stay in dom0's `~/.cache/qwt-ng/media` and the next `create` reuses them
-  (`--refresh-media` fetches them again). The catalog's Windows build trails the website's; Windows Update
-  brings it current.
+  (`--refresh-media` fetches them again). The catalog's Windows build trails the website's; dom0's Qubes
+  Update tool brings it current (see *Windows updates* below - no netvm needed). Microsoft changes its download
+  page's protocol from time to time; when `--windows-source web` fails, the default route still works.
+  dom0 needs about 7 GiB free for Windows and 5 GiB for Office in that cache.
 * **Or your own files.** `--iso` and `--office-image` take files from dom0 or from another qube (`qube:/path`,
   looped there, read-only, never copied into dom0). An Office image is built by the shipped
   `/usr/share/qubes-windows-tools-ng/office-stage.sh` in a Linux qube with a network.
