@@ -78,6 +78,17 @@
         ]
       },
       {
+        "matcher": "Edit|Write|MultiEdit|Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$CLAUDE_PROJECT_DIR/tools/hooks/locale-text-gate.py\"",
+            "timeout": 15,
+            "statusMessage": "Checking for locale-dependent text matching"
+          }
+        ]
+      },
+      {
         "matcher": "AskUserQuestion|ExitPlanMode",
         "hooks": [
           {
@@ -192,6 +203,16 @@
         "hooks": [
           {
             "type": "command",
+            "command": "bash \"$CLAUDE_PROJECT_DIR/tools/hooks/advisor-on-stop-gate.sh\"",
+            "timeout": 15,
+            "statusMessage": "Checking the advisor gave a second opinion before this stop"
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
             "command": "bash \"$CLAUDE_PROJECT_DIR/tools/hooks/image-read-gate.sh\"",
             "timeout": 15,
             "statusMessage": "Checking an image was opened before handing image reading to a person"
@@ -201,6 +222,23 @@
     ]
   },
   "permissions": {
+    "allow": [
+      "Bash(qvm-check *)",
+      "Bash(mgmt/golden.sh verify *)",
+      "Bash(mgmt/golden.sh list)",
+      "Bash(qvm-volume info *)",
+      "Bash(mdir *)",
+      "Bash(losetup -l *)",
+      "Bash(qvm-tags * list)",
+      "Bash(qubesdb-read *)",
+      "Bash(7z l *)",
+      "Bash(isoinfo *)",
+      "Bash(journalctl *)",
+      "Bash(mtype *)",
+      "Bash(/home/user/xerj-data/bin/xerj-check status)",
+      "mcp__plugin_microsoft-docs_microsoft-learn__microsoft_docs_search",
+      "mcp__plugin_microsoft-docs_microsoft-learn__microsoft_docs_fetch"
+    ],
     "deny": [
       "Bash(git add -A*)",
       "Bash(git add --all*)",
