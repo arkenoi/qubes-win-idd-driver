@@ -59,12 +59,15 @@ admin.vm.property.Set *  $DEV  @tag:win-idd-testbed  allow target=dom0
 admin.vm.Console      *  @adminvm  @tag:win-idd-testbed  allow target=dom0
 admin.vm.Console      *  $DEV      @tag:win-idd-testbed  allow target=dom0
 
-# Let the dev qube tag/untag qubes itself, so a newly created test qube can be
-# admitted to the testbed without another dom0 visit. Deliberately NOT restricted
-# to the tag (a qube cannot yet carry the tag it is about to be given).
-admin.vm.tag.Set      *  $DEV  @anyvm  allow target=dom0
-admin.vm.tag.Remove   *  $DEV  @anyvm  allow target=dom0
-admin.vm.tag.List     *  $DEV  @anyvm  allow target=dom0
+# Let the dev qube admit the qubes IT CREATED to the testbed without another dom0 visit.
+# Qubes tags those created-by-$DEV, a tag no qube can set. Every rule above and every
+# local.Win* service is gated on win-idd-testbed, so letting $DEV set that tag on any qube
+# would give it VMShell and property.Set on every qube. Tag other qubes from dom0 with
+# this script's arguments.
+admin.vm.tag.Set      +win-idd-testbed  $DEV  @tag:created-by-$DEV  allow target=dom0
+admin.vm.tag.Remove   +win-idd-testbed  $DEV  @tag:win-idd-testbed  allow target=dom0
+admin.vm.tag.List     *                 $DEV  @tag:created-by-$DEV  allow target=dom0
+admin.vm.tag.List     *                 $DEV  @tag:win-idd-testbed  allow target=dom0
 
 # dom0 helper services already installed by 04/07/10-install-*.sh. The services
 # themselves resolve their target from the qrexec argument, so a tag-scoped rule
