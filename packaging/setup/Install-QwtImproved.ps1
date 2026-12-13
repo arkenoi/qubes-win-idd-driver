@@ -6774,12 +6774,61 @@ function Set-QwtPrivacyDefaults {
     } else {
         $want = [bool]$DisableStartMenu
         if ($want -ne (& $denied)) {
-            & takeown.exe /f $smeh /a *> $null
-            if ($LASTEXITCODE) { Fail "Start menu: taking ownership of $smeh failed (rc=$LASTEXITCODE). Not continuing." }
-            if ($want) { & icacls.exe $smeh /deny '*S-1-1-0:(X)' *> $null } else { & icacls.exe $smeh /remove:d '*S-1-1-0' *> $null }
-            $rcAcl = $LASTEXITCODE
-            & icacls.exe $smeh /setowner '*S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464' *> $null   # NT SERVICE\TrustedInstaller
-            if ($rcAcl -or $LASTEXITCODE) { Fail "Start menu: icacls on $smeh failed (acl rc=$rcAcl, owner rc=$LASTEXITCODE). Not continuing." }
+            # PUTTING THE OWNER BACK NEEDS TWO PRIVILEGES ENABLED. icacls /setowner to TrustedInstaller was refused "Access
+            # is denied" as SYSTEM (win11r-sct3, 2026-12-13): the owner Administrators holds WRITE_DAC, not WRITE_OWNER, and
+            # naming an owner other than yourself takes SeRestorePrivilege. SYSTEM holds both privileges, disabled; they are
+            # enabled in this process and icacls, a child, inherits the token as it stands. Same shape as EnablePriv in
+            # guest/sup-goingdown-latch.ps1, which is not packaged with the installer.
+            if (-not ('QwtTokenPriv' -as [type])) {
+                Add-Type @'
+using System; using System.Runtime.InteropServices;
+public static class QwtTokenPriv {
+    [StructLayout(LayoutKind.Sequential, Pack = 4)]
+    struct TOKEN_PRIVILEGES { public uint Count; public long Luid; public uint Attributes; }
+    [DllImport("kernel32.dll")] static extern IntPtr GetCurrentProcess();
+    [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
+    [DllImport("advapi32.dll", SetLastError = true)] static extern bool OpenProcessToken(IntPtr proc, uint acc, out IntPtr tok);
+    [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern bool LookupPrivilegeValueW(string sys, string name, out long luid);
+    [DllImport("advapi32.dll", SetLastError = true)]
+    static extern bool AdjustTokenPrivileges(IntPtr tok, bool disableAll, ref TOKEN_PRIVILEGES newState, uint len, IntPtr prev, IntPtr retLen);
+    // 0 on success, else the Win32 error. AdjustTokenPrivileges returns true while assigning nothing
+    // (ERROR_NOT_ALL_ASSIGNED, 1300), so the last error is read on a true return too.
+    public static int EnablePriv(string name) {
+        IntPtr tok;
+        if (!OpenProcessToken(GetCurrentProcess(), 0x0028u /* ADJUST_PRIVILEGES | QUERY */, out tok)) return Marshal.GetLastWin32Error();
+        try {
+            long luid;
+            if (!LookupPrivilegeValueW(null, name, out luid)) return Marshal.GetLastWin32Error();
+            TOKEN_PRIVILEGES tp = new TOKEN_PRIVILEGES(); tp.Count = 1; tp.Luid = luid; tp.Attributes = 0x00000002u; // ENABLED
+            if (!AdjustTokenPrivileges(tok, false, ref tp, (uint)Marshal.SizeOf(tp), IntPtr.Zero, IntPtr.Zero)) return Marshal.GetLastWin32Error();
+            return Marshal.GetLastWin32Error();
+        } finally { CloseHandle(tok); }
+    }
+}
+'@
+            }
+            foreach ($p in 'SeTakeOwnershipPrivilege', 'SeRestorePrivilege') {
+                $e = [QwtTokenPriv]::EnablePriv($p)
+                if ($e) { Fail "Start menu: $p could not be enabled (Win32 error $e). Not continuing." }
+            }
+            # Judged by exit code, never by the stream: under ErrorActionPreference 'Stop' Windows PowerShell 5.1 turns a
+            # native tool's stderr into a terminating error (what stopped sct3 before the rc check), and the tool's own
+            # words go into the Fail message.
+            $prevEap = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+            try {
+                $steps = @(@('takeown.exe', @('/f', $smeh, '/a')),
+                           @('icacls.exe', $(if ($want) { @($smeh, '/deny', '*S-1-1-0:(X)') } else { @($smeh, '/remove:d', '*S-1-1-0') })),
+                           @('icacls.exe', @($smeh, '/setowner', '*S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464')))   # NT SERVICE\TrustedInstaller
+                foreach ($s in $steps) {
+                    $global:LASTEXITCODE = $null
+                    $out = (& $s[0] @($s[1]) 2>&1 | ForEach-Object { "$_" }) -join ' '
+                    if ($LASTEXITCODE -ne 0) {
+                        $ErrorActionPreference = $prevEap
+                        Fail "Start menu: $($s[0]) $($s[1] -join ' ') failed (rc=$LASTEXITCODE): $out Not continuing."
+                    }
+                }
+            } finally { $ErrorActionPreference = $prevEap }
             # A Start already running stays until the shell next starts it - the next sign-in - and that start is refused.
         }
         if ($want -ne (& $denied)) { Fail "Start menu: the deny entry on $smeh reads back $(-not $want), wanted $want. Not continuing." }
