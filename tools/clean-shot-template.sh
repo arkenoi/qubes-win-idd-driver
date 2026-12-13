@@ -82,7 +82,7 @@ BEFORE=$(./tools/qtest pushrun guest/wu-verify-installed.ps1 2>&1 | sed -n '/===
 echo "  $BEFORE"
 
 el; echo "running dom0's update sequence"
-python3 -u tools/replay-dom0-update.py "$TPL" --with-entrypoint 2>&1 | sed 's/^/  /'
+python3 -u tools/replay-dom0-update.py "$TPL" --with-entrypoint --entrypoint-as-system 2>&1 | sed 's/^/  /'
 
 el; echo "waiting for the template to shut ITSELF down"
 for i in $(seq 1 40); do

@@ -319,7 +319,7 @@ for r in $(seq 1 "$ROUNDS"); do
   # feeding it the accumulator reports every identity the golden ever resolved as an oscillation.
   guest_file 'C:\ProgramData\Qubes\update-status.json' > "$RD/update-status-before.json"
 
-  log "round $r: driving a pass the Qube Manager way (replay-dom0-update.py --with-entrypoint)"
+  log "round $r: driving a pass the Qube Manager way (replay-dom0-update.py --with-entrypoint --entrypoint-as-system)"
   # A FIRST PASS ON AN UN-UPDATED TEMPLATE IS NOT AN HOUR'S WORK. Measured 2026-09-21 on
   # win11de-ctld: this returned rc=124 - killed, not finished - while the guest was still
   # installing a 4.4 GB cumulative it had already downloaded. The guest-side task survives the
@@ -333,7 +333,9 @@ for r in $(seq 1 "$ROUNDS"); do
   # product fail - so while the replay runs, the guest's update task and status file are probed, and a pass that is not Running
   # while its status has stood still, unfinished, for WU_LIVE_HOLD_S ends the round as DEAD. The guest is left exactly as it
   # is, to be interrogated, like a stall.
-  timeout -k 20 "${WU_REPLAY_TIMEOUT:-10800}" python3 -u tools/replay-dom0-update.py "$VM" --with-entrypoint \
+  # --entrypoint-as-system: dom0 runs the entrypoint as root = LocalSystem on Windows; as this qube's default user the
+  # step cannot start the updater task on a UAC-on guest (findings/issues.md REPLAYRUNSASDEFAULTUSER).
+  timeout -k 20 "${WU_REPLAY_TIMEOUT:-10800}" python3 -u tools/replay-dom0-update.py "$VM" --with-entrypoint --entrypoint-as-system \
       > "$RD/replay.out" 2>&1 &
   rpid=$!
   # A probe that gets NO answer is missing data, never a verdict - but three in a row while the replay still runs is how the P1

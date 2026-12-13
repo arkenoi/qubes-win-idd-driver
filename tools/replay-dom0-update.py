@@ -26,7 +26,7 @@ from qubesadmin.utils import encode_for_vmexec  # noqa: E402
 # tagged. A tool that drives a guest must be told which guest; lint L10 says exactly this for the
 # shell harnesses and this file is python, so the rule did not reach it.
 if len(sys.argv) < 2 or sys.argv[1].startswith("-"):
-    sys.exit("usage: %s <vm> [--no-vmexec] [--with-entrypoint]\n"
+    sys.exit("usage: %s <vm> [--no-vmexec] [--with-entrypoint [--entrypoint-as-system]]\n"
              "       name the target guest explicitly - this drives a REAL update sequence against it"
              % sys.argv[0])
 VM = sys.argv[1]
@@ -109,9 +109,19 @@ if "--with-entrypoint" in sys.argv:
     # The bound sits ABOVE the guest handler's own 2 h tail (guest/wu-update.ps1), so the handler always answers first. It was
     # 3600 s, under the handler's 2 h: a pass longer than an hour made this script die in a TimeoutExpired traceback with no
     # [entrypoint] line at all, which no caller's check recognised. A timeout here is now a reported, UNEXPECTED step.
+    # --entrypoint-as-system: dom0 runs this step as user="root" (vmupdate qube_connection.py), which the Windows
+    # qrexec agent maps to LocalSystem; a qubes.VMExec call from a VM cannot name a user and runs as the qube's
+    # default_user - on a UAC-on guest a filtered token that cannot start the updater's SYSTEM task (rc=1, measured
+    # 2026-12-13 on win11r-sc6). qubes.VMShell from this qube runs as SYSTEM (policy), so the step goes there, to the
+    # same shim VMExec.ps1 hands it to, with the same argv. Not reproduced: VMExec.ps1's own audit line.
+    ep = ["/usr/bin/python3", WORKDIR + "agent/entrypoint.py", "--log", "INFO"]
     try:
-        rc, out, err = vmexec(["/usr/bin/python3", WORKDIR + "agent/entrypoint.py",
-                               "--log", "INFO"], timeout=7800)
+        if "--entrypoint-as-system" in sys.argv:
+            rc, out, err = vmshell('if not defined QUBES_TOOLS (echo QUBES_TOOLS unset 1>&2 & cmd /c exit 2) else '
+                                   'powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File '
+                                   '"%QUBES_TOOLS%\\qubes-rpc-services\\vmupdate-shim.ps1" ' + " ".join(ep), timeout=7800)
+        else:
+            rc, out, err = vmexec(ep, timeout=7800)
     except subprocess.TimeoutExpired as e:
         rc, out, err = "TIMEOUT", (e.stdout or b""), (e.stderr or b"")
     # 0 = updated, 100 = nothing to do, 1 = a KB failed. All three are correct protocol
