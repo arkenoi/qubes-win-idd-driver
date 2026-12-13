@@ -2213,8 +2213,8 @@ function Stop-QwtUpdateTasks {
     # 2026-12-13 (precheck run 3, upgrade from 4.3.29): this block ran only at pre-msiexec, 3 s AFTER QrexecAgent was stopped;
     # the old boot scan had started meanwhile, reached its proxy step at 20:39:31 and started a relay at 20:39:32 whose
     # qubes.UpdatesProxy calls failed against the stopped agent (12 "open agent pipe failed" lines) and which then held
-    # 127.0.0.1:8082 through the updater deploy (QWTRELAYBUSY, the qube kept no updater). Stage 2 began 38 s before that scan
-    # started. So stage 2 calls this first (Jev 0.85), and pre-msiexec calls it again: idempotent - /end on a task with no
+    # 127.0.0.1:8082 through the updater deploy (QWTRELAYBUSY, the qube kept no updater). STEP stage2 was at 20:38:35, 56 s before
+    # that scan's record; Disable-QwtDefender and Set-QwtPrivacyDefaults then took 29 s. So stage 2 calls this first, before them (Jev 0.85), and pre-msiexec calls it again: idempotent - /end on a task with no
     # instance and /disable on a disabled task both return 0 - and the deploy and the Fail path re-enable what it disabled.
     param([string]$Site, [switch]$Record)
     # ---- UPDTASKPRESTOP-BEGIN  (region markers; its offline suite was deleted 2026-11-26 when QubesUpdatesRelay joined the list)
@@ -5514,52 +5514,55 @@ function Invoke-Stage2 {
         $script:Result.detail.autologon = 'unverified'
     }
 
-    # --- consumer-nag silencer (same switch as the HW-accel tweak) ----------------------
-    if (-not $NoAppTweaks) {
-        $quiet = Join-Path $Root 'quiet-desktop.ps1'
-        if (Test-Path -LiteralPath $quiet) {
-            Write-Log 'silencing consumer nags (OneDrive reminder, Spotlight, OOBE prompts)'
-            try {
-                $qo = & $quiet 2>&1
-                $trailer = @($qo) | Where-Object { $_ -match '=== RESULT === changed=(\d+) failed=(\d+)' } | Select-Object -Last 1
-                if ($trailer -match 'changed=(\d+) failed=(\d+)') {
-                    $script:Result.detail.quiet_desktop = "changed=$($Matches[1]) failed=$($Matches[2])"
-                } else { $script:Result.detail.quiet_desktop = 'ran, no result trailer' }
-            } catch {
-                Write-Log "consumer-nag silencer failed: $($_.Exception.Message) (non-fatal)" 'WARN'
-                $script:Result.detail.quiet_desktop = "error: $($_.Exception.Message)"
-            }
+    # --- consumer-nag and privacy silencer: EVERY install, whatever /noapptweaks says ------------------------------------
+    # Until 2026-12-13 this sat behind /noapptweaks, the switch every document and the setup window describe as the GPU
+    # tweak ("Make applications draw in software"), and this script carries the owner's default-on Bing-off and Start
+    # Recommended-off (12-13). Unticking a GPU option brought both back. /startmenuweb, read by the script itself, is the
+    # opt-in that leaves them; /noapptweaks gates only the HW-accel tweak above.
+    $quiet = Join-Path $Root 'quiet-desktop.ps1'
+    if (Test-Path -LiteralPath $quiet) {
+        Write-Log 'silencing consumer nags (OneDrive reminder, Spotlight, OOBE prompts)'
+        try {
+            $qo = & $quiet 2>&1
+            $trailer = @($qo) | Where-Object { $_ -match '=== RESULT === changed=(\d+) failed=(\d+)' } | Select-Object -Last 1
+            if ($trailer -match 'changed=(\d+) failed=(\d+)') {
+                $script:Result.detail.quiet_desktop = "changed=$($Matches[1]) failed=$($Matches[2])"
+            } else { $script:Result.detail.quiet_desktop = 'ran, no result trailer' }
+        } catch {
+            Write-Log "consumer-nag silencer failed: $($_.Exception.Message) (non-fatal)" 'WARN'
+            $script:Result.detail.quiet_desktop = "error: $($_.Exception.Message)"
+        }
 
-            # RE-ASSERT AT EVERY BOOT, and keep a persistent copy to re-assert FROM.
-            #
-            # Running this once at install time is not enough, for two reasons that both bite in
-            # normal use:
-            #   * a feature update rewrites consumer surface - the same reason the autologon guard
-            #     exists - so a qube that was quiet before 24H2 -> 25H2 is chatty after it;
-            #   * this is a TEMPLATE. Its AppVMs get fresh user profiles, and the per-user half of
-            #     these settings (File Explorer sync-provider adverts, ContentDeliveryManager) is
-            #     written per profile. quiet-desktop.ps1 covers existing profiles and the Default
-            #     hive, but only for profiles that exist WHEN IT RUNS.
-            # The installer runs the script straight out of the setup payload, which does not
-            # survive, so a persistent copy is a prerequisite rather than a nicety.
-            try {
-                $qBin = Join-Path $script:DefaultBinDir 'quiet-desktop.ps1'
-                New-Item -ItemType Directory -Force (Split-Path $qBin) | Out-Null
-                # ITS LOG SINK FIRST (docs/ADR-logging.md): the guard exits 1 at every boot without log.ps1 beside
-                # it, so with none in the payload nothing is placed or registered, and a guard an earlier install
-                # registered keeps its own copy.
-                $qSink = Join-Path $Root 'log.ps1'
-                if (-not (Test-Path -LiteralPath $qSink)) { throw "log.ps1 is not in the payload ($qSink)" }
-                $qSinkBin = Join-Path (Split-Path $qBin) 'log.ps1'
-                if (-not ((Test-Path -LiteralPath $qSinkBin) -and
-                          (Get-FileHash -LiteralPath $qSinkBin).Hash -eq (Get-FileHash -LiteralPath $qSink).Hash)) {
-                    Copy-Item -LiteralPath $qSink -Destination $qSinkBin -Force
-                }
-                Copy-Item -LiteralPath $quiet -Destination $qBin -Force
-                # PT2H, the update tasks' bound: the guard's work takes seconds, so only a hang reaches the limit, and
-                # its stop (event 329) is what the death reporter tells dom0. PT5M was reached by PowerShell's own start
-                # on a slow boot.
-                $qXml = @"
+        # RE-ASSERT AT EVERY BOOT, and keep a persistent copy to re-assert FROM.
+        #
+        # Running this once at install time is not enough, for two reasons that both bite in
+        # normal use:
+        #   * a feature update rewrites consumer surface - the same reason the autologon guard
+        #     exists - so a qube that was quiet before 24H2 -> 25H2 is chatty after it;
+        #   * this is a TEMPLATE. Its AppVMs get fresh user profiles, and the per-user half of
+        #     these settings (File Explorer sync-provider adverts, ContentDeliveryManager) is
+        #     written per profile. quiet-desktop.ps1 covers existing profiles and the Default
+        #     hive, but only for profiles that exist WHEN IT RUNS.
+        # The installer runs the script straight out of the setup payload, which does not
+        # survive, so a persistent copy is a prerequisite rather than a nicety.
+        try {
+            $qBin = Join-Path $script:DefaultBinDir 'quiet-desktop.ps1'
+            New-Item -ItemType Directory -Force (Split-Path $qBin) | Out-Null
+            # ITS LOG SINK FIRST (docs/ADR-logging.md): the guard exits 1 at every boot without log.ps1 beside
+            # it, so with none in the payload nothing is placed or registered, and a guard an earlier install
+            # registered keeps its own copy.
+            $qSink = Join-Path $Root 'log.ps1'
+            if (-not (Test-Path -LiteralPath $qSink)) { throw "log.ps1 is not in the payload ($qSink)" }
+            $qSinkBin = Join-Path (Split-Path $qBin) 'log.ps1'
+            if (-not ((Test-Path -LiteralPath $qSinkBin) -and
+                      (Get-FileHash -LiteralPath $qSinkBin).Hash -eq (Get-FileHash -LiteralPath $qSink).Hash)) {
+                Copy-Item -LiteralPath $qSink -Destination $qSinkBin -Force
+            }
+            Copy-Item -LiteralPath $quiet -Destination $qBin -Force
+            # PT2H, the update tasks' bound: the guard's work takes seconds, so only a hang reaches the limit, and
+            # its stop (event 329) is what the death reporter tells dom0. PT5M was reached by PowerShell's own start
+            # on a slow boot.
+            $qXml = @"
 <?xml version="1.0" encoding="UTF-16"?>
 <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
   <RegistrationInfo><Description>QWT-NG: re-assert the consumer-nag policies at boot (feature updates and new user profiles undo them)</Description></RegistrationInfo>
@@ -5576,17 +5579,16 @@ function Invoke-Stage2 {
   <Actions Context="Author"><Exec><Command>powershell.exe</Command><Arguments>-NoProfile -ExecutionPolicy Bypass -File "$qBin"</Arguments></Exec></Actions>
 </Task>
 "@
-                $qf = Join-Path $env:TEMP 'qubes-quiet-desktop.xml'
-                [IO.File]::WriteAllText($qf, $qXml, [Text.Encoding]::Unicode)
-                $qr = & schtasks /create /tn QubesQuietDesktopGuard /xml "$qf" /f 2>&1
-                Write-Log ("quiet-desktop boot guard rc=$LASTEXITCODE : " + ($qr -join ' '))
-                $script:Result.detail.quiet_desktop_guard = "rc=$LASTEXITCODE"
-            } catch {
-                Write-Log "quiet-desktop boot guard failed: $($_.Exception.Message) (non-fatal)" 'WARN'
-                $script:Result.detail.quiet_desktop_guard = "error: $($_.Exception.Message)"
-            }
+            $qf = Join-Path $env:TEMP 'qubes-quiet-desktop.xml'
+            [IO.File]::WriteAllText($qf, $qXml, [Text.Encoding]::Unicode)
+            $qr = & schtasks /create /tn QubesQuietDesktopGuard /xml "$qf" /f 2>&1
+            Write-Log ("quiet-desktop boot guard rc=$LASTEXITCODE : " + ($qr -join ' '))
+            $script:Result.detail.quiet_desktop_guard = "rc=$LASTEXITCODE"
+        } catch {
+            Write-Log "quiet-desktop boot guard failed: $($_.Exception.Message) (non-fatal)" 'WARN'
+            $script:Result.detail.quiet_desktop_guard = "error: $($_.Exception.Message)"
         }
-    } else { $script:Result.detail.quiet_desktop = 'skipped' }
+    }
 
     # --- PV NIC priming latch: UNCONDITIONAL, every qube class (owner, 2026-08-29) -------
     # Was TEMPLATES-only. The stated reason was that "a StandaloneVM has a persistent root that
@@ -7318,10 +7320,10 @@ try {
         # activated the IDD - the switch was accepted, then quietly discarded across the reboot.
         Restore-StageFlags -Bound $PSBoundParameters
         Write-QwtStep 'stage2'
+        Stop-QwtUpdateTasks -Site 'stage 2 start, before any runtime stop'   # the installed version's scan must not run during the upgrade
         # Before msiexec, and again in stage 2 because an upgrade (testsigning already on) has no stage 1.
         Disable-QwtDefender
         Set-QwtPrivacyDefaults
-        Stop-QwtUpdateTasks -Site 'stage 2 start, before any runtime stop'   # the installed version's scan must not run during the upgrade
         Invoke-Stage2 -Root $WorkDir
     } else {
         Write-Log 'testsigning is NOT active in this boot -> stage 1'
