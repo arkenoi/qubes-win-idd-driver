@@ -161,6 +161,7 @@ $y = 66
 foreach ($o in @(
     @('idd',   $true,  'Qubes display driver (recommended)', 'Resolution follows the dom0 window. Unchecked: the emulated VGA adapter stays (/noidd).'),
     @('net',   $true,  'Paravirtual network driver', 'Faster networking than the emulated network card. Unchecked: /nonet.'),
+    @('disk',  $true,  'Paravirtual disk driver', 'Faster than the emulated disk. Unchecked (diagnostic only): /nodisk.'),
     @('upd',   $true,  'Update agent: dom0 installs Windows updates', 'Unchecked: this qube reports no updates to dom0 (/noupdates).'),
     @('tweak', $true,  'Make applications draw in software', 'Avoids GPU rendering glitches in a qube, which has no GPU. Unchecked: /noapptweaks.'),
     @('def',   $false, 'Switch Microsoft Defender off', 'Turns real-time protection off and checks that it is off. Tamper Protection must be off first (/nodefender).'))) {
@@ -174,18 +175,28 @@ foreach ($o in @(
     $chk[$o[0]] = $c
     $y += 42
 }
-# Privacy (owner 2026-12-13): off unless ticked. One row of three, because the options page has no room for three more rows.
-foreach ($o in @(@('tele', 'Keep telemetry (DiagTrack)', 24), @('smweb', 'Start menu web search', 250), @('nosm', 'Switch the Start menu off', 476))) {
-    $c = New-Object System.Windows.Forms.CheckBox
-    $c.Text = $o[1]; $c.Checked = $false; $c.AutoSize = $true
-    $c.Location = New-Object System.Drawing.Point($o[2], $y)
-    $pOpt.Controls.Add($c)
-    $chk[$o[0]] = $c
+# EVERY INSTALL OPTION IS HERE (owner 2026-12-13: "gui installer should let you choose all the configuration options when
+# run interactively"). Related ones share a compact row - several boxes, one description line - and the page scrolls
+# when they do not fit. Not here: /acceptpvdiskupgrade (accepted but ignored since 4.3.2); /reboot, which acts only with
+# /auto (this window ends with its own shut-down button); the repair modes /iddonly, /iddoff and /updatesonly, which
+# are separate runs rather than install options; /auto and /console, which are how setup is run, not what it installs.
+foreach ($row in @(
+    # Privacy (owner 2026-12-13): off unless ticked.
+    @(@(@('tele', 'Keep telemetry (DiagTrack)', 24, $false), @('smweb', 'Start menu web search', 250, $false), @('nosm', 'Switch the Start menu off', 476, $false)),
+      'Telemetry and the network of Start and Search are off unless ticked (/telemetry /startmenuweb /disablestartmenu).'))) {
+    foreach ($o in $row[0]) {
+        $c = New-Object System.Windows.Forms.CheckBox
+        $c.Text = $o[1]; $c.Checked = $o[3]; $c.AutoSize = $true
+        $c.Location = New-Object System.Drawing.Point($o[2], $y)
+        $pOpt.Controls.Add($c)
+        $chk[$o[0]] = $c
+    }
+    $d = New-Text $row[1] 42 ($y + 20) 650 18
+    $d.ForeColor = [System.Drawing.Color]::DimGray
+    $pOpt.Controls.Add($d)
+    $y += 42
 }
-$d = New-Text 'Telemetry and the network of Start and Search are off unless ticked (/telemetry /startmenuweb /disablestartmenu).' 42 ($y + 20) 650 18
-$d.ForeColor = [System.Drawing.Color]::DimGray
-$pOpt.Controls.Add($d)
-$y += 42
+$pOpt.AutoScroll = $true
 # Step 2: the switches step 1 recorded (C:\qwt-improved-stage1.json, written by the installer's Save-StageFlags) are
 # restored by the installer whatever is passed now, and a carried "No..." switch has no positive form to override it.
 # So each carried one is shown as it will apply, and locked. Same stamp rule as the installer's Restore-StageFlags:
@@ -196,7 +207,8 @@ if ($TestSigningNow) {
         if ("$($rec.package_version)" -eq $Version -and $Version) {
             foreach ($pair in @(@('idd', 'NoIddDriver', $false), @('net', 'NoPvNetwork', $false), @('upd', 'NoUpdaterAgent', $false),
                                 @('tweak', 'NoAppTweaks', $false), @('def', 'DisableDefender', $true), @('tele', 'KeepTelemetry', $true),
-                                @('smweb', 'StartMenuWeb', $true), @('nosm', 'DisableStartMenu', $true))) {
+                                @('smweb', 'StartMenuWeb', $true), @('nosm', 'DisableStartMenu', $true),
+                                @('disk', 'NoPvDisk', $false))) {
                 if ($rec.PSObject.Properties.Name -contains $pair[1] -and $rec.($pair[1])) {
                     $chk[$pair[0]].Checked = $pair[2]
                     $chk[$pair[0]].Enabled = $false
@@ -468,6 +480,7 @@ $btnMain.Add_Click({
         if ($chk['tele'].Checked)       { $a += ' -KeepTelemetry' }
         if ($chk['smweb'].Checked)      { $a += ' -StartMenuWeb' }
         if ($chk['nosm'].Checked)       { $a += ' -DisableStartMenu' }
+        if (-not $chk['disk'].Checked)  { $a += ' -NoPvDisk' }
         $pass = $null
         if (-not $chkAl.Checked) { $a += ' -NoAutologon' }
         elseif ($pw.Text.Length -gt 0) { $a += ' -AutologonPasswordFromEnv'; $pass = $pw.Text }
