@@ -39,8 +39,9 @@ GETWIN=$SHARE/get-win-iso.sh; [ -f "$GETWIN" ] || GETWIN=$HERE/../../tools/get-w
 T11=$SHARE/tiny11sc; [ -d "$T11" ] || T11=$HERE/../../mgmt/tiny11sc   # the sc/core builder, installed or in the tree
 MEDIA=${XDG_CACHE_HOME:-$HOME/.cache}/qwt-ng/media
 QWT_ISO_DEFAULT=/usr/lib/qubes/qubes-windows-tools.iso
-# create's frozen-guest exit: under this many tenths of a CPU second gained in 10 min is a freeze. sc4 frozen: 0.0 s;
-# the quietest healthy 10 min measured: see QWTNGINSTALLFREEZE in findings/issues.md. Not a knob: a constant.
+# create's frozen-guest exit: under this many tenths of a CPU second gained in 10 min is a freeze. Frozen (win11r-sc4):
+# 0.0 s over 10 s. Healthy: >= 290 s per 10 min on a just-installed sc guest at its desktop, 37-59 s per 75 s on a full
+# one 1-5 min after boot. Not a knob: a constant.
 FREEZE_GAIN=10
 # Where this runs: dom0, or (to test it) a qube allowed to drive the Admin API. A file without a holder is held here.
 if [ -f /var/lib/qubes/qubes.xml ]; then SELF=dom0; else SELF=$(qubesdb-read /name 2>/dev/null) || SELF=dom0; fi
