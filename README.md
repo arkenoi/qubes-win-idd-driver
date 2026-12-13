@@ -189,7 +189,9 @@ qwt-ng office-status win11
   window starts its boxes from it, so unticking a box there undoes that choice.
 
 **The installer has a window.** Run `install.cmd` by hand and a setup window explains each step and shows its
-progress; switches still run it in a console, and `/auto` stays unattended.
+progress. Its first page offers Default, which installs the recommended options and keeps a choice made at an
+earlier install, or Custom, which shows every option; switches still run it in a console, and `/auto` stays
+unattended.
 
 **Earlier releases** (details on the [releases page](https://github.com/arkenoi/qubes-win-idd-driver/releases)):
 * 4.3.48 — dom0's notifications free the guest's banner slot, reminders keep their buttons, a toast's text box takes your typing, a broken qrexec pipe tells dom0.

@@ -155,7 +155,7 @@ $intro = if ($TestSigningNow) {
 } else {
     'Setup installs Qubes Windows Tools in two steps. Step 1 prepares Windows for the Qubes drivers. You then restart the qube, and step 2 installs the drivers and the tools. Every file is checked before it is used.'
 }
-$pOpt.Controls.Add((New-Text $intro 20 12 680 50))
+$pOpt.Controls.Add((New-Text $(if ($TestSigningNow) { 'Custom install. The choices you made in step 1 are shown locked.' } else { 'Custom install: choose what setup installs and changes.' }) 20 12 680 50))
 $chk = @{}
 $y = 66
 foreach ($o in @(
@@ -215,22 +215,55 @@ if ($TestSigningNow) {
         }
     } catch { }
 }
+
+# --- default / custom page -----------------------------------------------------------------------
+# The first page (owner 2026-12-13: "make a default / custom options path as usual"). Default installs the options
+# exactly as the Custom page starts them - the product defaults, a privacy choice recorded by an earlier install, and in
+# step 2 what step 1 chose - so the two paths cannot disagree about what "default" is. Custom shows that page. The
+# sign-in is asked on this page, because both paths need it.
+$initial = @{}
+foreach ($k in $chk.Keys) { $initial[$k] = $chk[$k].Checked }
+$productDefault = @{ idd = $true; net = $true; upd = $true; tweak = $true; def = $false; tele = $false; smweb = $false; nosm = $false }
+$kept = @($chk.Keys | Sort-Object | Where-Object { $initial[$_] -ne $productDefault[$_] } |
+          ForEach-Object { ($chk[$_].Text -replace ' - chosen in step 1$', '') + $(if ($initial[$_]) { '' } else { ': no' }) })
+$pMode = New-Panel
+$pMode.Controls.Add((New-Text $intro 20 12 680 50))
+$rbDefault = New-Object System.Windows.Forms.RadioButton
+$rbDefault.Text = 'Default (recommended)'; $rbDefault.Checked = $true; $rbDefault.AutoSize = $true
+$rbDefault.Location = New-Object System.Drawing.Point(24, 70)
+$pMode.Controls.Add($rbDefault)
+$dDef = 'The Qubes display, network and disk drivers and the update agent; applications draw in software; Microsoft Defender stays on; telemetry and the network of Start and Search are off.'
+if ($kept.Count) { $dDef += ' Kept from an earlier choice: ' + ($kept -join '; ') + '.' }
+$t = New-Text $dDef 42 92 650 52
+$t.ForeColor = [System.Drawing.Color]::DimGray
+$pMode.Controls.Add($t)
+$rbCustom = New-Object System.Windows.Forms.RadioButton
+$rbCustom.Text = 'Custom'; $rbCustom.AutoSize = $true
+$rbCustom.Location = New-Object System.Drawing.Point(24, 150)
+$pMode.Controls.Add($rbCustom)
+$t = New-Text 'Choose each option: the drivers, the update agent, Microsoft Defender, telemetry and the Start menu.' 42 172 650 36
+$t.ForeColor = [System.Drawing.Color]::DimGray
+$pMode.Controls.Add($t)
+$installText = $(if ($TestSigningNow) { 'Continue' } else { 'Install' })
+$rbCustom.Add_CheckedChanged({ $btnMain.Text = $(if ($rbCustom.Checked) { 'Next' } else { $installText }) })
+$y = 222
+
 $user = ''
 try { $cs = (Get-CimInstance Win32_ComputerSystem -ErrorAction Stop).UserName; if ($cs) { $user = $cs.Split('\')[-1] } } catch { }
 $chkAl = New-Object System.Windows.Forms.CheckBox
 $chkAl.Text = $(if ($user) { "Sign in automatically as '$user' (recommended)" } else { 'Sign in automatically (recommended)' })
 $chkAl.Checked = $true; $chkAl.AutoSize = $true
 $chkAl.Location = New-Object System.Drawing.Point(24, ($y + 4))
-$pOpt.Controls.Add($chkAl)
-$pOpt.Controls.Add((New-Text 'Windows password:' 42 ($y + 33) 120 20))
+$pMode.Controls.Add($chkAl)
+$pMode.Controls.Add((New-Text 'Windows password:' 42 ($y + 33) 120 20))
 $pw = New-Object System.Windows.Forms.TextBox
 $pw.UseSystemPasswordChar = $true
 $pw.Location = New-Object System.Drawing.Point(166, ($y + 30))
 $pw.Size = New-Object System.Drawing.Size(200, 22)
-$pOpt.Controls.Add($pw)
+$pMode.Controls.Add($pw)
 $pwHint = New-Text 'Leave it empty if the account has no password. Setup checks the password before it stores it.' 380 ($y + 26) 320 36
 $pwHint.ForeColor = [System.Drawing.Color]::DimGray
-$pOpt.Controls.Add($pwHint)
+$pMode.Controls.Add($pwHint)
 $chkAl.Add_CheckedChanged({ $pw.Enabled = $chkAl.Checked })
 
 # --- progress page -------------------------------------------------------------------------------
@@ -276,7 +309,7 @@ $endText = New-Text '' 20 54 680 320
 $pEnd.Controls.Add($endText)
 
 function Show-QwtPage([System.Windows.Forms.Panel]$Page) {
-    foreach ($p in @($pOpt, $pRun, $pEnd)) { $p.Visible = ($p -eq $Page) }
+    foreach ($p in @($pMode, $pOpt, $pRun, $pEnd)) { $p.Visible = ($p -eq $Page) }
 }
 
 # --------------------------------------------------------------------------------------- progress
@@ -460,6 +493,12 @@ $btnDetails.Add_Click({
     } elseif ($S.Finished) { Show-QwtPage $pEnd }
 })
 $btnAlt.Add_Click({
+    if (-not $S.Proc -and $pOpt.Visible) {   # Back, from the Custom page to the first page
+        Show-QwtPage $pMode
+        $btnAlt.Visible = $false
+        $btnMain.Text = 'Next'
+        return
+    }
     if ($S.Exit -eq 10) {
         & (Join-Path $env:SystemRoot 'System32\shutdown.exe') /s /t 0
         $form.Close()
@@ -467,7 +506,18 @@ $btnAlt.Add_Click({
 })
 $btnMain.Add_Click({
     if (-not $S.Proc) {
-        # The options page: the installer's switches, from the boxes.
+        if ($pMode.Visible) {
+            if ($rbCustom.Checked) {
+                Show-QwtPage $pOpt
+                $btnMain.Text = $installText
+                $btnAlt.Text = 'Back'; $btnAlt.Visible = $true
+                return
+            }
+            # Default: the boxes as the Custom page starts them, whatever a visit to it changed.
+            foreach ($k in $initial.Keys) { $chk[$k].Checked = $initial[$k] }
+        }
+        $btnAlt.Visible = $false
+        # The installer's switches, from the boxes.
         $a = ''
         if (-not $chk['idd'].Checked)   { $a += ' -NoIddDriver' }
         if (-not $chk['net'].Checked)   { $a += ' -NoPvNetwork' }
@@ -500,8 +550,8 @@ $form.Add_FormClosing({
 })
 
 if ($Choose) {
-    $btnMain.Text = $(if ($TestSigningNow) { 'Continue' } else { 'Install' })
-    Show-QwtPage $pOpt
+    $btnMain.Text = $installText
+    Show-QwtPage $pMode
     $form.AcceptButton = $btnMain
 } else {
     # Switches were given: no options page and no click before the install. Started once the window is up.
