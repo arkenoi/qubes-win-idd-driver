@@ -134,8 +134,8 @@ qwt-ng office-status win11
   (`--refresh-media` fetches them again). The catalog's Windows build trails the website's. What brings it current
   depends on the class (see *Windows updates* below): a template (`--class TemplateVM`) is updated by dom0's Qubes
   Update tool with no netvm - its first update fails once and the one after its restart works (measured on `--iso`
-  media) - **except a template of the default `sc` flavor, which is not updated today**: every pass fails
-  `0x8024402C`, an open defect; a StandaloneVM - the default - updates itself only if it has a netvm (`--netvm`), and
+  26300 media) - **except a template of the default `sc` flavor, which is not updated today**: every pass fails
+  `0x8024402C`, an open defect (a `regular` template, made from the same 26100 media, is not measured); a StandaloneVM - the default - updates itself only if it has a netvm (`--netvm`), and
   **a default qube, standalone with no netvm, is not updated at all** (its updater records `skipped-standalone`). Microsoft changes its download
   page's protocol from time to time; when `--windows-source web` fails, the default route still works.
   dom0 needs about 7 GiB free for Windows (8 for `sc` and `core`) and 5 GiB for Office in that cache; the
