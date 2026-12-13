@@ -251,7 +251,7 @@ mapped. Caveat: PASS-UNPROVEN per SG11 - the naive-cloak fail-proof build is sti
 
 ## 7. Popups, tooltips and toasts are override-redirect windows; a contained menu is synthesized onto its owner
 
-**Status:** ACCEPTED (owner, 2026-08-16); point 4, Start, replaced by owner order 2026-11-19, its search view added 2026-11-20.
+**Status:** ACCEPTED (owner, 2026-08-16); point 4, Start, replaced by owner order 2026-11-19, its search view added 2026-11-20, the `/disablestartmenu` removal accepted 2026-12-13.
 
 **Decision.**
 
@@ -279,7 +279,8 @@ mapped. Caveat: PASS-UNPROVEN per SG11 - the naive-cloak fail-proof build is sti
    dom0-forwarded Windows key stays dropped (`BlockMenuKey=1`, section 9). Toasts are not affected. `SeamlessStart` defaults to 1; section 11 governs whoever sets 0. The installer publishes
    the entry (`guest/install-start-shortcut.ps1`, the all-users `Start Menu.lnk` that `qubes.GetAppMenus`
    reports) at install and upgrade, and removes it instead on a guest whose own shell takes the Windows key
-   (`service.enableWinKey`).
+   (`service.enableWinKey`), and on a guest installed with `/disablestartmenu`, where Start itself is switched
+   off (owner 2026-12-13: «disablestartmenu as an option (should also disable start menu desktop entry)»).
 5. **Genuine-open gate:** a shell-host surface (StartMenuExperienceHost, ShellExperienceHost, SearchHost) whose
    card measurement finished and found no card is not mapped; an in-flight measurement is never rejected, and
    a surface is re-examined the moment its measurement completes, on every guest.

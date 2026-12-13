@@ -128,7 +128,8 @@ Windows' own scan runs in it, on Windows' schedule.
 ## 2. The invariant: dom0's reported state must be true
 
 **Status:** ACCEPTED. Amended 2026-10-07 (point 1); 2026-11-01 (point 5, PROPOSED to the owner, who asked for
-it); 2026-11-06 (point 5, offers with no KB, owner); 2026-11-14 (point 6, the owner's decision of 2026-10-16).
+it); 2026-11-06 (point 5, offers with no KB, owner); 2026-11-14 (point 6, the owner's decision of 2026-10-16);
+2026-12-13 (point 7, MRT follows Defender, owner).
 
 **Decision.** dom0 must never be told that a template is up to date when it is not.
 
@@ -137,7 +138,7 @@ it); 2026-11-06 (point 5, offers with no KB, owner); 2026-11-14 (point 6, the ow
 2. An update this path cannot install, or failed to install, is `severity=info` with a reason and is still
    COUNTED. A classification may narrow what a pass acts on, never the count.
 3. An offer whose own identity (`UpdateID`, `RevisionNumber`) a pass installed and proved installed is gone and
-   does not count. Besides points 5 and 6, only this may lower the number.
+   does not count. Besides points 5, 6 and 7, only this may lower the number.
 4. The invariant breaks both ways: too little (silence about a pending update) and too much (a count that can
    never clear). They are one defect class; fixing one direction does not close the other, and the open
    direction is never re-filed at a lower priority to call the work done.
@@ -157,6 +158,13 @@ it); 2026-11-06 (point 5, offers with no KB, owner); 2026-11-14 (point 6, the ow
    counts. Every number dom0 hears leaves definitions out, and dom0's summary line says so; they are still
    offered, recorded and installed by every install pass. The classification also covers the Defender and
    Windows Security platform updates, so they leave the number too.
+7. THE MALICIOUS SOFTWARE REMOVAL TOOL FOLLOWS DEFENDER. The owner, 2026-12-13: «we want MRT to follow defender:
+   whenever we keep defender, we keep MRT». On a guest whose Defender is not kept - the WinDefend service not
+   running, or real-time protection off - MRT is left out of the scan: not installed, not counted, and the pass
+   says so. Where Defender is kept, MRT is an ordinary offer under points 1-5. MRT is recognised by KB890830, the
+   one exception to point 6's rule against keying on a KB number, accepted by the owner 2026-12-13 with that
+   rule named: MRT carries no classification of its own that Defender definitions do not share (to be confirmed
+   on a scan that shows MRT's classifications).
 
 Point 3's identity is stamped inside `Install-ViaWU` and selected with `-OnlyUids`; the fallback queue stays a KB
 list (2026-11-08, Jev).
