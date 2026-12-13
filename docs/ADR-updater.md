@@ -447,7 +447,7 @@ by process. Only a TemplateVM runs a pass.
 
 | # | channel | carrier | how it reaches the relay | evidence |
 |---|---|---|---|---|
-| 1 | Search: SLS lookup (skipped once the guest is seeded) | Windows Update agent | The signed-in user's own proxy, or the per-machine policy present at sign-in (the pass writes the machine values after it). `netsh` alone does not carry it. | measured: run17c-e, run18 arm A, run19, run20 T; `netsh` alone: run18 arm 0, one run |
+| 1 | Search: SLS lookup (skipped once the guest is seeded) | Windows Update agent | WinINet's connection settings: the signed-in user's own, or, while the per-machine policy `ProxySettingsPerUser=0` is in force, the **machine connection** (`HKLM\…\Internet Settings\Connections` `DefaultConnectionSettings`). The policy alone, the legacy `ProxyEnable`/`ProxyServer` values alone, or `netsh` alone do not carry it. The template writes the connection with `InternetSetOption(INTERNET_OPTION_PER_CONNECTION_OPTION)` as SYSTEM, at install (step 9b) and at every pass (`Set-ProxyConfiguration`); WinINet mirrors it into the 32-bit registry view itself. | measured: run17c-e, run18 arm A, run19, run20 T; `netsh` alone: run18 arm 0, one run. 2026-12-13 (amended, owner): policy + legacy values without the connection fail on every pass (win11r-sct1); the connection alone added passes (win11r-sct1y); step 9b writes it at install and a fresh template's first pass installs (win11r-sct2); one 64-bit call fills both views (sct2). Whether it must be present at sign-in is not measured. |
 | 2 | Search: scan web service (fe2cr/fe3cr) | Windows Update agent | Logs `AllowUserProxyAsFallbackToSystemProxy`. `netsh` alone works; the user's own proxy alone works. | measured: run20 D; run19 |
 | 3 | Search: device ticket (`AuthTicketHelper::GetDeviceTickets`) | Windows Update agent | Fails `800704CF` in every arm that searched; the search completes anyway. | measured: run19, run20 |
 | 4 | Catalog lookup | the pass, `Invoke-WebRequest -Proxy` | Proxy named in the request. | code `:1597`, `:1663` |
@@ -459,7 +459,8 @@ by process. Only a TemplateVM runs a pass.
 | 10 | Defender's own updater | Defender | Not a route of ours. The relay admits its processes and hosts (`relay.cs:167`, `:174`, `:490-491`). | not measured whether it uses a pass |
 
 Only the search (rows 1-2) needs a Windows proxy setting; rows 4-8 name the proxy in each request. The shipped
-code gives the search that setting machine-wide, at every pass (`Ensure-Proxy` `:821-856`); what that leaves in
+code gives the search that setting machine-wide, at every pass (`Ensure-Proxy` `:821-856`), the machine connection
+included; outside a template both registry views are removed; what that leaves in
 the template and in every AppVM is tabled in the reference.
 
 ## 13. The installer waits for a running scan, and a refused updater deploy is never quiet
@@ -624,8 +625,8 @@ at its logon screen has no signed-in user, so the setting does not hold there. A
 **Status:** ACCEPTED (owner, 2026-11-18; points 6 and 7 owner, 2026-11-21). Points 1-7 are built. On a TemplateVM the relay
 is permanent and serves 127.0.0.1:8082 between passes (§12.4 point 3); outside a TemplateVM it exits without listening.
 
-**Context.** Row 47 (`0x8024402C`): Windows Update takes its proxy from the per-machine policy present at sign-in
-or from the signed-in user, never from what a pass writes mid-session (§12.5 row 1). A proxy that exists only while
+**Context.** Row 47 (`0x8024402C`): Windows Update takes its proxy from the machine connection that the per-machine
+policy directs it to, or from the signed-in user, never from what a pass writes mid-session (§12.5 row 1). A proxy that exists only while
 a pass runs therefore misses the lookup. A per-search window in the signed-in user's settings was measured and
 declined the same day.
 
