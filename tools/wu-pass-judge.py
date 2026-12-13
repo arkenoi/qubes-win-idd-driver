@@ -159,7 +159,7 @@ QUESTIONS = {
 def parse_passes(path):
     """Split the agent log into passes. Tolerates cmd.exe banner lines around a captured log."""
     try:
-        raw = open(path, encoding="utf-8", errors="replace").read().splitlines()
+        raw = open(path, encoding="utf-8-sig", errors="replace").read().splitlines()
     except OSError as e:
         print("INSTRUMENT: cannot read %s: %s" % (path, e))
         sys.exit(2)
