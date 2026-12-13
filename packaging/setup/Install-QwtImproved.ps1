@@ -6769,16 +6769,22 @@ function Set-QwtPrivacyDefaults {
     $smeh = Join-Path $env:SystemRoot 'SystemApps\Microsoft.Windows.StartMenuExperienceHost_cw5n1h2txyewy\StartMenuExperienceHost.exe'
     $denied = { @((Get-Acl -LiteralPath $smeh).GetAccessRules($true, $false, [System.Security.Principal.SecurityIdentifier]) |
                   Where-Object { $_.IdentityReference.Value -eq 'S-1-1-0' -and "$($_.AccessControlType)" -eq 'Deny' }).Count -gt 0 }
+    # The owner is part of the state: a run whose owner restore failed left the deny entry right and Administrators as
+    # owner, and judging the deny entry alone would never repair that, nor notice it. Compared by SID (TrustedInstaller).
+    $ownedByTi = { (Get-Acl -LiteralPath $smeh).GetOwner([System.Security.Principal.SecurityIdentifier]).Value -eq
+                   'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464' }
     if (-not (Test-Path -LiteralPath $smeh)) {
         $d.start_menu = 'absent'
     } else {
         $want = [bool]$DisableStartMenu
-        if ($want -ne (& $denied)) {
+        if (($want -ne (& $denied)) -or -not (& $ownedByTi)) {
             # PUTTING THE OWNER BACK NEEDS TWO PRIVILEGES ENABLED. icacls /setowner to TrustedInstaller was refused "Access
-            # is denied" as SYSTEM (win11r-sct3, 2026-12-13): the owner Administrators holds WRITE_DAC, not WRITE_OWNER, and
-            # naming an owner other than yourself takes SeRestorePrivilege. SYSTEM holds both privileges, disabled; they are
-            # enabled in this process and icacls, a child, inherits the token as it stands. Same shape as EnablePriv in
-            # guest/sup-goingdown-latch.ps1, which is not packaged with the installer.
+            # is denied" as SYSTEM (win11r-sct3, 2026-12-13, which then had no QWT). MEASURED on win11r-priv the same day, as
+            # SYSTEM: without them /setowner exits 5 "Access is denied"; with SeTakeOwnershipPrivilege and SeRestorePrivilege
+            # enabled in this process - icacls, a child, inherits the token as it stands - this block put the owner back,
+            # repaired a file left by the failed sequence, and the switch-off pass removed the entry. (Why the two are needed -
+            # an owner holds WRITE_DAC, not WRITE_OWNER, and naming another owner takes SeRestorePrivilege - is the documented
+            # model, not measured.) Same shape as EnablePriv in guest/sup-goingdown-latch.ps1, not packaged with the installer.
             if (-not ('QwtTokenPriv' -as [type])) {
                 Add-Type @'
 using System; using System.Runtime.InteropServices;
@@ -6832,6 +6838,7 @@ public static class QwtTokenPriv {
             # A Start already running stays until the shell next starts it - the next sign-in - and that start is refused.
         }
         if ($want -ne (& $denied)) { Fail "Start menu: the deny entry on $smeh reads back $(-not $want), wanted $want. Not continuing." }
+        if (-not (& $ownedByTi)) { Fail "Start menu: $smeh is not owned by TrustedInstaller after the owner was put back. Not continuing." }
         $d.start_menu = if ($want) { 'off (/disablestartmenu)' } else { 'on' }
     }
     $script:Result.detail.privacy = $d
