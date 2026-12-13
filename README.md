@@ -157,9 +157,10 @@ qwt-ng office-status win11
     Demand cannot be removed from the cut store, by design.
 * **If the install freezes on the desktop.** A guest can freeze during the QWT install, a minute or two after one
   of its restarts: the Windows desktop (with "Test Mode" in the corner) stays up, and its taskbar clock stops.
-  `create` does not detect it - it waits until `--timeout`. If the clock has not moved for 15 minutes, stop `create`
-  with Ctrl-C, then `qvm-kill <vm>`, `qvm-remove <vm>`, and run the same `create` again (the media is cached). This
-  is not the long "This might take a few minutes" screen before the first sign-in, which is normal - leave that alone.
+  When the guest has used no CPU for 10 minutes, `create` stops and says so, leaving the qube as it is. A freeze that
+  keeps one CPU busy is not detected that way; for that one `create` waits until `--timeout`. In either case:
+  `qvm-kill <vm>`, `qvm-remove <vm>`, and run the same `create` again (the media is cached). If the taskbar clock has
+  not moved for 15 minutes and `create` is still waiting, stop it with Ctrl-C first. This is not the long "This might take a few minutes" screen before the first sign-in, which is normal - leave that alone.
 * **Or your own files.** `--iso` and `--office-image` take files from dom0 or from another qube (`qube:/path`,
   looped there, read-only, never copied into dom0). An `--iso` is installed as it is: a flavor is made only from
   the media `create` fetches, so a core ISO passed with `--iso` is not marked non-updatable. An ISO built with

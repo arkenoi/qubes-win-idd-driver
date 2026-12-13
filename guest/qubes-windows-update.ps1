@@ -948,7 +948,9 @@ function Ensure-Proxy {
     if (-not $r) {
       if ($script:RelayPortOwner -ne 0) { throw (Format-RelayRefusal $script:RelayPortOwner) }
       # The file the relay names for today (relay.cs, the one log-directory rule), for the diagnosis.
-      $script:RelayLogPath = Join-Path (Get-QwtLogDir) ('qubes-updates-relay-' + (Get-Date -Format 'yyyyMMdd') + '.log')
+      # INVARIANT, like Get-PermanentRelay: the relay names its log from GetLocalTime (Gregorian, winutils log.c), and
+      # the current culture's calendar need not be Gregorian (th-TH formats 2026 as 2569) - RELAYLOGNAMECULTURECALENDAR.
+      $script:RelayLogPath = Join-Path (Get-QwtLogDir) ('qubes-updates-relay-' + (Get-Date).ToString('yyyyMMdd', [Globalization.CultureInfo]::InvariantCulture) + '.log')
       throw ("the template relay did not serve 127.0.0.1:8082 within 30 s of its task - {0}" -f (Get-RelayDiagnosis))
     }
   }

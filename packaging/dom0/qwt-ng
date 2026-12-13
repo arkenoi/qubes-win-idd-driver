@@ -220,6 +220,14 @@ media_room() {   # media_room <GiB in dom0> <GiB elsewhere> - refuse a download 
     local free; free=$(df -P -k "$MEDIA" | awk 'NR==2 {print int($4 / 1048576)}')
     [ "${free:-0}" -ge "$need" ] || die "$MEDIA has ${free:-0} GiB free; this download needs $need GiB (give --iso / --office-image instead, or make room)"
 }
+cpu_seconds() {   # cpu_seconds <qube> - the CPU time Xen has given it so far; empty when it cannot be read
+    # Read by Xen, never asked of the guest: a frozen guest answers nothing. dom0 reads `xl list` (sudo, as losetup);
+    # a qube driving the Admin API reads admin.vm.Stats' cpu_time, which needs a policy line for that call.
+    if [ "$SELF" = dom0 ]; then sudo -n xl list "$1" 2>/dev/null | awk 'NR==2 {print $6}'
+    # An empty PIPE on stdin, not </dev/null: with /dev/null the stream gave nothing in 15 s (measured on win11de-uc).
+    else printf '' | timeout 15 qrexec-client-vm "$1" admin.vm.Stats 2>/dev/null | tr '\0' '\n' \
+            | awk '/^cpu_time$/ {getline v; print v; exit}'; fi
+}
 install_result() {   # ok | pending | <error>, from the last "=== RESULT ===" line of C:\qwt-improved-install.log
     # Stage 1 ends in an ok RESULT too, and the qube then continues in stage 2: only an ok stage-2 RESULT is done.
     local line
@@ -376,12 +384,13 @@ cmd_create() {
     # The wait has three exits: done (QWT answers and its stage-2 RESULT is ok); terminal (the stick or a RESULT
     # says the installer failed, or more halts than an install has stages); the deadline. Each power-off is a
     # Setup or installer stage: start again, without the CD.
-    local t0 now st halts=0 m r cdfree=0 peek strip=""
+    local t0 now st halts=0 m r cdfree=0 peek strip="" c cpu="" cpu_t=0 cpuoff=0
     t0=$(date +%s); peek=$t0
     while :; do
         sleep 20; now=$(date +%s)
         st=$(state "$vm")
         if [ "$cdfree" = 0 ] && [ "$st" = Halted ]; then holder_unloop "$cd"; cdfree=1; fi
+        [ "$st" = Running ] || cpu=""
         case "$st" in
             Halted)
                 # What the guest wrote onto the stick is read in a fresh disposable; only its MARK/LOG/STRIP/SETUP lines
@@ -411,6 +420,20 @@ cmd_create() {
                 timeout 90 qvm-start "$vm" >/dev/null 2>&1 || say "qvm-start did not finish cleanly; the next poll decides"
                 ;;
             Running)
+                # A FROZEN GUEST ENDS THE WAIT (QWTNGINSTALLFREEZE). win11r-sc4 froze in QWT stage 2 with its CPU time
+                # still (Xen: both vCPUs 0.0 s gained, 0.0% for 18 min) and this loop sat out --timeout. Of 531 harness
+                # CPU readings on running healthy guests none was 0, so CPU time that has not moved for 10 min is a
+                # guest that will never finish: said, and the qube left as it is. A freeze that SPINS one vCPU keeps
+                # its CPU time moving and is still caught only by --timeout. Jev under floor on the signal (0.13) and
+                # the window (0.55) - this is the zero-CPU shape alone, chosen on the 531 readings.
+                c=$(cpu_seconds "$vm")
+                if [ -z "$c" ]; then
+                    [ "$cpuoff" = 1 ] || say "cannot read $vm's CPU time: a frozen install is caught only by --timeout"
+                    cpuoff=1; cpu=""
+                elif [ "$c" != "$cpu" ]; then cpu=$c; cpu_t=$now
+                elif [ $(( now - cpu_t )) -ge 600 ]; then
+                    die "$vm has used no CPU for $(( (now - cpu_t) / 60 )) min: it froze and will not finish (a known install-time stall). Look at its window, then qvm-kill $vm, qvm-remove $vm and run qwt-ng create again"
+                fi
                 # ONE qrexec call per poll: an install_result answer already proves the guest is alive, and every call
                 # is a vchan opened and closed while the guest's session is starting (owner 2026-11-17: combine vchan
                 # load whenever possible). An unreachable guest reads as pending, as before.
