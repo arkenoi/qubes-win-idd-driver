@@ -545,6 +545,18 @@ if ($relayTaskExists) {
     $endRc = "$LASTEXITCODE"
     Log ("schtasks /end /tn QubesUpdatesRelay rc=$endRc (the task exists: $relayTaskHow) " + ($o -join ' '))
 } else { Log "the relay task QubesUpdatesRelay does not exist ($relayTaskHow) - nothing to end" }
+# NO TASK, NO TASK INSTANCE. Test-RelayOutsideTask guards one thing: stopping the relay TASK's instance by its pid, which raises
+# a 201 the death reporter sends to dom0 as a false relay death (82cabe1e). Only that task's action runs the relay exe, so with
+# the task absent no relay can be its instance - and the proof itself cannot succeed for the case this branch exists for:
+# MEASURED 2026-12-13 (upgrade from 4.3.29), the old updater's boot scan started a relay 1 s before the installer ended that
+# scan; the relay had no parent watchdog and held 8082; the proof read "TaskScheduler/Operational reaches back only to
+# 20:39:57", because Windows ships that log off and this install's death-reporter step turned it on at 20:39:57; the deploy
+# refused (QWTRELAYBUSY) and the qube kept no updater. ADR-updater 12.4 point 6: a listener still on the port after 20 s whose
+# image is the exe being replaced is ended by its pid. Both stop sites below apply this to the proof's verdict.
+function Get-RelayKindNoTask($Kind, [bool]$TaskExists, [string]$TaskHow) {
+    if ($Kind.outside -or $TaskExists) { return $Kind }
+    return @{ outside = $true; facts = ("the relay task QubesUpdatesRelay does not exist ({0}), so no relay can be its instance (the proof read: {1})" -f $TaskHow, $Kind.facts) }
+}
 if ($relayProc) {
     $gone = $false
     try { $gone = $relayProc.WaitForExit(20000) } catch { try { $gone = [bool]$relayProc.HasExited } catch { $gone = $false } }
@@ -573,7 +585,8 @@ if ($relayOwner -ne 0) {
         # squatted 8082 FROM SEPTEMBER and every Windows Update pass on that template failed,
         # each deploy refusing into a log nobody read. Owner, 2026-10-21: "how upgrade process
         # can DELIBERATELY refuse to land the updated component?"
-        # THAT SQUATTER IS STOPPED ONLY IF Test-RelayOutsideTask PROVES IT OUTSIDE ITS TASK, AND WHETHER IT DOES IS NOT MEASURED.
+        # THAT SQUATTER IS STOPPED ONLY IF Test-RelayOutsideTask PROVES IT OUTSIDE ITS TASK, OR THE RELAY TASK DOES NOT EXIST (NO TASK,
+        # NO TASK INSTANCE above - measured 2026-12-13: with the task absent the proof below refused a 4.3.29 pass orphan).
         # It was a pass's relay, a grandchild of the scan task, so its parent is not the Schedule service; but the 129 window counts
         # ANY task's process creation within 5 s of the relay's start, and the scan task's own 129 falls in it whenever the pass
         # started its relay within 5 s of its own start (as can a boot-time task) - then it REFUSES. What refuses by design is a
@@ -615,6 +628,7 @@ if ($relayOwner -ne 0) {
             $recordNote = "the record test (Get-PermanentRelay in the wu-update.ps1 under '$SetupRoot') could not run: $($_.Exception.Message)"
             Log ("{0} - pid {1} is not identified by its record" -f $recordNote, $relayOwner)
         }
+        $relayKind = Get-RelayKindNoTask $relayKind $relayTaskExists $relayTaskHow
         $endAs = ''
         if ($recorded) { $endAs = 'record' }
         elseif ($ownerPath -and $exe -and ($ownerPath -ieq $exe)) { $endAs = 'image' }
@@ -706,13 +720,14 @@ $stale = @($allRelay | Where-Object { "$($_.ExecutablePath)" -and ("$($_.Executa
 foreach ($other in @($allRelay | Where-Object { "$($_.ExecutablePath)" -and ("$($_.ExecutablePath)" -ine $exe) })) {
     Log ("a relay is running from a DIFFERENT image (pid {0} at {1}) - left alone; this deploy only ends relays running from {2}" -f $other.ProcessId, $other.ExecutablePath, $exe)
 }
-# Each one is stopped by its pid only when Test-RelayOutsideTask proves it is not a task instance. One that is not proven may be an
+# Each one is stopped by its pid only when Test-RelayOutsideTask proves it is not a task instance, or the relay task does not exist
+# (NO TASK, NO TASK INSTANCE above). One that is not proven while the task exists may be an
 # instance the task step above is still ending (8082 was free, so there was no handle to wait on there): it is waited on by its own
 # handle for 20 s, and if it is still running the deploy refuses - stopping it by pid could be a false relay death on dom0's screen.
 $stopped = @()
 foreach ($sp in $stale) {
     $spid = [int]$sp.ProcessId
-    $kind = Test-RelayOutsideTask $spid $null
+    $kind = Get-RelayKindNoTask (Test-RelayOutsideTask $spid $null) $relayTaskExists $relayTaskHow
     if ($kind.outside) {
         Log ("a relay is running from the exe this deploy replaces (pid {0} at {1}) and is proven NOT a task instance ({2}) - ending that pid, whatever port it holds" -f $spid, $sp.ExecutablePath, $kind.facts)
         try { Stop-Process -Id $spid -Force -EA Stop; $stopped += $spid } catch { Log ("could not end pid {0}: {1}" -f $spid, $_.Exception.Message) }
