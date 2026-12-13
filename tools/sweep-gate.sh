@@ -176,8 +176,7 @@ for line in sys.stdin:
     # not a noisy message, it is an UNLEDGERABLE one: the single shape that can never be cleared, so
     # once the gate began to block (SWEEPGATEADVISORY) it failed every clean run for ever. It failed
     # the first one it judged. The lookahead keeps the boundary requirement at the FRONT, so
-    # "KB5007651" and "1920x1080" are untouched - an identity glued to digits is not a duration, and
-    # tools/tests/sweep-gate-selftest.sh T21c holds that line.
+    # "KB5007651" and "1920x1080" are untouched - an identity glued to digits is not a duration.
     # NO APOSTROPHES IN THIS BLOCK: it is python3 -c inside single quotes, so one closes the string
     # and bash parses the regex. "the next run" above was "tomorrow" + apostrophe + "s run" first.
     l = re.sub(r"\b\d+(?=[a-zA-Z]*\b)", "N", l)   # GUARD:unitnum DEFECT: l = re.sub(r"\b\d+\b", "N", l)

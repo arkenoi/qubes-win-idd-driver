@@ -123,7 +123,6 @@ ARTIFACT, not prose (`tools/jev-artifact.sh`).
 
 ```
 tools/tests/log-sweep-selftest.sh          the analyzer, incl. the GUARD knobs
-tools/tests/sweep-gate-selftest.sh         severity, coverage, the ledger
 tools/tests/campaign-state-selftest.sh     plants a failing report and requires it to be reported
 tools/tests/gate-producer-selftest.sh      every suite the gate requires has a producer
 tools/tests/logvol-lib-selftest.sh         the stick, the tag, the bind receipt

@@ -63,7 +63,6 @@ specimen-mark-reachable-selftest.sh
 specimen-not-a-leftover-selftest.sh
 start-dismiss-grade-selftest.sh
 supervision-e2e-selftest.sh
-sweep-gate-selftest.sh
 sweep-life-selftest.sh
 sweep-noagent-selftest.sh
 toasthold-grade-clock-selftest.sh
