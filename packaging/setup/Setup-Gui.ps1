@@ -195,6 +195,17 @@ $d = New-Text 'Telemetry and the network of Start and Search are off unless tick
 $d.ForeColor = [System.Drawing.Color]::DimGray
 $pOpt.Controls.Add($d)
 $y += 42
+# The fourth privacy choice (owner 2026-12-13: «no guest-specific input methods»), on its own row: the page has room for one.
+$c = New-Object System.Windows.Forms.CheckBox
+$c.Text = 'Keep the touch keyboard, handwriting and voice typing'
+$c.Checked = ($recorded -and "$($recorded.KeepInputPanel)" -eq '1'); $c.AutoSize = $true
+$c.Location = New-Object System.Drawing.Point(24, $y)
+$pOpt.Controls.Add($c)
+$chk['inpanel'] = $c
+$d = New-Text 'Keys come from dom0 in its layout; these are off and their speech and handwriting features removed unless ticked (/inputpanel).' 42 ($y + 20) 650 18
+$d.ForeColor = [System.Drawing.Color]::DimGray
+$pOpt.Controls.Add($d)
+$y += 42
 # Step 2: the switches step 1 recorded (C:\qwt-improved-stage1.json, written by the installer's Save-StageFlags) are
 # restored by the installer whatever is passed now, and a carried "No..." switch has no positive form to override it.
 # So each carried one is shown as it will apply, and locked. Same stamp rule as the installer's Restore-StageFlags:
@@ -205,12 +216,13 @@ if ($TestSigningNow) {
         if ("$($rec.package_version)" -eq $Version -and $Version) {
             foreach ($pair in @(@('idd', 'NoIddDriver', $false), @('net', 'NoPvNetwork', $false), @('upd', 'NoUpdaterAgent', $false),
                                 @('tweak', 'NoAppTweaks', $false), @('def', 'DisableDefender', $true), @('tele', 'KeepTelemetry', $true),
-                                @('smweb', 'StartMenuWeb', $true), @('nosm', 'DisableStartMenu', $true))) {
+                                @('smweb', 'StartMenuWeb', $true), @('nosm', 'DisableStartMenu', $true),
+                                @('inpanel', 'KeepInputPanel', $true))) {
                 $has = ($rec.PSObject.Properties.Name -contains $pair[1] -and $rec.($pair[1]))
                 # A step 1 run with -ClearPrivacyChoices (the window always passes it) makes its record the WHOLE privacy
-                # choice: step 2 clears what the registry holds and applies only the carried switches. So all three
+                # choice: step 2 clears what the registry holds and applies only the carried switches. So all four
                 # privacy boxes come from the record then - an unticked one too, which the registry would re-tick.
-                $wholeChoice = ($pair[0] -in 'tele', 'smweb', 'nosm') -and
+                $wholeChoice = ($pair[0] -in 'tele', 'smweb', 'nosm', 'inpanel') -and
                                ($rec.PSObject.Properties.Name -contains 'ClearPrivacyChoices') -and $rec.ClearPrivacyChoices
                 if ($has -or $wholeChoice) {
                     $chk[$pair[0]].Checked = $(if ($has) { $pair[2] } else { $false })
@@ -229,7 +241,7 @@ if ($TestSigningNow) {
 # sign-in is asked on this page, because both paths need it.
 $initial = @{}
 foreach ($k in $chk.Keys) { $initial[$k] = $chk[$k].Checked }
-$productDefault = @{ idd = $true; net = $true; upd = $true; tweak = $true; def = $false; tele = $false; smweb = $false; nosm = $false }
+$productDefault = @{ idd = $true; net = $true; upd = $true; tweak = $true; def = $false; tele = $false; smweb = $false; nosm = $false; inpanel = $false }
 $kept = @($chk.Keys | Sort-Object | Where-Object { $initial[$_] -ne $productDefault[$_] } |
           ForEach-Object { ($chk[$_].Text -replace ' - chosen in step 1$', '') + $(if ($initial[$_]) { '' } else { ': no' }) })
 $pMode = New-Panel
@@ -241,9 +253,9 @@ $pMode.Controls.Add($rbDefault)
 $dDef = if ($kept.Count) {
     # Never a sentence the kept choices contradict ("Defender stays on" over a step-1 /nodefender): the recommended set
     # is named in brackets, and what applies instead follows it.
-    'The recommended options (the Qubes drivers and the update agent, software drawing, Microsoft Defender on, telemetry and the network of Start and Search off), except what an earlier choice keeps: ' + ($kept -join '; ') + '.'
+    'The recommended options (the Qubes drivers and the update agent, software drawing, Microsoft Defender on, telemetry, the network of Start and Search, and the touch keyboard and voice typing off), except what an earlier choice keeps: ' + ($kept -join '; ') + '.'
 } else {
-    'The Qubes display, network and disk drivers and the update agent; applications draw in software; Microsoft Defender stays on; telemetry and the network of Start and Search are off.'
+    'The Qubes display, network and disk drivers and the update agent; applications draw in software; Microsoft Defender stays on; telemetry, the network of Start and Search, and the touch keyboard and voice typing are off.'
 }
 # 80 px: room for the bracket and several kept choices - the disclosure is what this label is for, so it must not clip.
 $t = New-Text $dDef 42 92 650 80
@@ -539,7 +551,8 @@ $btnMain.Add_Click({
         if ($chk['tele'].Checked)       { $a += ' -KeepTelemetry' }
         if ($chk['smweb'].Checked)      { $a += ' -StartMenuWeb' }
         if ($chk['nosm'].Checked)       { $a += ' -DisableStartMenu' }
-        $a += ' -ClearPrivacyChoices'   # the three boxes are the whole privacy choice (they started from the record)
+        if ($chk['inpanel'].Checked)    { $a += ' -KeepInputPanel' }
+        $a += ' -ClearPrivacyChoices'   # the four boxes are the whole privacy choice (they started from the record)
         $pass = $null
         if (-not $chkAl.Checked) { $a += ' -NoAutologon' }
         elseif ($pw.Text.Length -gt 0) { $a += ' -AutologonPasswordFromEnv'; $pass = $pw.Text }

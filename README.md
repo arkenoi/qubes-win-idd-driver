@@ -179,12 +179,15 @@ qwt-ng office-status win11
   off, the updater leaves out the Malicious Software Removal Tool too (KB890830 follows Defender).
 * **Privacy, by default.** Every install switches DiagTrack (Windows telemetry) off, blocks the Start menu's and
   Search's network with two Windows Firewall rules, and (unless `/noapptweaks`) removes Bing's web results and
-  Start's Recommended section.
+  Start's Recommended section. It also switches the touch keyboard, handwriting and voice typing off and removes
+  the speech and handwriting recognition features: keys come from dom0, in dom0's layout, which the guest follows.
   On a networked qube Start search showed Bing results and an IP-located weather card although Windows' "no web
   search" policies were set; with the firewall rules neither process connected (measured, Windows 11 25H2).
   `--telemetry` keeps DiagTrack, `--startmenuweb` gives Start and Search their network and web results back, and
-  `--disablestartmenu` switches the Start menu off and publishes no Start entry to dom0 (`install.cmd /telemetry`,
-  `/startmenuweb`, `/disablestartmenu` by hand; three boxes in the setup window). A choice is recorded in the
+  `--disablestartmenu` switches the Start menu off and publishes no Start entry to dom0, and `--inputpanel` keeps the
+  touch keyboard, handwriting and voice typing (`install.cmd /telemetry`, `/startmenuweb`, `/disablestartmenu`,
+  `/inputpanel` by hand; four boxes in the setup window). A feature removed by an earlier install comes back only
+  through Windows Update or the Languages and Optional Features ISO. A choice is recorded in the
   guest and holds across upgrades that do not repeat it; `install.cmd /defaultprivacy` forgets it, and the setup
   window starts its boxes from it, so unticking a box there undoes that choice.
 

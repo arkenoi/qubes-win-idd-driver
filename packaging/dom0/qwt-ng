@@ -244,7 +244,7 @@ cmd_create() {
             --memory) mem=$2; shift 2 ;;           --vcpus) vcpus=$2; shift 2 ;;
             --root-size) root=$2; shift 2 ;;       --private-size) private=$2; shift 2 ;;
             --nodefender) nodef=1; shift ;;
-            --telemetry|--startmenuweb|--disablestartmenu) privsw="$privsw /${1#--}"; shift ;;
+            --telemetry|--startmenuweb|--disablestartmenu|--inputpanel) privsw="$privsw /${1#--}"; shift ;;
             --qwt-iso) qwtiso=$2; shift 2 ;;       --install-flags) flags=$2; shift 2 ;;
             --install-key) key=$2; shift 2 ;;      --netvm) netvm=$2; shift 2 ;;
             --tag) tags+=("$2"); shift 2 ;;        --timeout) timeout=$2; shift 2 ;;
@@ -589,9 +589,11 @@ create options:
   --netvm QUBE (set at the end; the install runs with none)   --tag TAG (repeatable)
   --nodefender             QWT switches Microsoft Defender off (refused while Tamper Protection is on)
                            (and the updater then leaves out the Malicious Software Removal Tool, which follows Defender)
-  QWT switches DiagTrack (telemetry) off and blocks the network of Start and Search; these give them back:
+  QWT switches DiagTrack (telemetry) off, blocks the network of Start and Search, and switches the touch keyboard,
+  handwriting and voice typing off; these give them back:
   --telemetry              keep DiagTrack        --startmenuweb   Start/Search network and web (Bing) results
   --disablestartmenu       switch the Start menu off and publish no Start entry to dom0
+  --inputpanel             keep the touch keyboard, handwriting and voice typing
   --install-flags "..."    more install.cmd switches, e.g. "/noapptweaks"
   --qwt-iso PATH           [/usr/lib/qubes/qubes-windows-tools.iso]
   --builder-dvm TEMPLATE   the disposable template the answer stick is built and read in   [dom0's default_dispvm]

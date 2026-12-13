@@ -154,10 +154,12 @@ param(
     # PRIVACY OPT-INS (owner 2026-12-13). Every install switches DiagTrack (telemetry) off and blocks Start's and Search's
     # outbound network (Set-QwtPrivacyDefaults); these give each back. /telemetry keeps DiagTrack as Windows has it.
     # /startmenuweb leaves Start and Search their network and their web results (Bing). /disablestartmenu switches the
-    # Start menu off and publishes no dom0 Start entry.
+    # Start menu off and publishes no dom0 Start entry. /inputpanel keeps the touch keyboard, handwriting and voice typing,
+    # which every install otherwise switches off (keys come from dom0; owner 2026-12-13: «no guest-specific input methods»).
     [switch]$KeepTelemetry,
     [switch]$StartMenuWeb,
     [switch]$DisableStartMenu,
+    [switch]$KeepInputPanel,
     # An opt-in is recorded and holds across later installs that do not repeat it (Set-QwtPrivacyDefaults). /defaultprivacy
     # clears the record first, so only the switches given on THIS run apply. The setup window always passes it: its boxes
     # start from the record, and what is ticked when you press Install is the whole choice.
@@ -2467,7 +2469,7 @@ function Uninstall-ExistingQwt {
 $script:StageFlagFile = 'C:\qwt-improved-stage1.json'
 $script:CarriedFlags  = @('NoIddDriver','NoPvNetwork','NoPvDisk','NoMoveUsers',
                           'AcceptPvDiskUpgrade','NoAppTweaks','NoUpdaterAgent','RebootAtEnd','DisableDefender',
-                          'KeepTelemetry','StartMenuWeb','DisableStartMenu','ClearPrivacyChoices')
+                          'KeepTelemetry','StartMenuWeb','DisableStartMenu','KeepInputPanel','ClearPrivacyChoices')
 
 function Get-StageFlagRecord {
     # The flag file as a hashtable, or an empty one. Shared by the switch carry and the -Auto run
@@ -6668,6 +6670,43 @@ function Disable-QwtDefender {
     Write-Log "/nodefender: real-time protection is OFF (read back), policy written, $($tasks.Count) Defender scheduled task(s) disabled"
 }
 
+function Invoke-QwtAsSystem {
+    # Run $Script once as SYSTEM and return the lines it printed. For the one API here that answers only SYSTEM: the MDM
+    # WMI bridge ("For all device settings, the WMI Bridge client must be executed as SYSTEM", Learn, "Using PowerShell
+    # scripting with the WMI Bridge Provider"). Stage 2 is SYSTEM under -Auto (the resume task) and the signed-in
+    # administrator when run by hand or from the setup window, so the latter goes through a one-shot task, registered by
+    # the SYSTEM SID as packaging/dom0/guest/office-install.ps1 does. The script travels in the task's encoded command, not
+    # a file a user could replace before SYSTEM runs it; its output comes back through a file with an unguessable name.
+    # A script that throws prints 'ERROR <message>' as its last line.
+    param([Parameter(Mandatory)][string]$Script, [Parameter(Mandatory)][string]$What)
+    $wrapped = "try { & { $Script } 2>&1 | ForEach-Object { `"`$_`" } } catch { `"ERROR `$(`$_.Exception.Message)`" }"
+    if ([Security.Principal.WindowsIdentity]::GetCurrent().User.Value -eq 'S-1-5-18') {
+        return @(& ([scriptblock]::Create($wrapped)))
+    }
+    $id = [guid]::NewGuid().ToString('N')
+    $out = Join-Path $env:SystemRoot "Temp\qwt-system-$id.txt"
+    $task = "QubesToolsSystemOnce-$id"
+    $cmd = "`$r = @($wrapped); Set-Content -LiteralPath '$out' -Value `$r -Encoding UTF8"
+    $enc = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($cmd))
+    $pr = New-ScheduledTaskPrincipal -UserId 'S-1-5-18' -LogonType ServiceAccount -RunLevel Highest
+    $act = New-ScheduledTaskAction -Execute (Join-Path $PSHOME 'powershell.exe') -Argument "-NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand $enc"
+    Register-ScheduledTask -TaskName $task -Action $act -Principal $pr -Force -ErrorAction Stop | Out-Null
+    try {
+        Start-ScheduledTask -TaskName $task -ErrorAction Stop
+        # Done when the task has run and is no longer running: 267011 is SCHED_S_TASK_HAS_NOT_RUN, 267009 SCHED_S_TASK_RUNNING.
+        do {
+            Start-Sleep -Milliseconds 500
+            $st = "$((Get-ScheduledTask -TaskName $task -ErrorAction Stop).State)"
+            $rc = (Get-ScheduledTaskInfo -TaskName $task -ErrorAction Stop).LastTaskResult
+        } while ($st -in 'Running', 'Queued' -or $rc -in 267011, 267009)
+        if (-not (Test-Path -LiteralPath $out)) { Fail "${What}: the SYSTEM task ended (result $rc) and wrote no output. Not continuing." }
+        return @(Get-Content -LiteralPath $out -Encoding UTF8)
+    } finally {
+        Unregister-ScheduledTask -TaskName $task -Confirm:$false -ErrorAction SilentlyContinue
+        Remove-Item -LiteralPath $out -Force -ErrorAction SilentlyContinue
+    }
+}
+
 function Set-QwtPrivacyDefaults {
     # PRIVACY DEFAULTS, every install and upgrade, whatever /noapptweaks says (owner 2026-12-13: "StartMenuExperienceHost and
     # DiagTrack should be fully off in all our installations unless opted in", "network off by default").
@@ -6679,7 +6718,7 @@ function Set-QwtPrivacyDefaults {
     # The rules carry one group, so a re-run replaces them and /startmenuweb removes them.
     $d = [ordered]@{}
     # AN OPT-IN HOLDS ACROSS UPGRADES. A switch given once is recorded under the Qubes Tools key (KeepTelemetry, StartMenuWeb,
-    # DisableStartMenu = 1; the MSI writes single values there and never removes the key whole) and applies to every later
+    # DisableStartMenu, KeepInputPanel = 1; the MSI writes single values there and never removes the key whole) and applies to every later
     # install that does not pass it - otherwise an upgrade run without the switch would silently undo the choice.
     # -ClearPrivacyChoices (/defaultprivacy, and always from the setup window) clears the record first, so the switches of
     # THIS run are the whole choice. quiet-desktop.ps1 reads StartMenuWeb from the same place.
@@ -6689,10 +6728,10 @@ function Set-QwtPrivacyDefaults {
     $optIns = @()
     try {
         if ($ClearPrivacyChoices) {
-            foreach ($n in 'KeepTelemetry', 'StartMenuWeb', 'DisableStartMenu') { $tk.DeleteValue($n, $false) }
+            foreach ($n in 'KeepTelemetry', 'StartMenuWeb', 'DisableStartMenu', 'KeepInputPanel') { $tk.DeleteValue($n, $false) }
             $d.recorded_choices = 'cleared (/defaultprivacy)'
         }
-        foreach ($n in 'KeepTelemetry', 'StartMenuWeb', 'DisableStartMenu') {
+        foreach ($n in 'KeepTelemetry', 'StartMenuWeb', 'DisableStartMenu', 'KeepInputPanel') {
             if ((Get-Variable -Name $n -Scope Script).Value) {
                 $tk.SetValue($n, 1, [Microsoft.Win32.RegistryValueKind]::DWord); $optIns += $n
             } elseif ("$($tk.GetValue($n, ''))" -eq '1') {
@@ -6876,6 +6915,66 @@ public static class QwtTokenPriv {
         if ($want -ne (& $denied)) { Fail "Start menu: the deny entry on $smeh reads back $(-not $want), wanted $want. Not continuing." }
         if (-not (& $ownedByTi)) { Fail "Start menu: $smeh is not owned by TrustedInstaller after the owner was put back. Not continuing." }
         $d.start_menu = if ($want) { 'off (/disablestartmenu)' } else { 'on' }
+    }
+
+    # TOUCH KEYBOARD, HANDWRITING AND VOICE TYPING OFF unless /inputpanel (owner 2026-12-13: «touch keyboard, voice typing.
+    # no guest-specific input methods»; keys come from dom0, and the guest's own layout follows dom0's - kbdlayout.c).
+    # Microsoft's documented switches, nothing else:
+    #   device policies TextInput/AllowInputPanel=0 (touch and handwriting keyboard),
+    #     TouchKeyboardDictationButtonAvailability=2, TouchKeyboardHandwritingModeAvailability=2 (Policy CSP - TextInput),
+    #     written through the MDM WMI bridge (root\cimv2\mdm\dmmap, SYSTEM only);
+    #   group policy AllowInputPersonalization=0: online speech recognition, which dictation uses (Policy CSP - Privacy);
+    #   the speech and handwriting recognition language features (Language.Speech*, Language.Handwriting*) removed.
+    # MEASURED on win11r-priv (Windows 11 26H2, 2026-12-13): every value reads back, both features read NotPresent, and
+    # typing into a text box and into Start search still works. NOT measured: Win+H and the touch keyboard closed - neither
+    # was seen open on that guest before the change either (Win+H showed no window; ITipInvocation is not registered).
+    # A removed feature does not come back offline (Windows Update or the Languages and Optional Features ISO puts it
+    # back), so /inputpanel after a default install lifts the policies and says the features stay removed.
+    # The bridge part runs as SYSTEM (Invoke-QwtAsSystem) and prints one line per fact; the decisions are made here.
+    $bridge = @'
+$ns = 'root\cimv2\mdm\dmmap'; $cls = 'MDM_Policy_Config01_TextInput02'
+$props = @{ AllowInputPanel = 0; TouchKeyboardDictationButtonAvailability = 2; TouchKeyboardHandwritingModeAvailability = 2 }
+if (-not (Get-CimClass -Namespace $ns -ClassName $cls -ErrorAction SilentlyContinue)) { 'CLASS absent'; return }
+$ti = Get-CimInstance -Namespace $ns -ClassName $cls -ErrorAction Stop | Where-Object { $_.InstanceID -eq 'TextInput' } | Select-Object -First 1
+if ('MODE' -eq 'keep') {
+    if ($ti) { Remove-CimInstance -InputObject $ti -ErrorAction Stop }
+} elseif ($ti) {
+    Set-CimInstance -InputObject $ti -Property $props -ErrorAction Stop
+} else {
+    New-CimInstance -Namespace $ns -ClassName $cls -Property (@{ ParentID = './Vendor/MSFT/Policy/Config'; InstanceID = 'TextInput' } + $props) -ErrorAction Stop | Out-Null
+}
+$ti = Get-CimInstance -Namespace $ns -ClassName $cls -ErrorAction Stop | Where-Object { $_.InstanceID -eq 'TextInput' } | Select-Object -First 1
+if (-not $ti) { 'INSTANCE absent' } else { foreach ($p in $props.Keys) { "VALUE $p=$($ti.$p)" } }
+'@
+    $want = @{ AllowInputPanel = 0; TouchKeyboardDictationButtonAvailability = 2; TouchKeyboardHandwritingModeAvailability = 2 }
+    $ipKey = 'HKLM:\SOFTWARE\Policies\Microsoft\InputPersonalization'
+    $caps = @(Get-WindowsCapability -Online -ErrorAction Stop | Where-Object { $_.Name -like 'Language.Speech~~~*' -or $_.Name -like 'Language.Handwriting~~~*' })
+    $mode = if ($KeepInputPanel) { 'keep' } else { 'off' }
+    $lines = @(Invoke-QwtAsSystem -Script ($bridge -replace "'MODE'", "'$mode'") -What 'touch keyboard policy')
+    $err = @($lines | Where-Object { $_ -like 'ERROR *' })
+    if ($err.Count) { Fail "touch keyboard policy ($mode): $($err -join '; '). Not continuing." }
+    if ($KeepInputPanel) {
+        if (@($lines | Where-Object { $_ -like 'VALUE *' }).Count) { Fail "touch keyboard policy: still present after removal ($($lines -join '; ')). Not continuing." }
+        if (Test-Path -LiteralPath $ipKey) { Remove-ItemProperty -LiteralPath $ipKey -Name AllowInputPersonalization -ErrorAction SilentlyContinue }
+        $installed = @($caps | Where-Object { "$($_.State)" -eq 'Installed' } | ForEach-Object { $_.Name })
+        $d.input_panel = 'kept (/inputpanel); speech/handwriting recognition installed: ' +
+                         $(if ($installed.Count) { $installed -join ', ' } else { 'none - a feature removed earlier comes back only through Windows Update or the Languages and Optional Features ISO' })
+    } else {
+        if ($lines -contains 'CLASS absent') { Fail "touch keyboard policy: this Windows has no MDM_Policy_Config01_TextInput02. Not continuing. (Run with /inputpanel to leave it.)" }
+        foreach ($p in $want.Keys) {
+            if ($lines -notcontains "VALUE $p=$($want[$p])") { Fail "touch keyboard policy: $p reads back as [$($lines -join '; ')], wanted $($want[$p]). Not continuing. (Run with /inputpanel to leave it.)" }
+        }
+        New-Item -Path $ipKey -Force | Out-Null
+        New-ItemProperty -LiteralPath $ipKey -Name AllowInputPersonalization -Value 0 -PropertyType DWord -Force -ErrorAction Stop | Out-Null
+        $tiState = 'set'
+        $removed = @()
+        foreach ($c in @($caps | Where-Object { "$($_.State)" -eq 'Installed' })) {
+            Remove-WindowsCapability -Online -Name $c.Name -ErrorAction Stop | Out-Null
+            $removed += $c.Name
+        }
+        $left = @(Get-WindowsCapability -Online -ErrorAction Stop | Where-Object { ($_.Name -like 'Language.Speech~~~*' -or $_.Name -like 'Language.Handwriting~~~*') -and "$($_.State)" -eq 'Installed' })
+        if ($left.Count) { Fail "speech/handwriting recognition: $(@($left | ForEach-Object { $_.Name }) -join ', ') still installed after removal. Not continuing. (Run with /inputpanel to keep them.)" }
+        $d.input_panel = "off: policies $tiState; online speech off; removed $(if ($removed.Count) { $removed -join ', ' } else { 'none (already absent)' })"
     }
     $script:Result.detail.privacy = $d
     Write-Log ("privacy defaults: " + (($d.Keys | ForEach-Object { "$_=$($d[$_])" }) -join '; '))
