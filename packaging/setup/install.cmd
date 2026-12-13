@@ -12,6 +12,10 @@ REM     install.cmd /console     the same install in this console window, withou
 REM     install.cmd /nodefender  switch Microsoft Defender's real-time protection off, verified by effect.
 REM                              Refused (before anything changes) while Tamper Protection is on - Windows
 REM                              ignores the change then. Nothing to do where Defender is not running (tiny11sc).
+REM     Every install switches DiagTrack (telemetry) off and blocks the Start menu's and Search's network.
+REM     install.cmd /telemetry   keep DiagTrack as Windows has it.
+REM     install.cmd /startmenuweb  leave Start and Search their network and their web (Bing) results.
+REM     install.cmd /disablestartmenu  switch the Start menu off and publish no Start entry to dom0.
 REM     install.cmd /auto        unattended: at each stage transition the guest POWERS OFF (not
 REM                              reboots) and the caller starts the qube again to continue. On
 REM                              Qubes a guest-initiated restart destroys the domain anyway
@@ -141,6 +145,9 @@ if /i "%~1"=="/acceptpvdiskupgrade" ( set "PSARGS=!PSARGS! -AcceptPvDiskUpgrade"
 if /i "%~1"=="/noapptweaks" ( set "PSARGS=!PSARGS! -NoAppTweaks" & shift & goto parse )
 if /i "%~1"=="/noupdates" ( set "PSARGS=!PSARGS! -NoUpdaterAgent" & shift & goto parse )
 if /i "%~1"=="/nodefender" ( set "PSARGS=!PSARGS! -DisableDefender" & shift & goto parse )
+if /i "%~1"=="/telemetry" ( set "PSARGS=!PSARGS! -KeepTelemetry" & shift & goto parse )
+if /i "%~1"=="/startmenuweb" ( set "PSARGS=!PSARGS! -StartMenuWeb" & shift & goto parse )
+if /i "%~1"=="/disablestartmenu" ( set "PSARGS=!PSARGS! -DisableStartMenu" & shift & goto parse )
 if /i "%~1"=="/console" ( set "CONSOLE=1" & shift & goto parse )
 if /i "%~1"=="/iddonly" ( set "IDDONLY=1" & shift & goto parse )
 if /i "%~1"=="/iddoff" ( set "IDDOFF=1" & shift & goto parse )
@@ -174,7 +181,7 @@ if /i "!ARG:~0,11!"=="/autologon:" (
 )
 if /i "%~1"=="/autologon" ( shift & goto parse )
 echo Unknown option: %~1
-echo Valid options: /auto /console /idd /noidd /reboot /iddonly /iddoff /updatesonly /noupdates /nodefender /nonet /nodisk /acceptpvdiskupgrade /noapptweaks /autologon[:pw] /noautologon
+echo Valid options: /auto /console /idd /noidd /reboot /iddonly /iddoff /updatesonly /noupdates /nodefender /telemetry /startmenuweb /disablestartmenu /nonet /nodisk /acceptpvdiskupgrade /noapptweaks /autologon[:pw] /noautologon
 exit /b 87
 :parsed
 

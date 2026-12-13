@@ -106,6 +106,14 @@ Set-Reg "$POL\Windows\Windows Search" 'DisableWebSearch'         1 'DWord' 'no w
 Set-Reg "$POL\Windows\Windows Search" 'ConnectedSearchUseWeb'    0 'DWord' 'no connected web search'
 Set-Reg "$POL\Windows\Windows Search" 'AllowSearchToUseLocation' 0 'DWord' 'search does not use location'
 Set-Reg "$POL\Windows\Windows Search" 'EnableDynamicContentInWSB' 0 'DWord' 'no search highlights'
+# Measured on win11r-sct2d (2026-12-13): with the values above in force, typing in Start still showed "Search the web"
+# suggestions and a live, IP-located weather card from Bing. DisableSearchBoxSuggestions, a USER policy written per user
+# below, takes them out (owner 2026-12-13: Bing off by default). The installer also blocks Start's and Search's network;
+# /startmenuweb gives both back and records StartMenuWeb=1 under Qubes Tools, which leaves the web results in here too.
+# The Recommended section of Start (recent files, "Get Started", new apps) goes as well: a machine policy (Learn, Policy
+# CSP Start/HideRecommendedSection: Pro and later, Windows 11 22H2+; owner 2026-12-13, by default).
+Set-Reg "$POL\Windows\Explorer" 'HideRecommendedSection' 1 'DWord' 'no Recommended section in Start'
+$startMenuWeb = (Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Invisible Things Lab\Qubes Tools' -Name StartMenuWeb -EA SilentlyContinue).StartMenuWeb -eq 1
 
 # --- Copilot / Recall (25H2) ------------------------------------------------------------------
 Set-Reg "$POL\Windows\WindowsCopilot" 'TurnOffWindowsCopilot'  1 'DWord' 'Windows Copilot off'
@@ -163,6 +171,10 @@ $perUser = @(
     @{ sub = 'Software\Microsoft\Windows\CurrentVersion\ContentDeliveryManager'
        name = 'SilentInstalledAppsEnabled';      val = 0; why = 'no silently installed suggested apps' }
 )
+if (-not $startMenuWeb) {
+    $perUser += @{ sub = 'Software\Policies\Microsoft\Windows\Explorer'
+                   name = 'DisableSearchBoxSuggestions'; val = 1; why = 'no Bing web suggestions in Start search' }
+}
 
 function Set-PerUserValues([string]$HiveRoot, [string]$Label) {
     foreach ($e in $perUser) { Set-Reg "$HiveRoot\$($e.sub)" $e.name $e.val 'DWord' "${Label}: $($e.why)" }

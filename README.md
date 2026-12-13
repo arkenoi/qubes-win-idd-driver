@@ -175,7 +175,16 @@ qwt-ng office-status win11
   activation service, then run `office-confirm` with the key's last 5 characters and type the 48-digit confirmation ID at its prompt.
 * **Defender.** `--nodefender` (or `install.cmd /nodefender` by hand) switches Microsoft Defender's real-time
   protection off and checks that it is off. Windows refuses this while Tamper Protection is on, which is the
-  default on retail Windows 11: the installer then stops before changing anything and says so.
+  default on retail Windows 11: the installer then stops before changing anything and says so. With Defender
+  off, the updater leaves out the Malicious Software Removal Tool too (KB890830 follows Defender).
+* **Privacy, by default.** Every install switches DiagTrack (Windows telemetry) off, blocks the Start menu's and
+  Search's network with two Windows Firewall rules, and (unless `/noapptweaks`) removes Bing's web results and
+  Start's Recommended section.
+  On a networked qube Start search showed Bing results and an IP-located weather card although Windows' "no web
+  search" policies were set; with the firewall rules neither process connected (measured, Windows 11 25H2).
+  `--telemetry` keeps DiagTrack, `--startmenuweb` gives Start and Search their network and web results back, and
+  `--disablestartmenu` switches the Start menu off and publishes no Start entry to dom0 (`install.cmd /telemetry`,
+  `/startmenuweb`, `/disablestartmenu` by hand; three boxes in the setup window).
 
 **The installer has a window.** Run `install.cmd` by hand and a setup window explains each step and shows its
 progress; switches still run it in a console, and `/auto` stays unattended.

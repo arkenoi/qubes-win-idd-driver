@@ -172,8 +172,20 @@ foreach ($o in @(
     $d.ForeColor = [System.Drawing.Color]::DimGray
     $pOpt.Controls.Add($d)
     $chk[$o[0]] = $c
-    $y += 44
+    $y += 42
 }
+# Privacy (owner 2026-12-13): off unless ticked. One row of three, because the options page has no room for three more rows.
+foreach ($o in @(@('tele', 'Keep telemetry (DiagTrack)', 24), @('smweb', 'Start menu web search', 250), @('nosm', 'Switch the Start menu off', 476))) {
+    $c = New-Object System.Windows.Forms.CheckBox
+    $c.Text = $o[1]; $c.Checked = $false; $c.AutoSize = $true
+    $c.Location = New-Object System.Drawing.Point($o[2], $y)
+    $pOpt.Controls.Add($c)
+    $chk[$o[0]] = $c
+}
+$d = New-Text 'Telemetry and the network of Start and Search are off unless ticked (/telemetry /startmenuweb /disablestartmenu).' 42 ($y + 20) 650 18
+$d.ForeColor = [System.Drawing.Color]::DimGray
+$pOpt.Controls.Add($d)
+$y += 42
 # Step 2: the switches step 1 recorded (C:\qwt-improved-stage1.json, written by the installer's Save-StageFlags) are
 # restored by the installer whatever is passed now, and a carried "No..." switch has no positive form to override it.
 # So each carried one is shown as it will apply, and locked. Same stamp rule as the installer's Restore-StageFlags:
@@ -183,7 +195,8 @@ if ($TestSigningNow) {
         $rec = Get-Content -Raw -LiteralPath 'C:\qwt-improved-stage1.json' -ErrorAction Stop | ConvertFrom-Json
         if ("$($rec.package_version)" -eq $Version -and $Version) {
             foreach ($pair in @(@('idd', 'NoIddDriver', $false), @('net', 'NoPvNetwork', $false), @('upd', 'NoUpdaterAgent', $false),
-                                @('tweak', 'NoAppTweaks', $false), @('def', 'DisableDefender', $true))) {
+                                @('tweak', 'NoAppTweaks', $false), @('def', 'DisableDefender', $true), @('tele', 'KeepTelemetry', $true),
+                                @('smweb', 'StartMenuWeb', $true), @('nosm', 'DisableStartMenu', $true))) {
                 if ($rec.PSObject.Properties.Name -contains $pair[1] -and $rec.($pair[1])) {
                     $chk[$pair[0]].Checked = $pair[2]
                     $chk[$pair[0]].Enabled = $false
@@ -452,6 +465,9 @@ $btnMain.Add_Click({
         if (-not $chk['upd'].Checked)   { $a += ' -NoUpdaterAgent' }
         if (-not $chk['tweak'].Checked) { $a += ' -NoAppTweaks' }
         if ($chk['def'].Checked)        { $a += ' -DisableDefender' }
+        if ($chk['tele'].Checked)       { $a += ' -KeepTelemetry' }
+        if ($chk['smweb'].Checked)      { $a += ' -StartMenuWeb' }
+        if ($chk['nosm'].Checked)       { $a += ' -DisableStartMenu' }
         $pass = $null
         if (-not $chkAl.Checked) { $a += ' -NoAutologon' }
         elseif ($pw.Text.Length -gt 0) { $a += ' -AutologonPasswordFromEnv'; $pass = $pw.Text }

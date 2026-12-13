@@ -151,6 +151,14 @@ param(
     # names the switch to turn off. A guest whose Defender is not running (tiny11sc) has nothing to do.
     [switch]$DisableDefender,
 
+    # PRIVACY OPT-INS (owner 2026-12-13). Every install switches DiagTrack (telemetry) off and blocks Start's and Search's
+    # outbound network (Set-QwtPrivacyDefaults); these give each back. /telemetry keeps DiagTrack as Windows has it.
+    # /startmenuweb leaves Start and Search their network and their web results (Bing). /disablestartmenu switches the
+    # Start menu off and publishes no dom0 Start entry.
+    [switch]$KeepTelemetry,
+    [switch]$StartMenuWeb,
+    [switch]$DisableStartMenu,
+
     # Escape hatch only. PV disk is ON by default because stock QWT installs it by default
     # and emulated IDE is markedly slower; use this only to isolate a suspected xenvbd fault.
     [switch]$NoPvDisk,
@@ -2454,7 +2462,8 @@ function Uninstall-ExistingQwt {
 # beside the install log on C: - never in the payload directory, which may be a CD or an ISO.
 $script:StageFlagFile = 'C:\qwt-improved-stage1.json'
 $script:CarriedFlags  = @('NoIddDriver','NoPvNetwork','NoPvDisk','NoMoveUsers',
-                          'AcceptPvDiskUpgrade','NoAppTweaks','NoUpdaterAgent','RebootAtEnd','DisableDefender')
+                          'AcceptPvDiskUpgrade','NoAppTweaks','NoUpdaterAgent','RebootAtEnd','DisableDefender',
+                          'KeepTelemetry','StartMenuWeb','DisableStartMenu')
 
 function Get-StageFlagRecord {
     # The flag file as a hashtable, or an empty one. Shared by the switch carry and the -Auto run
@@ -2599,6 +2608,9 @@ function Invoke-Stage1 {
         if ($NoUpdaterAgent)   { $extra += '-NoUpdaterAgent' }
         if ($RebootAtEnd)      { $extra += '-RebootAtEnd' }
         if ($DisableDefender)  { $extra += '-DisableDefender' }
+        if ($KeepTelemetry)    { $extra += '-KeepTelemetry' }
+        if ($StartMenuWeb)     { $extra += '-StartMenuWeb' }
+        if ($DisableStartMenu) { $extra += '-DisableStartMenu' }
         $extra += '-Auto'
         Set-BootResume -ScriptPath $self -ExtraArgs $extra
     }
@@ -4441,12 +4453,14 @@ function Invoke-Stage2 {
     # windowless opener and the all-users 'Start Menu.lnk' that qubes.GetAppMenus reports to dom0, and
     # removes both on a guest whose own shell takes the Windows key (service.enableWinKey) - one source
     # for the installer and the rig. The agent presents the Start it opens (SeamlessStart, default on).
+    # /disablestartmenu withdraws the entry along with the Start menu itself (Set-QwtPrivacyDefaults).
     $sms = Join-Path $Root 'install-start-shortcut.ps1'
     if (Test-Path -LiteralPath $sms) {
-        $smOut = @(& $sms 2>&1 | ForEach-Object { "$_" })
+        $smOut = @($(if ($DisableStartMenu) { & $sms -Remove 2>&1 } else { & $sms 2>&1 }) | ForEach-Object { "$_" })
         $smJson = @($smOut | Where-Object { $_ -match '^\{' }) | Select-Object -Last 1
         Write-Log "Start Menu app-menu entry: $smJson"
         $script:Result.detail.start_menu_shortcut = if ($smJson -match '"lnk":true') { 'installed' }
+            elseif ($smJson -match '"reason":"requested"') { 'not-installed-disablestartmenu' }
             elseif ($smJson -match '"reason":"enableWinKey') { 'not-installed-own-shell' }
             else { 'not-installed: ' + (($smOut | Select-Object -Last 2) -join ' ') }
     } else {
@@ -6668,6 +6682,100 @@ function Disable-QwtDefender {
     Write-Log "/nodefender: real-time protection is OFF (read back), policy written, $($tasks.Count) Defender scheduled task(s) disabled"
 }
 
+function Set-QwtPrivacyDefaults {
+    # PRIVACY DEFAULTS, every install and upgrade, whatever /noapptweaks says (owner 2026-12-13: "StartMenuExperienceHost and
+    # DiagTrack should be fully off in all our installations unless opted in", "network off by default").
+    #   DiagTrack (Connected User Experiences and Telemetry): disabled and stopped, read back. /telemetry keeps it.
+    #   Start and Search network: an outbound Windows Firewall block on StartMenuExperienceHost and the search host. Measured
+    #     on win11r-sct2d (2026-12-13): with DisableWebSearch=1 and ConnectedSearchUseWeb=0 in force, Start search still
+    #     showed live Bing results and an IP-located weather card, both processes holding connections; with these two
+    #     program-path rules neither opened a connection. /startmenuweb leaves them their network and web results.
+    # The rules carry one group, so a re-run replaces them and /startmenuweb removes them.
+    $d = [ordered]@{}
+    $tools = 'HKLM:\SOFTWARE\Invisible Things Lab\Qubes Tools'
+    if ($KeepTelemetry) {
+        $d.diagtrack = 'kept (/telemetry)'
+    } elseif (-not (Get-Service -Name DiagTrack -ErrorAction SilentlyContinue)) {
+        $d.diagtrack = 'absent'
+    } else {
+        Set-Service -Name DiagTrack -StartupType Disabled -ErrorAction Stop
+        Stop-Service -Name DiagTrack -Force -ErrorAction SilentlyContinue
+        $deadline = (Get-Date).AddSeconds(30)
+        do {
+            $svc = Get-CimInstance Win32_Service -Filter "Name='DiagTrack'" -ErrorAction SilentlyContinue
+            if ($svc -and $svc.State -eq 'Stopped') { break }
+            Start-Sleep -Seconds 2
+        } while ((Get-Date) -lt $deadline)
+        if (-not $svc -or $svc.StartMode -ne 'Disabled' -or $svc.State -ne 'Stopped') {
+            Fail ("DiagTrack (telemetry) was switched off but reads back state=$($svc.State) start=$($svc.StartMode) after 30 s. " +
+                  'Not continuing. (Run with /telemetry to keep it.)')
+        }
+        $d.diagtrack = 'off-verified'
+    }
+
+    $group = 'Qubes Tools privacy'
+    Get-NetFirewallRule -Group $group -ErrorAction SilentlyContinue | Remove-NetFirewallRule -ErrorAction Stop
+    $apps = [ordered]@{
+        'Start menu'           = 'Microsoft.Windows.StartMenuExperienceHost_cw5n1h2txyewy\StartMenuExperienceHost.exe'
+        'Search (Windows 11)'  = 'MicrosoftWindows.Client.CBS_cw5n1h2txyewy\SearchHost.exe'
+        'Search (Windows 10)'  = 'Microsoft.Windows.Search_cw5n1h2txyewy\SearchApp.exe'
+    }
+    if ($StartMenuWeb) {
+        New-ItemProperty -Path $tools -Name StartMenuWeb -Value 1 -PropertyType DWord -Force -ErrorAction Stop | Out-Null
+        $d.start_network = 'allowed (/startmenuweb)'
+    } else {
+        Remove-ItemProperty -Path $tools -Name StartMenuWeb -ErrorAction SilentlyContinue
+        $blocked = @()
+        foreach ($name in $apps.Keys) {
+            $exe = Join-Path $env:SystemRoot ('SystemApps\' + $apps[$name])
+            if (-not (Test-Path -LiteralPath $exe)) { continue }
+            New-NetFirewallRule -DisplayName "Qubes Tools: no network for $name" -Group $group -Direction Outbound -Action Block `
+                                -Program $exe -Profile Any -ErrorAction Stop | Out-Null
+            $blocked += $name
+        }
+        $live = @(Get-NetFirewallRule -Group $group -ErrorAction SilentlyContinue | Where-Object { "$($_.Enabled)" -eq 'True' })
+        if ($live.Count -ne $blocked.Count) {
+            Fail "Start/Search network block: $($blocked.Count) rule(s) written, $($live.Count) read back enabled. Not continuing. (Run with /startmenuweb to leave it.)"
+        }
+        # A rule is enforced only while the Windows Firewall service runs with its profiles on - said, not hidden.
+        $fw = Get-Service -Name mpssvc -ErrorAction SilentlyContinue
+        $off = @(Get-NetFirewallProfile -ErrorAction SilentlyContinue | Where-Object { "$($_.Enabled)" -ne 'True' } | ForEach-Object { $_.Name })
+        $d.start_network = "blocked: $($blocked -join ', ')"
+        if (-not $fw -or $fw.Status -ne 'Running' -or $off.Count) {
+            $d.start_network += " - NOT ENFORCED: Windows Firewall service $(if ($fw) { $fw.Status } else { 'absent' }), profiles off: $($off -join ',')"
+            Write-Log "Start/Search network block written but not enforced: $($d.start_network)" 'WARN'
+        }
+    }
+    # /disablestartmenu (owner 2026-12-13: "disablestartmenu as an option (should also disable start menu desktop entry)"):
+    # a deny-execute entry for Everyone on StartMenuExperienceHost.exe, the owner put back to TrustedInstaller after. Measured
+    # on win11r-sct2f (2026-12-13): with it Start does not start (no process, nothing on the Windows key, no respawn churn in
+    # the shell) and removing it brings Start back; an Image File Execution Options Debugger value does NOT stop it (Start
+    # opened, win11r-sct2e). Without the switch a deny entry left by an earlier run is removed, so Start comes back. NOT
+    # measured: whether a cumulative update that replaces the file brings Start back before the next install or upgrade.
+    # The dom0 entry is withdrawn in stage 2 (install-start-shortcut.ps1 -Remove).
+    $smeh = Join-Path $env:SystemRoot 'SystemApps\Microsoft.Windows.StartMenuExperienceHost_cw5n1h2txyewy\StartMenuExperienceHost.exe'
+    $denied = { @((Get-Acl -LiteralPath $smeh).GetAccessRules($true, $false, [System.Security.Principal.SecurityIdentifier]) |
+                  Where-Object { $_.IdentityReference.Value -eq 'S-1-1-0' -and "$($_.AccessControlType)" -eq 'Deny' }).Count -gt 0 }
+    if (-not (Test-Path -LiteralPath $smeh)) {
+        $d.start_menu = 'absent'
+    } else {
+        $want = [bool]$DisableStartMenu
+        if ($want -ne (& $denied)) {
+            & takeown.exe /f $smeh /a *> $null
+            if ($LASTEXITCODE) { Fail "Start menu: taking ownership of $smeh failed (rc=$LASTEXITCODE). Not continuing." }
+            if ($want) { & icacls.exe $smeh /deny '*S-1-1-0:(X)' *> $null } else { & icacls.exe $smeh /remove:d '*S-1-1-0' *> $null }
+            $rcAcl = $LASTEXITCODE
+            & icacls.exe $smeh /setowner '*S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464' *> $null   # NT SERVICE\TrustedInstaller
+            if ($rcAcl -or $LASTEXITCODE) { Fail "Start menu: icacls on $smeh failed (acl rc=$rcAcl, owner rc=$LASTEXITCODE). Not continuing." }
+            # A Start already running stays until the shell next starts it - the next sign-in - and that start is refused.
+        }
+        if ($want -ne (& $denied)) { Fail "Start menu: the deny entry on $smeh reads back $(-not $want), wanted $want. Not continuing." }
+        $d.start_menu = if ($want) { 'off (/disablestartmenu)' } else { 'on' }
+    }
+    $script:Result.detail.privacy = $d
+    Write-Log ("privacy defaults: " + (($d.Keys | ForEach-Object { "$_=$($d[$_])" }) -join '; '))
+}
+
 function Assert-Stage1Preflight {
     # THE TERMINAL REFUSALS, EVALUATED BEFORE STAGE 1 MUTATES ANYTHING. Stage 2 refuses to proceed
     # on (a) an installed QWT whose version it cannot compare, (b) a package carrying an OLDER PV
@@ -6995,6 +7103,7 @@ try {
         Write-QwtStep 'stage2'
         # Before msiexec, and again in stage 2 because an upgrade (testsigning already on) has no stage 1.
         Disable-QwtDefender
+        Set-QwtPrivacyDefaults
         Invoke-Stage2 -Root $WorkDir
     } else {
         Write-Log 'testsigning is NOT active in this boot -> stage 1'

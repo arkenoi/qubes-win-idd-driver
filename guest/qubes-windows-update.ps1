@@ -1295,6 +1295,28 @@ function Get-Available {
   return ,$out
 }
 
+function Select-MrtFollowsDefender($rows) {
+  # MRT FOLLOWS DEFENDER (owner 2026-12-13: "whenever we keep defender, we keep MRT"). The Malicious Software Removal Tool
+  # (KB890830) is left out of the scan - not installed, not counted to dom0 - on a guest whose Defender is not kept: a
+  # tiny11sc flavor (WinDefend disabled) or /nodefender (real-time protection off). Named in the log and the status.
+  # Applied by the callers, not inside Get-Available (tools/tests/wu-available-test.ps1 runs that function in isolation).
+  $rows = @($rows)
+  $mrt = @($rows | Where-Object { $_.kb -eq 'KB890830' })
+  if ($mrt.Count -eq 0 -or (Test-DefenderKept)) { return ,$rows }
+  $script:St.mrt_left_out = @($mrt | ForEach-Object { $_.title })
+  Log ("scan: KB890830 (Malicious Software Removal Tool) left out - Defender is not kept on this guest, and MRT follows it")
+  return ,@($rows | Where-Object { $_.kb -ne 'KB890830' })
+}
+
+function Test-DefenderKept {
+  # Defender is KEPT when its service runs and real-time protection is on - the state /nodefender switches off and verifies.
+  # No WinDefend service, or one not running (tiny11sc ships it disabled): not kept. Running but its state unreadable: kept,
+  # so MRT is dropped only on a Defender proven off.
+  $svc = Get-Service -Name WinDefend -ErrorAction SilentlyContinue
+  if (-not $svc -or $svc.Status -ne [System.ServiceProcess.ServiceControllerStatus]::Running) { return $false }
+  try { return [bool](Get-MpComputerStatus -ErrorAction Stop).RealTimeProtectionEnabled } catch { return $true }
+}
+
 # WU-NATIVE INSTALL - RETAINED AS A FALLBACK ONLY. Do not restore it as the default.
 #
 # CORRECTED 2026-08-14. This block used to say the catalog+DISM path "cannot service every image",
@@ -3354,7 +3376,7 @@ try {
   }
   $relayOffset = if ($script:RelayLogPath -and (Test-Path $script:RelayLogPath)) { (Get-Item $script:RelayLogPath).Length } else { 0 }
 
-  $avail = Get-Available
+  $avail = Select-MrtFollowsDefender (Get-Available)
   # A search that returned ends a proxy-state episode: the restart stamp goes, because WU-PROXYSTATE-REMEDY reads a stamp
   # still present on a later boot as a restart that did not clear the state.
   try { Remove-ItemProperty -Path 'HKLM:\SOFTWARE\Qubes\Updates' -Name 'ProxyStateRestartAskedBoot', 'ProxyStateRestartUntilSearch' -EA SilentlyContinue } catch { }
@@ -3378,7 +3400,7 @@ try {
     Log "scan is suspect - relay give-ups: $gu, found $($avail.Count) update(s) - rescanning" 'WARN'
     $relayOffset = if ($script:RelayLogPath -and (Test-Path $script:RelayLogPath)) { (Get-Item $script:RelayLogPath).Length } else { 0 }
     Start-Sleep -Seconds 5
-    $avail = Get-Available
+    $avail = Select-MrtFollowsDefender (Get-Available)
     $giveUps = Get-RelayGiveUps $relayOffset
     $suspect = ($giveUps -gt 0) -or ($giveUps -lt 0 -and $avail.Count -eq 0)
   }
@@ -4018,7 +4040,7 @@ try {
       # 0x80240438 - which used to propagate and mark a pass that had installed everything
       # successfully as phase=error.
       try {
-        $after = Get-Available
+        $after = Select-MrtFollowsDefender (Get-Available)
         # The route proof again, over the RESCAN's offers (WU-ROUTE-PROOF): memoised KBs cost nothing, a newly offered KB is
         # asked now. What this pass verified has no route is left out below; the ESU state is re-read as information.
         $script:St.esu = Get-EsuStatus
