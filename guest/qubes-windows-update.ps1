@@ -4215,6 +4215,11 @@ try {
         # claimed the remedy had failed when nothing had been tried.)
         $remedy = (' A restart was already requested for this in the current boot and has NOT been performed yet, so this pass ' +
                    'is not asking again - the request stands and the pass after the restart searches normally')
+        # THE STATUS STILL SAYS IT IS OWED. This pass's status replaces the one that asked, and ADR-updater 8 reads a
+        # request from reboot_needed: left false, a standing request vanished - a reader of the status (wu-e2e) notes no
+        # request and restarts nothing (WUSTATUSSECONDPASSDROPSREBOOT, win11r-r26t1). Not a second request: the stamp is
+        # untouched. With it true, Protect-Autologon re-arms autologon for that restart, as for the first request.
+        $script:St.reboot_needed = $true
       } elseif ($askedFor -and "$untilSearch" -eq '1') {
         # THE RESTART HAPPENED AND DID NOT CLEAR IT. The stamp names an earlier boot, and a search that returns removes it
         # (right after Get-Available in the scan), so finding it here means this guest has started again since the request
