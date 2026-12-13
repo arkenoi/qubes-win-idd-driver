@@ -550,7 +550,9 @@ installed update needs a boot, the pass ends by shutting the qube down and Windo
 update at its next start. Autologon is re-checked first: a qube that would come back to a sign-in
 screen, where qrexec has nobody to run as, is left running and says so. When Windows Update's
 first contact through the proxy fails with `0x8024402C`, the qube does not restart on its own:
-dom0 is told exactly that and asked for one restart, which clears it (measured) — asked once per
+dom0 is told exactly that and asked for one restart (before the template wrote the connection Windows
+Update reads, it cleared the failure on an `--iso` 26300 template and not on an `sc` one; since then this path
+is not measured) — asked once per
 boot, never in a loop. A StandaloneVM that installs updates by itself is told not to restart while a
 user is signed in (below).
 
