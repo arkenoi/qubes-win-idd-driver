@@ -526,6 +526,14 @@ public static class QwtGuardQdb {
             Remove-ItemProperty -LiteralPath $isK -Name ProxyServer, ProxyOverride -ErrorAction SilentlyContinue
             $done += 'machine WinINET proxy'
         }
+        # WinINet mirrors the template's call into the 32-bit view (probe on win11r-sct2, 2026-12-13); an AppVM of it held
+        # ProxyServer=ours, ProxyEnable=1 there after the 64-bit ones were gone (win11r-sct2b).
+        $isK32 = 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Internet Settings'
+        if ((Get-ItemProperty -LiteralPath $isK32 -Name ProxyServer -ErrorAction SilentlyContinue).ProxyServer -eq $ours) {
+            Set-ItemProperty -LiteralPath $isK32 -Name ProxyEnable -Value 0 -Type DWord -ErrorAction SilentlyContinue
+            Remove-ItemProperty -LiteralPath $isK32 -Name ProxyServer, ProxyOverride -ErrorAction SilentlyContinue
+            $done += 'machine WinINET proxy (32-bit)'
+        }
         # The machine WinINet connection the template's step 9b / pass wrote (wininet-machine-proxy.ps1): deleted, not rewritten -
         # absent is a fresh install's state - and only when it names our relay. Both registry views: an AppVM of a fixed
         # template (win11r-sct2a, 2026-12-13) held the copy under WOW6432Node after the 64-bit one was gone.
