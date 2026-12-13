@@ -177,9 +177,11 @@ qwt-ng office-status win11
   protection off and checks that it is off. Windows refuses this while Tamper Protection is on, which is the
   default on retail Windows 11: the installer then stops before changing anything and says so. With Defender
   off, the updater leaves out the Malicious Software Removal Tool too (KB890830 follows Defender).
-* **Privacy, by default.** Every install switches DiagTrack (Windows telemetry) off, blocks the Start menu's and
-  Search's network with two Windows Firewall rules, and removes Bing's web results and Start's Recommended
-  section. It also switches the touch keyboard, handwriting and voice typing off and removes
+* **Privacy, by default.** Every install switches DiagTrack (Windows telemetry) off and keeps it off at every boot,
+  blocks the Start menu's and Search's network with two Windows Firewall rules, and removes Bing's web results and
+  Start's Recommended section. Office, Edge and the compatibility inventory are told to send no diagnostic data,
+  and Windows Error Reporting declines Microsoft's requests for crash dumps and files. With `--nodefender`,
+  Defender's cloud reporting and sample upload go off too. It also switches the touch keyboard, handwriting and voice typing off and removes
   the speech and handwriting recognition features: keys come from dom0, in dom0's layout, which the guest follows.
   On a networked qube Start search showed Bing results and an IP-located weather card although Windows' "no web
   search" policies were set; with the firewall rules neither process connected (measured, Windows 11 25H2).

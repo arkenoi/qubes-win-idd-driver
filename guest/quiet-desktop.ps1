@@ -5,14 +5,17 @@
 # all on a qube with no networking - and each one costs twice here, because every repaint also
 # has to cross the agent's capture path to dom0.
 #
-# WHAT THIS IS NOT. Nothing is uninstalled and no service is disabled: every entry is a standard
-# MACHINE policy under HKLM\SOFTWARE\Policies (plus two HKLM feature switches). Policies are read
+# WHAT THIS IS NOT. Nothing is uninstalled. One service is held off: DiagTrack, re-asserted here at
+# every run unless /telemetry was recorded (the installer disables it once; a feature update can
+# turn it back on). Everything else is a policy - MACHINE policy under HKLM\SOFTWARE\Policies, plus
+# per-user values written to every profile below - and two HKLM feature switches. Policies are read
 # at runtime, so software installed LATER still honours them, and an admin can change or delete
 # any value afterwards. Windows Search itself stays on - only Cortana and its web results go, so
 # Start still finds local programs.
 #
-# Runs from installer stage 2 together with disable-hw-accel.ps1, under the same /noapptweaks
-# switch. Emits the trailer the installer parses:  === RESULT === changed=N failed=N
+# Runs from installer stage 2 on every install, whatever /noapptweaks says (that switch gates only
+# disable-hw-accel.ps1), and at every boot from its guard task. Emits the trailer the installer
+# parses:  === RESULT === changed=N failed=N
 $ErrorActionPreference = 'Continue'
 # The log sink, from beside this script (docs/ADR-logging.md).
 $qwtLogPs1 = Join-Path $PSScriptRoot 'log.ps1'
@@ -116,6 +119,9 @@ Set-Reg "$POL\Windows\Explorer" 'HideRecommendedSection' 1 'DWord' 'no Recommend
 $startMenuWeb = (Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Invisible Things Lab\Qubes Tools' -Name StartMenuWeb -EA SilentlyContinue).StartMenuWeb -eq 1
 
 # --- Copilot / Recall (25H2) ------------------------------------------------------------------
+# TurnOffWindowsCopilot here and DisableWindowsSpotlightFeatures below are USER-scope policies (Learn), so written to HKLM
+# they do nothing; and moving them would not help - the Copilot policy is deprecated for the current Copilot app, and
+# Spotlight's is not honoured on Pro. Kept only because removing them is a change nobody ordered.
 Set-Reg "$POL\Windows\WindowsCopilot" 'TurnOffWindowsCopilot'  1 'DWord' 'Windows Copilot off'
 Set-Reg "$POL\Windows\WindowsAI"      'DisableAIDataAnalysis'  1 'DWord' 'Recall (AI screen analysis) off'
 
@@ -129,18 +135,56 @@ Set-Reg 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\UserProfileEngagement' 
         'ScoobeSystemSettingEnabled' 0 'DWord' 'no "finish setting up your device" nag'
 
 # --- telemetry, advertising, feedback ---------------------------------------------------------
-# Policy values only. On Pro/Enterprise AllowTelemetry=0 means Security; Home floors at Basic.
+# AllowTelemetry=0 is "Security" only on Enterprise/Education/Server; on Pro (and Home) Windows treats
+# it as 1, Required (Learn, Policy CSP System/AllowTelemetry). What actually stops the upload on Pro
+# is DiagTrack held off, below.
 Set-Reg "$POL\Windows\DataCollection" 'AllowTelemetry'                0 'DWord' 'telemetry at the minimum the SKU allows'
 Set-Reg "$POL\Windows\DataCollection" 'DoNotShowFeedbackNotifications' 1 'DWord' 'no feedback prompts'
 Set-Reg "$POL\Windows\AdvertisingInfo" 'DisabledByGroupPolicy'         1 'DWord' 'advertising ID off'
+# Other uploaders the policies above do not reach (owner 2026-12-13 «apply privacy fixes»; Learn, each "Pro: yes"):
+# Windows Error Reporting declines Microsoft's requests for more data (dumps, files) - reports themselves still go,
+# and the death reporter reads the local event log, not WER's upload; Edge sends no optional diagnostic data;
+# the compatibility inventory, its install tracing and its application footprint stop collecting.
+Set-Reg "$POL\Windows\Windows Error Reporting" 'DontSendAdditionalData' 1 'DWord' 'WER sends no additional data (dumps, files)'
+Set-Reg "$POL\Edge"                   'DiagnosticData'                0 'DWord' 'Edge sends no optional diagnostic data'
+Set-Reg "$POL\Windows\AppCompat"      'DisableInventory'              1 'DWord' 'compatibility inventory off'
+Set-Reg "$POL\Windows\AppCompat"      'DisableInstallTracing'         1 'DWord' 'compatibility install tracing off'
+Set-Reg "$POL\Windows\AppCompat"      'DisableApplicationFootprint'   1 'DWord' 'compatibility application footprint off'
+
+# --- DiagTrack, held off at every run ---------------------------------------------------------
+# The installer disables it once (Set-QwtPrivacyDefaults); a feature update can set it back to automatic, and this script is
+# what runs at every boot. /telemetry records KeepTelemetry=1 under Qubes Tools, and then it is left alone.
+$keepTelemetry = (Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Invisible Things Lab\Qubes Tools' -Name KeepTelemetry -EA SilentlyContinue).KeepTelemetry -eq 1
+if ($keepTelemetry) {
+    Write-Output 'ok     DiagTrack left as it is (/telemetry recorded)'
+} else {
+    $dt = Get-CimInstance Win32_Service -Filter "Name='DiagTrack'" -ErrorAction SilentlyContinue
+    if (-not $dt) {
+        Write-Output 'ok     DiagTrack is not on this Windows'
+    } elseif ($dt.StartMode -eq 'Disabled' -and $dt.State -eq 'Stopped') {
+        Write-Output 'ok     DiagTrack disabled and stopped (already set)'
+    } else {
+        try {
+            Set-Service -Name DiagTrack -StartupType Disabled -ErrorAction Stop
+            Stop-Service -Name DiagTrack -Force -ErrorAction SilentlyContinue
+            $dt = Get-CimInstance Win32_Service -Filter "Name='DiagTrack'" -ErrorAction Stop
+            if ($dt.StartMode -ne 'Disabled') { throw "start mode reads back $($dt.StartMode)" }
+            $script:changed++
+            Write-Output "SET    DiagTrack disabled (state now $($dt.State))"
+        } catch {
+            $script:failed++
+            Write-Output "FAIL   DiagTrack could not be disabled: $($_.Exception.Message)"
+        }
+    }
+}
 
 # --- Xbox Game Bar / Game DVR -----------------------------------------------------------------
 # Pure overhead on a GPU-less guest, and the Game Bar popup can appear over a fullscreen app.
 Set-Reg "$POL\Windows\GameDVR" 'AllowGameDVR' 0 'DWord' 'Game Bar / Game DVR off'
 
 # --- Store background downloads ---------------------------------------------------------------
-# 2 = disabled. The guest has no network except during a dom0-driven update pass, so background
-# app updates only generate failed connection attempts.
+# 2 = disabled. Updates are dom0's (a template reaches the network only during a dom0-driven update
+# pass); an AppVM with a netvm would otherwise update Store apps behind dom0's back.
 Set-Reg "$POL\WindowsStore" 'AutoDownload' 2 'DWord' 'Store auto app-updates off'
 
 # --- per-user settings (no machine-wide equivalent) -------------------------------------------
@@ -169,7 +213,11 @@ $perUser = @(
     @{ sub = 'Software\Microsoft\Windows\CurrentVersion\ContentDeliveryManager'
        name = 'SubscribedContent-338389Enabled'; val = 0; why = 'no tips/suggestions in Settings' },
     @{ sub = 'Software\Microsoft\Windows\CurrentVersion\ContentDeliveryManager'
-       name = 'SilentInstalledAppsEnabled';      val = 0; why = 'no silently installed suggested apps' }
+       name = 'SilentInstalledAppsEnabled';      val = 0; why = 'no silently installed suggested apps' },
+    # Office (we install ProPlus 2024 volume): 3 = Neither - "no diagnostic data about Office client software ... is
+    # sent to Microsoft"; unconfigured sends required and optional (Learn, Office privacy controls). A user policy.
+    @{ sub = 'Software\Policies\Microsoft\office\common\clienttelemetry'
+       name = 'sendtelemetry';                   val = 3; why = 'Office sends no diagnostic data' }
 )
 # Written either way: 0 under /startmenuweb, so a guest first installed with the default gets its web results back.
 $perUser += @{ sub = 'Software\Policies\Microsoft\Windows\Explorer'; name = 'DisableSearchBoxSuggestions'

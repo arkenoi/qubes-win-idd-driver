@@ -6657,9 +6657,23 @@ function Disable-QwtDefender {
         $key = $hklm.CreateSubKey($k)
         try { foreach ($v in $policy[$k]) { $key.SetValue($v, 1, [Microsoft.Win32.RegistryValueKind]::DWord) } } finally { $key.Close() }
     }
+    # CLOUD REPORTING AND SAMPLE UPLOAD OFF TOO (owner 2026-12-13 «apply privacy fixes»). With real-time protection off,
+    # Defender still joins MAPS and sends "safe samples" by default - a capture on a /nodefender-class guest showed
+    # MpDefenderCoreService holding a :443 connection with DiagTrack off. SpynetReporting 0 = no MAPS, SubmitSamplesConsent
+    # 2 = never send (Learn, Policy CSP Defender, Pro: yes). Only on this path: with Defender kept they would switch off
+    # block at first sight, which is the user's protection.
+    $spynet = $hklm.CreateSubKey('SOFTWARE\Policies\Microsoft\Windows Defender\Spynet')
+    try {
+        $spynet.SetValue('SpynetReporting', 0, [Microsoft.Win32.RegistryValueKind]::DWord)
+        $spynet.SetValue('SubmitSamplesConsent', 2, [Microsoft.Win32.RegistryValueKind]::DWord)
+        $cloudBack = "SpynetReporting=$($spynet.GetValue('SpynetReporting')) SubmitSamplesConsent=$($spynet.GetValue('SubmitSamplesConsent'))"
+    } finally { $spynet.Close() }
+    if ($cloudBack -ne 'SpynetReporting=0 SubmitSamplesConsent=2') {
+        Fail "/nodefender: Defender's cloud reporting policy reads back '$cloudBack', wanted SpynetReporting=0 SubmitSamplesConsent=2. Not continuing."
+    }
     try {
         Set-MpPreference -DisableRealtimeMonitoring $true -DisableBehaviorMonitoring $true -DisableIOAVProtection $true `
-                         -DisableScriptScanning $true -ErrorAction Stop
+                         -DisableScriptScanning $true -MAPSReporting Disabled -SubmitSamplesConsent NeverSend -ErrorAction Stop
     } catch { Write-Log "/nodefender: Set-MpPreference refused ($($_.Exception.Message)) - the policy keys above still apply; verifying" 'WARN' }
     $tasks = @()
     try { $tasks = @(Get-ScheduledTask -TaskPath '\Microsoft\Windows\Windows Defender\' -ErrorAction Stop) } catch { }
@@ -6681,8 +6695,8 @@ function Disable-QwtDefender {
         Fail ("/nodefender: real-time protection is still ON 30 s after it was switched off (tamper protected: $($st.IsTamperProtected)). " +
               'Windows refused the change; Qubes Windows Tools has not been installed yet. Switch it off in Windows Security and run again.')
     }
-    $script:Result.detail.defender = "off-verified (scheduled tasks disabled: $($tasks.Count))"
-    Write-Log "/nodefender: real-time protection is OFF (read back), policy written, $($tasks.Count) Defender scheduled task(s) disabled"
+    $script:Result.detail.defender = "off-verified (scheduled tasks disabled: $($tasks.Count); cloud: $cloudBack)"
+    Write-Log "/nodefender: real-time protection is OFF (read back), policy written, $($tasks.Count) Defender scheduled task(s) disabled, cloud reporting and sample upload off ($cloudBack)"
 }
 
 function Invoke-QwtAsSystem {
