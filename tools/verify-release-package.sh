@@ -1228,13 +1228,14 @@ PY
   verify_tree "$isodir" || return 1
 
   # ---- RPM naming needs the manifest fields verify_tree just read --------------------------------
-  # release-package.yml emits Release=1.agent<sha12>; nothing else about the Release string is a
-  # contract, so nothing else is asserted (a '.r<build_rev>' clause with no producer was deleted).
+  # release-package.yml emits Release=<build_rev>.agent<sha12> (build_rev first, so a later build sorts newer
+  # for rpm -U); a manifest without build_rev is from before that and its RPM carried 1.agent<sha12>.
   if [ -n "$rpm" ]; then
     if [ -z "${RPM_VR:-}" ]; then
       gate_fail RPM_VERSION RPM_QUERY_FAILED "rpm=$(basename "$rpm")"
     else
-      local rv rr want_rel="1.agent${M_AGENT:0:12}"
+      local rv rr want_rel
+      if [ "$M_HAS_REV" = 1 ]; then want_rel="${M_REV}.agent${M_AGENT:0:12}"; else want_rel="1.agent${M_AGENT:0:12}"; fi
       read -r rv rr <<< "$RPM_VR"
       if [ "$rv" != "$M_REL" ]; then
         gate_fail RPM_VERSION RPM_VERSION_MISMATCH "version=$rv" "want=$M_REL"

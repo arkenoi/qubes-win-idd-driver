@@ -727,12 +727,17 @@ jobs:
           # 4.3.0+agent.<sha> (package_version from make-setup.ps1). Use the part before
           # '+' as Version and encode the agent commit in the Release field so the RPM is
           # traceable to the exact build without smuggling an illegal character into Version.
+          # The Release LEADS with build_rev (this run's number, rising with every build): with a constant "1."
+          # in front, rpm ordered two builds of one version by their agent sha, so a newer build could sort
+          # OLDER and `rpm -U` refused it (measured 2026-12-13: rpm.vercmp("1.agent40d5e746cf13",
+          # "1.agent9788983a5b1c") = -1, agent 40d5e74 being the newer commit).
           agent=$(python3 -c "import json;print(json.load(open('dl/MANIFEST.json'))['source']['agent_commit'][:12])")
           ver=$(python3 -c "import json;print(json.load(open('dl/MANIFEST.json'))['package_version'].split('+')[0])")
+          rev=$(python3 -c "import json;print(int(json.load(open('dl/MANIFEST.json'))['build_rev']))")
           echo "version=$ver" >> "$GITHUB_OUTPUT"
-          echo "release=1.agent$agent" >> "$GITHUB_OUTPUT"
+          echo "release=$rev.agent$agent" >> "$GITHUB_OUTPUT"
           echo "agent=$agent" >> "$GITHUB_OUTPUT"
-          echo "QWT-NG $ver-1.agent$agent"
+          echo "QWT-NG $ver-$rev.agent$agent"
 
       - name: Build the RPM
         run: |
