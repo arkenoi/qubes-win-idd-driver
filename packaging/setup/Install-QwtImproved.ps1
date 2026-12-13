@@ -6733,6 +6733,17 @@ function Set-QwtPrivacyDefaults {
         'Search (Windows 11)'  = 'MicrosoftWindows.Client.CBS_cw5n1h2txyewy\SearchHost.exe'
         'Search (Windows 10)'  = 'Microsoft.Windows.Search_cw5n1h2txyewy\SearchApp.exe'
     }
+    # SEARCH IS ALSO BLOCKED BY PACKAGE. MEASURED on win11r-priv (2026-12-13): with the program rule alone, SearchHost's
+    # WebView2 (msedgewebview2.exe, a child running in SearchHost's AppContainer, MicrosoftWindows.Client.CBS) held
+    # 150.171.27.11:443 while Start search was used, in three boots - the last with every documented Search policy also
+    # set (DisableWebSearch, ConnectedSearchUseWeb=0, EnableDynamicContentInWSB=0, AllowCloudSearch=0). A program rule
+    # matches SearchHost.exe's path only, and the WebView2 path changes with every WebView2 update. In the boot with an
+    # outbound block on the package's AppContainer SID, no SearchHost WebView2 connection, and local search worked the
+    # same. Start is not in an AppContainer (measured: no AppContainer SID), so its program rule is the whole of it.
+    # The package rule cuts EVERY process of that package off the network: its manifest also declares TextInputHost
+    # (touch keyboard), WebExperienceHost (Widgets), WindowsBackupClient, CrossDeviceResume, DiscoveryHub, AppActions,
+    # VisualAssist, SoftLandingTask and Global.Account* entries; only SearchHost and its WebView2 were seen running in it.
+    $pkgOf = @{ 'Search (Windows 11)' = 'MicrosoftWindows.Client.CBS_cw5n1h2txyewy'; 'Search (Windows 10)' = 'Microsoft.Windows.Search_cw5n1h2txyewy' }
     if ($StartMenuWeb) {
         $d.start_network = 'allowed (/startmenuweb)'
     } elseif (-not $fwUp) {
@@ -6740,17 +6751,42 @@ function Set-QwtPrivacyDefaults {
                            $(if (-not (Get-Command New-NetFirewallRule -ErrorAction SilentlyContinue)) { ', no New-NetFirewallRule' } else { '' })
         Write-Log "Start/Search network block: $($d.start_network)" 'WARN'
     } else {
-        $blocked = @()
+        if (-not ('QwtAppContainer' -as [type])) {
+            Add-Type @'
+using System; using System.Runtime.InteropServices;
+public static class QwtAppContainer {
+    [DllImport("userenv.dll", CharSet = CharSet.Unicode)] static extern int DeriveAppContainerSidFromAppContainerName(string name, out IntPtr sid);
+    [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern bool ConvertSidToStringSidW(IntPtr sid, out IntPtr str);
+    [DllImport("advapi32.dll")] static extern IntPtr FreeSid(IntPtr sid);
+    [DllImport("kernel32.dll")] static extern IntPtr LocalFree(IntPtr p);
+    // The package's AppContainer SID (S-1-15-2-...), or null when it cannot be derived.
+    public static string Derive(string packageFamilyName) {
+        IntPtr sid; if (DeriveAppContainerSidFromAppContainerName(packageFamilyName, out sid) != 0) return null;
+        try { IntPtr s; if (!ConvertSidToStringSidW(sid, out s)) return null; try { return Marshal.PtrToStringUni(s); } finally { LocalFree(s); } }
+        finally { FreeSid(sid); }
+    }
+}
+'@
+        }
+        $blocked = @(); $rules = 0
         foreach ($name in $apps.Keys) {
             $exe = Join-Path $env:SystemRoot ('SystemApps\' + $apps[$name])
             if (-not (Test-Path -LiteralPath $exe)) { continue }
             New-NetFirewallRule -DisplayName "Qubes Tools: no network for $name" -Group $group -Direction Outbound -Action Block `
                                 -Program $exe -Profile Any -ErrorAction Stop | Out-Null
+            $rules++
+            if ($pkgOf.Contains($name)) {
+                $sid = [QwtAppContainer]::Derive($pkgOf[$name])
+                if (-not $sid) { Fail "Start/Search network block: no AppContainer SID for package $($pkgOf[$name]). Not continuing. (Run with /startmenuweb to leave it.)" }
+                New-NetFirewallRule -DisplayName "Qubes Tools: no network for the $name package" -Group $group -Direction Outbound -Action Block `
+                                    -Package $sid -Profile Any -ErrorAction Stop | Out-Null
+                $rules++
+            }
             $blocked += $name
         }
         $live = @(Get-NetFirewallRule -Group $group -ErrorAction SilentlyContinue | Where-Object { "$($_.Enabled)" -eq 'True' })
-        if ($live.Count -ne $blocked.Count) {
-            Fail "Start/Search network block: $($blocked.Count) rule(s) written, $($live.Count) read back enabled. Not continuing. (Run with /startmenuweb to leave it.)"
+        if ($live.Count -ne $rules) {
+            Fail "Start/Search network block: $rules rule(s) written, $($live.Count) read back enabled. Not continuing. (Run with /startmenuweb to leave it.)"
         }
         $off = @(Get-NetFirewallProfile -ErrorAction SilentlyContinue | Where-Object { "$($_.Enabled)" -ne 'True' } | ForEach-Object { $_.Name })
         $d.start_network = "blocked: $($blocked -join ', ')"
