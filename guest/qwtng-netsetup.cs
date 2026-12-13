@@ -184,16 +184,22 @@ public class QwtngNetSetup : ServiceBase {
                 }
             }
             // The machine WinINet connection the template wrote (wininet-machine-proxy.ps1): deleted, not rewritten - absent is a
-            // fresh install's state - and only when it names our relay.
-            using (RegistryKey k = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Windows\CurrentVersion\Internet Settings\Connections", true)) {
-                if (k != null) {
-                    var gone = new List<string>();
-                    foreach (string n in new string[] { "DefaultConnectionSettings", "SavedLegacySettings" }) {
-                        byte[] b = k.GetValue(n) as byte[];
-                        if (b != null && System.Text.Encoding.ASCII.GetString(b).Contains(ours)) { k.DeleteValue(n, false); gone.Add(n); }
+            // fresh install's state - and only when it names our relay. Both registry views: an AppVM of a fixed template
+            // (win11r-sct2a, 2026-12-13) held the copy under WOW6432Node after the 64-bit one was gone.
+            {
+                var gone = new List<string>();
+                foreach (string cnK in new string[] { @"SOFTWARE\Microsoft\Windows\CurrentVersion\Internet Settings\Connections",
+                                                      @"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Internet Settings\Connections" })
+                    using (RegistryKey k = Registry.LocalMachine.OpenSubKey(cnK, true)) {
+                        if (k == null) continue;
+                        foreach (string n in new string[] { "DefaultConnectionSettings", "SavedLegacySettings" }) {
+                            byte[] b = k.GetValue(n) as byte[];
+                            if (b != null && System.Text.Encoding.ASCII.GetString(b).Contains(ours)) {
+                                k.DeleteValue(n, false); gone.Add(cnK.Contains("WOW6432Node") ? n + " (32-bit)" : n);
+                            }
+                        }
                     }
-                    if (gone.Count > 0) done.Add("machine WinINet connection (" + string.Join(", ", gone.ToArray()) + ")");
-                }
+                if (gone.Count > 0) done.Add("machine WinINet connection (" + string.Join(", ", gone.ToArray()) + ")");
             }
             if (string.IsNullOrEmpty(ps) || ps == ours)
                 using (RegistryKey k = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Policies\Microsoft\Windows\CurrentVersion\Internet Settings", true)) {

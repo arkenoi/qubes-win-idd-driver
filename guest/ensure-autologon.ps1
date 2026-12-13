@@ -527,13 +527,17 @@ public static class QwtGuardQdb {
             $done += 'machine WinINET proxy'
         }
         # The machine WinINet connection the template's step 9b / pass wrote (wininet-machine-proxy.ps1): deleted, not rewritten -
-        # absent is a fresh install's state - and only when it names our relay.
-        $cnK = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Internet Settings\Connections'
+        # absent is a fresh install's state - and only when it names our relay. Both registry views: an AppVM of a fixed
+        # template (win11r-sct2a, 2026-12-13) held the copy under WOW6432Node after the 64-bit one was gone.
         $cnGone = @()
-        foreach ($cn in 'DefaultConnectionSettings', 'SavedLegacySettings') {
-            $cv = (Get-ItemProperty -LiteralPath $cnK -Name $cn -ErrorAction SilentlyContinue).$cn
-            if ($null -ne $cv -and [Text.Encoding]::ASCII.GetString([byte[]]$cv).Contains($ours)) {
-                Remove-ItemProperty -LiteralPath $cnK -Name $cn -ErrorAction SilentlyContinue; $cnGone += $cn
+        foreach ($cnK in 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Internet Settings\Connections',
+                         'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Internet Settings\Connections') {
+            foreach ($cn in 'DefaultConnectionSettings', 'SavedLegacySettings') {
+                $cv = (Get-ItemProperty -LiteralPath $cnK -Name $cn -ErrorAction SilentlyContinue).$cn
+                if ($null -ne $cv -and [Text.Encoding]::ASCII.GetString([byte[]]$cv).Contains($ours)) {
+                    Remove-ItemProperty -LiteralPath $cnK -Name $cn -ErrorAction SilentlyContinue
+                    $cnGone += $(if ($cnK -like '*WOW6432Node*') { "$cn (32-bit)" } else { $cn })
+                }
             }
         }
         if ($cnGone) { $done += ('machine WinINet connection (' + ($cnGone -join ', ') + ')') }

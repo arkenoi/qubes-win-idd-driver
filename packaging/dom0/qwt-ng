@@ -580,10 +580,9 @@ create options:
   --install-key KEY        a GENERIC install key, for media with several editions (activates nothing)
   --class StandaloneVM|TemplateVM  [StandaloneVM]   --label COLOUR [black]   --memory MB [4096]   --vcpus N [2]
                            who updates Windows: a TemplateVM is updated by dom0's Qubes Update tool, no netvm
-                           needed - its first update fails once, the next one after its restart works (measured
-                           on --iso 26300 media); a template of the DEFAULT sc flavor is NOT updated today (every
-                           pass fails 0x8024402C, an open defect); the regular flavor's template is not measured
-                           (same 26100 media as sc). A StandaloneVM updates itself only with --netvm -
+                           needed - measured on the default sc flavor: its first update installs, no restart
+                           first (a regular-flavor or --iso template is not measured on this build).
+                           A StandaloneVM updates itself only with --netvm -
                            the default, a standalone with no netvm, is NOT updated at all (dom0 skips it)
   --root-size GiB [64]     --private-size GiB [20]
   --netvm QUBE (set at the end; the install runs with none)   --tag TAG (repeatable)
