@@ -171,10 +171,10 @@ $perUser = @(
     @{ sub = 'Software\Microsoft\Windows\CurrentVersion\ContentDeliveryManager'
        name = 'SilentInstalledAppsEnabled';      val = 0; why = 'no silently installed suggested apps' }
 )
-if (-not $startMenuWeb) {
-    $perUser += @{ sub = 'Software\Policies\Microsoft\Windows\Explorer'
-                   name = 'DisableSearchBoxSuggestions'; val = 1; why = 'no Bing web suggestions in Start search' }
-}
+# Written either way: 0 under /startmenuweb, so a guest first installed with the default gets its web results back.
+$perUser += @{ sub = 'Software\Policies\Microsoft\Windows\Explorer'; name = 'DisableSearchBoxSuggestions'
+               val = $(if ($startMenuWeb) { 0 } else { 1 })
+               why = $(if ($startMenuWeb) { 'Bing web suggestions in Start search (/startmenuweb)' } else { 'no Bing web suggestions in Start search' }) }
 
 function Set-PerUserValues([string]$HiveRoot, [string]$Label) {
     foreach ($e in $perUser) { Set-Reg "$HiveRoot\$($e.sub)" $e.name $e.val 'DWord' "${Label}: $($e.why)" }

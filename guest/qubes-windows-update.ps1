@@ -215,6 +215,15 @@ function Log($m, $lvl){
   $script:LogDropped++
 }
 
+function Test-DefenderKept {
+  # Defender is KEPT when its service runs and real-time protection is on - the state /nodefender switches off and verifies.
+  # No WinDefend service, or one not running (tiny11sc ships it disabled): not kept. Running but its state unreadable: kept,
+  # so MRT is dropped only on a Defender proven off. Defined above the hint block, which uses it too.
+  $svc = Get-Service -Name WinDefend -ErrorAction SilentlyContinue
+  if (-not $svc -or $svc.Status -ne [System.ServiceProcess.ServiceControllerStatus]::Running) { return $false }
+  try { return [bool](Get-MpComputerStatus -ErrorAction Stop).RealTimeProtectionEnabled } catch { return $true }
+}
+
 # ---- AN APPVM'S UPDATE HINT (docs/ADR-updater.md section 1). -Action hint is the QubesWindowsUpdateHint task's: Windows Update's
 # own "found N updates" record (WindowsUpdateClient/Operational 26) starts it in every qube made from this root, a template's
 # own searches included. A template and a StandaloneVM report for themselves, so the hint leaves at once there. In an AppVM or
@@ -248,6 +257,7 @@ if ($Action -eq 'hint') {
     $hintSe = (New-Object -ComObject Microsoft.Update.Session).CreateUpdateSearcher(); $hintSe.ServerSelection = 2; $hintSe.Online = $false
     $hintRes = $hintSe.Search('IsInstalled=0 and IsHidden=0')
     $hintAll = 0; $hintCount = 0
+    $hintMrtOut = -not (Test-DefenderKept)   # MRT follows Defender, as in the template's own count (Select-MrtFollowsDefender)
     foreach ($u in $hintRes.Updates) {
       $hintAll++
       $hintDef = $false
@@ -262,6 +272,7 @@ if ($Action -eq 'hint') {
       $hintKb = @($u.KBArticleIDs) | Select-Object -First 1
       $hintKey = if ($hintKb) { "KB$hintKb" } else { "$($u.Title)".Trim() }
       if ($hintKey -and ($hintUnr -contains $hintKey)) { continue }
+      if ($hintMrtOut -and $hintKey -eq 'KB890830') { continue }
       $hintCount++
     }
     # SYSTEM, not 'user': see Report-Availability.
@@ -1306,15 +1317,6 @@ function Select-MrtFollowsDefender($rows) {
   $script:St.mrt_left_out = @($mrt | ForEach-Object { $_.title })
   Log ("scan: KB890830 (Malicious Software Removal Tool) left out - Defender is not kept on this guest, and MRT follows it")
   return ,@($rows | Where-Object { $_.kb -ne 'KB890830' })
-}
-
-function Test-DefenderKept {
-  # Defender is KEPT when its service runs and real-time protection is on - the state /nodefender switches off and verifies.
-  # No WinDefend service, or one not running (tiny11sc ships it disabled): not kept. Running but its state unreadable: kept,
-  # so MRT is dropped only on a Defender proven off.
-  $svc = Get-Service -Name WinDefend -ErrorAction SilentlyContinue
-  if (-not $svc -or $svc.Status -ne [System.ServiceProcess.ServiceControllerStatus]::Running) { return $false }
-  try { return [bool](Get-MpComputerStatus -ErrorAction Stop).RealTimeProtectionEnabled } catch { return $true }
 }
 
 # WU-NATIVE INSTALL - RETAINED AS A FALLBACK ONLY. Do not restore it as the default.

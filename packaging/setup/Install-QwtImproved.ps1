@@ -6692,7 +6692,24 @@ function Set-QwtPrivacyDefaults {
     #     program-path rules neither opened a connection. /startmenuweb leaves them their network and web results.
     # The rules carry one group, so a re-run replaces them and /startmenuweb removes them.
     $d = [ordered]@{}
-    $tools = 'HKLM:\SOFTWARE\Invisible Things Lab\Qubes Tools'
+    # AN OPT-IN HOLDS ACROSS UPGRADES. A switch given once is recorded under the Qubes Tools key (KeepTelemetry, StartMenuWeb,
+    # DisableStartMenu = 1; the MSI writes single values there and never removes the key whole) and applies to every later
+    # install that does not pass it - otherwise an upgrade run without the switch would silently undo the choice. Deleting
+    # the value and installing again returns the default. quiet-desktop.ps1 reads StartMenuWeb from the same place.
+    $hklm = [Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive]::LocalMachine, [Microsoft.Win32.RegistryView]::Registry64)
+    $tk = $hklm.CreateSubKey($script:InstallResumeKey)
+    if ($null -eq $tk) { Fail 'privacy defaults: the Qubes Tools key could not be opened. Not continuing.' }
+    $optIns = @()
+    try {
+        foreach ($n in 'KeepTelemetry', 'StartMenuWeb', 'DisableStartMenu') {
+            if ((Get-Variable -Name $n -Scope Script).Value) {
+                $tk.SetValue($n, 1, [Microsoft.Win32.RegistryValueKind]::DWord); $optIns += $n
+            } elseif ("$($tk.GetValue($n, ''))" -eq '1') {
+                Set-Variable -Name $n -Scope Script -Value ([switch]$true); $optIns += "$n (recorded)"
+            }
+        }
+    } finally { $tk.Close() }
+    $d.opt_ins = if ($optIns.Count) { $optIns -join ', ' } else { 'none' }
     if ($KeepTelemetry) {
         $d.diagtrack = 'kept (/telemetry)'
     } elseif (-not (Get-Service -Name DiagTrack -ErrorAction SilentlyContinue)) {
@@ -6713,18 +6730,25 @@ function Set-QwtPrivacyDefaults {
         $d.diagtrack = 'off-verified'
     }
 
+    # A rule is enforced only while the Windows Firewall service runs with its profiles on. Without the service (or the
+    # NetSecurity cmdlets) nothing is written and the record says NOT ENFORCED - named, never fatal; a write that fails
+    # on a running firewall is.
     $group = 'Qubes Tools privacy'
-    Get-NetFirewallRule -Group $group -ErrorAction SilentlyContinue | Remove-NetFirewallRule -ErrorAction Stop
+    $fw = Get-Service -Name mpssvc -ErrorAction SilentlyContinue
+    $fwUp = [bool](Get-Command New-NetFirewallRule -ErrorAction SilentlyContinue) -and $fw -and $fw.Status -eq 'Running'
+    if ($fwUp) { Get-NetFirewallRule -Group $group -ErrorAction SilentlyContinue | Remove-NetFirewallRule -ErrorAction Stop }
     $apps = [ordered]@{
         'Start menu'           = 'Microsoft.Windows.StartMenuExperienceHost_cw5n1h2txyewy\StartMenuExperienceHost.exe'
         'Search (Windows 11)'  = 'MicrosoftWindows.Client.CBS_cw5n1h2txyewy\SearchHost.exe'
         'Search (Windows 10)'  = 'Microsoft.Windows.Search_cw5n1h2txyewy\SearchApp.exe'
     }
     if ($StartMenuWeb) {
-        New-ItemProperty -Path $tools -Name StartMenuWeb -Value 1 -PropertyType DWord -Force -ErrorAction Stop | Out-Null
         $d.start_network = 'allowed (/startmenuweb)'
+    } elseif (-not $fwUp) {
+        $d.start_network = "NOT ENFORCED: no rules written - Windows Firewall service $(if ($fw) { $fw.Status } else { 'absent' })" +
+                           $(if (-not (Get-Command New-NetFirewallRule -ErrorAction SilentlyContinue)) { ', no New-NetFirewallRule' } else { '' })
+        Write-Log "Start/Search network block: $($d.start_network)" 'WARN'
     } else {
-        Remove-ItemProperty -Path $tools -Name StartMenuWeb -ErrorAction SilentlyContinue
         $blocked = @()
         foreach ($name in $apps.Keys) {
             $exe = Join-Path $env:SystemRoot ('SystemApps\' + $apps[$name])
@@ -6737,12 +6761,10 @@ function Set-QwtPrivacyDefaults {
         if ($live.Count -ne $blocked.Count) {
             Fail "Start/Search network block: $($blocked.Count) rule(s) written, $($live.Count) read back enabled. Not continuing. (Run with /startmenuweb to leave it.)"
         }
-        # A rule is enforced only while the Windows Firewall service runs with its profiles on - said, not hidden.
-        $fw = Get-Service -Name mpssvc -ErrorAction SilentlyContinue
         $off = @(Get-NetFirewallProfile -ErrorAction SilentlyContinue | Where-Object { "$($_.Enabled)" -ne 'True' } | ForEach-Object { $_.Name })
         $d.start_network = "blocked: $($blocked -join ', ')"
-        if (-not $fw -or $fw.Status -ne 'Running' -or $off.Count) {
-            $d.start_network += " - NOT ENFORCED: Windows Firewall service $(if ($fw) { $fw.Status } else { 'absent' }), profiles off: $($off -join ',')"
+        if ($off.Count) {
+            $d.start_network += " - NOT ENFORCED: Windows Firewall profiles off: $($off -join ',')"
             Write-Log "Start/Search network block written but not enforced: $($d.start_network)" 'WARN'
         }
     }

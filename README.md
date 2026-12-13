@@ -184,7 +184,8 @@ qwt-ng office-status win11
   search" policies were set; with the firewall rules neither process connected (measured, Windows 11 25H2).
   `--telemetry` keeps DiagTrack, `--startmenuweb` gives Start and Search their network and web results back, and
   `--disablestartmenu` switches the Start menu off and publishes no Start entry to dom0 (`install.cmd /telemetry`,
-  `/startmenuweb`, `/disablestartmenu` by hand; three boxes in the setup window).
+  `/startmenuweb`, `/disablestartmenu` by hand; three boxes in the setup window). A choice is recorded in the
+  guest and holds across upgrades that do not repeat it.
 
 **The installer has a window.** Run `install.cmd` by hand and a setup window explains each step and shows its
 progress; switches still run it in a console, and `/auto` stays unattended.
