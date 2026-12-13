@@ -231,7 +231,7 @@ install_result() {   # ok | pending | <error>, from the last "=== RESULT ===" li
     esac
 }
 cmd_create() {
-    local vm="" iso="" image="Windows 11 Pro" locale=en-US kbd="" user=user pwfile="" class=StandaloneVM label=black
+    local vm="" iso="" image="Windows 11 Pro" locale=en-US kbd="" user=user pwfile="" class=TemplateVM label=black
     local mem=4096 vcpus=2 root=64 private=20 nodef=0 qwtiso=$QWT_ISO_DEFAULT flags="" office="" oprod=ProPlus2024Volume olang=en-us
     local key="" netvm="" tags=() timeout=180 pw="" wsrc=mct wlang="" getoffice=0 refresh=0 flavor=""
     vm=${1:-}; [ -n "$vm" ] && [ "${vm#-}" = "$vm" ] || die "usage: $PROG create <qube> [options] ($PROG --help)"; shift
@@ -578,12 +578,12 @@ create options:
   --user NAME              the local administrator                                         [user]
   --password-file FILE     its password (first line); none by default
   --install-key KEY        a GENERIC install key, for media with several editions (activates nothing)
-  --class StandaloneVM|TemplateVM  [StandaloneVM]   --label COLOUR [black]   --memory MB [4096]   --vcpus N [2]
+  --class StandaloneVM|TemplateVM  [TemplateVM]     --label COLOUR [black]   --memory MB [4096]   --vcpus N [2]
                            who updates Windows: a TemplateVM is updated by dom0's Qubes Update tool, no netvm
                            needed - measured on the default sc flavor: its first update installs, no restart
                            first (a regular-flavor or --iso template is not measured on this build).
-                           A StandaloneVM updates itself only with --netvm -
-                           the default, a standalone with no netvm, is NOT updated at all (dom0 skips it)
+                           A StandaloneVM (--class StandaloneVM) updates itself only with --netvm -
+                           without one it is NOT updated at all (dom0 skips it)
   --root-size GiB [64]     --private-size GiB [20]
   --netvm QUBE (set at the end; the install runs with none)   --tag TAG (repeatable)
   --nodefender             QWT switches Microsoft Defender off (refused while Tamper Protection is on)

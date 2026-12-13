@@ -118,7 +118,7 @@ qwt-ng office-confirm win11 <last 5 characters of the key>   # asks for the conf
 qwt-ng office-status win11
 ```
 
-* **`create`** makes a StandaloneVM (or `--class TemplateVM`), installs Windows with an answer file, then QWT
+* **`create`** makes a TemplateVM (or `--class StandaloneVM`), installs Windows with an answer file, then QWT
   from this package's ISO (`/usr/lib/qubes/qubes-windows-tools.iso`), and Office with `--office`. Every step's
   success or failure is reported in dom0 - a failed installer stage, either stage, ends the command with its log
   lines instead of waiting out the deadline, and so does a Windows Setup failure before Windows is installed
@@ -132,11 +132,11 @@ qwt-ng office-status win11
   download runs in a temporary qube with one, made from your disposable template's template and removed
   afterwards. The files stay in dom0's `~/.cache/qwt-ng/media` and the next `create` reuses them
   (`--refresh-media` fetches them again). The catalog's Windows build trails the website's. What brings it current
-  depends on the class (see *Windows updates* below): a template (`--class TemplateVM`) is updated by dom0's Qubes
+  depends on the class (see *Windows updates* below): a template (`--class TemplateVM`, the default) is updated by dom0's Qubes
   Update tool with no netvm - measured on a template of the default `sc` flavor: its first update installs, with no
-  restart first (a `regular` template, and one from `--iso` media, are not measured on this build); a StandaloneVM -
-  the default - updates itself only if it has a netvm (`--netvm`), and
-  **a default qube, standalone with no netvm, is not updated at all** (its updater records `skipped-standalone`). Microsoft changes its download
+  restart first (a `regular` template, and one from `--iso` media, are not measured on this build); a StandaloneVM
+  (`--class StandaloneVM`) updates itself only if it has a netvm (`--netvm`), and
+  **a standalone with no netvm is not updated at all** (its updater records `skipped-standalone`). Microsoft changes its download
   page's protocol from time to time; when `--windows-source web` fails, the default route still works.
   dom0 needs about 7 GiB free for Windows (8 for `sc` and `core`) and 5 GiB for Office in that cache; the
   temporary qube's private volume is grown to 50 GiB, of which a `sc` build uses about 12 (measured).
