@@ -179,9 +179,14 @@ foreach ($o in @(
 # 2026-12-13: "why would we want nopvdisk option at all"); /acceptpvdiskupgrade (ignored since 4.3.2); /reboot (acts only
 # with /auto; this window ends with its own shut-down button); the repair modes /iddonly /iddoff /updatesonly; /auto, /console.
 # Privacy (owner 2026-12-13): off unless ticked. One row of three, because the options page has no room for three more rows.
-foreach ($o in @(@('tele', 'Keep telemetry (DiagTrack)', 24), @('smweb', 'Start menu web search', 250), @('nosm', 'Switch the Start menu off', 476))) {
+# Each box starts as the choice recorded by an earlier install (Set-QwtPrivacyDefaults, under the Qubes Tools key), and
+# Install passes -ClearPrivacyChoices with the ticked ones: what the boxes show is what applies, and unticking undoes it.
+$recorded = $null
+try { $recorded = Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Invisible Things Lab\Qubes Tools' -ErrorAction Stop } catch { }
+foreach ($o in @(@('tele', 'Keep telemetry (DiagTrack)', 24, 'KeepTelemetry'), @('smweb', 'Start menu web search', 250, 'StartMenuWeb'),
+                 @('nosm', 'Switch the Start menu off', 476, 'DisableStartMenu'))) {
     $c = New-Object System.Windows.Forms.CheckBox
-    $c.Text = $o[1]; $c.Checked = $false; $c.AutoSize = $true
+    $c.Text = $o[1]; $c.Checked = ($recorded -and "$($recorded.($o[3]))" -eq '1'); $c.AutoSize = $true
     $c.Location = New-Object System.Drawing.Point($o[2], $y)
     $pOpt.Controls.Add($c)
     $chk[$o[0]] = $c
@@ -472,6 +477,7 @@ $btnMain.Add_Click({
         if ($chk['tele'].Checked)       { $a += ' -KeepTelemetry' }
         if ($chk['smweb'].Checked)      { $a += ' -StartMenuWeb' }
         if ($chk['nosm'].Checked)       { $a += ' -DisableStartMenu' }
+        $a += ' -ClearPrivacyChoices'   # the three boxes are the whole privacy choice (they started from the record)
         $pass = $null
         if (-not $chkAl.Checked) { $a += ' -NoAutologon' }
         elseif ($pw.Text.Length -gt 0) { $a += ' -AutologonPasswordFromEnv'; $pass = $pw.Text }

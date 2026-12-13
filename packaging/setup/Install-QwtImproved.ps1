@@ -158,6 +158,10 @@ param(
     [switch]$KeepTelemetry,
     [switch]$StartMenuWeb,
     [switch]$DisableStartMenu,
+    # An opt-in is recorded and holds across later installs that do not repeat it (Set-QwtPrivacyDefaults). /defaultprivacy
+    # clears the record first, so only the switches given on THIS run apply. The setup window always passes it: its boxes
+    # start from the record, and what is ticked when you press Install is the whole choice.
+    [switch]$ClearPrivacyChoices,
 
     # Escape hatch only. PV disk is ON by default because stock QWT installs it by default
     # and emulated IDE is markedly slower; use this only to isolate a suspected xenvbd fault.
@@ -2463,7 +2467,7 @@ function Uninstall-ExistingQwt {
 $script:StageFlagFile = 'C:\qwt-improved-stage1.json'
 $script:CarriedFlags  = @('NoIddDriver','NoPvNetwork','NoPvDisk','NoMoveUsers',
                           'AcceptPvDiskUpgrade','NoAppTweaks','NoUpdaterAgent','RebootAtEnd','DisableDefender',
-                          'KeepTelemetry','StartMenuWeb','DisableStartMenu')
+                          'KeepTelemetry','StartMenuWeb','DisableStartMenu','ClearPrivacyChoices')
 
 function Get-StageFlagRecord {
     # The flag file as a hashtable, or an empty one. Shared by the switch carry and the -Auto run
@@ -2598,19 +2602,9 @@ function Invoke-Stage1 {
         # Armed now, the same premature reboot simply re-runs the script, which re-DETECTS its stage
         # and converges. The switches are carried on the task command line (explicit args win over the
         # stage-flag record in stage 2). Stage 2 retires the task when it reaches a terminal state.
-        $extra = @()
-        if ($NoIddDriver)      { $extra += '-NoIddDriver' }
-        if ($NoPvNetwork)      { $extra += '-NoPvNetwork' }
-        if ($NoPvDisk)         { $extra += '-NoPvDisk' }
-        if ($NoMoveUsers)      { $extra += '-NoMoveUsers' }
-        if ($AcceptPvDiskUpgrade) { $extra += '-AcceptPvDiskUpgrade' }
-        if ($NoAppTweaks)      { $extra += '-NoAppTweaks' }
-        if ($NoUpdaterAgent)   { $extra += '-NoUpdaterAgent' }
-        if ($RebootAtEnd)      { $extra += '-RebootAtEnd' }
-        if ($DisableDefender)  { $extra += '-DisableDefender' }
-        if ($KeepTelemetry)    { $extra += '-KeepTelemetry' }
-        if ($StartMenuWeb)     { $extra += '-StartMenuWeb' }
-        if ($DisableStartMenu) { $extra += '-DisableStartMenu' }
+        # The carried switches ARE the list (one source: the uninstall-first resume below forwarded a hand-kept copy that
+        # had fallen behind it, without -DisableDefender).
+        $extra = @($script:CarriedFlags | Where-Object { (Get-Variable -Name $_ -Scope Script).Value } | ForEach-Object { "-$_" })
         $extra += '-Auto'
         Set-BootResume -ScriptPath $self -ExtraArgs $extra
     }
@@ -3669,15 +3663,7 @@ function Invoke-Stage2 {
                 }
                 $self = Join-Path $Root 'Install-QwtImproved.ps1'
                 if ($Auto) {
-                    $extra = @()
-                    if ($NoIddDriver)      { $extra += '-NoIddDriver' }
-                    if ($NoPvNetwork)      { $extra += '-NoPvNetwork' }
-                    if ($NoPvDisk)         { $extra += '-NoPvDisk' }
-                    if ($NoMoveUsers)      { $extra += '-NoMoveUsers' }
-                    if ($AcceptPvDiskUpgrade) { $extra += '-AcceptPvDiskUpgrade' }
-                    if ($NoAppTweaks)      { $extra += '-NoAppTweaks' }
-                    if ($NoUpdaterAgent)   { $extra += '-NoUpdaterAgent' }
-                    if ($RebootAtEnd)      { $extra += '-RebootAtEnd' }
+                    $extra = @($script:CarriedFlags | Where-Object { (Get-Variable -Name $_ -Scope Script).Value } | ForEach-Object { "-$_" })
                     $extra += '-Auto'
                     $extra += '-ResumeAfterUninstall'
                     Set-BootResume -ScriptPath $self -ExtraArgs $extra
@@ -6694,13 +6680,18 @@ function Set-QwtPrivacyDefaults {
     $d = [ordered]@{}
     # AN OPT-IN HOLDS ACROSS UPGRADES. A switch given once is recorded under the Qubes Tools key (KeepTelemetry, StartMenuWeb,
     # DisableStartMenu = 1; the MSI writes single values there and never removes the key whole) and applies to every later
-    # install that does not pass it - otherwise an upgrade run without the switch would silently undo the choice. Deleting
-    # the value and installing again returns the default. quiet-desktop.ps1 reads StartMenuWeb from the same place.
+    # install that does not pass it - otherwise an upgrade run without the switch would silently undo the choice.
+    # -ClearPrivacyChoices (/defaultprivacy, and always from the setup window) clears the record first, so the switches of
+    # THIS run are the whole choice. quiet-desktop.ps1 reads StartMenuWeb from the same place.
     $hklm = [Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive]::LocalMachine, [Microsoft.Win32.RegistryView]::Registry64)
     $tk = $hklm.CreateSubKey($script:InstallResumeKey)
     if ($null -eq $tk) { Fail 'privacy defaults: the Qubes Tools key could not be opened. Not continuing.' }
     $optIns = @()
     try {
+        if ($ClearPrivacyChoices) {
+            foreach ($n in 'KeepTelemetry', 'StartMenuWeb', 'DisableStartMenu') { $tk.DeleteValue($n, $false) }
+            $d.recorded_choices = 'cleared (/defaultprivacy)'
+        }
         foreach ($n in 'KeepTelemetry', 'StartMenuWeb', 'DisableStartMenu') {
             if ((Get-Variable -Name $n -Scope Script).Value) {
                 $tk.SetValue($n, 1, [Microsoft.Win32.RegistryValueKind]::DWord); $optIns += $n

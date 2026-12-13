@@ -185,7 +185,8 @@ qwt-ng office-status win11
   `--telemetry` keeps DiagTrack, `--startmenuweb` gives Start and Search their network and web results back, and
   `--disablestartmenu` switches the Start menu off and publishes no Start entry to dom0 (`install.cmd /telemetry`,
   `/startmenuweb`, `/disablestartmenu` by hand; three boxes in the setup window). A choice is recorded in the
-  guest and holds across upgrades that do not repeat it.
+  guest and holds across upgrades that do not repeat it; `install.cmd /defaultprivacy` forgets it, and the setup
+  window starts its boxes from it, so unticking a box there undoes that choice.
 
 **The installer has a window.** Run `install.cmd` by hand and a setup window explains each step and shows its
 progress; switches still run it in a console, and `/auto` stays unattended.
