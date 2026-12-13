@@ -2208,6 +2208,84 @@ function Request-GuiAgentExit {
 }
 
 # ---- QWT-RUNTIME-STOP-BEGIN  (tools/tests/procown-sites-test.ps1 extracts this function by marker)
+function Stop-QwtUpdateTasks {
+    # THE INSTALLED VERSION'S UPDATE TASKS ARE ENDED BEFORE ANY OF ITS RUNTIME IS STOPPED, and again before msiexec. MEASURED
+    # 2026-12-13 (precheck run 3, upgrade from 4.3.29): this block ran only at pre-msiexec, 3 s AFTER QrexecAgent was stopped;
+    # the old boot scan had started meanwhile, reached its proxy step at 20:39:31 and started a relay at 20:39:32 whose
+    # qubes.UpdatesProxy calls failed against the stopped agent (12 "open agent pipe failed" lines) and which then held
+    # 127.0.0.1:8082 through the updater deploy (QWTRELAYBUSY, the qube kept no updater). Stage 2 began 38 s before that scan
+    # started. So stage 2 calls this first (Jev 0.85), and pre-msiexec calls it again: idempotent - /end on a task with no
+    # instance and /disable on a disabled task both return 0 - and the deploy and the Fail path re-enable what it disabled.
+    param([string]$Site, [switch]$Record)
+    # ---- UPDTASKPRESTOP-BEGIN  (region markers; its offline suite was deleted 2026-11-26 when QubesUpdatesRelay joined the list)
+    # OUR INSTALLER, OUR TASKS - SO WE END THEM OURSELVES. The block above quiesces our SERVICES
+    # before msiexec for exactly this reason ("the Restart Manager will tear it down in bulk"), and
+    # our scheduled tasks were left out of it. MEASURED, campaign 3 cell win11-reinstall 2026-10-22:
+    # the MSI's Restart Manager opened a session at 04:01:35.590 and reported every file-holding
+    # application shut down at 04:01:36.256; \QubesWindowsUpdateScan's powershell died at
+    # 04:01:35.747 inside that window with 0xC000013A STATUS_CONTROL_C_EXIT, the death reporter
+    # correctly called that an unexplained stop, and THE USER WAS TOLD "The Windows Update scan task
+    # failed" about a scan our own install had just stopped. dom0_loud_failures=2 against a max of 0.
+    # A task WE end reports 267014 / 0x41306 instead, which qwt-report-death.ps1 already ignores as
+    # "a stop that was asked for, not a death" - so this needs no change in the reporter, and it is
+    # the declaration the inference would have had to reconstruct.
+    # /end BEFORE /disable, because /disable does NOT stop an instance already running - and a
+    # running instance is precisely this case. /disable then keeps one from starting while the MSI
+    # holds our files. Both are re-enabled by the updater deploy at the end of this stage, and by
+    # the Fail path, so a failed install never leaves updates switched off.
+    # schtasks, not the ScheduledTasks cmdlets: the same reason install-updater-agent.ps1 gives -
+    # the cmdlet set is not present on every guest this runs on, and /change is spelled the same
+    # everywhere. An absent task is not a failure here (a clean install has none yet).
+    $script:UpdTaskPrestop = [ordered]@{}
+    $script:UpdTasksDisabled = @()
+    # QubesUpdatesRelay too: on a template the permanent relay (ADR-updater 12.4 point 3) runs from boot with windows-utils.dll
+    # and qubesdb-client.dll loaded - both MSI-installed - so the Restart Manager would reap it the same way. The updater deploy
+    # registers and starts it again; the Fail path re-enables it with the others.
+    foreach ($t in @('QubesWindowsUpdateScan', 'QubesWindowsUpdateRun', 'QubesWindowsUpdateDownload', 'QubesUpdatesRelay', 'QubesWindowsUpdateHint')) {
+        # ASK WHETHER THE TASK IS THERE, because without that answer the two failures below are the
+        # same failure. Until 2026-11-08 `absent` was written whenever /end and /disable BOTH failed,
+        # and that is two opposite facts in one word: a clean install with no task yet (benign, and
+        # what the comment above promises), or a task that IS there and that we ended nothing of and
+        # disabled nothing of - which is the residual of UPGRADEREAPREPORTEDASDEATH. In that second
+        # case an instance may still be running, msiexec's Restart Manager reaps it moments later
+        # with 0xC000013A (STATUS_CONTROL_C_EXIT, measured 2026-10-22 at 04:01:35.747), that code is
+        # NOT excluded in the death reporter, and the user is told "The Windows Update scan task
+        # failed" about a scan our own installer stopped. It was invisible because the log line for
+        # it read exactly like a clean install.
+        # EXIT CODES ONLY, NEVER schtasks' PROSE. This runs on a German guest, where /query prints
+        # localised field names and a localised Status value, so matching "Running" would match
+        # nothing there and make the loud state unreachable on the one environment that reported
+        # this. rc=0 from /query means the task exists, and that is the whole question.
+        # RESET PER TASK. $ended and $disabled were assigned only inside the try, so a throw left
+        # the PREVIOUS task's values standing and this task was graded on them.
+        $exists = $false; $ended = $false; $disabled = $false
+        $prev = $ErrorActionPreference
+        $ErrorActionPreference = 'Continue'
+        try {
+            $null = & schtasks /query /tn $t 2>&1
+            $exists = ($LASTEXITCODE -eq 0)
+            $null = & schtasks /end /tn $t 2>&1
+            $ended = ($LASTEXITCODE -eq 0)
+            $null = & schtasks /change /tn $t /disable 2>&1
+            $disabled = ($LASTEXITCODE -eq 0)
+        } finally { $ErrorActionPreference = $prev }
+        if ($disabled) { $script:UpdTasksDisabled += $t }
+        $script:UpdTaskPrestop[$t] = if ($ended -and $disabled) { 'ended+disabled' }
+                                     elseif ($disabled)        { 'disabled' }
+                                     elseif ($ended)           { 'ended' }
+                                     elseif ($exists)          { 'present-but-unstopped' }
+                                     else                      { 'absent' }
+        if ($script:UpdTaskPrestop[$t] -eq 'present-but-unstopped') {
+            Write-Log "${Site}: $t EXISTS and neither /end nor /disable succeeded - if an instance is running, the Restart Manager will reap it and dom0 will be told the scan failed" 'WARN'
+        }
+    }
+    $states = (($script:UpdTaskPrestop.GetEnumerator() | ForEach-Object { "$($_.Key)=$($_.Value)" }) -join ' ')
+    # Only the pre-msiexec call records upd_task_prestop: it is the state msiexec runs against, and the harness grades that key.
+    if ($Record) { $script:Result.detail.upd_task_prestop = $states }
+    Write-Log "${Site}: update tasks $states"
+    # ---- UPDTASKPRESTOP-END
+}
+
 function Stop-QwtRuntime {
     # ORDER: the watchdog SERVICE first - through the SCM, waiting for the service's own process (its
     # SCM-reported pid, by handle) - then the graceful agent exit request, then a COUNT of what is left.
@@ -3943,72 +4021,7 @@ function Invoke-Stage2 {
         }
     }
     $script:Result.detail.vchan_prestop = (($prestop.GetEnumerator() | ForEach-Object { "$($_.Key)=$($_.Value)" }) -join ' ')
-    # ---- UPDTASKPRESTOP-BEGIN  (region markers; its offline suite was deleted 2026-11-26 when QubesUpdatesRelay joined the list)
-    # OUR INSTALLER, OUR TASKS - SO WE END THEM OURSELVES. The block above quiesces our SERVICES
-    # before msiexec for exactly this reason ("the Restart Manager will tear it down in bulk"), and
-    # our scheduled tasks were left out of it. MEASURED, campaign 3 cell win11-reinstall 2026-10-22:
-    # the MSI's Restart Manager opened a session at 04:01:35.590 and reported every file-holding
-    # application shut down at 04:01:36.256; \QubesWindowsUpdateScan's powershell died at
-    # 04:01:35.747 inside that window with 0xC000013A STATUS_CONTROL_C_EXIT, the death reporter
-    # correctly called that an unexplained stop, and THE USER WAS TOLD "The Windows Update scan task
-    # failed" about a scan our own install had just stopped. dom0_loud_failures=2 against a max of 0.
-    # A task WE end reports 267014 / 0x41306 instead, which qwt-report-death.ps1 already ignores as
-    # "a stop that was asked for, not a death" - so this needs no change in the reporter, and it is
-    # the declaration the inference would have had to reconstruct.
-    # /end BEFORE /disable, because /disable does NOT stop an instance already running - and a
-    # running instance is precisely this case. /disable then keeps one from starting while the MSI
-    # holds our files. Both are re-enabled by the updater deploy at the end of this stage, and by
-    # the Fail path, so a failed install never leaves updates switched off.
-    # schtasks, not the ScheduledTasks cmdlets: the same reason install-updater-agent.ps1 gives -
-    # the cmdlet set is not present on every guest this runs on, and /change is spelled the same
-    # everywhere. An absent task is not a failure here (a clean install has none yet).
-    $script:UpdTaskPrestop = [ordered]@{}
-    $script:UpdTasksDisabled = @()
-    # QubesUpdatesRelay too: on a template the permanent relay (ADR-updater 12.4 point 3) runs from boot with windows-utils.dll
-    # and qubesdb-client.dll loaded - both MSI-installed - so the Restart Manager would reap it the same way. The updater deploy
-    # registers and starts it again; the Fail path re-enables it with the others.
-    foreach ($t in @('QubesWindowsUpdateScan', 'QubesWindowsUpdateRun', 'QubesWindowsUpdateDownload', 'QubesUpdatesRelay', 'QubesWindowsUpdateHint')) {
-        # ASK WHETHER THE TASK IS THERE, because without that answer the two failures below are the
-        # same failure. Until 2026-11-08 `absent` was written whenever /end and /disable BOTH failed,
-        # and that is two opposite facts in one word: a clean install with no task yet (benign, and
-        # what the comment above promises), or a task that IS there and that we ended nothing of and
-        # disabled nothing of - which is the residual of UPGRADEREAPREPORTEDASDEATH. In that second
-        # case an instance may still be running, msiexec's Restart Manager reaps it moments later
-        # with 0xC000013A (STATUS_CONTROL_C_EXIT, measured 2026-10-22 at 04:01:35.747), that code is
-        # NOT excluded in the death reporter, and the user is told "The Windows Update scan task
-        # failed" about a scan our own installer stopped. It was invisible because the log line for
-        # it read exactly like a clean install.
-        # EXIT CODES ONLY, NEVER schtasks' PROSE. This runs on a German guest, where /query prints
-        # localised field names and a localised Status value, so matching "Running" would match
-        # nothing there and make the loud state unreachable on the one environment that reported
-        # this. rc=0 from /query means the task exists, and that is the whole question.
-        # RESET PER TASK. $ended and $disabled were assigned only inside the try, so a throw left
-        # the PREVIOUS task's values standing and this task was graded on them.
-        $exists = $false; $ended = $false; $disabled = $false
-        $prev = $ErrorActionPreference
-        $ErrorActionPreference = 'Continue'
-        try {
-            $null = & schtasks /query /tn $t 2>&1
-            $exists = ($LASTEXITCODE -eq 0)
-            $null = & schtasks /end /tn $t 2>&1
-            $ended = ($LASTEXITCODE -eq 0)
-            $null = & schtasks /change /tn $t /disable 2>&1
-            $disabled = ($LASTEXITCODE -eq 0)
-        } finally { $ErrorActionPreference = $prev }
-        if ($disabled) { $script:UpdTasksDisabled += $t }
-        $script:UpdTaskPrestop[$t] = if ($ended -and $disabled) { 'ended+disabled' }
-                                     elseif ($disabled)        { 'disabled' }
-                                     elseif ($ended)           { 'ended' }
-                                     elseif ($exists)          { 'present-but-unstopped' }
-                                     else                      { 'absent' }
-        if ($script:UpdTaskPrestop[$t] -eq 'present-but-unstopped') {
-            Write-Log "pre-msiexec: $t EXISTS and neither /end nor /disable succeeded - if an instance is running, the Restart Manager will reap it and dom0 will be told the scan failed" 'WARN'
-        }
-    }
-    $script:Result.detail.upd_task_prestop = (($script:UpdTaskPrestop.GetEnumerator() |
-        ForEach-Object { "$($_.Key)=$($_.Value)" }) -join ' ')
-    Write-Log "pre-msiexec: update tasks $($script:Result.detail.upd_task_prestop)"
-    # ---- UPDTASKPRESTOP-END
+    Stop-QwtUpdateTasks -Site 'pre-msiexec' -Record
     Write-QwtStep 'msi'
     $msiTries = 0
     while ($true) {
@@ -7308,6 +7321,7 @@ try {
         # Before msiexec, and again in stage 2 because an upgrade (testsigning already on) has no stage 1.
         Disable-QwtDefender
         Set-QwtPrivacyDefaults
+        Stop-QwtUpdateTasks -Site 'stage 2 start, before any runtime stop'   # the installed version's scan must not run during the upgrade
         Invoke-Stage2 -Root $WorkDir
     } else {
         Write-Log 'testsigning is NOT active in this boot -> stage 1'

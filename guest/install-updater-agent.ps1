@@ -553,9 +553,25 @@ if ($relayTaskExists) {
 # 20:39:57", because Windows ships that log off and this install's death-reporter step turned it on at 20:39:57; the deploy
 # refused (QWTRELAYBUSY) and the qube kept no updater. ADR-updater 12.4 point 6: a listener still on the port after 20 s whose
 # image is the exe being replaced is ended by its pid. Both stop sites below apply this to the proof's verdict.
-function Get-RelayKindNoTask($Kind, [bool]$TaskExists, [string]$TaskHow) {
-    if ($Kind.outside -or $TaskExists) { return $Kind }
-    return @{ outside = $true; facts = ("the relay task QubesUpdatesRelay does not exist ({0}), so no relay can be its instance (the proof read: {1})" -f $TaskHow, $Kind.facts) }
+# ABSENT IS READ, NEVER INFERRED FROM A FAILED QUERY (UNKNOWN IS NOT ZERO): schtasks /query returns 1 for any error and its text is
+# localised, so absence is the Task Scheduler's own answer - GetTask's 0x80070002, the "not registered" test the installer's
+# death-reporter step already makes (Install-QwtImproved.ps1, QwtDeathReporter). Any other answer leaves the proof's verdict alone.
+$relayTaskAbsent = $false
+if (-not $relayTaskExists) {
+    try {
+        $sched = New-Object -ComObject Schedule.Service
+        $sched.Connect()
+        try { $null = $sched.GetFolder('\').GetTask('QubesUpdatesRelay'); $relayTaskHow += '; the Task Scheduler FINDS it' }
+        catch {
+            $ex = $_.Exception; if ($ex.InnerException) { $ex = $ex.InnerException }
+            if ($ex.HResult -eq -2147024894) { $relayTaskAbsent = $true; $relayTaskHow += '; Task Scheduler GetTask: 0x80070002, not registered' }
+            else { $relayTaskHow += ("; Task Scheduler GetTask failed 0x{0:X8}, so its absence is not known" -f $ex.HResult) }
+        }
+    } catch { $relayTaskHow += "; the Task Scheduler could not be asked ($($_.Exception.Message)), so its absence is not known" }
+}
+function Get-RelayKindNoTask($Kind, [bool]$TaskAbsent, [string]$TaskHow) {
+    if ($Kind.outside -or -not $TaskAbsent) { return $Kind }
+    return @{ outside = $true; facts = ("the relay task QubesUpdatesRelay is not registered ({0}), so no relay can be its instance (the proof read: {1})" -f $TaskHow, $Kind.facts) }
 }
 if ($relayProc) {
     $gone = $false
@@ -628,7 +644,7 @@ if ($relayOwner -ne 0) {
             $recordNote = "the record test (Get-PermanentRelay in the wu-update.ps1 under '$SetupRoot') could not run: $($_.Exception.Message)"
             Log ("{0} - pid {1} is not identified by its record" -f $recordNote, $relayOwner)
         }
-        $relayKind = Get-RelayKindNoTask $relayKind $relayTaskExists $relayTaskHow
+        $relayKind = Get-RelayKindNoTask $relayKind $relayTaskAbsent $relayTaskHow
         $endAs = ''
         if ($recorded) { $endAs = 'record' }
         elseif ($ownerPath -and $exe -and ($ownerPath -ieq $exe)) { $endAs = 'image' }
@@ -727,7 +743,7 @@ foreach ($other in @($allRelay | Where-Object { "$($_.ExecutablePath)" -and ("$(
 $stopped = @()
 foreach ($sp in $stale) {
     $spid = [int]$sp.ProcessId
-    $kind = Get-RelayKindNoTask (Test-RelayOutsideTask $spid $null) $relayTaskExists $relayTaskHow
+    $kind = Get-RelayKindNoTask (Test-RelayOutsideTask $spid $null) $relayTaskAbsent $relayTaskHow
     if ($kind.outside) {
         Log ("a relay is running from the exe this deploy replaces (pid {0} at {1}) and is proven NOT a task instance ({2}) - ending that pid, whatever port it holds" -f $spid, $sp.ExecutablePath, $kind.facts)
         try { Stop-Process -Id $spid -Force -EA Stop; $stopped += $spid } catch { Log ("could not end pid {0}: {1}" -f $spid, $_.Exception.Message) }
