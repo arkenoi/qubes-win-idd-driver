@@ -559,15 +559,16 @@ create options:
   --windows-flavor F       what is made of the fetched media                                              [sc]
                              regular  Windows 11 as Microsoft ships it
                              sc       tiny11 "serviceable core": stripped (no Edge, no Defender, apps and features
-                                      removed); meant to stay updated by dom0, and anything removed to come back
-                                      with C:\Windows\tiny11sc\tiny11sc.cmd - neither measured yet
+                                      removed); Windows Update as shipped, so it updates like any Windows qube of
+                                      its --class (see --class), and anything removed is meant to come back with
+                                      C:\Windows\tiny11sc\tiny11sc.cmd - neither measured yet
                              core     minimal core: also the component store cut and Windows Update off. It can
                                       NEVER be updated; the qube is marked skip-update so dom0's updater leaves it
                                       alone, and QWT goes in without its update agent (/noupdates). Its first
                                       boot sat 25 min at "This might take a few minutes" (measured once), and its
                                       strip result is never ok: one item cannot leave the cut store
-  --windows-source mct|web where to fetch it: the Media Creation Tool catalog (its build trails the website's; dom0's
-                           Qubes Update tool brings it current) or Microsoft's download page (current build;
+  --windows-source mct|web where to fetch it: the Media Creation Tool catalog (its build trails the website's; an
+                           update brings it current - see --class) or Microsoft's download page (current build;
                            Microsoft bans an address for a day after a few requests)                       [mct]
   --windows-language NAME  the download page's name for the --locale language (web only)  [English for en-US]
   --refresh-media          fetch Windows (and Office) again even if the cache has them
@@ -578,6 +579,9 @@ create options:
   --password-file FILE     its password (first line); none by default
   --install-key KEY        a GENERIC install key, for media with several editions (activates nothing)
   --class StandaloneVM|TemplateVM  [StandaloneVM]   --label COLOUR [black]   --memory MB [4096]   --vcpus N [2]
+                           who updates Windows: a TemplateVM is updated by dom0's Qubes Update tool, no netvm
+                           needed; a StandaloneVM updates itself only with --netvm - the default, a standalone
+                           with no netvm, is NOT updated at all (dom0's updater skips a standalone)
   --root-size GiB [64]     --private-size GiB [20]
   --netvm QUBE (set at the end; the install runs with none)   --tag TAG (repeatable)
   --nodefender             QWT switches Microsoft Defender off (refused while Tamper Protection is on)

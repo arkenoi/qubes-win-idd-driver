@@ -131,16 +131,18 @@ qwt-ng office-status win11
   newest version Microsoft lists, every file checked against Microsoft's published hash. dom0 has no network: the
   download runs in a temporary qube with one, made from your disposable template's template and removed
   afterwards. The files stay in dom0's `~/.cache/qwt-ng/media` and the next `create` reuses them
-  (`--refresh-media` fetches them again). The catalog's Windows build trails the website's; dom0's Qubes
-  Update tool brings it current (see *Windows updates* below - no netvm needed). Microsoft changes its download
+  (`--refresh-media` fetches them again). The catalog's Windows build trails the website's. What brings it current
+  depends on the class (see *Windows updates* below): a template (`--class TemplateVM`) is updated by dom0's Qubes
+  Update tool with no netvm; a StandaloneVM - the default - updates itself only if it has a netvm (`--netvm`), and
+  **a default qube, standalone with no netvm, is not updated at all** (its updater records `skipped-standalone`). Microsoft changes its download
   page's protocol from time to time; when `--windows-source web` fails, the default route still works.
   dom0 needs about 7 GiB free for Windows (8 for `sc` and `core`) and 5 GiB for Office in that cache; the
   temporary qube's private volume is grown to 50 GiB, of which a `sc` build uses about 12 (measured).
 * **Three flavors of Windows** (`--windows-flavor`), made from the fetched media in the same temporary qube:
   * `sc` (the default) - *tiny11 serviceable core*: no Edge, no Defender (`regular` keeps it unless
     `--nodefender`), provisioned
-    apps, Features on Demand and optional features removed, Windows Update left exactly as shipped - so dom0's
-    Qubes Update tool should update it like any other Windows qube - and everything removed should come back
+    apps, Features on Demand and optional features removed, Windows Update left exactly as shipped - so it should update like any other Windows qube of its class
+    (above: by dom0 as a template, by itself as a standalone with a netvm) - and everything removed should come back
     (neither measured on `sc` yet) with
     `C:\Windows\tiny11sc\tiny11sc.cmd`.
   * `regular` - Windows 11 as Microsoft ships it.

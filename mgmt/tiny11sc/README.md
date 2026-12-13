@@ -125,7 +125,8 @@ Control cannot come back.** Windows re-enables it only through a reinstall, and 
   - `win11r-core2` (core, the tree as shipped): complete, QWT ok in 36 min; `wuauserv` ends DISABLED (read with `sc qc` after the
     servicing restarts; the mid-strip flip is logged again, nothing after strip's write); no Edge and no EdgeUpdate (read as files);
     the `PowerShell.ISE` removal took 18 min again, so core's long first boot repeats; strip `partial` from `Wallpapers.Extended` only.
-  - Still not run: an updater pass on sc, an add-back (`tiny11sc.cmd`). The acceptance below has to run
+  - Still not run: an updater pass on sc, an add-back (`tiny11sc.cmd`). The pass needs a `--class TemplateVM` sc qube: on `win11r-sc6`, a
+    StandaloneVM with no netvm, the updater recorded `skipped-standalone` and did nothing - the updater's design (a standalone updates itself). The acceptance below has to run
     before this becomes a golden. Until then
   `mgmt/goldens/` gets no record for it and `docs/PROCEDURE-recreate-goldens.md` doesn't list it: a listed golden that doesn't exist sends the
   recreate procedure at an intact pool (CLAUDE.md, Rig).
