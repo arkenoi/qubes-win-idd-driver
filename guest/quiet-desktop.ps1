@@ -144,12 +144,14 @@ Set-Reg "$POL\Windows\AdvertisingInfo" 'DisabledByGroupPolicy'         1 'DWord'
 # Other uploaders the policies above do not reach (owner 2026-12-13 «apply privacy fixes»):
 # Windows Error Reporting declines Microsoft's requests for more data (dumps, files) - reports themselves still go,
 # and the death reporter reads Application 1000/1001 from the local event log, not WER's upload (Learn, Pro: yes);
-# Edge: DiagnosticData 0 = Off, neither required nor optional data, on Windows from Edge 122, separately from the
-# Windows diagnostic level (Learn, the policy's own page; Microsoft marks Off "not recommended"). Any Edge policy makes
-# Edge say "managed by your organization"; disable-hw-accel.ps1 already writes this key unless /noapptweaks;
+# Edge: DiagnosticData 0 = Off, neither required nor optional data (Learn, the policy's own page; "not recommended").
+# That page names Windows 10 from Edge 122, separately from the Windows 10 diagnostic level; it does not name Windows 11,
+# and the Edge privacy page ties Windows 10/11 to the Windows level except in the EEA - so on Windows 11 outside the EEA
+# its effect is UNMEASURED. An Edge policy may make Edge show "managed by your organization" (inferred, not read);
+# disable-hw-accel.ps1 already writes this key unless /noapptweaks;
 # the compatibility inventory, its install tracing and its application footprint stop collecting (Learn, Pro: yes).
 Set-Reg "$POL\Windows\Windows Error Reporting" 'DontSendAdditionalData' 1 'DWord' 'WER sends no additional data (dumps, files)'
-Set-Reg "$POL\Edge"                   'DiagnosticData'                0 'DWord' 'Edge sends no diagnostic data (Off, Edge 122+)'
+Set-Reg "$POL\Edge"                   'DiagnosticData'                0 'DWord' 'Edge diagnostic data policy Off'
 Set-Reg "$POL\Windows\AppCompat"      'DisableInventory'              1 'DWord' 'compatibility inventory off'
 Set-Reg "$POL\Windows\AppCompat"      'DisableInstallTracing'         1 'DWord' 'compatibility install tracing off'
 Set-Reg "$POL\Windows\AppCompat"      'DisableApplicationFootprint'   1 'DWord' 'compatibility application footprint off'
