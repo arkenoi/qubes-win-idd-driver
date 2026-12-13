@@ -32,7 +32,7 @@ update and DISM can't add a component back. The rule here is that **nothing dele
 |---|---|---|
 | one edition (`EDITION`, default `Windows 11 Pro`; name kept exact for answer files), LZX, split into `.swm` over 4 GiB (Pro is 4.68 GB even as LZMS solid, a solid WIM can't be split, and the rig's xorriso has no UDF) | build | wimlib |
 | delete Edge, EdgeCore, **Evergreen WebView2**, EdgeUpdate | build | wimlib. Not CBS components. On 26300.9457 the three are one 870 MB payload hard-linked three times, so removing Edge alone frees nothing |
-| delete `Windows\System32\Recovery\Winre.wim` (791 MB) | build | wimlib. Not a component; WinRE is useless in a qube |
+| delete `Windows\System32\Recovery\Winre.wim` (791 MB) | install (strip.ps1, after `reagentc /disable`) | Not a component; WinRE is useless in a qube. NOT at build: the 24H2 Setup extracts it from the install image for its SafeOS and fails without it (0x80070003, measured 2026-12-12) |
 | Defender, MDCoreSvc, Web Threat Defense, SecurityHealth, Sense, DiagTrack, dmwappush services off; Smart App Control off; Edge updater services and registrations gone; consumer content, Copilot, Recall, widgets, chat, OneDrive-at-logon, reserved storage off; OOBE `BypassNRO` | build | offline hives (`reg/*.reg`, hivexregedit), read back by the builder |
 | Setup's TPM/Secure Boot/RAM/CPU checks off (boot.wim index 2) | build | `reg/boot-SYSTEM.reg` |
 | **capabilities** (FoDs), **optional features**, **provisioned apps** | install | `strip.ps1` from `SetupComplete.cmd`, as SYSTEM before the first logon, through DISM on the running OS. Each removal goes into `C:\Windows\tiny11sc\removed.json` |
@@ -88,7 +88,8 @@ Control cannot come back.** Windows re-enables it only through a reinstall, and 
   `Win11_26300_English_x64.iso` (26300.9457, sha256 `bd4307df…6ea650`). The build took 3 min 19 s and produced
   `Tiny11SC_26300.9457_English_x64.iso`, 6978 MiB against the source's 8628 MiB. Checks that passed:
   - the hives read back and the WU services match the source hive;
-  - Edge, EdgeCore, EdgeWebView, EdgeUpdate and Winre.wim are absent, and the tiny11sc files, wuaueng/wuapi, DISM, expand,
+  - Edge, EdgeCore, EdgeWebView, EdgeUpdate and Winre.wim are absent (2026-12-12: Winre.wim is now kept - the first install showed
+    the 24H2 Setup needs it, see the table above), and the tiny11sc files, wuaueng/wuapi, DISM, expand,
     powershell and csc are present;
   - the WinSxS (116,211) and servicing (7,365) entry lists are identical to the source;
   - one image named `Windows 11 Pro` as `install.swm` + `install2.swm`;
@@ -97,8 +98,35 @@ Control cannot come back.** Windows re-enables it only through a reinstall, and 
   The image's total bytes went from 26.8 GB to 22.7 GB offline. The rest goes at install time, and that hasn't been measured yet.
 - Known untested point: the three hives and the added files are written back by `wimlib-imagex update` from Linux, so they carry
   no security descriptor of their own and inherit their folder's ACL when Setup applies the image.
-- **NOT yet run on the rig.** Install, `strip.ps1`, an updater pass and a restore have never executed on Windows. The PowerShell has not
-  been parse-checked (no pwsh in that container). The acceptance below has to run before this becomes a golden. Until then
+- **First installs on the rig, 2026-12-12/13**, through `qwt-ng create` (the catalog route: 26100.4349 ESD, built in tree mode, QWT-NG
+  4.3.50 build 1736, `/auto`). Both PowerShell scripts parse (pwsh 7.6.6) and every guest script is pure ASCII.
+  - The first install failed in WinPE: Setup extracts `Winre.wim` from the install image for its SafeOS (setuperr.log: `Cannot extract
+    file \Windows\System32\Recovery\winre.wim`, `0x80070003`). The builder now keeps it; `strip.ps1` deletes it at install.
+  - `win11r-sc4`: Setup and QWT stage 1 completed (its strip result was never read); the guest froze about two minutes into the stage-2
+    boot: frames static, vCPU0 neither running nor blocked, vCPU1 halted, stub domain idle, last device-model event an RTC_CHANGE - the
+    shape of the recorded install-time stall (`findings/wedge.md`). Whether the flavor or qwt-ng's own polling plays a part is open.
+  - `win11r-sc5`: complete, QWT ok in 18 min. Measured in the guest: strip ran 23:51:03-23:55:09, before QWT's first stage began
+    (23:55:40); 88 items removed; `Winre.wim` deleted (562 MB) and absent from both paths; `WinDefend` stopped; C: 11.4 GB used after
+    QWT; strip freed 1.93 GB. `StripResult=partial`, from one error: `Microsoft.Windows.Sense.Client` is permanent on 26100
+    (`0x800f0825`) - strip.ps1 now logs that code as left installed. DISM's component cleanup refused with "pending operations"
+    (`0x800F0806`): the removals before it need a restart, so no WinSxS payload is dropped at install. Unfixed.
+  - Patterns that matched nothing on 26100: `App.Support.QuickAssist~*`, `Microsoft.Windows.MSPaint~*`, `Microsoft.Windows.WordPad~*`,
+    `Print.Fax.Scan~*`, `XPS.Viewer~*` (the lists were written from the 26300 inventory).
+  - `win11r-sc6` (sc, from an empty cache, the tree as shipped): complete, QWT ok in 17 min; strip `ok`, 88 removed, 0 errors
+    (`Microsoft.Windows.Sense.Client` is permanent on 26100 and is now left installed, not counted as an error); no Edge and no
+    EdgeUpdate (read as files in the guest); autologon armed from the parameter, no prompt; C: 11.4 GB used.
+  - `win11r-core1` (`--windows-flavor core`): complete, QWT ok in 36 min, marked `skip-update`, QWT's update agent skipped
+    (`/noupdates`); UsoSvc and WaaSMedicSvc absent; `Winre.wim` gone; `WinDefend` stopped; C: 10.4 GB used. Its first boot sat
+    about 25 min at "This might take a few minutes" (measured once): removing `Microsoft.Windows.PowerShell.ISE` took 16.5 min, right
+    after the failed `Wallpapers.Extended` removal (on `sc5` the same removal took 4 s). Core's strip reports `partial` on every install: `Microsoft.Wallpapers.Extended` fails with "The component store has
+    been corrupted" - the cut store, by design. Five power-offs where sc takes three: the extra two are Windows servicing restarts
+    finishing the removals (System event 1074 from TrustedInstaller; no unexpected-shutdown record). `wuauserv` ended at demand start
+    although the hive set it disabled - the capability removals flip it (event 7040, mid-strip); strip.ps1 now sets it back at its end.
+  - `win11r-core2` (core, the tree as shipped): complete, QWT ok in 36 min; `wuauserv` ends DISABLED (read with `sc qc` after the
+    servicing restarts; the mid-strip flip is logged again, nothing after strip's write); no Edge and no EdgeUpdate (read as files);
+    the `PowerShell.ISE` removal took 18 min again, so core's long first boot repeats; strip `partial` from `Wallpapers.Extended` only.
+  - Still not run: an updater pass on sc, an add-back (`tiny11sc.cmd`). The acceptance below has to run
+    before this becomes a golden. Until then
   `mgmt/goldens/` gets no record for it and `docs/PROCEDURE-recreate-goldens.md` doesn't list it: a listed golden that doesn't exist sends the
   recreate procedure at an intact pool (CLAUDE.md, Rig).
 

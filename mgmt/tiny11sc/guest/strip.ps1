@@ -120,7 +120,14 @@ try {
         $r = Remove-WindowsCapability -Online -Name $c.Name -ErrorAction Stop
         Record 'capability' $c.Name ''
         Log "  removed capability $($c.Name) (restart needed: $($r.RestartNeeded))"
-      } catch { Log "  capability $($c.Name): $($_.Exception.Message)" 'ERROR' }
+      } catch {
+        # 0x800f0825 CBS_E_CANNOT_UNINSTALL: Windows marks this package permanent on this build (measured
+        # 2026-12-12 on 26100.4349: Microsoft.Windows.Sense.Client). Nothing can remove it; it is not a failure
+        # of this strip. Matched by code, never by message text (the message is localised).
+        if ($_.Exception.HResult -eq -2146498523 -or "$($_.Exception.Message)" -match '0x800f0825') {
+          Log "  capability $($c.Name) is permanent on this build (0x800f0825) - left installed"
+        } else { Log "  capability $($c.Name): $($_.Exception.Message)" 'ERROR' }
+      }
     }
   }
 } catch { Log "capabilities: $($_.Exception.Message)" 'ERROR' }
@@ -145,9 +152,34 @@ if ($KeepDefender) { Log 'Defender kept by this build (DEFENDER=keep): its sched
   }
 } catch { Log "Defender tasks: $($_.Exception.Message)" 'WARN' } }
 
-# ---- 5. no hibernation file, no recovery environment (Winre.wim is not in the image) ------------
+# ---- 5. no hibernation file, no recovery environment ------------------------------------------
+# Winre.wim stays in the image because the 24H2 Setup builds its SafeOS from it (build-tiny11sc.sh);
+# here, once installed, it goes: reagentc /disable moves it back to System32\Recovery, and it is not
+# a component, so deleting it touches nothing the servicing stack owns.
 & powercfg.exe /hibernate off 2>&1 | ForEach-Object { Log "  powercfg: $_" }
 & reagentc.exe /disable 2>&1 | ForEach-Object { Log "  reagentc: $_" }
+foreach ($w in @("$env:SystemRoot\System32\Recovery\Winre.wim", "$env:SystemDrive\Recovery\WindowsRE\Winre.wim")) {
+  if (Test-Path -LiteralPath $w) {
+    try { $mb = [math]::Round((Get-Item -LiteralPath $w -Force).Length / 1MB); Remove-Item -LiteralPath $w -Force -ErrorAction Stop; Log "  deleted $w ($mb MB)" }
+    catch { Log "  ${w}: $($_.Exception.Message)" 'WARN' }
+  }
+}
+
+# ---- 5b. core: Windows Update stays OFF ---------------------------------------------------------
+# A core build (BUILD.txt "flavor: core") is never updated. Its offline hive sets wuauserv Start=4, but the
+# capability removals above put it back to 3 (demand): measured 2026-12-13 on win11r-core1 (26100.4349), System
+# event 7040 "changed from disabled to demand start" in the middle of section 2; set to 4 again by hand it held
+# across a plain restart. So it is set here, after the removals, and read back. Whether Windows' servicing restarts
+# that follow a strip leave it alone is decided by the end state of the next core install, not by this script.
+$IsCore = $false
+try { $IsCore = [bool](@(Get-Content -LiteralPath (Join-Path $Root 'BUILD.txt') -ErrorAction Stop) -match '^flavor: core\s*$') } catch { }
+if ($IsCore) {
+  try {
+    Set-ItemProperty -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Services\wuauserv' -Name Start -Value 4 -Type DWord -ErrorAction Stop
+    $st = (Get-ItemProperty -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Services\wuauserv' -ErrorAction Stop).Start
+    if ($st -eq 4) { Log "core: wuauserv Start=4 (disabled)" } else { Log "core: wuauserv Start reads $st after writing 4" 'ERROR' }
+  } catch { Log "core: wuauserv: $($_.Exception.Message)" 'ERROR' }
+}
 
 # ---- 6. drop the payload the removals left in WinSxS --------------------------------------------
 # /ResetBase makes installed updates permanent; there are none yet. Payload of a removal that

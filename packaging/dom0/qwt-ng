@@ -36,6 +36,7 @@ DISKPREP=$SHARE/diskprep.cmd; [ -f "$DISKPREP" ] || DISKPREP=$HERE/../../mgmt/di
 STICKSH=$SHARE/stick.sh
 FETCHSH=$SHARE/fetch.sh
 GETWIN=$SHARE/get-win-iso.sh; [ -f "$GETWIN" ] || GETWIN=$HERE/../../tools/get-win-iso.sh
+T11=$SHARE/tiny11sc; [ -d "$T11" ] || T11=$HERE/../../mgmt/tiny11sc   # the sc/core builder, installed or in the tree
 MEDIA=${XDG_CACHE_HOME:-$HOME/.cache}/qwt-ng/media
 QWT_ISO_DEFAULT=/usr/lib/qubes/qubes-windows-tools.iso
 # Where this runs: dom0, or (to test it) a qube allowed to drive the Admin API. A file without a holder is held here.
@@ -186,7 +187,8 @@ fetch_run() {   # fetch_run <mode> <dom0 file> <arg>... - fetch.sh's stdout beco
     local mode=$1 out=$2 in rc dvm tpl; shift 2
     STICK_IN=$(mktemp -d) || die mktemp; in=$STICK_IN
     printf '%s\n' "$@" > "$in/args" && cp "$FETCHSH" "$in/fetch.sh" && cp "$SHARE/office-stage.sh" "$in/office-stage.sh" \
-        && cp "$GETWIN" "$in/get-win-iso.sh" || die "could not stage the download inputs"
+        && cp "$GETWIN" "$in/get-win-iso.sh" && mkdir "$in/tiny11sc" \
+        && cp -r "$T11/build-tiny11sc.sh" "$T11/reg" "$T11/guest" "$in/tiny11sc/" || die "could not stage the download inputs"
     mkdir -p "$MEDIA" || die "mkdir $MEDIA"; rm -f "$out.part"
     if [ "$SELF" != dom0 ]; then   # a qube driving the Admin API (a test): right here, as this user
         mkdir -p "$MEDIA/tmp"; ( cd "$in" && TMPDIR=$MEDIA/tmp bash fetch.sh "$mode" args ) | head -c 17179869184 > "$out.part"; rc=$?
@@ -198,7 +200,8 @@ fetch_run() {   # fetch_run <mode> <dom0 file> <arg>... - fetch.sh's stdout beco
         tpl=$(qvm-prefs "$dvm" template 2>/dev/null) && [ -n "$tpl" ] || die "could not read the template of $dvm"
         DISP=qwtng-net-$$-$RANDOM
         qvm-create --class AppVM --template "$tpl" --label red "$DISP" >/dev/null 2>&1 || die "could not create a download qube from $tpl"
-        qvm-volume extend "$DISP:private" 30GiB >/dev/null || die "could not grow the private volume of $DISP"
+        # 50 GiB: a tiny11 build from a downloaded ISO holds the ISO, its unpacked tree, two WIMs and the result.
+        qvm-volume extend "$DISP:private" 50GiB >/dev/null || die "could not grow the private volume of $DISP"
         tar -C "$in" -cf - . | qvm-run -q --pass-io --no-gui -u root "$DISP" \
             'd=$(mktemp -d /home/user/qwtng.XXXXXX) && tar -C "$d" -xf - && cd "$d" && TMPDIR="$d" bash fetch.sh '"$mode"' args' \
             | head -c 17179869184 > "$out.part"   # bounded: the qube's output is untrusted and dom0's disk is small
@@ -230,7 +233,7 @@ install_result() {   # ok | pending | <error>, from the last "=== RESULT ===" li
 cmd_create() {
     local vm="" iso="" image="Windows 11 Pro" locale=en-US kbd="" user=user pwfile="" class=StandaloneVM label=black
     local mem=4096 vcpus=2 root=64 private=20 nodef=0 qwtiso=$QWT_ISO_DEFAULT flags="" office="" oprod=ProPlus2024Volume olang=en-us
-    local key="" netvm="" tags=() timeout=180 pw="" wsrc=mct wlang="" getoffice=0 refresh=0
+    local key="" netvm="" tags=() timeout=180 pw="" wsrc=mct wlang="" getoffice=0 refresh=0 flavor=""
     vm=${1:-}; [ -n "$vm" ] && [ "${vm#-}" = "$vm" ] || die "usage: $PROG create <qube> [options] ($PROG --help)"; shift
     while [ $# -gt 0 ]; do
         case "$1" in
@@ -249,10 +252,16 @@ cmd_create() {
             --builder-dvm) STICK_DVM=$2; shift 2 ;;
             --windows-source) wsrc=$2; shift 2 ;;  --windows-language) wlang=$2; shift 2 ;;
             --office) getoffice=1; shift ;;        --refresh-media) refresh=1; shift ;;
+            --windows-flavor) flavor=$2; shift 2 ;;
             *) die "create: unknown option $1" ;;
         esac
     done
     case "$wsrc" in mct|web) ;; *) die "--windows-source is mct or web" ;; esac
+    # Owner 2026-12-12: «we need 3 falvors: regular, sc, minimal core», default sc. A flavor is made from the media
+    # qwt-ng fetches; an --iso is installed as it is, so naming both is refused rather than one silently ignored.
+    [ -z "$flavor" ] || [ -z "$iso" ] || die "--windows-flavor makes the media qwt-ng fetches; an --iso is installed as it is - give one of them"
+    [ -n "$iso" ] || flavor=${flavor:-sc}
+    case "${flavor:-iso}" in regular|sc|core|iso) ;; *) die "--windows-flavor is regular, sc or core" ;; esac
     [ -z "$office" ] || [ "$getoffice" = 0 ] || die "--office fetches the Office image; --office-image names one you have: one of them"
     case "$class" in StandaloneVM|TemplateVM) ;; *) die "--class is StandaloneVM or TemplateVM" ;; esac
     [[ "$user" =~ ^[A-Za-z0-9._-]{1,20}$ ]] || die "--user: letters, digits, . _ - and at most 20"
@@ -282,11 +291,11 @@ cmd_create() {
     trap create_cleanup EXIT; trap 'exit 130' INT TERM
     if [ -z "$iso" ]; then
         local ll; ll=$(printf '%s' "$locale" | tr A-Z a-z)
-        iso=$MEDIA/windows11-$wsrc-$ll.iso
+        iso=$MEDIA/windows11-$wsrc-$flavor-$ll.iso
         if [ "$refresh" = 1 ] || [ ! -s "$iso" ]; then
-            media_room 7 16
-            say "fetching Windows 11 ($([ "$wsrc" = mct ] && echo "Microsoft's Media Creation Tool catalog" || echo "Microsoft's download page")) into $iso - about 5 GB, this takes a while"
-            fetch_run "windows-$wsrc" "$iso" "$([ "$wsrc" = mct ] && echo "$ll" || echo "$wlang")" "$image"
+            if [ "$flavor" = regular ]; then media_room 7 16; else media_room 8 13; fi   # sc: ~12 GiB peak, measured
+            say "fetching Windows 11 ($([ "$wsrc" = mct ] && echo "Microsoft's Media Creation Tool catalog" || echo "Microsoft's download page")), flavor $flavor$([ "$flavor" = core ] && echo " (NOT UPDATABLE)"), into $iso - about 5 GB, this takes a while"
+            fetch_run "windows-$wsrc" "$iso" "$([ "$wsrc" = mct ] && echo "$ll" || echo "$wlang")" "$image" "$flavor"
         else say "Windows install media: $iso (fetched earlier; --refresh-media fetches it again)"; fi
         # Microsoft's consumer media asks for a key to pick the edition. The well-known GENERIC Pro install key does
         # that and activates nothing - the one mgmt/build-unattended-iso.sh --with-key has always used on this media.
@@ -305,7 +314,13 @@ cmd_create() {
     # The values go to the builder one per line: none may hold a line break, the key only key characters.
     [[ "$image$kbd" != *$'\n'* ]] || die "--image-name and --keyboard are one line each"
     [[ "$key" =~ ^[A-Za-z0-9-]*$ ]] || die "--install-key: letters, digits and dashes only"
-    local sw="/auto"; [ "$nodef" = 1 ] && sw="$sw /nodefender"; [ -n "$pw" ] && sw="$sw /autologon:$pw"; [ -n "$flags" ] && sw="$sw $flags"
+    local sw="/auto"; [ "$nodef" = 1 ] && sw="$sw /nodefender"
+    # Minimal core cannot take an update (its component store is cut and Windows Update is off): QWT's Windows
+    # Update agent would only fail there, so it is not installed.
+    # /autologon:<pw> ALWAYS, empty when there is no --password (the account then has none): without it the installer
+    # stops two minutes at an interactive password prompt (measured 2026-12-12, sc4/sc5); install.cmd passes an empty
+    # value as -AutologonPassword "".
+    [ "$flavor" = core ] && sw="$sw /noupdates"; sw="$sw /autologon:$pw"; [ -n "$flags" ] && sw="$sw $flags"
     work=${XDG_CACHE_HOME:-$HOME/.cache}/qwt-ng; mkdir -p "$work" || die "mkdir $work"
     STICK_IMG=$work/$vm-answer.img
     trap create_cleanup EXIT; trap 'exit 130' INT TERM   # a signal exits through the EXIT trap too
@@ -339,6 +354,12 @@ cmd_create() {
     # os=Windows: dom0 treats it as Windows. timezone=localtime: the clock holds dom0's local time from the FIRST boot.
     # vmexec=1: dom0's qvm-run commands go over qubes.VMExec, not a POSIX shell line cmd.exe cannot read.
     qvm-features "$vm" os Windows && qvm-features "$vm" timezone localtime && qvm-features "$vm" vmexec 1 || die "qvm-features"
+    if [ "$flavor" = core ]; then
+        # Owner 2026-12-12: «regular tinycore is non-updateable and should be marked as such». skip-update=1: dom0's
+        # qubes-vm-update and the updater GUI leave it out and it raises no "outdated" notice (qvm-features(1)).
+        qvm-features "$vm" skip-update 1 || die "qvm-features skip-update"
+        say "$vm is minimal core: it can NEVER be updated - marked skip-update, so dom0's updater leaves it alone"
+    fi
 
     STICK_SPEC=$(holder_loop "$STICK_IMG" rw) || exit 1
     qvm-device block assign --required -o frontend-dev=xvdi -o devtype=disk -o read-only=false "$vm" "$STICK_SPEC" \
@@ -354,15 +375,16 @@ cmd_create() {
     # The wait has three exits: done (QWT answers and its stage-2 RESULT is ok); terminal (the stick or a RESULT
     # says the installer failed, or more halts than an install has stages); the deadline. Each power-off is a
     # Setup or installer stage: start again, without the CD.
-    local t0 now st halts=0 m r cdfree=0
-    t0=$(date +%s)
+    local t0 now st halts=0 m r cdfree=0 peek strip=""
+    t0=$(date +%s); peek=$t0
     while :; do
         sleep 20; now=$(date +%s)
         st=$(state "$vm")
         if [ "$cdfree" = 0 ] && [ "$st" = Halted ]; then holder_unloop "$cd"; cdfree=1; fi
         case "$st" in
             Halted)
-                # What the guest wrote onto the stick is read in a fresh disposable; only its MARK/LOG lines come back.
+                # What the guest wrote onto the stick is read in a fresh disposable; only its MARK/LOG/STRIP/SETUP lines
+                # come back, and each is cut down here before it is shown.
                 DISP=qwtng-disp-$$-$RANDOM
                 r=$(stick_run read "$STICK_IMG") || die "the answer stick could not be read back after $vm powered off"
                 disp_cleanup; DISP=""
@@ -372,6 +394,15 @@ cmd_create() {
                     printf '%s\n' "$r" | sed -n 's/^LOG //p' | tail -8 | clean >&2
                     exit 1
                 fi
+                # sc/core: strip.ps1's result, copied to the stick at first sign-in. Said once; not fatal - the qube
+                # works with a partial strip, it is only bigger than it should be.
+                if [ -z "$strip" ]; then
+                    strip=$(printf '%s\n' "$r" | sed -n 's/^STRIP //p' | head -1 | tr -cd 'a-z' | head -c 16)   # guest-written
+                    if [ -n "$strip" ]; then
+                        if [ "$strip" = ok ]; then say "tiny11 strip in $vm: ok"
+                        else say "tiny11 strip in $vm: $strip - what it could not remove is in C:\\Windows\\tiny11sc\\strip.log"; fi
+                    fi
+                fi
                 halts=$((halts + 1))
                 [ "$halts" -le 8 ] || die "$vm halted $halts times without finishing - look at C:\\qwt-ng-firstlogon.log on its disk, or $STICK_IMG"
                 say "$vm powered off (stage $halts) - starting it again"
@@ -379,26 +410,47 @@ cmd_create() {
                 timeout 90 qvm-start "$vm" >/dev/null 2>&1 || say "qvm-start did not finish cleanly; the next poll decides"
                 ;;
             Running)
-                if [ "$(qvm-features "$vm" qrexec 2>/dev/null)" = 1 ] && guest_alive "$vm"; then
+                # ONE qrexec call per poll: an install_result answer already proves the guest is alive, and every call
+                # is a vchan opened and closed while the guest's session is starting (owner 2026-11-17: combine vchan
+                # load whenever possible). An unreachable guest reads as pending, as before.
+                if [ "$(qvm-features "$vm" qrexec 2>/dev/null)" = 1 ]; then
                     r=$(install_result "$vm")
                     case "$r" in
                         ok) say "Qubes Windows Tools is installed in $vm ($(( (now - t0) / 60 )) min)"; break ;;
                         pending) : ;;
                         *) die "QWT setup in $vm reports: $r" ;;
                     esac
+                elif [ "$halts" = 0 ] && [ $(( now - peek )) -ge 180 ]; then
+                    # Still in WinPE. Windows Setup's "installation has failed" dialog never powers the qube off,
+                    # so without this the wait sat out --timeout (2026-12-12). diskprep.cmd copies Setup's logs
+                    # onto the stick; a fatal one is reported here, read in a fresh disposable like the rest.
+                    peek=$now
+                    DISP=qwtng-disp-$$-$RANDOM
+                    r=$(stick_run read "$STICK_IMG") || { disp_cleanup; DISP=""; say "could not read the answer stick while Setup runs - the next read is in 3 min"; continue; }
+                    disp_cleanup; DISP=""
+                    if printf '%s\n' "$r" | grep -q '^SETUP '; then
+                        say "Windows Setup FAILED in $vm, before Windows was installed. From its log, on the stick:"
+                        printf '%s\n' "$r" | sed -n 's/^SETUP //p' | clean >&2
+                        die "$vm stays at Setup's error dialog: look at its window, then qvm-kill $vm and qvm-remove $vm"
+                    fi
                 fi
                 ;;
         esac
         [ $(( now - t0 )) -lt $(( timeout * 60 )) ] || die "$vm not finished after $timeout min (state $st) - look at its window; --timeout raises the limit"
     done
     CREATE_DONE=1
+    # sc/core are made by strip.ps1 at first boot. No result on the stick means it never reported: Windows skips
+    # SetupComplete.cmd, and the strip with it, when the image is installed with an OEM product key.
+    if { [ "$flavor" = sc ] || [ "$flavor" = core ]; } && [ -z "$strip" ]; then
+        say "tiny11 strip in $vm: NO RESULT came back - $vm may not be stripped (an OEM --key skips it); its log, if any, is C:\\Windows\\tiny11sc\\strip.log"
+    fi
     say "shutting $vm down to take the answer stick out"
     qvm-shutdown "$vm" >/dev/null 2>&1
     for _ in $(seq 1 60); do [ "$(state "$vm")" = Halted ] && break; sleep 10; done
     create_cleanup; trap - EXIT
     if [ -n "$office" ]; then cmd_office_install "$vm" "$office" --product "$oprod" --language "$olang" || exit 1; fi
     if [ -n "$netvm" ]; then qvm-prefs "$vm" netvm "$netvm" || say "could not set netvm $netvm"; fi
-    say "done: $vm"
+    if [ "$flavor" = core ]; then say "done: $vm - minimal core, NOT UPDATABLE (skip-update is set)"; else say "done: $vm"; fi
 }
 
 # ---- Office ----------------------------------------------------------------------------------------------------
@@ -501,10 +553,22 @@ cmd_office_status() {
 
 usage() { sed -n '2,/^set -uo/p' "$0" | sed '$d; s/^# \{0,1\}//'; cat <<'EOF'
 create options:
-  --iso [holder:]path      a Windows install ISO you have         [fetched from Microsoft, kept in ~/.cache/qwt-ng/media]
-  --windows-source mct|web where to fetch it: the Media Creation Tool catalog (its build trails the website's, which
-                           Windows Update brings current) or Microsoft's download page (current build; Microsoft
-                           bans an address for a day after a few requests)                                 [mct]
+  --iso [holder:]path      a Windows install ISO you have (a Microsoft ISO, or one tiny11sc built), installed as
+                           it is: a core ISO passed this way is NOT marked skip-update - use --windows-flavor core
+                                                                  [fetched from Microsoft, kept in ~/.cache/qwt-ng/media]
+  --windows-flavor F       what is made of the fetched media                                              [sc]
+                             regular  Windows 11 as Microsoft ships it
+                             sc       tiny11 "serviceable core": stripped (no Edge, no Defender, apps and features
+                                      removed); meant to stay updated by dom0, and anything removed to come back
+                                      with C:\Windows\tiny11sc\tiny11sc.cmd - neither measured yet
+                             core     minimal core: also the component store cut and Windows Update off. It can
+                                      NEVER be updated; the qube is marked skip-update so dom0's updater leaves it
+                                      alone, and QWT goes in without its update agent (/noupdates). Its first
+                                      boot sat 25 min at "This might take a few minutes" (measured once), and its
+                                      strip result is never ok: one item cannot leave the cut store
+  --windows-source mct|web where to fetch it: the Media Creation Tool catalog (its build trails the website's; dom0's
+                           Qubes Update tool brings it current) or Microsoft's download page (current build;
+                           Microsoft bans an address for a day after a few requests)                       [mct]
   --windows-language NAME  the download page's name for the --locale language (web only)  [English for en-US]
   --refresh-media          fetch Windows (and Office) again even if the cache has them
   --image-name NAME        the image to install, exactly as on the media   [Windows 11 Pro]

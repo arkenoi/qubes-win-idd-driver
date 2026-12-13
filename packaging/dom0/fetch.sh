@@ -7,16 +7,19 @@
 # qwt-ng creates the qube, sends this script and an args file (one value per line) as a tar, takes the
 # result from stdout into dom0's cache, and removes the qube. Logs go to stderr; stdout is ONLY the payload.
 #
-#   fetch.sh windows-mct <args>   args: language code (en-us), image name (Windows 11 Pro).  ISO on stdout.
+#   fetch.sh windows-mct <args>   args: language code (en-us), image name (Windows 11 Pro), flavor.  ISO on stdout.
 #       The Media Creation Tool's own catalog (go.microsoft.com/fwlink/?LinkId=2156292 -> download.microsoft.com
 #       products.cab) lists each consumer ESD with its SHA-1 and size. The ESD is checked against both, then
 #       rebuilt into a BIOS-bootable install ISO holding that ONE edition: setup media (image 1), boot.wim
 #       (images 2 + 3, 3 bootable), install.esd (the named edition), genisoimage -udf with boot/etfsboot.com -
 #       the layout mgmt/build-media* already boots on this rig. The catalog's build trails the website's
 #       (26100.4349 when this was written); the dom0-owned update path brings it current.
-#   fetch.sh windows-web <args>   args: connector language name (English), image name.  ISO on stdout.
+#   fetch.sh windows-web <args>   args: connector language name (English), image name, flavor.  ISO on stdout.
 #       Microsoft's download page API, through get-win-iso.sh (shipped beside this): the current build.
 #       Microsoft bans an address for ~24 h after a few link requests and refuses Tor.
+#   The flavor (owner 2026-12-12: «we need 3 falvors: regular, sc, minimal core», default sc): regular is the media
+#       as fetched; sc and core are made by tiny11sc/build-tiny11sc.sh (shipped beside this) with FLAVOR=sc|core -
+#       sc is tiny11 "serviceable core" (stripped, still updated by dom0), core the minimal, NEVER-updatable one.
 #   fetch.sh office <args>        args: channel (PerpetualVL2024), language (en-us), arch (x64), version or ''.
 #       An empty version is the channel's latestVersion from Microsoft's Office releases API
 #       (clients.config.office.net/releases/v1.0/OfficeReleases); then office-stage.sh.  Image on stdout.
@@ -30,6 +33,9 @@ mode=${1:-}; argf=${2:-}
 [ -f "$argf" ] || die "usage: fetch.sh windows-mct|windows-web|office <argsfile>"
 mapfile -t A < "$argf"
 HERE=$(cd "$(dirname "$0")" && pwd)
+flavor=regular
+case "$mode" in windows-*) flavor=${A[2]:-regular} ;; esac
+case "$flavor" in regular|sc|core) ;; *) die "flavor $flavor: regular, sc or core" ;; esac
 case "$mode" in
     windows-mct) tools="curl cabextract python3 wimlib-imagex genisoimage sha1sum"
                  dnfp="curl cabextract python3 wimlib-utils genisoimage coreutils" aptp="curl cabextract python3 wimtools genisoimage coreutils" ;;
@@ -38,6 +44,20 @@ case "$mode" in
                  dnfp="curl python3 mtools cabextract glibc-common" aptp="curl python3 mtools cabextract libc-bin" ;;
     *) die "unknown mode $mode" ;;
 esac
+# The tiny11sc builder's tools. Packages read from the distributions: Fedora 44 hivex (hivexget) + perl-hivex
+# (hivexregedit), 7zip; Debian trixie libhivex-bin + libwin-hivex-perl, wimtools, xorriso, 7zip.
+if [ "$flavor" != regular ]; then
+    tools="$tools wimlib-imagex hivexregedit hivexget xorriso"
+    dnfp="$dnfp wimlib-utils hivex perl-hivex xorriso" aptp="$aptp wimtools libhivex-bin libwin-hivex-perl xorriso"
+    [ "$mode" = windows-web ] && { tools="$tools 7z"; dnfp="$dnfp 7zip"; aptp="$aptp 7zip"; }
+    [ -f "$HERE/tiny11sc/build-tiny11sc.sh" ] || die "no tiny11sc builder beside fetch.sh"
+fi
+tiny11() {   # tiny11 <iso-or-setup-tree> - the flavor's ISO on stdout, the builder's log on stderr
+    FLAVOR=$flavor EDITION=$image WORK="$work/b" bash "$HERE/tiny11sc/build-tiny11sc.sh" "$1" "$work/flavor.iso" >&2 \
+        || die "the tiny11sc builder ($flavor) failed - its lines are above"
+    rm -rf "$work/iso" "$work/src.iso"   # before the copy out: on a small disk the tree and the copy do not both fit
+    cat "$work/flavor.iso"
+}
 miss=""; for t in $tools; do command -v "$t" >/dev/null || miss="$miss $t"; done
 if [ -n "$miss" ]; then
     [ "$(id -u)" = 0 ] || { printf 'MISSING%s\n' "$miss" >&2; exit 3; }
@@ -94,6 +114,11 @@ sys.exit("no image named %r" % want) if len(hit) != 1 else print(hit[0])' "$imag
     wimlib-imagex apply "$work/w.esd" 1 "$work/iso" >&2 || die "setup media (image 1)"
     wimlib-imagex export "$work/w.esd" 2 "$work/iso/sources/boot.wim" --compress=LZX >&2 || die "boot.wim (image 2)"
     wimlib-imagex export "$work/w.esd" 3 "$work/iso/sources/boot.wim" --boot >&2 || die "boot.wim (image 3)"
+    if [ "$flavor" != regular ]; then
+        # The builder takes the tree with the whole ESD in it and picks the edition by name; it consumes both.
+        mv "$work/w.esd" "$work/iso/sources/install.esd" || die "staging the ESD"
+        tiny11 "$work/iso"; exit 0
+    fi
     wimlib-imagex export "$work/w.esd" "$idx" "$work/iso/sources/install.esd" --solid >&2 || die "install.esd ($image)"
     rm -f "$work/w.esd"
     [ -f "$work/iso/boot/etfsboot.com" ] || die "no boot/etfsboot.com in the setup media"
@@ -102,12 +127,14 @@ sys.exit("no image named %r" % want) if len(hit) != 1 else print(hit[0])' "$imag
         -V "CCCOMA_X64FRE_$(printf '%s' "$lang" | tr a-z A-Z)" "$work/iso" || die genisoimage
     ;;
 windows-web)
-    lname=${A[0]:?language name}
+    lname=${A[0]:?language name}; image=${A[1]:?image name}
     line=$(bash "$HERE/get-win-iso.sh" "$lname" 11 | grep -i 'x64' | head -1) || die "get-win-iso.sh gave no x64 link"
     uri=${line#*$'\t'}
     [[ "$uri" =~ ^https://[a-z0-9.-]+\.microsoft\.com/ ]] || die "unexpected download link"
     say "ISO ${line%%$'\t'*} from Microsoft's download page API"
-    "${C[@]}" "$uri" || die "ISO download"
+    if [ "$flavor" = regular ]; then "${C[@]}" "$uri" || die "ISO download"; exit 0; fi
+    "${C[@]}" -o "$work/src.iso" "$uri" || die "ISO download"
+    tiny11 "$work/src.iso"
     ;;
 office)
     chan=${A[0]:?channel}; lid=${A[1]:-en-us}; arch=${A[2]:-x64}; ver=${A[3]:-}

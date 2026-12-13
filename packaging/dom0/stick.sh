@@ -82,6 +82,10 @@ xml.dom.minidom.parseString(t.encode("utf-8"))
 open(dst + "/Autounattend.xml", "w", encoding="utf-8").write(t)
 setup = ["@echo off",
          r"echo qwt-ng first sign-in > C:\qwt-ng-firstlogon.log",
+         # sc/core: strip.ps1 ran in SetupComplete, before this sign-in. Copied FIRST, so a later QWT stage that
+         # never returns cannot take its result with it. On a regular image both copies find nothing.
+         r'copy /y C:\Windows\tiny11sc\strip.log "%~d0\strip.log" >nul 2>&1',
+         r'reg query HKLM\SOFTWARE\tiny11sc /v StripResult > "%~d0\strip-result.txt" 2>nul',
          r'call "%%~dp0qwt\install.cmd" %s >> C:\qwt-ng-firstlogon.log 2>&1' % sw,
          "set RC=%ERRORLEVEL%",
          r"echo install.cmd rc=%RC% >> C:\qwt-ng-firstlogon.log",
@@ -106,8 +110,22 @@ read)
     head -c 4294967296 > "$work/stick.img"
     read -r dev mp < <(loop_mount "$work/stick.img" ro) || die "could not mount the stick"
     [ -f "$mp/qwt-result.txt" ] && printf 'MARK %s\n' "$(head -c 64 "$mp/qwt-result.txt" | tr -cd '0-9' | head -c 6)"
+    # reg.exe's line is "    StripResult    REG_SZ    <value>": the value is the last field.
+    [ -f "$mp/strip-result.txt" ] && tr -d '\r' < "$mp/strip-result.txt" | awk '$1=="StripResult"{print "STRIP " $NF}' \
+        | tr -cd '[:print:]\n' | cut -c1-80
     [ -f "$mp/qwt-install.log" ] && tr -d '\r' < "$mp/qwt-install.log" | grep -aE '\[(ERROR|FATAL)\]|=== RESULT ===' | tail -8 \
         | tr -cd '[:print:]\n' | cut -c1-300 | sed 's/^/LOG /'
+    # Windows Setup's own logs, copied off WinPE's ramdisk by diskprep.cmd's watcher. Setup failed only if a
+    # setuperr.log holds its fatal "CSetupHost::Execute(<n>): Result = 0x..." line - code text, not localised;
+    # the rest of that file is routine noise on every offline install (OneSettings, hwreqchk). Then the SP
+    # error lines say why (2026-12-12: "Cannot extract file \Windows\System32\Recovery\winre.wim ...").
+    for e in "$mp"/setuplogs/*/setuperr.log; do
+        [ -f "$e" ] || continue
+        tr -d '\r' < "$e" | tr -cd '[:print:]\n' > "$work/err.txt"
+        grep -qE 'CSetupHost::Execute\([0-9]+\): Result = 0x[0-9A-Fa-f]+' "$work/err.txt" || continue
+        grep -E ' Error +SP ' "$work/err.txt" | head -4 | cut -c1-300 | sed 's/^/SETUP /'
+        grep -E 'CSetupHost::Execute\(' "$work/err.txt" | tail -1 | cut -c1-300 | sed 's/^/SETUP /'
+    done
     loop_umount "$dev" "$mp"
     exit 0   # read: any other exit means the stick could not be read, never "no result yet"
     ;;

@@ -121,7 +121,8 @@ qwt-ng office-status win11
 * **`create`** makes a StandaloneVM (or `--class TemplateVM`), installs Windows with an answer file, then QWT
   from this package's ISO (`/usr/lib/qubes/qubes-windows-tools.iso`), and Office with `--office`. Every step's
   success or failure is reported in dom0 - a failed installer stage, either stage, ends the command with its log
-  lines instead of waiting out the deadline. About 18 min without Office, about 24 with it, on our rig, plus the
+  lines instead of waiting out the deadline, and so does a Windows Setup failure before Windows is installed
+  (Setup's own log is copied off WinPE's ramdisk onto the answer stick, and its error lines are shown). About 18 min without Office, about 24 with it, on our rig, plus the
   first download. `qwt-ng --help` lists the options (memory, disk sizes, locale, user, password).
 * **One command, nothing to pick.** What `create` needs and is not given, it downloads: Windows 11 from Microsoft's
   Media Creation Tool catalog (the file checked against the catalog's SHA-1, rebuilt into an install ISO holding
@@ -133,9 +134,32 @@ qwt-ng office-status win11
   (`--refresh-media` fetches them again). The catalog's Windows build trails the website's; dom0's Qubes
   Update tool brings it current (see *Windows updates* below - no netvm needed). Microsoft changes its download
   page's protocol from time to time; when `--windows-source web` fails, the default route still works.
-  dom0 needs about 7 GiB free for Windows and 5 GiB for Office in that cache.
+  dom0 needs about 7 GiB free for Windows (8 for `sc` and `core`) and 5 GiB for Office in that cache; the
+  temporary qube's private volume is grown to 50 GiB, of which a `sc` build uses about 12 (measured).
+* **Three flavors of Windows** (`--windows-flavor`), made from the fetched media in the same temporary qube:
+  * `sc` (the default) - *tiny11 serviceable core*: no Edge, no Defender (`regular` keeps it unless
+    `--nodefender`), provisioned
+    apps, Features on Demand and optional features removed, Windows Update left exactly as shipped - so dom0's
+    Qubes Update tool should update it like any other Windows qube - and everything removed should come back
+    (neither measured on `sc` yet) with
+    `C:\Windows\tiny11sc\tiny11sc.cmd`.
+  * `regular` - Windows 11 as Microsoft ships it.
+  * `core` - *minimal core*: `sc` plus the component store cut down to what the installed system runs on and
+    Windows Update switched off. **A core qube can never be updated**, and nothing removed can be added back.
+    `create` marks it so: the qube gets `qvm-features <vm> skip-update 1` (dom0's updater and its "updates
+    available" notices leave it out) and QWT goes in without its Windows Update agent (`/noupdates`). Use it for
+    a qube you throw away and rebuild, never for one you keep. Its first boot sits a long time at "This might take
+    a few minutes" (about 25 minutes, measured once), and `create` reports its strip as `partial`: one Feature on
+    Demand cannot be removed from the cut store, by design.
+* **If the install freezes on the desktop.** A guest can freeze during the QWT install, a minute or two after one
+  of its restarts: the Windows desktop (with "Test Mode" in the corner) stays up, and its taskbar clock stops.
+  `create` does not detect it - it waits until `--timeout`. If the clock has not moved for 15 minutes, stop `create`
+  with Ctrl-C, then `qvm-kill <vm>`, `qvm-remove <vm>`, and run the same `create` again (the media is cached). This
+  is not the long "This might take a few minutes" screen before the first sign-in, which is normal - leave that alone.
 * **Or your own files.** `--iso` and `--office-image` take files from dom0 or from another qube (`qube:/path`,
-  looped there, read-only, never copied into dom0). An Office image is built by the shipped
+  looped there, read-only, never copied into dom0). An `--iso` is installed as it is: a flavor is made only from
+  the media `create` fetches, so a core ISO passed with `--iso` is not marked non-updatable. An ISO built with
+  `mgmt/tiny11sc/build-tiny11sc.sh` works with `--iso` too. An Office image is built by the shipped
   `/usr/share/qubes-windows-tools-ng/office-stage.sh` in a Linux qube with a network.
 * **dom0 builds nothing and reads no guest-written files.** The answer stick (answer file + QWT) is built in a fresh disposable qube
   with no network - dom0's `default_dispvm`, or `--builder-dvm` - and dom0 keeps only the finished image, to attach.
