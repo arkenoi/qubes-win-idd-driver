@@ -151,7 +151,7 @@ $form.Controls.AddRange(@($btnMain, $btnAlt, $btnDetails))
 # --- options page --------------------------------------------------------------------------------
 $pOpt = New-Panel
 $intro = if ($TestSigningNow) {
-    'Setup continues with step 2 of 2: it installs Qubes Windows Tools and the Qubes drivers. The choices you made in step 1 are remembered and shown locked below.'
+    'Setup continues with step 2 of 2: it installs Qubes Windows Tools and the Qubes drivers. The choices you made in step 1 are remembered and apply again.'
 } else {
     'Setup installs Qubes Windows Tools in two steps. Step 1 prepares Windows for the Qubes drivers. You then restart the qube, and step 2 installs the drivers and the tools. Every file is checked before it is used.'
 }
@@ -206,8 +206,14 @@ if ($TestSigningNow) {
             foreach ($pair in @(@('idd', 'NoIddDriver', $false), @('net', 'NoPvNetwork', $false), @('upd', 'NoUpdaterAgent', $false),
                                 @('tweak', 'NoAppTweaks', $false), @('def', 'DisableDefender', $true), @('tele', 'KeepTelemetry', $true),
                                 @('smweb', 'StartMenuWeb', $true), @('nosm', 'DisableStartMenu', $true))) {
-                if ($rec.PSObject.Properties.Name -contains $pair[1] -and $rec.($pair[1])) {
-                    $chk[$pair[0]].Checked = $pair[2]
+                $has = ($rec.PSObject.Properties.Name -contains $pair[1] -and $rec.($pair[1]))
+                # A step 1 run with -ClearPrivacyChoices (the window always passes it) makes its record the WHOLE privacy
+                # choice: step 2 clears what the registry holds and applies only the carried switches. So all three
+                # privacy boxes come from the record then - an unticked one too, which the registry would re-tick.
+                $wholeChoice = ($pair[0] -in 'tele', 'smweb', 'nosm') -and
+                               ($rec.PSObject.Properties.Name -contains 'ClearPrivacyChoices') -and $rec.ClearPrivacyChoices
+                if ($has -or $wholeChoice) {
+                    $chk[$pair[0]].Checked = $(if ($has) { $pair[2] } else { $false })
                     $chk[$pair[0]].Enabled = $false
                     $chk[$pair[0]].Text += ' - chosen in step 1'
                 }
@@ -232,21 +238,27 @@ $rbDefault = New-Object System.Windows.Forms.RadioButton
 $rbDefault.Text = 'Default (recommended)'; $rbDefault.Checked = $true; $rbDefault.AutoSize = $true
 $rbDefault.Location = New-Object System.Drawing.Point(24, 70)
 $pMode.Controls.Add($rbDefault)
-$dDef = 'The Qubes display, network and disk drivers and the update agent; applications draw in software; Microsoft Defender stays on; telemetry and the network of Start and Search are off.'
-if ($kept.Count) { $dDef += ' Kept from an earlier choice: ' + ($kept -join '; ') + '.' }
-$t = New-Text $dDef 42 92 650 52
+$dDef = if ($kept.Count) {
+    # Never a sentence the kept choices contradict ("Defender stays on" over a step-1 /nodefender): the recommended set
+    # is named in brackets, and what applies instead follows it.
+    'The recommended options (the Qubes drivers and the update agent, software drawing, Microsoft Defender on, telemetry and the network of Start and Search off), except what an earlier choice keeps: ' + ($kept -join '; ') + '.'
+} else {
+    'The Qubes display, network and disk drivers and the update agent; applications draw in software; Microsoft Defender stays on; telemetry and the network of Start and Search are off.'
+}
+# 80 px: room for the bracket and several kept choices - the disclosure is what this label is for, so it must not clip.
+$t = New-Text $dDef 42 92 650 80
 $t.ForeColor = [System.Drawing.Color]::DimGray
 $pMode.Controls.Add($t)
 $rbCustom = New-Object System.Windows.Forms.RadioButton
 $rbCustom.Text = 'Custom'; $rbCustom.AutoSize = $true
-$rbCustom.Location = New-Object System.Drawing.Point(24, 150)
+$rbCustom.Location = New-Object System.Drawing.Point(24, 178)
 $pMode.Controls.Add($rbCustom)
-$t = New-Text 'Choose each option: the drivers, the update agent, Microsoft Defender, telemetry and the Start menu.' 42 172 650 36
+$t = New-Text 'Choose each option: the drivers, the update agent, Microsoft Defender, telemetry and the Start menu.' 42 200 650 36
 $t.ForeColor = [System.Drawing.Color]::DimGray
 $pMode.Controls.Add($t)
 $installText = $(if ($TestSigningNow) { 'Continue' } else { 'Install' })
 $rbCustom.Add_CheckedChanged({ $btnMain.Text = $(if ($rbCustom.Checked) { 'Next' } else { $installText }) })
-$y = 222
+$y = 250
 
 $user = ''
 try { $cs = (Get-CimInstance Win32_ComputerSystem -ErrorAction Stop).UserName; if ($cs) { $user = $cs.Split('\')[-1] } } catch { }

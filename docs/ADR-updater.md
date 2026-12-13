@@ -163,8 +163,8 @@ it); 2026-11-06 (point 5, offers with no KB, owner); 2026-11-14 (point 6, the ow
    running, or real-time protection off - MRT is left out of the scan: not installed, not counted, and the pass
    says so. Where Defender is kept, MRT is an ordinary offer under points 1-5. MRT is recognised by KB890830, the
    one exception to point 6's rule against keying on a KB number, accepted by the owner 2026-12-13 with that
-   rule named: MRT carries no classification of its own that Defender definitions do not share (to be confirmed
-   on a scan that shows MRT's classifications).
+   rule named. Whether Windows Update's own classification of MRT could key it instead is NOT yet measured: it is
+   read off a scan on a Defender-kept guest, and if it can, this point goes back to the owner.
 
 Point 3's identity is stamped inside `Install-ViaWU` and selected with `-OnlyUids`; the fallback queue stays a KB
 list (2026-11-08, Jev).
@@ -177,7 +177,7 @@ Catalog.
 
 **Cost.** Only dom0 starts an install pass, so on a template or an AppVM definitions and the two platform updates
 arrive with the next update dom0 runs for another reason, and a clear flag asks for none. Point 2 does not
-override point 6.
+override points 6 and 7.
 
 ## 3. Verify by effect, never by exit code
 
