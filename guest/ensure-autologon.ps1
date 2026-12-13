@@ -526,6 +526,17 @@ public static class QwtGuardQdb {
             Remove-ItemProperty -LiteralPath $isK -Name ProxyServer, ProxyOverride -ErrorAction SilentlyContinue
             $done += 'machine WinINET proxy'
         }
+        # The machine WinINet connection the template's step 9b / pass wrote (wininet-machine-proxy.ps1): deleted, not rewritten -
+        # absent is a fresh install's state - and only when it names our relay.
+        $cnK = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Internet Settings\Connections'
+        $cnGone = @()
+        foreach ($cn in 'DefaultConnectionSettings', 'SavedLegacySettings') {
+            $cv = (Get-ItemProperty -LiteralPath $cnK -Name $cn -ErrorAction SilentlyContinue).$cn
+            if ($null -ne $cv -and [Text.Encoding]::ASCII.GetString([byte[]]$cv).Contains($ours)) {
+                Remove-ItemProperty -LiteralPath $cnK -Name $cn -ErrorAction SilentlyContinue; $cnGone += $cn
+            }
+        }
+        if ($cnGone) { $done += ('machine WinINet connection (' + ($cnGone -join ', ') + ')') }
         if ((-not $ps -or $ps -eq $ours) -and $null -ne (Get-ItemProperty -LiteralPath $polK -Name ProxySettingsPerUser -ErrorAction SilentlyContinue).ProxySettingsPerUser) {
             Remove-ItemProperty -LiteralPath $polK -Name ProxySettingsPerUser -ErrorAction SilentlyContinue
             $done += 'per-machine proxy policy'

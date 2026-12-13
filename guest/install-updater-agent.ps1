@@ -847,6 +847,8 @@ function Install-LogSink([string]$Dir) {
 Install-LogSink $BinDir
 $agent = Join-Path $BinDir 'qubes-windows-update.ps1'
 Copy-Item (Join-Path $SetupRoot 'qubes-windows-update.ps1') $agent -Force
+# Its Set-ProxyConfiguration dot-sources this from beside it (the machine WinINet proxy, step 9b).
+Copy-Item (Join-Path $SetupRoot 'wininet-machine-proxy.ps1') (Join-Path $BinDir 'wininet-machine-proxy.ps1') -Force
 Log "placed agent -> $agent"
 
 # 3. register the scheduled scan task. Past StartBoundary is fine - the repetition schedules the
@@ -1175,10 +1177,14 @@ if ($vmClassNow -eq 'TemplateVM') {
         Set-ItemProperty -Path $machIs -Name ProxyEnable -Value 1 -Type DWord
         Set-ItemProperty -Path $machIs -Name ProxyServer -Value '127.0.0.1:8082' -Type String
         Set-ItemProperty -Path $machIs -Name ProxyOverride -Value $proxyBypass -Type String
-        Log "TemplateVM: updates proxy configured now (WinHTTP, per-machine policy, machine proxy -> 127.0.0.1:8082, bypass $proxyBypass), so the first boot signs in with it"
+        # THE SETTING WINDOWS UPDATE READS. The legacy values above are not it: a template with only them never reached the
+        # proxy for its service-registration lookup (wininet-machine-proxy.ps1). After the policy, which routes the call to HKLM.
+        . (Join-Path $SetupRoot 'wininet-machine-proxy.ps1')
+        Set-MachineConnectionProxy '127.0.0.1:8082' $proxyBypass
+        Log "TemplateVM: updates proxy configured now (WinHTTP, per-machine policy, machine WinINet connection, machine proxy -> 127.0.0.1:8082, bypass $proxyBypass), so the first boot signs in with it"
     } catch {
         Log ("WARN TemplateVM: the updates proxy could not be configured at install ($($_.Exception.Message)) - " +
-             'the first update scan of this template will fail 0x8024402C and a restart after it clears that')
+             'its update passes fail 0x8024402C until one writes it (each pass tries; the boot after it signs in with it)')
     }
 } elseif ($vmClassNow) {
     Log "updates proxy not configured at install: this is a $vmClassNow (template only, ADR-updater section 18 point 4)"

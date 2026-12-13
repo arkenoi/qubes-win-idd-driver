@@ -875,6 +875,10 @@ function Set-ProxyConfiguration {
   if ($LASTEXITCODE -ne 0) { throw "netsh winhttp set proxy exited $LASTEXITCODE" }
   SetV $POL 'ProxySettingsPerUser' 0 'DWord'; SetV $IS 'ProxyEnable' 1 'DWord'
   SetV $IS 'ProxyServer' '127.0.0.1:8082' 'String'; SetV $IS 'ProxyOverride' $bypass 'String'
+  # THE SETTING WINDOWS UPDATE READS: the machine WinINet connection (wininet-machine-proxy.ps1, beside this script); the
+  # legacy values above are not it. After the policy, which routes the call to HKLM. Throws, like netsh above, when not set.
+  . (Join-Path $PSScriptRoot 'wininet-machine-proxy.ps1')
+  Set-MachineConnectionProxy '127.0.0.1:8082' $bypass
   # Command-line winget (section 18 point 7). With no network adapter CryptoAPI fetches no revocation data, so WinINet's
   # server-certificate revocation check fails 0x80072f19; the package's integrity is the manifest SHA-256 winget verifies.
   # Delivery Optimization pauses on "no network" for winget's 60 s progress timeout before the WinINet fallback; a winget
@@ -894,7 +898,11 @@ function Test-ProxyPolicyMissedSignIn {
   $hklm = [Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive]::LocalMachine, [Microsoft.Win32.RegistryView]::Registry64)
   $k = $hklm.OpenSubKey($mk)
   if ($null -ne $k) { $k.Close(); return $true }
-  if ((Get-ItemProperty -LiteralPath $POL -Name ProxySettingsPerUser -EA SilentlyContinue).ProxySettingsPerUser -eq 0) { return $false }
+  # In force = the policy AND the machine WinINet connection naming the relay: a template installed before that connection was
+  # written (or one whose copy was removed) has the policy alone, and its search goes direct (wininet-machine-proxy.ps1).
+  . (Join-Path $PSScriptRoot 'wininet-machine-proxy.ps1')
+  if ((Get-ItemProperty -LiteralPath $POL -Name ProxySettingsPerUser -EA SilentlyContinue).ProxySettingsPerUser -eq 0 -and
+      (Test-MachineConnectionProxy '127.0.0.1:8082')) { return $false }
   # Nobody signed in yet: the coming sign-in finds what this pass writes.
   if (-not (Get-CimInstance Win32_ComputerSystem -EA SilentlyContinue).UserName) { return $false }
   $k = $hklm.CreateSubKey($mk, [Microsoft.Win32.RegistryKeyPermissionCheck]::ReadWriteSubTree, [Microsoft.Win32.RegistryOptions]::Volatile)

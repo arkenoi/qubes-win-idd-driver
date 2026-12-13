@@ -183,6 +183,18 @@ public class QwtngNetSetup : ServiceBase {
                     }
                 }
             }
+            // The machine WinINet connection the template wrote (wininet-machine-proxy.ps1): deleted, not rewritten - absent is a
+            // fresh install's state - and only when it names our relay.
+            using (RegistryKey k = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Windows\CurrentVersion\Internet Settings\Connections", true)) {
+                if (k != null) {
+                    var gone = new List<string>();
+                    foreach (string n in new string[] { "DefaultConnectionSettings", "SavedLegacySettings" }) {
+                        byte[] b = k.GetValue(n) as byte[];
+                        if (b != null && System.Text.Encoding.ASCII.GetString(b).Contains(ours)) { k.DeleteValue(n, false); gone.Add(n); }
+                    }
+                    if (gone.Count > 0) done.Add("machine WinINet connection (" + string.Join(", ", gone.ToArray()) + ")");
+                }
+            }
             if (string.IsNullOrEmpty(ps) || ps == ours)
                 using (RegistryKey k = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Policies\Microsoft\Windows\CurrentVersion\Internet Settings", true)) {
                     if (k != null && k.GetValue("ProxySettingsPerUser") != null) { k.DeleteValue("ProxySettingsPerUser", false); done.Add("per-machine proxy policy"); }
