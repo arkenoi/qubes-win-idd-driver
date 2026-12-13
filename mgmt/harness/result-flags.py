@@ -123,6 +123,9 @@ ERROR_FLAGS = [
     ('idd_gui_reappeared',      nonempty,                                 'L2689 WARN: the gui-agent came back during stage 2 - the quiesce is not holding'),
     ('idd_bound',               starts('unreadable'),                     'L2902/L2922 WARN: bound driver version unreadable, the version assertion was skipped'),
     ('gui_quiesce_failed',      nonempty,                                 'L2557 ERROR: quiesce did not hold, the live processes by name (reported, never killed)'),
+    # -- privacy defaults (Set-QwtPrivacyDefaults, owner 2026-12-13): a failed readback Fails the run itself; this is the one
+    #    degraded form it records and goes on - the Start/Search block written while Windows Firewall does not enforce it
+    ('privacy',                 lambda v: 'NOT ENFORCED' in _s(v),        'Set-QwtPrivacyDefaults WARN: Start/Search network block written, Windows Firewall not enforcing it'),
     # -- the vchan pre-stop before msiexec (2026-09-27) and the clock-sanity refusal: written by the installer, never classified
     #    until 2026-10-04 (the drift test had been red on them; the gate grades with THIS table)
     ('vchan_prestop_failed',    is_true,                                  'pre-msiexec ERROR: QrexecAgent/QdbDaemon did not stop within 60 s - the Restart Manager tears them down in bulk (the measured stall trigger)'),
