@@ -78,6 +78,8 @@ flowchart TD
 | 16 | The updater is graded in two phases: deterministic gates first, the dom0-driven sequence second | ACCEPTED (owner) | 2026-10-22 |
 | 17 | Windows never restarts a guest on its own; a restart waits for the user, and a policy that overrides this is detected and warned about | ACCEPTED (owner, Jev 0.89); built, decision 1's measurement owed | 2026-11-13 |
 | 18 | On a template the updates proxy stays up, gated by process, not by time; in an AppVM it is gone; command-line winget is served by identity, to any host | ACCEPTED (owner); points 1-7 built | 2026-11-21 |
+| 19 | Only a pass dom0 started may complain to dom0 | ACCEPTED (owner) | 2026-11-19 |
+| 20 | Every update pass ends by removing what Windows keeps to go back | ACCEPTED (owner); built, not measured after a real feature update | 2026-12-15 |
 
 Status words and the section format are defined in `docs/ADR-README.md`. Each section below states the essentials.
 `docs/REFERENCE-updater.md` keeps every section in full under the same number: the complete wording, context,
@@ -706,3 +708,34 @@ genuinely non-updateable and no dom0 bubbles should complain about the fact."*
 
 4. The §17 warning that a policy lets Windows restart the qube by itself is not a failure and is not covered by point 2:
    the scheduled scan keeps sending it. The owner, asked the same day: *"no, it is genuinely useful warning."*
+
+## 20. Every update pass ends by removing what Windows keeps to go back
+
+**Status:** ACCEPTED (owner, 2026-12-15). Built; not measured after a real feature update.
+
+**Context.** A feature update leaves `Windows.old`, `$Windows.~BT` and `$Windows.~WS`, and every cumulative leaves the
+components it superseded. Windows keeps them to undo an upgrade. On Qubes the way back is dom0's: the root volume's
+earlier revisions (`qvm-volume revert`). Windows' own copy only makes the system disk grow.
+
+**Decision.** The owner: *"after every update pass, amend ADR, implement purge"*, after the owner's own *"we probably want updater
+to clean it automatically"* and *"then we do not need the system disk to be so huge typically if we do not accumulate
+rollback crap"*.
+
+1. Every install pass dom0 started (`install`, `full`, `wuinstall`), on a template or a standalone, ends by running
+   `purge-rollback.ps1`, the same script `qwt-ng purge-rollback` runs, so there is one implementation:
+   `DISM /Online /Remove-OSUninstall`; Disk Cleanup's Previous Installations, Temporary Setup Files, Setup Log Files,
+   Windows Upgrade Log Files and Update Cleanup handlers; `DISM /Online /Cleanup-Image /StartComponentCleanup
+   /ResetBase`; a retrim of C:. A pass that installed nothing purges too. An AppVM never runs a pass: its root is
+   the template's.
+2. Not while Windows owes a restart. The purge refuses then, the pass records it as deferred, and the next pass
+   purges. A feature update's `Windows.old` exists only after the restart that completes it, so each pass cleans up
+   after the one before.
+3. Verified by effect (§3): the purge is done only when ResetBase returned 0 and none of the three folders is left.
+   The pass's status carries the purge's result line, and dom0's update output shows it (§2).
+4. Installed updates can no longer be uninstalled inside Windows afterwards. That is the price, and it is accepted:
+   the root volume's revisions undo an update.
+
+**Open, assumed until the owner says otherwise (2026-12-15).** A purge that fails or is refused is shown in dom0's
+output as its own line and does not turn the pass's installed updates into a failure. ResetBase's minutes count
+against dom0's two-hour wait for a pass (`wu-update.ps1`); its duration on a template after months of cumulatives is
+not measured.

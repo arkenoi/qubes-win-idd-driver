@@ -880,6 +880,8 @@ $agent = Join-Path $BinDir 'qubes-windows-update.ps1'
 Copy-Item (Join-Path $SetupRoot 'qubes-windows-update.ps1') $agent -Force
 # Its Set-ProxyConfiguration dot-sources this from beside it (the machine WinINet proxy, step 9b).
 Copy-Item (Join-Path $SetupRoot 'wininet-machine-proxy.ps1') (Join-Path $BinDir 'wininet-machine-proxy.ps1') -Force
+# Every install pass dom0 starts ends by running this from beside the agent (ADR-updater 20).
+Copy-Item (Join-Path $SetupRoot 'purge-rollback.ps1') (Join-Path $BinDir 'purge-rollback.ps1') -Force
 Log "placed agent -> $agent"
 
 # 3. register the scheduled scan task. Past StartBoundary is fine - the repetition schedules the

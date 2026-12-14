@@ -496,6 +496,7 @@ while ((Get-Date) -lt $deadline) {
             Prog 75
             if ($st.installing) { Msg ("installing " + $st.installing.file) }
         }
+        'purge'        { Prog 90; Msg 'removing what Windows keeps to go back (Windows.old, superseded components)' }
         'done'         { break }
         'error'        { break }
     }
@@ -509,6 +510,8 @@ if (-not $st) { $Err.WriteLine('no status produced - update task never started')
 switch ($st.phase) {
     'done' {
         Prog 100
+        # ADR-updater 20: the pass ended with the rollback purge; its result is its own line, never the updates' outcome.
+        if ($st.PSObject.Properties.Name -contains 'purge' -and $st.purge) { $Err.WriteLine("rollback purge: $($st.purge)") }
         if (@($st.available).Count -eq 0 -and -not $st.result) { Write-Output 'no updates available'; exit 100 }   # nothing OFFERED - `count` is what dom0 was told, which can be 0 with offers present (verified not installable)
 
         # A KB whose every .msu failed is a failed update and dom0 must hear about it, otherwise

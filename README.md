@@ -189,7 +189,8 @@ qwt-ng purge-rollback win11               # after Windows moved to its next rele
   retail 26300 golden (2026-12-15): its nearly empty `Windows.old` removed in 2 min 20 s and 2 min 12 s, which freed
   no space (-29 and -7 MB: that golden held nothing to free); a purge cut off by a shutdown answers `FAILED
   interrupted` and can be started again. Not measured yet: after a real feature update, and whether the retrim
-  hands blocks back to dom0's pool. The updater does not run it by itself yet.
+  hands blocks back to dom0's pool. From the QWT build after 4.3.50 the updater runs the same purge at the end of
+  every update pass dom0 starts (see *Windows updates*), so the command is for a qube whose QWT is older.
 * **Defender.** `--nodefender` (or `install.cmd /nodefender` by hand) switches Microsoft Defender's real-time
   protection off and checks that it is off. Windows refuses this while Tamper Protection is on, which is the
   default on retail Windows 11: the installer then stops before changing anything and says so. With Defender
@@ -407,6 +408,13 @@ pass. On templates and AppVMs, Windows' own automatic updates are turned **off**
 when the qube updates, exactly as it does for Linux qubes. A StandaloneVM with its own internet route
 keeps them on, and Windows is told not to restart it while a user is signed in (see *Windows updates*
 below).
+
+Every update pass dom0 starts ends by removing what Windows keeps to go back: the "go back" rollback, `Windows.old`
+and the setup folders, and every superseded component (docs/ADR-updater.md 20). On Qubes the way back is the root
+volume's earlier revisions (`qvm-volume revert`); installed updates can no longer be uninstalled inside Windows. Not
+while Windows owes a restart: a pass that leaves one pending defers the purge to the next pass, which is also when a
+feature update's `Windows.old` first exists. The Qubes Update output shows the purge's result as its own line, and a
+purge that fails does not fail the update. Not measured yet on a pass: this is built in the QWT build after 4.3.50.
 
 This needed work on our side because dom0's updater does not call an agent in the guest, it
 *injects* a Python one per run — which is why every Linux qube is updatable with nothing

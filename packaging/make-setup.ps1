@@ -370,6 +370,8 @@ foreach ($g in 'pvnic-selfprime.ps1', 'qubesdb-read.ps1', 'health-check.ps1',
                                            # dot-sourced by activate-idd.ps1 / deactivate-idd.ps1 from $PSScriptRoot
                'wininet-machine-proxy.ps1', # a template's machine WinINet proxy: dot-sourced by install-updater-agent.ps1
                                            # (step 9b) from here, and copied beside qubes-windows-update.ps1 in bin
+               'purge-rollback.ps1',       # the end of every dom0-started update pass (ADR-updater 20): copied beside
+                                           # qubes-windows-update.ps1 in bin by install-updater-agent.ps1
                'qwt-report-death.ps1') {   # the ONE death reporter (docs/ADR-supervision.md 3): the installer
                                            # copies it and qwt-notify-error.ps1 into bin and registers the
                                            # event-triggered QwtDeathReporter task on it (Register-QwtDeathReporter)

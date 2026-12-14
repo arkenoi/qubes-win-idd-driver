@@ -44,6 +44,8 @@ DISKPREP=$SHARE/diskprep.cmd; [ -f "$DISKPREP" ] || DISKPREP=$HERE/../../mgmt/di
 STICKSH=$SHARE/stick.sh
 FETCHSH=$SHARE/fetch.sh
 GETWIN=$SHARE/get-win-iso.sh; [ -f "$GETWIN" ] || GETWIN=$HERE/../../tools/get-win-iso.sh
+# the same file the QWT updater runs at the end of every pass (ADR-updater 20)
+PURGEPS=$SHARE/guest/purge-rollback.ps1; [ -f "$PURGEPS" ] || PURGEPS=$HERE/../../guest/purge-rollback.ps1
 T11=$SHARE/tiny11sc; [ -d "$T11" ] || T11=$HERE/../../mgmt/tiny11sc   # the sc/core builder, installed or in the tree
 MEDIA=${XDG_CACHE_HOME:-$HOME/.cache}/qwt-ng/media
 QWT_ISO_DEFAULT=/usr/lib/qubes/qubes-windows-tools.iso
@@ -624,13 +626,13 @@ cmd_purge_rollback() {   # guest/purge-rollback.ps1 in a SYSTEM task, polled lik
     [ "$(state "$vm")" = Running ] || { say "starting $vm"; qvm-start "$vm" || die "qvm-start $vm"; }
     guest_alive "$vm" || die "$vm does not answer (is Qubes Windows Tools installed?)"
     say "removing the previous Windows installation and the superseded components in $vm"
-    out=$(guest_run_ps "$vm" "$SHARE/guest/purge-rollback.ps1")
+    out=$(guest_run_ps "$vm" "$PURGEPS")
     printf '%s\n' "$out" | sed 's/^/  /' >&2
     printf '%s\n' "$out" | grep -q '^RESULT STARTED' || die "the purge did not start in $vm"
     t0=$(date +%s)
     while :; do
         sleep 30
-        out=$(guest_run_ps "$vm" "$SHARE/guest/purge-rollback.ps1" -- -Status)
+        out=$(guest_run_ps "$vm" "$PURGEPS" -- -Status)
         res=$(printf '%s\n' "$out" | grep -m1 '^RESULT ')
         case "$res" in
             "RESULT RUNNING"*) [ "${res#*step=}" = "$step" ] || { step=${res#*step=}; say "$vm: $step"; }

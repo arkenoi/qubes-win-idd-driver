@@ -289,7 +289,7 @@ if ($Action -eq 'hint') {
 
 $script:St = [ordered]@{ action=$Action; phase='init'; ts=$null; owner_pid=0; owner_pid_start=''; count=0; available=@();
                          downloading=$null; installing=$null; result=@(); reboot_needed=$false; error=$null; recovered='';
-                         not_actionable=@(); satisfied=@(); satisfied_rule='installed'; unroutable=@(); route_unknown=@(); esu=$null; notice=$null }
+                         not_actionable=@(); satisfied=@(); satisfied_rule='installed'; unroutable=@(); route_unknown=@(); esu=$null; notice=$null; purge=$null }
 
 # DEBOUNCE, and only for the automatic scan. The mutex below stops two passes running AT ONCE; it
 # does nothing about one starting the moment another finished. That happens routinely - dom0 drives
@@ -675,6 +675,38 @@ $POL='HKLM:\SOFTWARE\Policies\Microsoft\Windows\CurrentVersion\Internet Settings
 # means "last activity" and cannot answer "when did a pass last complete". The scheduled-scan
 # debounce needs exactly that, and reading `ts` instead would let a long download suppress the
 # scan that should follow it. Records WHICH action completed too, so the skip message can say so.
+# ADR-updater 20: every install pass dom0 started ends by removing what Windows keeps to go back, with purge-rollback.ps1 -
+# the ONE implementation; dom0's `qwt-ng purge-rollback` pushes the same file. It runs in its own SYSTEM task, so it is
+# started, then polled to its RESULT. Not while a restart is owed (the pass's own reboot_needed, or the script's refusal on
+# CBS / WU's pending-restart keys): the next pass purges. Returns the result line without "RESULT "; a failed purge is the
+# pass's St.purge, never its updates' outcome (ADR 20, the owner's open point).
+function Invoke-RollbackPurge {
+  if ($script:St.reboot_needed) { return 'DEFERRED a restart is pending - the next pass purges' }
+  $p = Join-Path $PSScriptRoot 'purge-rollback.ps1'
+  if (-not (Test-Path -LiteralPath $p)) { return "FAILED $p is missing - the updater was deployed without it" }
+  $script:St.phase = 'purge'; Save
+  $last = { param($lines) @($lines | Where-Object { $_ -like 'RESULT *' }) | Select-Object -Last 1 }
+  try {
+    $out = @(& $p 2>&1 | ForEach-Object { "$_" })
+    foreach ($l in $out) { Log "purge: $l" }
+    $r = & $last $out
+    if (-not $r) { return 'FAILED purge-rollback.ps1 printed no RESULT' }
+    if ($r -like 'RESULT REFUSE a restart is pending*') { return 'DEFERRED ' + $r.Substring(14) + ' - the next pass purges' }
+    if ($r -notlike 'RESULT STARTED*') { return $r.Substring(7) }
+    $sw = [Diagnostics.Stopwatch]::StartNew(); $step = ''
+    while ($true) {
+      Start-Sleep -Seconds 15
+      $s = @(& $p -Status 2>&1 | ForEach-Object { "$_" })
+      $r = & $last $s
+      if (-not $r) { return 'FAILED purge-rollback.ps1 -Status printed no RESULT' }
+      if ($r -notlike 'RESULT RUNNING*') { foreach ($l in $s) { Log "purge: $l" }; return $r.Substring(7) }
+      if ($r -ne $step) { $step = $r; Log "purge: $r" }
+      # dom0's handler waits two hours for the whole pass (wu-update.ps1): a purge that outlives 90 min is named here, and
+      # the task left running is reported FAILED interrupted by the next pass's purge if the qube is shut down under it.
+      if ($sw.Elapsed.TotalMinutes -ge 90) { return "FAILED still running after 90 min ($($r.Substring(7)))" }
+    }
+  } catch { return "FAILED $($_.Exception.Message)" }
+}
 function Complete-Pass {
     $script:St.done_ts = (Get-Date).ToString('s')
     $script:St.action  = $Action
@@ -4143,6 +4175,10 @@ try {
     }
   }
 
+  if ($Action -in 'install','full','wuinstall') {
+    $script:St.purge = Invoke-RollbackPurge; Save
+    Log "rollback purge (ADR-updater 20): $($script:St.purge)" $(if ($script:St.purge -like 'FAILED*') { 'ERROR' } else { $null })
+  }
   Protect-Autologon
   $script:St.phase='done'; Complete-Pass
   Log 'done'

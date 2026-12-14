@@ -1,6 +1,8 @@
-# purge-rollback.ps1 - runs IN THE WINDOWS QUBE as SYSTEM (dom0: qwt-ng purge-rollback). After Windows moved to its next
-# release, removes what Windows keeps to go back, with Microsoft's own tools only. On Qubes that is dead weight: dom0
-# keeps the qube's earlier root revisions, and qvm-volume revert is the way back.
+# purge-rollback.ps1 - runs IN THE WINDOWS QUBE as SYSTEM. Removes what Windows keeps to go back, with Microsoft's own
+# tools only. On Qubes that is dead weight: dom0 keeps the qube's earlier root revisions, and qvm-volume revert is the
+# way back. ONE implementation, two callers (docs/ADR-updater.md 20): qubes-windows-update.ps1 runs it from beside
+# itself at the end of every install pass dom0 started (the QWT payload ships it; install-updater-agent.ps1 places it),
+# and dom0's `qwt-ng purge-rollback` pushes the RPM's copy of this same file.
 #   1. DISM /Online /Remove-OSUninstall                    the "go back to the previous version" rollback (1168, not
 #                                                          found, when none is registered: measured on a retail golden)
 #   2. Disk Cleanup, cleanmgr /sagerun, with the handlers Previous Installations, Temporary Setup Files, Setup Log Files,
