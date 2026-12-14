@@ -113,7 +113,9 @@ The RPM now ships `qwt-ng`, a dom0 command that builds a whole Windows qube with
 ```
 qwt-ng create win11                       # Windows 11 + QWT, unattended; Windows is fetched from Microsoft
 qwt-ng create win11 --office --nodefender # + Office LTSC 2024 (fetched too), + Defender off
-qwt-ng office-activate win11 --key-file /home/user/office-mak.txt     # installs your MAK, prints the installation ID
+qvm-start win11                           # create leaves the qube shut down
+qwt-ng office-activate win11 XXXXX-XXXXX-XXXXX-XXXXX-XXXXX      # installs your MAK, prints the installation ID
+qwt-ng office-activate win11 --key-file /home/user/office-mak.txt   # the same, the key read from a dom0 file
 qwt-ng office-confirm win11 <last 5 characters of the key>   # asks for the confirmation ID, activates offline
 qwt-ng office-status win11
 ```
@@ -171,8 +173,9 @@ qwt-ng office-status win11
   What the guest writes back onto it is read in another fresh disposable. No extra package is needed in dom0;
   the disposable's template needs `python3` and `dosfstools`, and what a download needs (wimlib, genisoimage,
   cabextract, mtools) is installed in the temporary download qube while it runs. No Linux qube has to stay around.
-* **Activation with a MAK, offline.** The key goes in as a dom0 file, is copied into the guest and deleted there
-  on first read - never on a command line. Office prints its installation ID; enter it at Microsoft's
+* **Activation with a MAK, offline.** Give the key on the command line or in a dom0 file (one line,
+  the 25-character key). Either way it reaches the guest as a file, never on a guest command line, and the guest
+  deletes it on first read; a key typed on the command line stays in dom0's shell history. Office prints its installation ID; enter it at Microsoft's
   activation service, then run `office-confirm` with the key's last 5 characters and type the 48-digit confirmation ID at its prompt.
 * **Defender.** `--nodefender` (or `install.cmd /nodefender` by hand) switches Microsoft Defender's real-time
   protection off and checks that it is off. Windows refuses this while Tamper Protection is on, which is the

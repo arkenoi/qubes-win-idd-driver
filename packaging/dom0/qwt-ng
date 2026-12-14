@@ -5,7 +5,7 @@
 #                                                       Windows Tools; Office LTSC 2024 too with --office. Windows and
 #                                                       Office are fetched from Microsoft unless given (--iso, --office-image)
 #   qwt-ng office-install <qube> <[holder:]image> [--product ID] [--language ll-cc]
-#   qwt-ng office-activate <qube> --key-file <dom0 file>  install a MAK; prints the INSTALLATION ID for Microsoft
+#   qwt-ng office-activate <qube> <key> | --key-file <dom0 file>  install a MAK; prints the INSTALLATION ID
 #   qwt-ng office-confirm <qube> <last5>                  type Microsoft's CONFIRMATION ID: Office activates offline
 #   qwt-ng office-status <qube>
 #
@@ -533,15 +533,30 @@ cmd_office_install() {
     die "Office install in $vm: ${res:-no answer}"
 }
 cmd_office_activate() {
-    local vm=${1:-} kf="" out iid last5
-    [ -n "$vm" ] || die "usage: $PROG office-activate <qube> --key-file <dom0 file>"; shift
-    while [ $# -gt 0 ]; do case "$1" in --key-file) kf=$2; shift 2 ;; *) die "office-activate: $1" ;; esac; done
-    [ -f "$kf" ] || die "--key-file: no such file"
-    # The key is read here only to check its shape; it is never printed, logged or put on a command line.
-    grep -qE '^[A-Za-z0-9]{5}(-[A-Za-z0-9]{5}){4}[[:space:]]*$' "$kf" || die "the key file must hold one 25-character key"
+    local vm=${1:-} kf="" key="" out iid last5
+    local use="usage: $PROG office-activate <qube> <key> | --key-file <dom0 file>"
+    [ -n "$vm" ] || die "$use"; shift
+    # The key comes as an argument or in a file (owner 2026-12-14: «both options, command line or file»).
+    while [ $# -gt 0 ]; do case "$1" in --key-file) kf=${2:-}; shift 2 || die "$use" ;; -*) die "office-activate: $1" ;;
+        *) [ -z "$key" ] || die "$use"; key=$1; shift ;; esac; done
+    { [ -n "$key" ] && [ -z "$kf" ]; } || { [ -z "$key" ] && [ -n "$kf" ]; } || die "$use"
+    # The key is checked for shape here; it is never printed or logged. From the command line it goes to a private
+    # temporary file, the same path a key file takes into the guest, removed on every exit.
+    if [ -n "$key" ]; then
+        [[ "$key" =~ ^[A-Za-z0-9]{5}(-[A-Za-z0-9]{5}){4}$ ]] || die "a key is 25 characters: XXXXX-XXXXX-XXXXX-XXXXX-XXXXX"
+    else
+        [ -f "$kf" ] || die "--key-file: no such file"
+        grep -qE '^[A-Za-z0-9]{5}(-[A-Za-z0-9]{5}){4}[[:space:]]*$' "$kf" || die "the key file must hold one 25-character key"
+    fi
     need_tools iconv=glibc-common
     guest_alive "$vm" || die "$vm does not answer (start it; is Qubes Windows Tools installed?)"
+    if [ -n "$key" ]; then
+        kf=$(umask 077; mktemp) || die mktemp
+        trap 'rm -f "$kf"' EXIT; trap 'exit 130' INT TERM
+        printf '%s\n' "$key" > "$kf" || die "could not write the key to $kf"
+    fi
     out=$(guest_run_ps "$vm" "$SHARE/guest/office-activate.ps1" --key-file "$kf")
+    [ -z "$key" ] || { rm -f "$kf"; trap - EXIT; }
     printf '%s\n' "$out" | grep '^LIC' | sed 's/^/  /' >&2
     case "$(printf '%s\n' "$out" | grep -m1 '^RESULT ')" in
         "RESULT LICENSED"*) say "Office in $vm is already activated"; return 0 ;;
