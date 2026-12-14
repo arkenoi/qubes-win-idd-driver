@@ -52,7 +52,7 @@ set -uo pipefail
 cd "$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)" || exit 2
 source mgmt/harness/updater-gates-lib.sh
 
-FAMILY="${FAMILY:-win11de}"              # the golden is <FAMILY>-qwt: GWeck's sealed German 25H2 TemplateVM
+FAMILY="${FAMILY:-win11dn}"            # the golden is <FAMILY>-qwt: GWeck's sealed German 25H2 TemplateVM
 REPORTER="${REPORTER:-gweck}"            # mgmt/reporters/<name>.json
 GOLDEN="$FAMILY-qwt"
 

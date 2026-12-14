@@ -21,11 +21,11 @@
 # The reporter gate is not optional: env-assert.sh must pass before anything is measured, because a
 # reproduction on the wrong image has already cost this project a day (mgmt/harness/env-assert.sh header).
 #
-#   flood-repro.sh --iso <iso> [--subject <vm>] [--golden win11de-qwt] [--boots 3] [--deliver]
+#   flood-repro.sh --iso <iso> [--subject <vm>] [--golden win11dn-qwt] [--boots 3] [--deliver]
 set -uo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"; cd "$ROOT" || exit 2
 
-ISO=""; SUBJ="win11de-flood"; GOLDEN="win11de-qwt"; BOOTS=3; DELIVER=0
+ISO=""; SUBJ="win11de-flood"; GOLDEN="win11dn-qwt"; BOOTS=3; DELIVER=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --iso) ISO="${2:-}"; shift 2 ;;
@@ -93,7 +93,7 @@ log "env-assert gweck PASSED - this is his environment"
 
 # ---- install QWT, exactly as he did, then watch the FIRST start -----------------------------------------
 log "installing the package under test (his sequence: install QWT, then start the VM)"
-if ! mgmt/harness/quick-upgrade.sh "$ISO" "$SUBJ" win11de > "$OUT/install.out" 2>&1; then
+if ! mgmt/harness/quick-upgrade.sh "$ISO" "$SUBJ" win11dn > "$OUT/install.out" 2>&1; then
   log "NOTE quick-upgrade reported failure: $(grep -aE '^FAIL' "$OUT/install.out" | head -2 | tr '\n' ';' | cut -c1-220)"
   log "     continuing - the flood is measured on the boot AFTER the install, whatever the installer graded"
 fi

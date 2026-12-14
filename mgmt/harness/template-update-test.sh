@@ -35,7 +35,7 @@ cd /home/user/qubes-win-idd-driver || exit 2
 if [ -n "${EVAL_ONLY:-}" ]; then VM="${VM:-eval-only}"; PKG="${PKG:-none}"; fi
 VM="${VM:?set VM to the subject to create - there is no default target}"
 PKG="${PKG:?set PKG to the release setup tree or ISO under test}"
-FAMILY="${FAMILY:-win11de}"           # the golden is <FAMILY>-qwt; win11de-qwt = GWeck's sealed German 25H2 TemplateVM
+FAMILY="${FAMILY:-win11dn}"           # the golden is <FAMILY>-qwt; win11dn-qwt (QWT 4.3.49; replaced the 4.3.29 win11de-qwt 2026-12-14) = GWeck's sealed German 25H2 TemplateVM
 REPORTER="${REPORTER:-gweck}"         # mgmt/reporters/<name>.json - the environment the subject must match
 ROUNDS="${ROUNDS:-3}"
 LOG="${LOG:-/home/user/qwt-accept/template-update-test-$VM.log}"

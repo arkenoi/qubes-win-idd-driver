@@ -32,7 +32,7 @@ GOLDEN="${GOLDEN:-}"
 VM="${VM:-}"
 [ -n "$GOLDEN" ] && [ -n "$VM" ] || {
     echo "usage: GOLDEN=<golden to clone> VM=<disposable subject> $0" >&2
-    echo "       e.g. GOLDEN=win11de-qwt VM=win11de-amab $0" >&2
+    echo "       e.g. GOLDEN=win11dn-qwt VM=win11dn-amab $0" >&2
     exit 2
 }
 OUT="${OUT:-$HOME/qwt-appmenu/$(date -u +%m%d-%H%M)}"

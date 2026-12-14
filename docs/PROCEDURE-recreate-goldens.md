@@ -8,7 +8,7 @@ current set, which is what `mgmt/goldens/` holds a seal record for:
 | `win10-base` | pristine base, `Win10_22H2_EnglishInternational_x64v1.iso`, PRIMER=1, no QWT |
 | `win11r-base` | pristine base, `Win11_26300_English_x64.iso`, PRIMER=1, no QWT |
 | `win11r-qwt` | retail Win11 QWT golden, built from the clock-corrected `win11r-base` |
-| `win11de-qwt` | German 25H2 QWT golden |
+| `win11dn-qwt` | German 25H2 QWT golden, QWT 4.3.49; no base exists, so it is resealed in place (`--golden win11dn-qwt --base win11dn-qwt`, as `d902db68` resealed its predecessor). It replaced the 4.3.29 `win11de-qwt` on 2026-12-14 on the owner's order. The same-name seal writes no `sealed_version`, so after a reseal add it by hand to the gitignored `mgmt/fixtures/win11dn-qwt.json`, or quick-upgrade's strictly-newer guard never runs and its sweep gate fails on the warning |
 | `win11de26-base` | pristine base, German Win11 26H2 26300.9457, PRIMER=1, no QWT |
 | `tiny11-base` | pristine base, Tiny11 (legacy `tiny11maker.ps1` over `Win11_26300_English_x64.iso`, Pro) as `Tiny11_26300_English_x64.iso`, root 30 GiB (`ROOT_GIB=30`), PRIMER=1, no QWT |
 

@@ -38,7 +38,7 @@ set -uo pipefail
 # the root from this script's own location, as updater-component-test.sh does
 cd "$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)" || exit 2
 
-FAMILY="${FAMILY:-win11de}"              # the golden is <FAMILY>-qwt: GWeck's sealed German 25H2 TemplateVM
+FAMILY="${FAMILY:-win11dn}"            # the golden is <FAMILY>-qwt: GWeck's sealed German 25H2 TemplateVM
 REPORTER="${REPORTER:-gweck}"            # mgmt/reporters/<name>.json
 GOLDEN="$FAMILY-qwt"
 VM="${VM:?set VM to the subject to create - there is no default target}"

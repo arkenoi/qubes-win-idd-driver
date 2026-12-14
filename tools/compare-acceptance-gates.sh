@@ -57,7 +57,7 @@ echo "  QUICK   = $NEW ($(wc -l < "$NEW") lines) + $LIB ($(wc -l < "$LIB") lines
 echo
 row "PROPERTY" "BEFORE" "RELEASE (now)" "QUICK (standalone)"
 rule
-row "base golden win11de-qwt (German)" "$(bfr 'FAMILY:-win11de')" "$(rel 'FAMILY:-win11de')" "$(qck 'FAMILY:-win11de')"
+row "base golden German win11de/dn-qwt" "$(bfr 'FAMILY:-win11d')" "$(rel 'FAMILY:-win11d')" "$(qck 'FAMILY:-win11d')"
 row "env built to reporter" "$(bfr 'reporter-env-build')" "$(rel 'reporter-env-build')" "$(qck 'reporter-env-build')"
 row "env asserted (locale)" "$(bfr 'env-assert')" "$(rel 'env-assert')" "$(qck 'env-assert')"
 rule

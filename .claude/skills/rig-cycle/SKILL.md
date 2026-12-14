@@ -25,7 +25,7 @@ Do not hand-write a new answer/unattend file. Use only committed ones or those g
 | Task | Use |
 |------|-----|
 | Feature / fix / single behaviour | quick-upgrade.sh over golden |
-| GWeck report (German 25H2) | clone-guest.sh win11de-qwt <subject> + env-assert.sh |
+| GWeck report (German 25H2) | clone-guest.sh win11dn-qwt <subject> + env-assert.sh |
 | Full release acceptance | matrix.sh |
 | Clean-install path under test | prime-run.sh from base |
 | Goldens missing | docs/PROCEDURE-recreate-goldens.md |

@@ -870,7 +870,7 @@ not a pass, because *"it is the same as 'relay is not listening' for us"*; U4 th
 a relay IT started and adopted nothing; U5 a COUNT reached dom0; U6 no pass died on "not accepting
 connections"; U7 the subject IS the reporter's recorded environment.
 
-**The base is GWeck's sealed German 25H2 TemplateVM** (`win11de-qwt`), and that is not
+**The base is GWeck's sealed German 25H2 TemplateVM** (`win11dn-qwt`, QWT 4.3.49, which replaced the 4.3.29 `win11de-qwt` on 2026-12-14), and that is not
 interchangeable with an English image: the updates proxy serves TemplateVMs only — a StandaloneVM
 updates over its own netvm, or, without one, has no update source and tells dom0 "no updates available"
 (as a Linux StandaloneVM; owner 2026-12-14; until then it skipped the whole updater, measured on
