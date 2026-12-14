@@ -89,13 +89,13 @@ try {
     if ($p[0].LicenseStatus -eq 1) { Write-Lic $p[0]; "RESULT LICENSED partial=$Partial (already)"; exit 0 }
     $iid = "$($p[0].OfflineInstallationId)"
     # The verdict is the LicenseStatus read back after the call, never the call's own outcome alone: on 2026-12-14 a
-    # deposit of a confirmation ID Microsoft had just issued threw an error carrying no code (printed 0x00000000), and
-    # whether it had taken was unknown. A thrown error is reported whole - type, CIM status, native code, the
+    # deposit of a confirmation ID Microsoft had just issued printed FAILED 0x00000000 and had in fact taken (status=1).
+    # Likely cause: the call gave no ReturnValue and '$null -ne 0' is true, so a missing one is not a fault here. A thrown error is reported whole - type, CIM status, native code, the
     # licensing service's error_Code, message - so the next one names itself.
     $fault = ''
     try {
       $r = Invoke-CimMethod -InputObject $p[0] -MethodName DepositOfflineConfirmationId -Arguments @{ InstallationId = $iid; ConfirmationId = $ConfirmationId }
-      if ($r.ReturnValue -ne 0) { $fault = "returned 0x$('{0:X8}' -f [uint32]$r.ReturnValue)" }
+      if ($null -ne $r.ReturnValue -and $r.ReturnValue -ne 0) { $fault = "returned 0x$('{0:X8}' -f [uint32]$r.ReturnValue)" }
     } catch {
       $x = $_.Exception; $code = ''
       if ($x.PSObject.Properties['ErrorData'] -and $x.ErrorData) {
