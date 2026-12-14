@@ -686,8 +686,10 @@ function Invoke-RollbackPurge {
   if (-not (Test-Path -LiteralPath $p)) { return "FAILED $p is missing - the updater was deployed without it" }
   $script:St.phase = 'purge'; Save
   $last = { param($lines) @($lines | Where-Object { $_ -like 'RESULT *' }) | Select-Object -Last 1 }
+  # A CHILD powershell, as qwt-ng runs it: the condition the script was measured under (its own scope, prefs and exit);
+  # the same call shape as the autologon guard's ensure-autologon.ps1 below.
   try {
-    $out = @(& $p 2>&1 | ForEach-Object { "$_" })
+    $out = @(& powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $p 2>&1 | ForEach-Object { "$_" })
     foreach ($l in $out) { Log "purge: $l" }
     $r = & $last $out
     if (-not $r) { return 'FAILED purge-rollback.ps1 printed no RESULT' }
@@ -696,7 +698,7 @@ function Invoke-RollbackPurge {
     $sw = [Diagnostics.Stopwatch]::StartNew(); $step = ''
     while ($true) {
       Start-Sleep -Seconds 15
-      $s = @(& $p -Status 2>&1 | ForEach-Object { "$_" })
+      $s = @(& powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $p -Status 2>&1 | ForEach-Object { "$_" })
       $r = & $last $s
       if (-not $r) { return 'FAILED purge-rollback.ps1 -Status printed no RESULT' }
       if ($r -notlike 'RESULT RUNNING*') { foreach ($l in $s) { Log "purge: $l" }; return $r.Substring(7) }

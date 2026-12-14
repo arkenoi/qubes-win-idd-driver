@@ -585,10 +585,12 @@ switch ($st.phase) {
             # its qrexec channel. The restart is issued FIRST and the task deletes itself after it (deleting a task may end
             # its running instance - unmeasured - so nothing that matters comes after the delete); a task left behind has
             # no trigger and is re-registered with -Force by the next pass. Principal and settings as purge-rollback.ps1's
-            # task, measured working on 26300.
+            # task, measured working on 26300. /f IS EXPLICIT: Microsoft's shutdown page - "If the timeout period is greater
+            # than 0, the /f parameter is implied" - so /t 60 forced apps closed and /t 0 alone would not; an unsaved
+            # document would then hold the restart at "this app is preventing restart" instead of servicing completing.
             $rsTask = 'QubesUpdateRestart'
             $rsCmd = "ping -n 61 127.0.0.1 >nul & " +
-                     "`"$env:windir\System32\shutdown.exe`" /r /t 0 /c `"Qubes: completing Windows update servicing`" & " +
+                     "`"$env:windir\System32\shutdown.exe`" /r /f /t 0 /c `"Qubes: completing Windows update servicing`" & " +
                      "schtasks.exe /Delete /TN $rsTask /F >nul"
             $rsOk = $false; $rsWhy = ''
             try {
