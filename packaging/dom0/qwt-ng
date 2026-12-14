@@ -184,7 +184,11 @@ stick_run() {   # stick_run build <dir> | stick_run read <image> - stick.sh in a
         build) tar -C "$arg" -cf - . ;;
         read)  tar -cf - -C "$(dirname "$STICKSH")" stick.sh -C "$(dirname "$arg")" --transform 's|.*\.img$|stick.img|' "$(basename "$arg")" ;;
     esac | qvm-run -q --pass-io --no-gui -u root "$DISP" "$remote$([ "$mode" = build ] && echo 'bash stick.sh build .' || echo 'bash stick.sh read < stick.img')"
-    rc=$?
+    local ps=("${PIPESTATUS[@]}"); rc=${ps[1]}
+    # Under pipefail tar's 1 failed every read made while Setup runs: tar exits 1 when the guest writes the stick
+    # during the read ("file changed as we read it", dom0 2026-12-14). Whether the copy is readable is stick.sh's
+    # call, on the other side; tar's 2 (a fatal error) still fails the read.
+    [ "$rc" = 0 ] && [ "${ps[0]}" -gt 1 ] && rc=${ps[0]}
     [ "$rc" = 3 ] && die "the disposable template $dvm lacks a tool stick.sh needs (above): install it there, or --builder-dvm"
     return $rc
 }
