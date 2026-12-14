@@ -128,19 +128,22 @@ qwt-ng office-status win11
   (Setup's own log is copied off WinPE's ramdisk onto the answer stick, and its error lines are shown). About 18 min without Office, about 24 with it, on our rig, plus the
   first download. `qwt-ng --help` lists the options (memory, disk sizes, locale, user, password).
 * **One command, nothing to pick.** What `create` needs and is not given, it downloads: Windows 11 from Microsoft's
-  Media Creation Tool catalog (the file checked against the catalog's SHA-1, rebuilt into an install ISO holding
-  the one edition installed) - or from Microsoft's download page with `--windows-source web`, the current build,
-  but Microsoft bans an address for a day after a few requests - and, with `--office`, Office LTSC 2024 at the
+  download page, the current build (26300.9457 on 2026-12-14; Microsoft bans an address for a day after a few
+  requests, and a language other than English needs `--windows-language`) - or, with `--windows-source mct`, from
+  the Media Creation Tool catalog (the file checked against the catalog's SHA-1, rebuilt into an install ISO
+  holding the one edition installed), which is **frozen at 24H2 26100.4349 of June 2025**: Microsoft's 25H2 tool
+  no longer reads that catalog. Until 2026-12-14 the catalog was the default, so a template made with an earlier
+  4.3.50 `create` started on that build - and, with `--office`, Office LTSC 2024 at the
   newest version Microsoft lists, every file checked against Microsoft's published hash. dom0 has no network: the
   download runs in a temporary qube with one, made from your disposable template's template and removed
   afterwards. The files stay in dom0's `~/.cache/qwt-ng/media` and the next `create` reuses them
-  (`--refresh-media` fetches them again). The catalog's Windows build trails the website's. What brings it current
+  (`--refresh-media` fetches them again). A cached ISO ages as Microsoft ships updates. What brings a template current
   depends on the class (see *Windows updates* below): a template (`--class TemplateVM`, the default) is updated by dom0's Qubes
   Update tool with no netvm - measured on a template of the default `sc` flavor: its first update installs, with no
   restart first (a `regular` template, and one from `--iso` media, are not measured on this build); a StandaloneVM
   (`--class StandaloneVM`) updates itself only if it has a netvm (`--netvm`), and
   **a standalone with no netvm is not updated at all** (its updater records `skipped-standalone`). Microsoft changes its download
-  page's protocol from time to time; when `--windows-source web` fails, the default route still works.
+  page's protocol from time to time; when the download fails, `create` stops and says so.
   dom0 needs about 7 GiB free for Windows (8 for `sc` and `core`) and 5 GiB for Office in that cache; the
   temporary qube's private volume is grown to 50 GiB, of which a `sc` build uses about 12 (measured).
 * **Three flavors of Windows** (`--windows-flavor`), made from the fetched media in the same temporary qube:
