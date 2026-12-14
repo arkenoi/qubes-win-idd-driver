@@ -885,6 +885,11 @@ function New-QrexecHelloBootKey {
 # reads it as not at boot and deletes it. Native view, under the agent's configuration key.
 $script:InstallResumeKey   = 'SOFTWARE\Invisible Things Lab\Qubes Tools'
 $script:InstallResumeValue = 'QrexecInstallResume'
+# The progress window of a resumed stage (owner 2026-12-14: «it should still show the progress, even if there are no
+# controls»). The stage runs as SYSTEM in session 0, where no window can open, so the sign-in that follows the restart
+# starts Setup-Gui.ps1 -Watch, which only reads the install log. Armed with the resume task and removed with it.
+$script:ProgressRunKey   = 'SOFTWARE\Microsoft\Windows\CurrentVersion\Run'
+$script:ProgressRunValue = 'QubesToolsSetupProgress'
 
 function Set-BootResume {
     param([Parameter(Mandatory)][string]$ScriptPath, [string[]]$ExtraArgs = @())
@@ -928,6 +933,17 @@ function Set-BootResume {
     } catch {
         Write-Log "install-resume marker not set: $($_.Exception.Message) - the resumed boot's first agent start counts as at boot, and a trigger-pipe failure there powers the qube off" 'ERROR'
     }
+    # The window is a view: failing to arm it is said, never fatal. conhost --headless: no console flashes at sign-in.
+    $gui = Join-Path (Split-Path -Parent $ScriptPath) 'Setup-Gui.ps1'
+    if (Test-Path -LiteralPath $gui) {
+        $line = "`"$env:SystemRoot\System32\conhost.exe`" --headless powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"$gui`" -Root `"$(Split-Path -Parent $ScriptPath)`" -Watch"
+        try {
+            $hklm = [Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive]::LocalMachine, [Microsoft.Win32.RegistryView]::Registry64)
+            $run = $hklm.CreateSubKey($script:ProgressRunKey)
+            try { $run.SetValue($script:ProgressRunValue, $line, [Microsoft.Win32.RegistryValueKind]::String) } finally { $run.Close() }
+            Write-Log "progress window armed for the next sign-in: $line"
+        } catch { Write-Log "progress window not armed for the next sign-in: $($_.Exception.Message)" 'WARN' }
+    } else { Write-Log "progress window not armed: no $gui" 'WARN' }
     # The scheduler's own record of whether this task ran at the next boot (201/203 in
     # Microsoft-Windows-TaskScheduler/Operational) exists only while that channel is on, and client
     # Windows ships it off. Register-QwtDeathReporter turns it on in STAGE 2 - after the boot this
@@ -953,6 +969,11 @@ function Clear-BootResume {
         $cfg = $hklm.OpenSubKey($script:InstallResumeKey, $true)
         if ($cfg) { try { $cfg.DeleteValue($script:InstallResumeValue, $false) } finally { $cfg.Close() } }
     } catch { Write-Log "install-resume marker not cleared: $($_.Exception.Message)" 'WARN' }
+    try {
+        $hklm = [Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive]::LocalMachine, [Microsoft.Win32.RegistryView]::Registry64)
+        $run = $hklm.OpenSubKey($script:ProgressRunKey, $true)
+        if ($run) { try { $run.DeleteValue($script:ProgressRunValue, $false) } finally { $run.Close() } }
+    } catch { Write-Log "progress window's sign-in entry not cleared: $($_.Exception.Message)" 'WARN' }
 }
 
 # --------------------------------------------------------------- gui-agent registry seed

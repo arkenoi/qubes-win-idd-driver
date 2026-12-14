@@ -29,7 +29,12 @@
 param(
     [Parameter(Mandatory)][string]$Root,
     # install.cmd had no switches: show the options page first. Otherwise the switches are in QWT_ENGINE_ARGS.
-    [switch]$Choose
+    [switch]$Choose,
+    # An unattended (/auto) install, owner 2026-12-14: «it should still show the progress, even if there are no
+    # controls». The window starts nothing and offers no button: it follows the install log of a setup that runs
+    # without it (install.cmd /auto beside its console run; at sign-in after each stage's power-off, the HKLM Run
+    # value Set-BootResume arms - the resumed stage runs as SYSTEM in session 0, where no window can open).
+    [switch]$Watch
 )
 
 $ErrorActionPreference = 'Stop'
@@ -496,10 +501,38 @@ function Invoke-QwtLogLines([object[]]$Lines) {
     }
 }
 
+function Start-QwtWatch {
+    $btnMain.Visible = $false
+    Show-QwtPage $pRun
+    Set-QwtStepState $(if ($TestSigningNow) { $Stage2Steps } else { $Stage1Steps })
+    # The lines already written, so the steps this stage has done show as done. A RESULT among them ended an
+    # EARLIER stage (this window is started again at each sign-in): only one written from now on ends this view.
+    $S.Offset = 0L
+    Invoke-QwtLogLines @(Read-QwtLogTail)
+    $S.Result = $null
+    $timer.Start()
+}
+function Show-QwtWatchEnd {
+    $r = $S.Result
+    # The installer's stage names (Result.stage): stage1-prepare and stage2-uninstall-reboot end with a power-off
+    # under -Auto, which dom0 (qwt-ng create, or the harness) follows with a start; stage2-install is the last.
+    if ($r.ok -and "$($r.stage)" -ne 'stage2-install') {
+        $timer.Stop()
+        $S.Finished = $true
+        $endTitle.Text = 'This step is done - the qube turns off and starts again'
+        $endTitle.ForeColor = $blue
+        $endText.Text = "Setup continues by itself after the restart, and this window comes back with it.`r`n`r`nThe full record is in $LogFile."
+        Show-QwtPage $pEnd
+    } else {
+        Show-QwtFinish $(if ($r.ok) { 0 } else { 1 })
+    }
+}
+
 $timer = New-Object System.Windows.Forms.Timer
 $timer.Interval = 500
 $timer.Add_Tick({
     Invoke-QwtLogLines @(Read-QwtLogTail)
+    if ($Watch -and $S.Result -and -not $S.Finished) { Show-QwtWatchEnd }
     if ($S.Proc -and $S.Proc.HasExited) {
         Invoke-QwtLogLines @(Read-QwtLogTail)   # the RESULT line can land in the same tick as the exit
         Show-QwtFinish $S.Proc.ExitCode
@@ -574,7 +607,11 @@ $form.Add_FormClosing({
     }
 })
 
-if ($Choose) {
+if ($Watch) {
+    # No button: the window's own close only closes it ($S.Proc is never set, so FormClosing never asks and a
+    # shutdown is never held).
+    $form.Add_Shown({ Start-QwtWatch })
+} elseif ($Choose) {
     $btnMain.Text = $installText
     Show-QwtPage $pMode
     $form.AcceptButton = $btnMain

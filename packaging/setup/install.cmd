@@ -300,10 +300,10 @@ REM --- the full install: the setup window, or this console --------------------
 REM The window (Setup-Gui.ps1) is a front end: it runs Install-QwtImproved.ps1 itself, hidden, with the switches
 REM parsed above (QWT_ENGINE_ARGS - an environment variable, because PSARGS may carry a quoted empty password
 REM argument that a command line would mangle) and returns the installer's own exit code. Never for /auto: an
-REM unattended caller gets exactly the console run it always got. Exit 200 = the window could not open in
+REM unattended caller gets exactly the console run it always got, with a read-only progress window beside it (:fullauto). Exit 200 = the window could not open in
 REM this session (no desktop, Windows Forms unavailable) and NOTHING was started - the console run follows.
 :fullinstall
-if defined AUTO goto fullconsole
+if defined AUTO goto fullauto
 if defined CONSOLE goto fullconsole
 if not exist "%HERE%Setup-Gui.ps1" goto fullconsole
 set "QWT_ENGINE_ARGS=%PSARGS%"
@@ -319,6 +319,13 @@ if "%GRC%"=="200" (
 )
 set "GUIRAN=1"
 exit /b %GRC%
+REM /auto still SHOWS THE PROGRESS (owner 2026-12-14: «it should still show the progress, even if there are no
+REM controls»): Setup-Gui.ps1 -Watch, started beside the console run and not waited on, only reads the install log -
+REM it starts nothing, has no button, and closing it changes nothing. conhost --headless: no console window flashes.
+REM With no desktop (session 0) it exits 200 at once. Later stages run as SYSTEM at boot; their window comes from the
+REM sign-in (Set-BootResume's Run value).
+:fullauto
+if exist "%HERE%Setup-Gui.ps1" start "" "%SystemRoot%\System32\conhost.exe" --headless powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%HERE%Setup-Gui.ps1" -Root "%HEREQ%" -Watch
 :fullconsole
 powershell -NoProfile -ExecutionPolicy Bypass -File "%HERE%Install-QwtImproved.ps1"%PSARGS%
 exit /b %errorlevel%
