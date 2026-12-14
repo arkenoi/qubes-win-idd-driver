@@ -6,11 +6,13 @@
 #   office-activate.ps1 -KeyFile <path>                          install the key, print the installation ID
 #   office-activate.ps1 -Partial <5> -ConfirmationId <digits>    deposit the confirmation ID
 #   office-activate.ps1 -Status                                  the Office licences with a key installed
+#   office-activate.ps1 -Online [-Partial <5>]                   activate the installed key over the network
+#                                                                (owner 2026-12-14: «make a command»; the qube needs a netvm)
 # -KeyFile: the file holding the 25-character key. It is read and DELETED before anything else happens, so the
 # key is never on a command line and does not stay on C: (a template's C: is inherited by every AppVM).
 # Output: "IID <digits>", "LIC partial=<5> status=<n> reason=0x<hex> grace_min=<n>", and one "RESULT ..." line.
 # LicenseStatus: 0 unlicensed, 1 licensed, 2 OOB grace, 3 OOT grace, 4 non-genuine grace, 5 notification, 6 extended grace.
-param([string]$KeyFile = '', [string]$Partial = '', [string]$ConfirmationId = '', [switch]$Status)
+param([string]$KeyFile = '', [string]$Partial = '', [string]$ConfirmationId = '', [switch]$Status, [switch]$Online)
 $ErrorActionPreference = 'Stop'
 $OfficeApp = '0ff1ce15-a989-479d-af46-f275c6370663'
 
@@ -38,6 +40,30 @@ try {
     $all = @(Get-CimInstance SoftwareLicensingProduct -Filter "ApplicationID='$OfficeApp' AND PartialProductKey IS NOT NULL")
     foreach ($p in $all) { Write-Lic $p }
     "RESULT STATUS count=$($all.Count)"; exit 0
+  }
+
+  if ($Online) {
+    # The key office-activate installed, activated by the licensing service itself (SoftwareLicensingProduct.Activate,
+    # Learn sppwmi); the verdict is the LicenseStatus read back, never a message.
+    if ($Partial -and $Partial -notmatch '^[A-Z0-9]{5}$') { 'RESULT REFUSE -Partial must be the key''s last five characters'; exit 2 }
+    $p = @(Get-CimInstance SoftwareLicensingProduct -Filter "ApplicationID='$OfficeApp' AND PartialProductKey IS NOT NULL")
+    if ($Partial) { $p = @($p | Where-Object { $_.PartialProductKey -eq $Partial }) }
+    if ($p.Count -ne 1) { "RESULT FAILED $($p.Count) Office licences hold a key$(if ($Partial) { " ending $Partial" }) (install one with office-activate; several: name it by its last five)"; exit 5 }
+    if ($p[0].LicenseStatus -eq 1) { Write-Lic $p[0]; "RESULT LICENSED partial=$($p[0].PartialProductKey) (already)"; exit 0 }
+    # The network comes up after the qube starts: wait for a default route, then let Activate say what it found.
+    $route = $null
+    for ($i = 0; $i -lt 36 -and -not $route; $i++) {
+      $route = Get-NetRoute -DestinationPrefix '0.0.0.0/0' -EA SilentlyContinue | Select-Object -First 1
+      if (-not $route) { Start-Sleep -Seconds 5 }
+    }
+    if (-not $route) { 'RESULT FAILED no network in the qube after 3 min (no default route): give it a netvm'; exit 8 }
+    try { Invoke-CimMethod -InputObject $p[0] -MethodName Activate | Out-Null }
+    catch { Write-Lic $p[0]; "RESULT FAILED Activate $(Get-HResult $_)"; exit 4 }
+    Invoke-CimMethod -InputObject (Get-CimInstance SoftwareLicensingService) -MethodName RefreshLicenseStatus | Out-Null
+    $p = @(Get-OfficeProduct $p[0].PartialProductKey)
+    Write-Lic $p[0]
+    if ($p[0].LicenseStatus -eq 1) { "RESULT LICENSED partial=$($p[0].PartialProductKey)"; exit 0 }
+    "RESULT FAILED Activate returned, but status is $($p[0].LicenseStatus)"; exit 7
   }
 
   if ($KeyFile) {
@@ -79,5 +105,5 @@ try {
     if ($p[0].LicenseStatus -eq 1) { "RESULT LICENSED partial=$Partial"; exit 0 }
     "RESULT FAILED deposited, but status is $($p[0].LicenseStatus)"; exit 7
   }
-  'RESULT REFUSE give -KeyFile, -ConfirmationId with -Partial, or -Status'; exit 2
+  'RESULT REFUSE give -KeyFile, -ConfirmationId with -Partial, -Online, or -Status'; exit 2
 } catch { "RESULT FAILED $(Get-HResult $_) $($_.FullyQualifiedErrorId)"; exit 1 }
