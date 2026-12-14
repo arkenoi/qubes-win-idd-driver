@@ -10,6 +10,9 @@ failed." Status was decided by Jev per entry, not by keyword matching; my own ma
 classified entries whose head said OPEN as closed. Full text is in git history if ever needed.
 
 ## History
+- GATEBLOCKED - RETIRED 2026-12-14: stale; releases have been cut since (v4.3.49), and each gate defect has its own entry.
+- SWEEPNOTREAD - RETIRED 2026-12-14: a process note, not a defect; the sweep is read every run.
+- SUPERVISIONDIDNOTRAISETEARLOAD1109 - RETIRED 2026-12-14: answered from the diff (no vchan-touching change 1096..1109); the XcOpen baseline is in git history.
 - STANDALONEUPDATEREPORTSERROR - FIXED dcda5f99 2026-12-14: a StandaloneVM updates as on Linux - online over its own route, offline "no updates available" (exit 100).
 - WUSTATUSSECONDPASSDROPSREBOOT - FIXED 8b614bb7 2026-12-14: the request-stands branch keeps reboot_needed=true.
 - RELAYLOGNAMECULTURECALENDAR - FIXED cba051d1 2026-12-14: the relay log name uses InvariantCulture.
