@@ -323,9 +323,11 @@ REM /auto still SHOWS THE PROGRESS (owner 2026-12-14: «it should still show the
 REM controls»): Setup-Gui.ps1 -Watch, started beside the console run and not waited on, only reads the install log -
 REM it starts nothing, has no button, and closing it changes nothing. conhost --headless: no console window flashes.
 REM With no desktop (session 0) it exits 200 at once. Later stages run as SYSTEM at boot; their window comes from the
-REM sign-in (Set-BootResume's Run value).
+REM sign-in (Set-BootResume's Run value). Start-Process, NOT cmd's start: start hands the viewer this script's
+REM standard handles, and a viewer left open would then hold the pipe of a qrexec caller waiting for our exit code.
+REM Start-Process goes through ShellExecute and the viewer inherits none; this short powershell exits at once.
 :fullauto
-if exist "%HERE%Setup-Gui.ps1" start "" "%SystemRoot%\System32\conhost.exe" --headless powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%HERE%Setup-Gui.ps1" -Root "%HEREQ%" -Watch
+if exist "%HERE%Setup-Gui.ps1" powershell -NoProfile -ExecutionPolicy Bypass -Command "Start-Process -FilePath '%SystemRoot%\System32\conhost.exe' -ArgumentList '--headless powershell.exe -NoProfile -ExecutionPolicy Bypass -File \"%HEREQ%\Setup-Gui.ps1\" -Root \"%HEREQ%\" -Watch'" >nul 2>&1
 :fullconsole
 powershell -NoProfile -ExecutionPolicy Bypass -File "%HERE%Install-QwtImproved.ps1"%PSARGS%
 exit /b %errorlevel%

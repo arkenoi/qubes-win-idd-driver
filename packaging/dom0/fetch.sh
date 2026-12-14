@@ -246,9 +246,10 @@ if err is not None:
            "0x86": "the key is not a MAK", "0x90": "the installation ID was not accepted"}.get(err.text, "")
     sys.exit("fetch: FAIL Microsoft refused: ErrorCode %s %s" % (err.text, why))
 typ, cid = inner.find(".//{%s}ResponseType" % NS_RSP), inner.find(".//{%s}CID" % NS_RSP)
-if typ is None or typ.text != "1" or cid is None or not re.fullmatch(r"[0-9]{48}", cid.text or ""):
+cid = re.sub(r"[\s-]", "", cid.text or "") if cid is not None else ""   # as office-confirm takes a typed one
+if typ is None or typ.text != "1" or not re.fullmatch(r"[0-9]{48}", cid):
     sys.exit("fetch: FAIL the activation service's answer holds no 48-digit confirmation ID")
-print(cid.text)
+print(cid)
 PY
     ;;
 esac

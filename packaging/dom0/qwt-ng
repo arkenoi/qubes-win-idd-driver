@@ -598,8 +598,10 @@ cmd_office_activate_online() {
     [ -n "$iid" ] && [ -n "$epid" ] && [ -n "$last5" ] || die "the guest gave no usable installation ID and product ID"
     say "asking Microsoft for the confirmation ID, from a temporary networked qube ($vm stays offline)"
     cidf=$MEDIA/office-cid.$$
+    # The download qube is networked and holds the IDs: removed on every exit, Ctrl-C included, as create does.
+    trap 'disp_cleanup; rm -f "$MEDIA"/office-cid.$$ "$MEDIA"/office-cid.$$.part' EXIT; trap 'exit 130' INT TERM
     fetch_run office-cid "$cidf" "$epid" "$iid"
-    cid=$(tr -d '\r\n' < "$cidf"); rm -f "$cidf"
+    cid=$(tr -d '\r\n' < "$cidf"); rm -f "$cidf"; trap - EXIT
     [[ "$cid" =~ ^[0-9]{48}$ ]] || die "the activation service's answer is not a 48-digit confirmation ID"
     out=$(guest_run_ps "$vm" "$SHARE/guest/office-activate.ps1" -- -Partial "$last5" -ConfirmationId "$cid")
     printf '%s\n' "$out" | grep '^LIC' | sed 's/^/  /' >&2

@@ -505,9 +505,18 @@ function Start-QwtWatch {
     $btnMain.Visible = $false
     Show-QwtPage $pRun
     Set-QwtStepState $(if ($TestSigningNow) { $Stage2Steps } else { $Stage1Steps })
-    # The lines already written, so the steps this stage has done show as done. A RESULT among them ended an
-    # EARLIER stage (this window is started again at each sign-in): only one written from now on ends this view.
+    # The lines this stage has already written, so its done steps show as done: from just after the log's last
+    # RESULT line, which ended the EARLIER stage (this window is started again at each sign-in). Stage 2 repeats
+    # verify, copy and certs, so replaying stage 1's lines would show those done before they ran.
     $S.Offset = 0L
+    try {
+        $fs = New-Object System.IO.FileStream($LogFile, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read,
+                                              ([System.IO.FileShare]::ReadWrite -bor [System.IO.FileShare]::Delete))
+        try { $buf = New-Object byte[] ([int]$fs.Length); [void]$fs.Read($buf, 0, $buf.Length) } finally { $fs.Dispose() }
+        $t = [Text.Encoding]::UTF8.GetString($buf)
+        $i = $t.LastIndexOf('=== RESULT ===')
+        if ($i -ge 0) { $j = $t.IndexOf("`n", $i); if ($j -ge 0) { $S.Offset = [long][Text.Encoding]::UTF8.GetByteCount($t.Substring(0, $j + 1)) } }
+    } catch { $S.Offset = 0L }
     Invoke-QwtLogLines @(Read-QwtLogTail)
     $S.Result = $null
     $timer.Start()
