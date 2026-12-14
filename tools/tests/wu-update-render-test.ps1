@@ -244,8 +244,8 @@ Check 'shipped: exactly one # GUARD:deferred, # GUARD:info and # GUARD:rowwhy li
       ((@($lines | Where-Object { $_ -match '# GUARD:deferred$' }).Count -eq 1) -and
        (@($lines | Where-Object { $_ -match '# GUARD:info$' }).Count -eq 1) -and
        (@($lines | Where-Object { $_ -match '# GUARD:rowwhy$' }).Count -eq 1))
-Check 'shipped: the reboot block still re-asserts autologon from qubes-rpc-services before shutdown.exe' `
-      ($shipped -match "Join-Path \`$qtRootForAl 'qubes-rpc-services\\ensure-autologon\.ps1'" -and $shipped -match 'shutdown\.exe /r /t 60')
+Check 'shipped: the reboot block still re-asserts autologon from qubes-rpc-services before the restart task' `
+      ($shipped -match "Join-Path \`$qtRootForAl 'qubes-rpc-services\\ensure-autologon\.ps1'" -and $shipped -match 'Register-ScheduledTask -TaskName \$rsTask')
 
 # --- the replay: the region writes to $Err exactly as the handler does ----------------------------
 $Err = New-Object System.IO.StringWriter

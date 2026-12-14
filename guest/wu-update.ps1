@@ -537,12 +537,11 @@ switch ($st.phase) {
             # each AppVM's copy-on-write layer at every start and be discarded at every
             # shutdown, so the update would never land at all.
             #
-            # Delayed 60 s so this rpc returns its result to dom0 first.
-            # Call shutdown.exe DIRECTLY and check it worked. The first version used
-            # Start-Process ... -EA SilentlyContinue, which scheduled nothing and said nothing:
-            # the qube simply never rebooted, and the silenced error made it look like it had.
-            # shutdown.exe schedules with the OS and returns at once, so there is nothing to
-            # detach from.
+            # Delayed 60 s so this rpc returns its result to dom0 first, and CHECKED: the first
+            # version used Start-Process ... -EA SilentlyContinue, which scheduled nothing and said
+            # nothing - the qube never rebooted, and the silenced error made it look like it had.
+            # Until 2026-12-15 the delay was shutdown.exe's own /t 60, whose countdown is the
+            # "you are about to be signed out" window; it is now the task below (no window).
             # NOTE what actually happens on Qubes: templates/libvirt/xen.xml sets
             # <on_reboot>destroy</on_reboot>, so a guest-initiated reboot DESTROYS the domain -
             # a qube can never restart itself, it can only end up halted. Measured: the qube sat
@@ -578,11 +577,33 @@ switch ($st.phase) {
                 Write-Output 'reboot withheld: autologon not guaranteed'
                 exit 0
             }
-            & shutdown.exe /r /t 60 /c "Qubes: completing Windows update servicing"
-            if ($LASTEXITCODE -eq 0) {
+            # NO COUNTDOWN WINDOW (owner 2026-12-15: «we do not need "you are about to be signed out" window for dom0-driven
+            # updates»). `shutdown.exe /r /t 60` showed the signed-in user exactly that; `/t 0` shows nothing. The 60 s that
+            # let this rpc return to dom0 first are a one-shot SYSTEM task's sleep instead - a sleep, not a trigger time,
+            # because the guest's wall clock moves by up to an hour under a pass (qubes-windows-update.ps1 WU-PASS-CLOCK) and a
+            # trigger time could fire at once, under this very call. A task, not a child: a process this rpc starts dies with
+            # its qrexec channel. The restart is issued FIRST and the task deletes itself after it (deleting a task may end
+            # its running instance - unmeasured - so nothing that matters comes after the delete); a task left behind has
+            # no trigger and is re-registered with -Force by the next pass. Principal and settings as purge-rollback.ps1's
+            # task, measured working on 26300.
+            $rsTask = 'QubesUpdateRestart'
+            $rsCmd = "ping -n 61 127.0.0.1 >nul & " +
+                     "`"$env:windir\System32\shutdown.exe`" /r /t 0 /c `"Qubes: completing Windows update servicing`" & " +
+                     "schtasks.exe /Delete /TN $rsTask /F >nul"
+            $rsOk = $false; $rsWhy = ''
+            try {
+                $rsPr = New-ScheduledTaskPrincipal -UserId 'S-1-5-18' -LogonType ServiceAccount -RunLevel Highest
+                $rsSt = New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
+                Register-ScheduledTask -TaskName $rsTask -Action (New-ScheduledTaskAction -Execute $env:ComSpec -Argument "/c $rsCmd") `
+                    -Principal $rsPr -Settings $rsSt -Force -ErrorAction Stop | Out-Null
+                Start-ScheduledTask -TaskName $rsTask -ErrorAction Stop
+                $rsOk = ((Get-ScheduledTask -TaskName $rsTask -ErrorAction Stop).State -eq 'Running')
+                if (-not $rsOk) { $rsWhy = 'the task is not running' }
+            } catch { $rsWhy = $_.Exception.Message }
+            if ($rsOk) {
                 $Err.WriteLine('updates installed - this qube shuts down in 60 seconds; start it again and the update finishes during boot')
             } else {
-                $Err.WriteLine("updates installed - RESTART REQUIRED, but scheduling it failed (shutdown.exe rc=$LASTEXITCODE) - restart this qube yourself")
+                $Err.WriteLine("updates installed - RESTART REQUIRED, but scheduling it failed ($rsWhy) - restart this qube yourself")
             }
         }
         if ((Write-OutcomeTail $outcome) -ne 0) { exit 1 }
