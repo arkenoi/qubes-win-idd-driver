@@ -10,6 +10,10 @@
 #   qwt-ng office-activate-online <qube> [--partial <last5>]   or activate the installed key online, the qube itself
 #                                                       offline: a temporary qube fetches the confirmation ID
 #   qwt-ng office-status <qube>
+#   qwt-ng purge-rollback <qube>                          after Windows moved to its next release: remove what it keeps to
+#                                                       go back (Windows.old, setup files, superseded components); the
+#                                                       way back on Qubes is the root volume's revisions (qvm-volume
+#                                                       revert). Installed updates can no longer be uninstalled in Windows
 #
 # [holder:]path - a file in dom0 (/path), or a file in another qube (holder:/path; it is looped THERE, read-only,
 # so nothing is copied into dom0).
@@ -613,6 +617,33 @@ cmd_office_activate_online() {
         *) die "$(printf '%s\n' "$out" | grep -m1 '^RESULT ' || echo 'no answer from the guest')" ;;
     esac
 }
+cmd_purge_rollback() {   # guest/purge-rollback.ps1 in a SYSTEM task, polled like office-install
+    local vm=${1:-} out res t0
+    [ -n "$vm" ] || die "usage: $PROG purge-rollback <qube>"
+    need_tools iconv=glibc-common
+    [ "$(state "$vm")" = Running ] || { say "starting $vm"; qvm-start "$vm" || die "qvm-start $vm"; }
+    guest_alive "$vm" || die "$vm does not answer (is Qubes Windows Tools installed?)"
+    say "removing the previous Windows installation and the superseded components in $vm"
+    out=$(guest_run_ps "$vm" "$SHARE/guest/purge-rollback.ps1")
+    printf '%s\n' "$out" | sed 's/^/  /' >&2
+    printf '%s\n' "$out" | grep -q '^RESULT STARTED' || die "the purge did not start in $vm"
+    t0=$(date +%s)
+    while :; do
+        sleep 30
+        out=$(guest_run_ps "$vm" "$SHARE/guest/purge-rollback.ps1" -- -Status)
+        res=$(printf '%s\n' "$out" | grep -m1 '^RESULT ')
+        case "$res" in
+            "RESULT RUNNING"*) [ $(( $(date +%s) - t0 )) -lt 10800 ] || die "the purge in $vm is still running after 3 h (${res#RESULT })" ;;
+            *) break ;;
+        esac
+    done
+    printf '%s\n' "$out" | grep '^LOG' | sed 's/^/  /' >&2
+    case "$res" in
+        "RESULT DONE"*) say "$vm: ${res#RESULT DONE }"
+                        say "shut $vm down to keep it; a template's AppVMs get it at their next start"; return 0 ;;
+    esac
+    die "purge in $vm: ${res:-no answer}"
+}
 cmd_office_status() {
     local vm=${1:-}; [ -n "$vm" ] || die "usage: $PROG office-status <qube>"
     need_tools iconv=glibc-common
@@ -680,6 +711,7 @@ case "${1:-}" in
     office-confirm) shift; cmd_office_confirm "$@" ;;
     office-activate-online) shift; cmd_office_activate_online "$@" ;;
     office-status) shift; cmd_office_status "$@" ;;
+    purge-rollback) shift; cmd_purge_rollback "$@" ;;
     -h|--help|help|'') usage ;;
     *) die "unknown command ${1} ($PROG --help)" ;;
 esac

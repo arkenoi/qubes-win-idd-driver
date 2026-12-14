@@ -49,6 +49,7 @@ Source11:       fetch.sh
 Source12:       get-win-iso.sh
 # The tiny11sc builder for qwt-ng's sc/core flavors: build-tiny11sc.sh, reg/, guest/ (mgmt/tiny11sc).
 Source13:       tiny11sc.tar
+Source14:       purge-rollback.ps1
 
 # qwt-ng (owner 2026-12-11: «all packaged into our rpm») builds a Windows qube from an install ISO and
 # installs and activates Office, from dom0 commands. It needs NO extra package in dom0: dom0 builds and parses
@@ -96,6 +97,7 @@ install -m 0644 %{SOURCE5} %{buildroot}%{qwtng_share}/autounattend.xml.in
 install -m 0644 %{SOURCE6} %{buildroot}%{qwtng_share}/diskprep.cmd
 install -m 0644 %{SOURCE7} %{buildroot}%{qwtng_share}/guest/office-install.ps1
 install -m 0644 %{SOURCE8} %{buildroot}%{qwtng_share}/guest/office-activate.ps1
+install -m 0644 %{SOURCE14} %{buildroot}%{qwtng_share}/guest/purge-rollback.ps1
 install -m 0755 %{SOURCE9} %{buildroot}%{qwtng_share}/office-stage.sh
 install -m 0644 %{SOURCE10} %{buildroot}%{qwtng_share}/stick.sh
 install -m 0644 %{SOURCE11} %{buildroot}%{qwtng_share}/fetch.sh
@@ -117,6 +119,7 @@ install -m 0644 %{SOURCE2} %{buildroot}%{_docdir}/%{name}/README-qvm-create-wind
 %dir %{qwtng_share}/guest
 %{qwtng_share}/guest/office-install.ps1
 %{qwtng_share}/guest/office-activate.ps1
+%{qwtng_share}/guest/purge-rollback.ps1
 %{qwtng_share}/office-stage.sh
 %{qwtng_share}/stick.sh
 %{qwtng_share}/fetch.sh

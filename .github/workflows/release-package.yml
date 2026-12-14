@@ -750,7 +750,8 @@ jobs:
           cp packaging/dom0/qwt-ng packaging/dom0/autounattend.xml.in packaging/dom0/office-stage.sh packaging/dom0/stick.sh \
              packaging/dom0/fetch.sh tools/get-win-iso.sh \
              packaging/dom0/guest/office-install.ps1 packaging/dom0/guest/office-activate.ps1 \
-             mgmt/diskprep.cmd                         ~/rpmbuild/SOURCES/
+             packaging/dom0/guest/purge-rollback.ps1 \
+             mgmt/diskprep.cmd                        ~/rpmbuild/SOURCES/
           tar -C mgmt -cf ~/rpmbuild/SOURCES/tiny11sc.tar tiny11sc/build-tiny11sc.sh tiny11sc/reg tiny11sc/guest
           cp packaging/rpm/qubes-windows-tools-ng.spec ~/rpmbuild/SPECS/
           rpmbuild -bb ~/rpmbuild/SPECS/qubes-windows-tools-ng.spec \
@@ -779,7 +780,8 @@ jobs:
                    /usr/share/qubes-windows-tools-ng/get-win-iso.sh /usr/share/qubes-windows-tools-ng/tiny11sc/build-tiny11sc.sh \
                    /usr/share/qubes-windows-tools-ng/tiny11sc/guest/strip.ps1 /usr/share/qubes-windows-tools-ng/tiny11sc/reg/boot-SYSTEM.reg \
                    /usr/share/qubes-windows-tools-ng/guest/office-install.ps1 \
-                   /usr/share/qubes-windows-tools-ng/guest/office-activate.ps1; do
+                   /usr/share/qubes-windows-tools-ng/guest/office-activate.ps1 \
+                   /usr/share/qubes-windows-tools-ng/guest/purge-rollback.ps1; do
             rpm -qlp "$rpm" | grep -qx "$f" || { echo "::error::RPM is missing $f"; exit 1; }
           done
           # It supersedes the legacy package in place (owner 2026-12-12): Obsoletes, so an upgrade
