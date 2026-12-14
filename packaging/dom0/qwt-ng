@@ -84,7 +84,11 @@ holder_unloop() {   # holder_unloop holder:loopN
 
 # ---- talking to Windows ----------------------------------------------------------------------------------------
 guest_vmshell() {   # guest_vmshell <qube> <cmd.exe line> - qubes.VMShell feeds cmd.exe its stdin; runs as SYSTEM
-    printf '%s\r\nexit\r\n' "$2" | timeout 900 qvm-run -q --pass-io --no-gui --no-autostart --service "$1" qubes.VMShell 2>/dev/null
+    # dom0's qvm-run sends the qube's default_user unless told otherwise, and the guest then runs the command on the
+    # signed-in account's UAC-limited token: Register-ScheduledTask as SYSTEM failed 0x80070005 in dom0 (2026-12-14).
+    # So dom0 asks for SYSTEM by name. A qube cannot name a user (qubesadmin refuses); its calls arrive as SYSTEM.
+    local u=(); [ "$SELF" = dom0 ] && u=(-u SYSTEM)
+    printf '%s\r\nexit\r\n' "$2" | timeout 900 qvm-run -q --pass-io --no-gui --no-autostart "${u[@]}" --service "$1" qubes.VMShell 2>/dev/null
 }
 guest_alive() { guest_vmshell "$1" 'echo QWTNG-ALIVE-%COMPUTERNAME%' | grep -aq '^QWTNG-ALIVE-[A-Za-z0-9]'; }
 # Signed in = explorer.exe runs. A CSV data row starts with the quoted image name; the echoed command line cannot.
@@ -158,6 +162,9 @@ disp_cleanup() {
     [ -n "$STICK_IN" ] && rm -rf "$STICK_IN"
     # Only dom0 creates one; elsewhere a kill on the unused name would be an Admin call dom0 refuses - and logs.
     [ -n "$DISP" ] && [ "$SELF" = dom0 ] || return 0; qvm-kill "$DISP" >/dev/null 2>&1
+    # auto_cleanup removes it once the kill lands; a remove issued at once raced that and reported a qube as left over
+    # four times in one dom0 create (2026-12-14). Wait for it to go, and remove only what is still there after 30 s.
+    local i; for i in $(seq 1 15); do qvm-check -q "$DISP" 2>/dev/null || return 0; sleep 2; done
     qvm-remove -f "$DISP" >/dev/null 2>&1 || say "could not remove the temporary qube $DISP: remove it with qvm-remove $DISP"
 }
 stick_run() {   # stick_run build <dir> | stick_run read <image> - stick.sh in a fresh disposable; its stdout is ours

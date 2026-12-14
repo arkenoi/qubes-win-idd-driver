@@ -53,6 +53,8 @@ while IFS='|' read -r url name rel hl; do
   total=$((total + len))
 done < "$tmp/list.tsv"
 size=$(( (total + 64*1024*1024) * 105 / 100 ))
+# whole MiB: a loop device ignores a partial last 512-byte sector (losetup warned in dom0, 2026-12-14)
+size=$(( (size + 1048575) / 1048576 * 1048576 ))
 free=$(df -B1 --output=avail "$(dirname "$img")" | tail -1)
 say "payload bytes=$total image bytes=$size free=$free"
 [ "$size" -lt "$free" ] || die "not enough space on $(dirname "$img")"
