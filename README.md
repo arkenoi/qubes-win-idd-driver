@@ -708,10 +708,14 @@ deliberately differs from the Linux script are in [docs/BIND-DIRS.md](docs/BIND-
   qube's `audiovm`. Windows Tools contains no audio component because it does not need one —
   the path is entirely QEMU-side. Nothing here changes that, and there is no PV audio driver
   in Xen's Windows family to move to.
-- **An intermittent guest stall** can still happen in a qube's first minutes: QEMU in the qube's stub domain stops answering
-  the guest's requests. 4.3.34 removes the install window where the recorded install stalls
-  happened (none in its acceptance), but one is on record in the first start after an install and one on a qube with no
-  Windows Tools at all.
+- **A guest can stop answering during or right after an install** (NOT FIXED). On record:
+  - 2026-11-25, build 4.3.47.1498, Windows 10 same-version reinstall in acceptance: vCPU0 held in Xen after a
+    successful grant unmap, in the close of a completed qrexec call; the guest never answered again.
+  - 2026-12-12, 4.3.50 `qwt-ng create`, 1 of 9 creates: the guest stopped a few minutes into QWT's stage-2 boot
+    (desktop up, clock stopped). Its cause is not found.
+
+  An earlier version of this line said 4.3.34 removed the install window where install stalls happened. That is
+  withdrawn: both records above are later.
 - **A template with both a .NET and a cumulative update to install asks dom0 for a restart
   twice**: the updater stages one update package per restart. Removing the second request is the
   next step.

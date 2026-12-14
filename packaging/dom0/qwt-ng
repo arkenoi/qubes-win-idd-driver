@@ -222,7 +222,8 @@ fetch_run() {   # fetch_run <mode> <dom0 file> <arg>... - fetch.sh's stdout beco
     fi
     disp_cleanup; DISP="" STICK_IN=""
     [ "$rc" = 3 ] && die "the download qube lacks a tool fetch.sh needs (above)"
-    [ "$rc" = 0 ] && [ -s "$out.part" ] || { rm -f "$out.part"; die "the download failed (exit $rc) - its lines are above"; }
+    local what="the download"; [ "$mode" = office-cid ] && what="the confirmation ID request to Microsoft"
+    [ "$rc" = 0 ] && [ -s "$out.part" ] || { rm -f "$out.part"; die "$what failed (exit $rc) - its lines are above"; }
     mv "$out.part" "$out"
 }
 media_room() {   # media_room <GiB in dom0> <GiB elsewhere> - refuse a download the media cache cannot hold
