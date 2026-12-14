@@ -607,5 +607,8 @@ switch ($st.phase) {
         exit 0
     }
     'error' { Prog 100; $Err.WriteLine("update failed: " + $st.error); exit 1 }
+    # A StandaloneVM without internet has no update source: nothing to update, as a Linux StandaloneVM without a netvm - never
+    # an error (owner 2026-12-14). A StandaloneVM WITH internet runs the full pass and ends 'done' or 'error' above.
+    'skipped-standalone' { Prog 100; Write-Output 'no updates available (StandaloneVM without internet: no update source)'; exit 100 }
     default { Prog 100; $Err.WriteLine("update did not complete (last phase: " + $st.phase + ")"); exit 1 }
 }

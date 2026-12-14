@@ -96,6 +96,10 @@ if ($Proxy -and -not ([Uri]::IsWellFormedUriString($Proxy, [UriKind]::Absolute))
     Write-Host "       A bare second value binds to -Proxy, which is how this usually happens."
     exit 2
 }
+# The transport every web request of this pass uses: the updates proxy, splatted (@Px). A StandaloneVM with its own internet
+# empties it and sets $script:Direct (see its branch below) - its requests then take the qube's own route.
+$Px = @{ Proxy = $Proxy }
+$script:Direct = $false
 # ---- WU-PROXY-SANE-END
 New-Item -ItemType Directory -Force (Split-Path $StatusFile) | Out-Null
 
@@ -1054,6 +1058,7 @@ function Remove-Proxy {
   # THE RELAY STAYS TOO: it is the template's permanent relay (ADR-updater 12.4 point 3), and no pass stops it. Until 2026-10-03
   # this line killed every process NAMED qubes-updates-relay - a relay another process had started, TerminateProcess'ed
   # mid-transfer with no log line and no crash record.
+  if ($script:Direct) { return }   # a direct pass never registered with a relay
   Update-UpdaterRegistration -Remove
   Log 'pass unregistered from the relay; the permanent relay and the proxy configuration stay (ADR-updater 12.4 point 3, 18)'
 }
@@ -1581,7 +1586,7 @@ function Resolve-DriverByTitle($title){
   # AN UNANSWERED TITLE SEARCH IS UNRESOLVED, never "no entry" (ADR-updater section 2 point 5): a throw (run 9's refused Catalog
   # ended the whole pass here until 2026-11-02) or a body that is not the Catalog's results page - the GUARD:catalogvalid test of
   # WU-CATALOG-VALID - returns @{ unresolved }, and WU-NOKB leaves the offer outstanding.
-  try { $r = Invoke-WebRequest "https://www.catalog.update.microsoft.com/Search.aspx?q=$q" -Proxy $Proxy -UseBasicParsing -TimeoutSec 60 -Headers $hdr }
+  try { $r = Invoke-WebRequest "https://www.catalog.update.microsoft.com/Search.aspx?q=$q" @Px -UseBasicParsing -TimeoutSec 60 -Headers $hdr }
   catch { Log ("  title resolve: catalog search threw (" + $_.Exception.Message + ") - UNRESOLVED, not 'no entry'"); return @{ unresolved = $true } }
   $body = [string]$r.Content
   if ([string]::IsNullOrWhiteSpace($body) -or ($body -notmatch 'ctl00_catalogBody_(updateMatches|noResult)')) {
@@ -1598,7 +1603,7 @@ function Resolve-DriverByTitle($title){
   $uninspected = 0   # GUARD:dialogunanswered on this route too - a candidate whose dialog or package never arrived, or whose dialog lists no .cab package, was not inspected
   foreach($uid in $cands){
     $json = '[{"size":0,"languages":"","uidInfo":"' + $uid + '","updateID":"' + $uid + '"}]'
-    try { $dl = Invoke-WebRequest 'https://www.catalog.update.microsoft.com/DownloadDialog.aspx' -Method POST -Body @{updateIDs=$json} -Proxy $Proxy -UseBasicParsing -TimeoutSec 60 -Headers $hdr }
+    try { $dl = Invoke-WebRequest 'https://www.catalog.update.microsoft.com/DownloadDialog.aspx' -Method POST -Body @{updateIDs=$json} @Px -UseBasicParsing -TimeoutSec 60 -Headers $hdr }
     catch { $uninspected++; Log ("    $uid : download dialog failed (" + $_.Exception.Message + ") - not inspected"); continue }
     if ([string]::IsNullOrWhiteSpace([string]$dl.Content)) { $uninspected++; Log "    $uid : download dialog returned an empty body - not inspected"; continue }
     $url = @([regex]::Matches($dl.Content, "https?://[^'`"]+\.cab") | ForEach-Object { $_.Value } | Sort-Object -Unique)[0]
@@ -1712,7 +1717,7 @@ function Resolve-CatalogUncached($kb){
   $script:CatalogRows = $null; $script:CatalogRanked = $null   # the valid page's entry counts; Resolve-Catalog keeps them per KB for the reason the row names
   $hdr = @{}
   if ($AcceptLanguage) { $hdr['Accept-Language'] = $AcceptLanguage }
-  $r=Invoke-WebRequest "https://www.catalog.update.microsoft.com/Search.aspx?q=$kb" -Proxy $Proxy -UseBasicParsing -TimeoutSec 60 -Headers $hdr
+  $r=Invoke-WebRequest "https://www.catalog.update.microsoft.com/Search.aspx?q=$kb" @Px -UseBasicParsing -TimeoutSec 60 -Headers $hdr
   # ---- WU-CATALOG-VALID-BEGIN
   # GUARD:catalogvalid - ZERO RESULTS AND A BROKEN RESPONSE LOOK IDENTICAL, and they must not.
   # Everything downstream reads "0 catalog .msu" as "the catalog has no package for this KB", which
@@ -1778,7 +1783,7 @@ function Resolve-CatalogUncached($kb){
   foreach($c in $ranked){
     $json='[{"size":0,"languages":"","uidInfo":"'+$c.guid+'","updateID":"'+$c.guid+'"}]'
     try{
-      $dl=Invoke-WebRequest 'https://www.catalog.update.microsoft.com/DownloadDialog.aspx' -Method POST -Body @{updateIDs=$json} -Proxy $Proxy -UseBasicParsing -TimeoutSec 60 -Headers $hdr
+      $dl=Invoke-WebRequest 'https://www.catalog.update.microsoft.com/DownloadDialog.aspx' -Method POST -Body @{updateIDs=$json} @Px -UseBasicParsing -TimeoutSec 60 -Headers $hdr
     }catch{ $unanswered++; Log ("  candidate unanswered (download dialog failed: " + $_.Exception.Message + "): " + $c.title); continue }
     if ([string]::IsNullOrWhiteSpace([string]$dl.Content)) { $unanswered++; Log ("  candidate unanswered (download dialog returned an empty body): " + $c.title); continue }
     $files=@([regex]::Matches($dl.Content,"url\s*=\s*'(http[^']+)'")|ForEach-Object{$_.Groups[1].Value}|Where-Object{$_ -match '\.msu(\?|$)'}|Sort-Object -Unique)
@@ -1884,7 +1889,7 @@ function Get-UrlSize($url){
   # print that as unknown rather than silently reporting 0, which would read as "free".
   foreach($method in 'HEAD','GET'){
     try{
-      $r=[System.Net.HttpWebRequest]::Create($url); $r.Proxy=New-Object System.Net.WebProxy($Proxy)
+      $r=[System.Net.HttpWebRequest]::Create($url); if($Px.Proxy){ $r.Proxy=New-Object System.Net.WebProxy($Px.Proxy) }
       $r.Timeout=30000; $r.Method=$method
       if($method -eq 'GET'){ $r.AddRange(0,0) }
       $resp=$r.GetResponse()
@@ -1935,7 +1940,7 @@ function Fetch-Msu($url,$dst,$kb){
   for($a=1;$a -le 14;$a++){
     $have=0; if(Test-Path $dst){$have=(Get-Item $dst).Length}; $o=$null; $expect=0
     try{
-      $req=[System.Net.HttpWebRequest]::Create($url); $req.Proxy=New-Object System.Net.WebProxy($Proxy)
+      $req=[System.Net.HttpWebRequest]::Create($url); if($Px.Proxy){ $req.Proxy=New-Object System.Net.WebProxy($Px.Proxy) }
       $req.Timeout=90000; $req.ReadWriteTimeout=180000
       $asked=$false; if($have -gt 0){ $req.AddRange($have); $asked=$true }
       $resp=$req.GetResponse()
@@ -3252,7 +3257,7 @@ $selfUpdating = ($vmClassLive -eq 'StandaloneVM') -and (Test-DirectInternet)
 if ($selfUpdating) {
   try {
     & { $ErrorActionPreference = 'Stop'; SetV $wuAuKey 'AUOptions' 4 'DWord'; SetV $wuAuKey 'NoAutoRebootWithLoggedOnUsers' 1 'DWord' }
-    Log 'StandaloneVM with direct internet - it updates ITSELF via Windows Update, and a restart waits for the signed-in user (AUOptions=4, NoAutoRebootWithLoggedOnUsers=1). The qubes proxy updater is template-only: disabled. Undoing NoAutoUpdate=1.'
+    Log 'StandaloneVM with direct internet - it updates ITSELF via Windows Update, and a restart waits for the signed-in user (AUOptions=4, NoAutoRebootWithLoggedOnUsers=1). The updates proxy is template-only and is not used here. Undoing NoAutoUpdate=1.'
     Remove-ItemProperty -Path $wuAuKey -Name NoAutoUpdate -EA SilentlyContinue
   } catch {
     Log "StandaloneVM with direct internet, but AUOptions=4 and NoAutoRebootWithLoggedOnUsers=1 could not be written ($($_.Exception.Message)) - NoAutoUpdate is left as it is." 'ERROR'
@@ -3320,11 +3325,20 @@ if ($vmClassLive -eq 'TemplateVM') {
     }
   }
 } elseif ($vmClassLive -eq 'StandaloneVM') {
+  # AS A LINUX StandaloneVM (owner 2026-12-14: «check what linux does and do the same»). The updates PROXY is the template's
+  # (on Linux the updates-proxy-setup service runs on templates only); the UPDATER is every updateable qube's. With its own
+  # internet this qube runs this same pass over its own route - dom0's qubes-vm-update drives it as it drives a Linux
+  # StandaloneVM's package manager. Without one it has no update source: nothing is offered, nothing runs, and a pass dom0
+  # started reads as "no updates" (wu-update.ps1), never an error. Until 2026-12-14 this skipped the whole updater on every
+  # StandaloneVM, and dom0 was told "update did not complete" (STANDALONEUPDATEREPORTSERROR).
   if (-not $selfUpdating) {
-    Log 'StandaloneVM, offline - the qubes proxy updater is template-only and never runs here; this VM must update itself. Doing nothing.'
+    Log 'StandaloneVM without internet - no update source, so nothing is offered and nothing is installed (the updates proxy is the template''s)'
+    $script:St.phase='skipped-standalone'; Save
+    exit 0
   }
-  $script:St.phase='skipped-standalone'; Save
-  exit 0
+  $script:Direct = $true
+  $Px = @{}
+  Log 'StandaloneVM with direct internet - this pass updates it over its own route: no updates proxy, no relay'
 } else {
   # The hint (-Action hint, above the status object) counts Windows' own scan result against what the template's last pass
   # recorded satisfied and without a route. This qube started with that record in its status file and this pass has just
@@ -3340,8 +3354,11 @@ if ($vmClassLive -eq 'TemplateVM') {
   exit 0
 }
 try {
-  $script:St.phase='ensure-proxy'; Save; Ensure-Proxy
-  $script:St.phase='sync-revocation'; Save; Sync-Revocation
+  if (-not $script:Direct) {
+    $script:St.phase='ensure-proxy'; Save; Ensure-Proxy
+    # Through the relay CryptoAPI fetches no revocation data, so it is fetched here; on its own route Windows fetches it itself.
+    $script:St.phase='sync-revocation'; Save; Sync-Revocation
+  }
   $script:St.phase='scan'; Save
   Log ("WUBUSY at the start of this pass's Windows Update work: " + (Get-WuBusyState))
   # A LOSSY PASS MUST NEVER BE REPORTED AS "NOTHING TO UPDATE".
@@ -3362,6 +3379,7 @@ try {
   # threw - a check that could not fail, and therefore was not a check. The caller now treats an
   # unknown answer as suspect instead of as a clean bill of health.
   function Get-RelayGiveUps([long]$fromOffset) {
+    if ($script:Direct) { return 0 }   # no relay in this pass's path: there is nothing that could give a fetch up
     if (-not $script:RelayLogPath -or -not (Test-Path $script:RelayLogPath)) { return -1 }
     try {
       $fs = [IO.File]::Open($script:RelayLogPath, 'Open', 'Read', 'ReadWrite')
@@ -4167,7 +4185,7 @@ try {
     if ($stackText) { foreach($l in ($stackText -split "`n" | Select-Object -First 4)) { Log ("ERROR-STACK " + $l.Trim()) } }
   } catch { }
   $msg = $script:ErrMsg
-  $probeResult = if ($msg -match '8024402C') { Test-ProxyServesWu } else { '' }
+  $probeResult = if ($msg -match '8024402C' -and -not $script:Direct) { Test-ProxyServesWu } else { '' }
 # ---- WU-DIAGNOSE-REASON-BEGIN
   # GUARD:reasonmeasured - the decision half. 0x8024402C is WU_E_PT_WINHTTP_NAME_NOT_RESOLVED, and
   # on a routeless guest it has TWO very different causes that dom0 must not be left to guess
@@ -4178,7 +4196,14 @@ try {
   # quarter of an hour; Jev graded a fixed-delay claim at 0.25, so the text says it clears by
   # itself and stops there. And no retry happens here: the next pass searches normally, which is
   # the reporting model, not a loop that hides the state from dom0.
-  if ($msg -match '8024402C') {
+  if ($script:Direct -and $msg -match '8024402C') {
+    # A StandaloneVM on its own route: no updates proxy is involved, so the proxy diagnosis and its restart remedy do not apply.
+    $script:St.error = ("Windows Update failed with 0x8024402C - it could not resolve its service-registration host over this " +
+      "qube's own network (a StandaloneVM updates without the updates proxy). Nothing was searched and no update state was " +
+      "reported to dom0")
+    Save
+    Log $script:St.error
+  } elseif ($msg -match '8024402C') {
     if ($probeResult -match '^reachable status=(\d+)') {
       $httpStatus = $matches[1]
       # ---- WU-PROXYSTATE-REMEDY-BEGIN

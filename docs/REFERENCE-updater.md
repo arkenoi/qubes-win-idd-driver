@@ -871,9 +871,10 @@ a relay IT started and adopted nothing; U5 a COUNT reached dom0; U6 no pass died
 connections"; U7 the subject IS the reporter's recorded environment.
 
 **The base is GWeck's sealed German 25H2 TemplateVM** (`win11de-qwt`), and that is not
-interchangeable with an English image: the proxied updater serves TemplateVMs only — a StandaloneVM
-answers *"the qubes proxy updater is template-only and never runs here"* and does nothing (measured
-on `win11r-relayval`, 2026-10-22) — and every gate therefore reads OUR OWN log lines or a number,
+interchangeable with an English image: the updates proxy serves TemplateVMs only — a StandaloneVM
+updates over its own netvm, or, without one, has no update source and tells dom0 "no updates available"
+(as a Linux StandaloneVM; owner 2026-12-14; until then it skipped the whole updater, measured on
+`win11r-relayval`, 2026-10-22) — and every gate therefore reads OUR OWN log lines or a number,
 never a Windows string, because Windows speaks German there.
 
 **What stays with the OLD gate, deliberately.** Installing an update, reboot accounting, oscillation,
