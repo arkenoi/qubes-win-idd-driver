@@ -1720,6 +1720,60 @@
    "status": "expected",
    "max_per_boot": 5,
    "reason": "HARNESS STIMULUS, not the user path. mgmt/harness/p5-run.sh SG9 runs core-agent get-appmenus.ps1 inside a `qtest pushrun` script, whose children run as SYSTEM; SYSTEM's profile has no StartMenu folder, so Sweep('StartMenu') (~335) warns and the call lists 41 entries / 4 store apps. Every call made as dom0 makes it (dom0-callers-check, qvm-sync in the cells, run as the user) listed 79 / 33 on Win11, 86 / 32 on Win10, with no warning (acceptance 47458565156). Seen x5 in one boot of its failproof run 1, one per SG9 run - the ceiling, so a user-path occurrence above it still surfaces. Jev 2026-12-06 harness_stimulus_baseline 0.95."
+  },
+  {
+   "regex": "^agent\\|W\\|[^|]*keyboard layout: group .*not delivered to the foreground window",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "L1 :77 the switch could not be posted to the foreground window. NEVER OBSERVED, AND DELIBERATELY NOT SILENCED. agent gui-agent/kbdlayout.c (40d5e74, 0fddba5; dom0 keyboard-layout following, new in 4.3.50.1767): pre-accounted after the census refused cell 2 of run 49189255667 at minute 0. Jev per line: unsettled led 0.64-0.67 at confidence 0.52-0.56, UNDER THE FLOOR - not a Jev verdict; unsettled chosen because it silences nothing."
+  },
+  {
+   "regex": "^agent\\|W\\|[^|]*keyboard layout: .* value of .* bytes is too long",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "L2 :129 dom0 value too long. NEVER OBSERVED, AND DELIBERATELY NOT SILENCED. agent gui-agent/kbdlayout.c (40d5e74, 0fddba5; dom0 keyboard-layout following, new in 4.3.50.1767): pre-accounted after the census refused cell 2 of run 49189255667 at minute 0. Jev per line: unsettled led 0.64-0.67 at confidence 0.52-0.56, UNDER THE FLOOR - not a Jev verdict; unsettled chosen because it silences nothing."
+  },
+  {
+   "regex": "^agent\\|W\\|[^|]*keyboard layout: .* value .* names no layout",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "L3 :141 dom0 value names no layout. NEVER OBSERVED, AND DELIBERATELY NOT SILENCED. agent gui-agent/kbdlayout.c (40d5e74, 0fddba5; dom0 keyboard-layout following, new in 4.3.50.1767): pre-accounted after the census refused cell 2 of run 49189255667 at minute 0. Jev per line: unsettled led 0.64-0.67 at confidence 0.52-0.56, UNDER THE FLOOR - not a Jev verdict; unsettled chosen because it silences nothing."
+  },
+  {
+   "regex": "^agent\\|W\\|[^|]*keyboard layout: dom0 group .* has no Windows equivalent here",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "L4 :152 an XKB layout with no Windows mapping. NEVER OBSERVED, AND DELIBERATELY NOT SILENCED. agent gui-agent/kbdlayout.c (40d5e74, 0fddba5; dom0 keyboard-layout following, new in 4.3.50.1767): pre-accounted after the census refused cell 2 of run 49189255667 at minute 0. Jev per line: unsettled led 0.64-0.67 at confidence 0.52-0.56, UNDER THE FLOOR - not a Jev verdict; unsettled chosen because it silences nothing."
+  },
+  {
+   "regex": "^agent\\|W\\|[^|]*keyboard layout: LoadKeyboardLayout\\(",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "L5 :158 LoadKeyboardLayout failed. NEVER OBSERVED, AND DELIBERATELY NOT SILENCED. agent gui-agent/kbdlayout.c (40d5e74, 0fddba5; dom0 keyboard-layout following, new in 4.3.50.1767): pre-accounted after the census refused cell 2 of run 49189255667 at minute 0. Jev per line: unsettled led 0.64-0.67 at confidence 0.52-0.56, UNDER THE FLOOR - not a Jev verdict; unsettled chosen because it silences nothing."
+  },
+  {
+   "regex": "^agent\\|W\\|[^|]*keyboard layout: qdb_open failed - dom0.s layout is not followed until qubesdb answers",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "L6 :214 qdb_open failed, retried with backoff. NEVER OBSERVED, AND DELIBERATELY NOT SILENCED. agent gui-agent/kbdlayout.c (40d5e74, 0fddba5; dom0 keyboard-layout following, new in 4.3.50.1767): pre-accounted after the census refused cell 2 of run 49189255667 at minute 0. Jev per line: unsettled led 0.64-0.67 at confidence 0.52-0.56, UNDER THE FLOOR - not a Jev verdict; unsettled chosen because it silences nothing. A qubesdb reconnect (the shape of workarea.c WaWatchThread, whose twin rows are unsettled): whether a mid-run qubesdb loss must go to QubesDbFatal instead is the owner's call (findings QUBESDBFATALNOTICEUNBUILT)."
+  },
+  {
+   "regex": "^agent\\|W\\|[^|]*keyboard layout: qdb_watch\\(.*\\) failed - layout changes in dom0 are not followed until reconnect",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "L7 :236 qdb_watch failed. NEVER OBSERVED, AND DELIBERATELY NOT SILENCED. agent gui-agent/kbdlayout.c (40d5e74, 0fddba5; dom0 keyboard-layout following, new in 4.3.50.1767): pre-accounted after the census refused cell 2 of run 49189255667 at minute 0. Jev per line: unsettled led 0.64-0.67 at confidence 0.52-0.56, UNDER THE FLOOR - not a Jev verdict; unsettled chosen because it silences nothing. A qubesdb reconnect (the shape of workarea.c WaWatchThread, whose twin rows are unsettled): whether a mid-run qubesdb loss must go to QubesDbFatal instead is the owner's call (findings QUBESDBFATALNOTICEUNBUILT)."
+  },
+  {
+   "regex": "^agent\\|W\\|[^|]*keyboard layout: qubesdb connection lost, reconnecting in ",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "L8 :240 the watch ended, reconnecting. NEVER OBSERVED, AND DELIBERATELY NOT SILENCED. agent gui-agent/kbdlayout.c (40d5e74, 0fddba5; dom0 keyboard-layout following, new in 4.3.50.1767): pre-accounted after the census refused cell 2 of run 49189255667 at minute 0. Jev per line: unsettled led 0.64-0.67 at confidence 0.52-0.56, UNDER THE FLOOR - not a Jev verdict; unsettled chosen because it silences nothing. A qubesdb reconnect (the shape of workarea.c WaWatchThread, whose twin rows are unsettled): whether a mid-run qubesdb loss must go to QubesDbFatal instead is the owner's call (findings QUBESDBFATALNOTICEUNBUILT)."
+  },
+  {
+   "regex": "^agent\\|W\\|[^|]*keyboard layout: CreateThread failed \\(",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "L9 :252 the watch thread could not start. NEVER OBSERVED, AND DELIBERATELY NOT SILENCED. agent gui-agent/kbdlayout.c (40d5e74, 0fddba5; dom0 keyboard-layout following, new in 4.3.50.1767): pre-accounted after the census refused cell 2 of run 49189255667 at minute 0. Jev per line: unsettled led 0.64-0.67 at confidence 0.52-0.56, UNDER THE FLOOR - not a Jev verdict; unsettled chosen because it silences nothing."
   }
  ],
  "signatures": {
