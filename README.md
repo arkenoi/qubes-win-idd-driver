@@ -157,12 +157,6 @@ qwt-ng office-status win11
     a qube you throw away and rebuild, never for one you keep. Its first boot sits a long time at "This might take
     a few minutes" (about 25 minutes, measured once), and `create` reports its strip as `partial`: one Feature on
     Demand cannot be removed from the cut store, by design.
-* **If the install freezes on the desktop.** A guest can freeze during the QWT install, a minute or two after one
-  of its restarts: the Windows desktop (with "Test Mode" in the corner) stays up, and its taskbar clock stops.
-  When the guest has used almost no CPU for 10 minutes, `create` stops and says so, leaving the qube as it is. A freeze that
-  keeps one CPU busy is not detected that way; for that one `create` waits until `--timeout`. In either case:
-  `qvm-kill <vm>`, `qvm-remove <vm>`, and run the same `create` again (the media is cached). If the taskbar clock has
-  not moved for 15 minutes and `create` is still waiting, stop it with Ctrl-C first. This is not the long "This might take a few minutes" screen before the first sign-in, which is normal - leave that alone.
 * **Or your own files.** `--iso` and `--office-image` take files from dom0 or from another qube (`qube:/path`,
   looped there, read-only, never copied into dom0). An `--iso` is installed as it is: a flavor is made only from
   the media `create` fetches, so a core ISO passed with `--iso` is not marked non-updatable. An ISO built with
@@ -710,7 +704,7 @@ deliberately differs from the Linux script are in [docs/BIND-DIRS.md](docs/BIND-
   the path is entirely QEMU-side. Nothing here changes that, and there is no PV audio driver
   in Xen's Windows family to move to.
 - **An intermittent guest stall** can still happen in a qube's first minutes: QEMU in the qube's stub domain stops answering
-  the guest's requests, which Windows Tools cannot fix. 4.3.34 removes the install window where the recorded install stalls
+  the guest's requests. 4.3.34 removes the install window where the recorded install stalls
   happened (none in its acceptance), but one is on record in the first start after an install and one on a qube with no
   Windows Tools at all.
 - **A template with both a .NET and a cumulative update to install asks dom0 for a restart

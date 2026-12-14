@@ -39,10 +39,6 @@ GETWIN=$SHARE/get-win-iso.sh; [ -f "$GETWIN" ] || GETWIN=$HERE/../../tools/get-w
 T11=$SHARE/tiny11sc; [ -d "$T11" ] || T11=$HERE/../../mgmt/tiny11sc   # the sc/core builder, installed or in the tree
 MEDIA=${XDG_CACHE_HOME:-$HOME/.cache}/qwt-ng/media
 QWT_ISO_DEFAULT=/usr/lib/qubes/qubes-windows-tools.iso
-# create's frozen-guest exit: under this many tenths of a CPU second gained in 10 min is a freeze. Frozen (win11r-sc4):
-# 0.0 s over 10 s. Healthy: >= 290 s per 10 min on a just-installed sc guest at its desktop, 37-59 s per 75 s on a full
-# one 1-5 min after boot. Not a knob: a constant.
-FREEZE_GAIN=10
 # Where this runs: dom0, or (to test it) a qube allowed to drive the Admin API. A file without a holder is held here.
 if [ -f /var/lib/qubes/qubes.xml ]; then SELF=dom0; else SELF=$(qubesdb-read /name 2>/dev/null) || SELF=dom0; fi
 
@@ -224,22 +220,6 @@ media_room() {   # media_room <GiB in dom0> <GiB elsewhere> - refuse a download 
     local free; free=$(df -P -k "$MEDIA" | awk 'NR==2 {print int($4 / 1048576)}')
     [ "${free:-0}" -ge "$need" ] || die "$MEDIA has ${free:-0} GiB free; this download needs $need GiB (give --iso / --office-image instead, or make room)"
 }
-cpu_tenths() {   # cpu_tenths <qube> - the CPU time Xen has given its vCPUs, in tenths of a second; empty if unreadable
-    # Read by Xen, never asked of the guest: a frozen guest answers nothing. ONE counter, two spellings: dom0 reads
-    # `xl list` Time(s) (sudo, as losetup), accepted only as N.N; a qube driving the Admin API reads admin.vm.Stats
-    # cpu_time, the same total in ms (measured: its gain per 3 s / 30 = cpu_usage_raw), with an empty PIPE on stdin -
-    # with </dev/null the stream gave nothing in 15 s (win11de-uc). So the rig runs the comparison dom0 runs.
-    local v
-    if [ "$SELF" = dom0 ]; then
-        v=$(sudo -n xl list "$1" 2>/dev/null | awk 'NR==2 {print $6}')
-        [[ "$v" =~ ^[0-9]+\.[0-9]$ ]] && echo $(( 10#${v/./} ))   # base 10: "0.8" -> 08 is not octal
-    else
-        # The stream never ends; its first record comes at once, and the pipe returns when timeout cuts it (5 s).
-        v=$(printf '' | timeout 5 qrexec-client-vm "$1" admin.vm.Stats 2>/dev/null | tr '\0' '\n' \
-            | awk '/^cpu_time$/ {getline v; print v; exit}')
-        [[ "$v" =~ ^[0-9]+$ ]] && echo $(( v / 100 ))
-    fi
-}
 install_result() {   # ok | pending | <error>, from the last "=== RESULT ===" line of C:\qwt-improved-install.log
     # Stage 1 ends in an ok RESULT too, and the qube then continues in stage 2: only an ok stage-2 RESULT is done.
     local line
@@ -396,13 +376,12 @@ cmd_create() {
     # The wait has three exits: done (QWT answers and its stage-2 RESULT is ok); terminal (the stick or a RESULT
     # says the installer failed, or more halts than an install has stages); the deadline. Each power-off is a
     # Setup or installer stage: start again, without the CD.
-    local t0 now st halts=0 m r cdfree=0 peek strip="" c cpu="" cpu_t=0 cpuoff=0
+    local t0 now st halts=0 m r cdfree=0 peek strip=""
     t0=$(date +%s); peek=$t0
     while :; do
         sleep 20; now=$(date +%s)
         st=$(state "$vm")
         if [ "$cdfree" = 0 ] && [ "$st" = Halted ]; then holder_unloop "$cd"; cdfree=1; fi
-        [ "$st" = Running ] || cpu=""
         case "$st" in
             Halted)
                 # What the guest wrote onto the stick is read in a fresh disposable; only its MARK/LOG/STRIP/SETUP lines
@@ -432,20 +411,6 @@ cmd_create() {
                 timeout 90 qvm-start "$vm" >/dev/null 2>&1 || say "qvm-start did not finish cleanly; the next poll decides"
                 ;;
             Running)
-                # A FROZEN GUEST ENDS THE WAIT (QWTNGINSTALLFREEZE). win11r-sc4 froze in QWT stage 2 and this loop sat
-                # out --timeout; its frames stood still 18 min, and Xen showed both vCPUs gaining 0.0 s between two
-                # `xl vcpu-list` 10 s apart (xentop: 0.0% over 5 s). A guest whose vCPUs gain under FREEZE_GAIN tenths
-                # of a second in 10 min will never finish: said, and the qube left as it is - never killed. A freeze
-                # that SPINS one vCPU keeps gaining and is still caught only by --timeout. That a real freeze stays
-                # under the threshold for 10 min is NOT measured (sc4's Xen evidence spans 10 s).
-                c=$(cpu_tenths "$vm")
-                if [ -z "$c" ]; then
-                    [ "$cpuoff" = 1 ] || say "cannot read $vm's CPU time: a frozen install is caught only by --timeout"
-                    cpuoff=1; cpu=""
-                elif [ -z "$cpu" ] || [ "$c" -lt "$cpu" ] || [ $(( c - cpu )) -ge "$FREEZE_GAIN" ]; then cpu=$c; cpu_t=$now
-                elif [ $(( now - cpu_t )) -ge 600 ]; then
-                    die "$vm has used $(( (c - cpu) / 10 )).$(( (c - cpu) % 10 )) s of CPU in $(( (now - cpu_t) / 60 )) min: it froze and will not finish (a known install-time stall). Look at its window, then qvm-kill $vm, qvm-remove $vm and run qwt-ng create again"
-                fi
                 # ONE qrexec call per poll: an install_result answer already proves the guest is alive, and every call
                 # is a vchan opened and closed while the guest's session is starting (owner 2026-11-17: combine vchan
                 # load whenever possible). An unreachable guest reads as pending, as before.
