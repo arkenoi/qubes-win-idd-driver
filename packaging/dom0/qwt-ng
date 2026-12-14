@@ -200,7 +200,7 @@ fetch_run() {   # fetch_run <mode> <dom0 file> <arg>... - fetch.sh's stdout beco
     local mode=$1 out=$2 in rc dvm tpl; shift 2
     STICK_IN=$(mktemp -d) || die mktemp; in=$STICK_IN
     printf '%s\n' "$@" > "$in/args" && cp "$FETCHSH" "$in/fetch.sh" && cp "$SHARE/office-stage.sh" "$in/office-stage.sh" \
-        && cp "$GETWIN" "$in/get-win-iso.sh" && cp "$SHARE/microsoft-root-ca-2011.pem" "$in/" && mkdir "$in/tiny11sc" \
+        && cp "$GETWIN" "$in/get-win-iso.sh" && mkdir "$in/tiny11sc" \
         && cp -r "$T11/build-tiny11sc.sh" "$T11/reg" "$T11/guest" "$in/tiny11sc/" || die "could not stage the download inputs"
     mkdir -p "$MEDIA" || die "mkdir $MEDIA"; rm -f "$out.part"
     if [ "$SELF" != dom0 ]; then   # a qube driving the Admin API (a test): right here, as this user
