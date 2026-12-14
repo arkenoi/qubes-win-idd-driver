@@ -11,7 +11,8 @@
 #   purge-rollback.ps1            start it in a SYSTEM task (refused while a servicing restart is pending)
 #   purge-rollback.ps1 -Status    one RESULT line: RUNNING, DONE or FAILED, with each step's exit code
 # MEASURED 2026-12-15 on a clone of the retail 26300 QWT golden: Disk Cleanup removed C:\Windows.old as SYSTEM in the
-# task, every step rc 0 (step 1 1168), 2 min 20 s in all. NOT MEASURED: a large Windows.old after a real feature
+# task, every step rc 0 (step 1 1168), 2 min 20 s in all; on a second clone -Status answered RUNNING on the live task,
+# and a shutdown mid-run made the next -Status FAILED interrupted, the one after REFUSE no result. NOT MEASURED: a large Windows.old after a real feature
 # update, ResetBase on a template with months of updates, and whether step 4 returns blocks through the PV disk.
 param([switch]$Status)
 $ErrorActionPreference = 'Stop'

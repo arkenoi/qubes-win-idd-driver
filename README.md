@@ -185,9 +185,11 @@ qwt-ng purge-rollback win11               # after Windows moved to its next rele
   handlers) and every superseded component (`DISM /StartComponentCleanup /ResetBase`), then retrims C:. On Qubes the
   way back is the root volume's earlier revisions (`qvm-volume revert`), so none of it is needed. Installed updates
   can no longer be uninstalled inside Windows afterwards. It is refused while Windows still owes a restart; shut the
-  qube down afterwards to keep the result (a template's AppVMs get it at their next start). Measured once, on a clone
-  of a retail 26300 golden: `Windows.old` removed, 2 min 20 s. Not measured yet: after a real feature update, and
-  whether the retrim hands blocks back to dom0's pool. The updater does not run it by itself yet.
+  qube down afterwards to keep the result (a template's AppVMs get it at their next start). Measured on clones of a
+  retail 26300 golden (2026-12-15): its nearly empty `Windows.old` removed in 2 min 20 s and 2 min 12 s, which freed
+  no space (-29 and -7 MB: that golden held nothing to free); a purge cut off by a shutdown answers `FAILED
+  interrupted` and can be started again. Not measured yet: after a real feature update, and whether the retrim
+  hands blocks back to dom0's pool. The updater does not run it by itself yet.
 * **Defender.** `--nodefender` (or `install.cmd /nodefender` by hand) switches Microsoft Defender's real-time
   protection off and checks that it is off. Windows refuses this while Tamper Protection is on, which is the
   default on retail Windows 11: the installer then stops before changing anything and says so. With Defender
