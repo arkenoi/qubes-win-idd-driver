@@ -514,8 +514,10 @@ function Start-QwtWatch {
                                               ([System.IO.FileShare]::ReadWrite -bor [System.IO.FileShare]::Delete))
         try { $buf = New-Object byte[] ([int]$fs.Length); [void]$fs.Read($buf, 0, $buf.Length) } finally { $fs.Dispose() }
         $t = [Text.Encoding]::UTF8.GetString($buf)
-        $i = $t.LastIndexOf('=== RESULT ===')
-        if ($i -ge 0) { $j = $t.IndexOf("`n", $i); if ($j -ge 0) { $S.Offset = [long][Text.Encoding]::UTF8.GetByteCount($t.Substring(0, $j + 1)) } }
+        # At a line's start only, as the watcher matches it: a child script's trailer (autologon, notifications ...)
+        # is logged too, behind Write-Log's timestamp, in the middle of a stage.
+        $i = $t.LastIndexOf("`n=== RESULT === ")
+        if ($i -ge 0) { $j = $t.IndexOf("`n", $i + 1); if ($j -ge 0) { $S.Offset = [long][Text.Encoding]::UTF8.GetByteCount($t.Substring(0, $j + 1)) } }
     } catch { $S.Offset = 0L }
     Invoke-QwtLogLines @(Read-QwtLogTail)
     $S.Result = $null
