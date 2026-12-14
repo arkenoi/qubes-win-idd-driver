@@ -9,8 +9,9 @@
 # libxkbcommon with the real modifiers; dead keys compared by accent. Each variant gets the Windows layout with the
 # fewest differing letter keys, then symbol keys, then AltGr keys; equal tables go to the variant's own language.
 # Classes: E exact, B base equal (AltGr extras differ), L letters equal (symbol keys differ), C close (1-8 letter keys
-# differ, Jev 2026-12-14 0.76: map to the nearest, the keys listed). More than 8: no Windows equivalent - listed in
-# the header, not mapped (Jev 0.99: they need generated Windows layouts).
+# differ; mapped to the nearest, the keys listed - NOT a Jev verdict: 0.76 was given a per-key-and-level count, 0.68
+# on the per-key one, under the floor; kept on the owner's «map them all»). More than 8: no Windows equivalent -
+# listed in the header, not mapped (Jev 0.97: they need generated Windows layouts).
 # Never a target: a Windows layout of Japanese, Korean or Chinese, whose id brings an input method («no guest-specific
 # input methods», owner 2026-12-13); nor are XKB's jp, kr and cn layouts mapped.
 import ctypes, ctypes.util, glob, json, locale, os, re, sys, unicodedata

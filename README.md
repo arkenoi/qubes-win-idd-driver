@@ -711,8 +711,8 @@ deliberately differs from the Linux script are in [docs/BIND-DIRS.md](docs/BIND-
 - **A guest can stop answering during or right after an install** (NOT FIXED). On record:
   - 2026-11-25, build 4.3.47.1498, Windows 10 same-version reinstall in acceptance: vCPU0 held in Xen after a
     successful grant unmap, in the close of a completed qrexec call; the guest never answered again.
-  - 2026-12-12, 4.3.50 `qwt-ng create`, 1 of 9 creates: the guest stopped a few minutes into QWT's stage-2 boot
-    (desktop up, clock stopped). Its cause is not found.
+  - 2026-12-12 and 2026-12-14, 4.3.50 `qwt-ng create`, 2 of 10 creates on the test rig: the guest stopped a few
+    minutes into a Windows Setup boot after the desktop came up (desktop shown, clock stopped). Its cause is not found.
 
   An earlier version of this line said 4.3.34 removed the install window where install stalls happened. That is
   withdrawn: both records above are later.
