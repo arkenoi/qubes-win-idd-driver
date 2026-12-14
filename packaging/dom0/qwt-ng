@@ -85,7 +85,7 @@ holder_unloop() {   # holder_unloop holder:loopN
 # ---- talking to Windows ----------------------------------------------------------------------------------------
 guest_vmshell() {   # guest_vmshell <qube> <cmd.exe line> - qubes.VMShell feeds cmd.exe its stdin; runs as SYSTEM
     # dom0's qvm-run sends the qube's default_user unless told otherwise, and the guest then runs the command on the
-    # signed-in account's UAC-limited token: Register-ScheduledTask as SYSTEM failed 0x80070005 in dom0 (2026-12-14).
+    # signed-in account with UAC-limited rights, and Register-ScheduledTask as SYSTEM failed 0x80070005 in dom0 (2026-12-14).
     # So dom0 asks for SYSTEM by name. A qube cannot name a user (qubesadmin refuses); its calls arrive as SYSTEM.
     local u=(); [ "$SELF" = dom0 ] && u=(-u SYSTEM)
     printf '%s\r\nexit\r\n' "$2" | timeout 900 qvm-run -q --pass-io --no-gui --no-autostart "${u[@]}" --service "$1" qubes.VMShell 2>/dev/null
