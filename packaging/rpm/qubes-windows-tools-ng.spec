@@ -47,6 +47,8 @@ Source9:        office-stage.sh
 Source10:       stick.sh
 Source11:       fetch.sh
 Source12:       get-win-iso.sh
+# fetch.sh office-cid verifies Microsoft's activation service against this root only (not in Linux CA stores)
+Source14:       microsoft-root-ca-2011.pem
 # The tiny11sc builder for qwt-ng's sc/core flavors: build-tiny11sc.sh, reg/, guest/ (mgmt/tiny11sc).
 Source13:       tiny11sc.tar
 
@@ -100,6 +102,7 @@ install -m 0755 %{SOURCE9} %{buildroot}%{qwtng_share}/office-stage.sh
 install -m 0644 %{SOURCE10} %{buildroot}%{qwtng_share}/stick.sh
 install -m 0644 %{SOURCE11} %{buildroot}%{qwtng_share}/fetch.sh
 install -m 0644 %{SOURCE12} %{buildroot}%{qwtng_share}/get-win-iso.sh
+install -m 0644 %{SOURCE14} %{buildroot}%{qwtng_share}/microsoft-root-ca-2011.pem
 tar -C %{buildroot}%{qwtng_share} --no-same-owner -xf %{SOURCE13}
 
 install -d -m 0755 %{buildroot}%{_docdir}/%{name}
@@ -121,6 +124,7 @@ install -m 0644 %{SOURCE2} %{buildroot}%{_docdir}/%{name}/README-qvm-create-wind
 %{qwtng_share}/stick.sh
 %{qwtng_share}/fetch.sh
 %{qwtng_share}/get-win-iso.sh
+%{qwtng_share}/microsoft-root-ca-2011.pem
 %{qwtng_share}/tiny11sc
 %doc %{_docdir}/%{name}/README-qvm-create-windows-qube.md
 

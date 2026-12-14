@@ -7,8 +7,8 @@
 #   qwt-ng office-install <qube> <[holder:]image> [--product ID] [--language ll-cc]
 #   qwt-ng office-activate <qube> <key> | --key-file <dom0 file>  install a MAK; prints the INSTALLATION ID
 #   qwt-ng office-confirm <qube> <last5>                  type Microsoft's CONFIRMATION ID: Office activates offline
-#   qwt-ng office-activate-online <qube> [--netvm <qube>] [--partial <last5>]   or activate the installed key online;
-#                                                       --netvm: that netvm for this call only, the old one put back
+#   qwt-ng office-activate-online <qube> [--partial <last5>]   or activate the installed key online, the qube itself
+#                                                       offline: a temporary qube fetches the confirmation ID
 #   qwt-ng office-status <qube>
 #
 # [holder:]path - a file in dom0 (/path), or a file in another qube (holder:/path; it is looped THERE, read-only,
@@ -134,7 +134,7 @@ try { & \$s$psargs; \$rc=\$LASTEXITCODE } catch { 'RESULT FAILED ' + \$_.FullyQu
 Remove-Item -LiteralPath \$s -Force -EA SilentlyContinue; if (\$k) { Remove-Item -LiteralPath \$k -Force -EA SilentlyContinue }"
     enc=$(printf '%s' "$wrap" | iconv -f UTF-8 -t UTF-16LE | base64 -w0)
     guest_vmshell "$vm" "powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand $enc" \
-        | tr -d '\r' | grep -aE '^(RESULT|IID|LIC|STATUS|LOG|staged|setup\.exe|task) ' | clean
+        | tr -d '\r' | grep -aE '^(RESULT|IID|EPID|LIC|STATUS|LOG|staged|setup\.exe|task) ' | clean
 }
 
 # ---- create ----------------------------------------------------------------------------------------------------
@@ -200,7 +200,7 @@ fetch_run() {   # fetch_run <mode> <dom0 file> <arg>... - fetch.sh's stdout beco
     local mode=$1 out=$2 in rc dvm tpl; shift 2
     STICK_IN=$(mktemp -d) || die mktemp; in=$STICK_IN
     printf '%s\n' "$@" > "$in/args" && cp "$FETCHSH" "$in/fetch.sh" && cp "$SHARE/office-stage.sh" "$in/office-stage.sh" \
-        && cp "$GETWIN" "$in/get-win-iso.sh" && mkdir "$in/tiny11sc" \
+        && cp "$GETWIN" "$in/get-win-iso.sh" && cp "$SHARE/microsoft-root-ca-2011.pem" "$in/" && mkdir "$in/tiny11sc" \
         && cp -r "$T11/build-tiny11sc.sh" "$T11/reg" "$T11/guest" "$in/tiny11sc/" || die "could not stage the download inputs"
     mkdir -p "$MEDIA" || die "mkdir $MEDIA"; rm -f "$out.part"
     if [ "$SELF" != dom0 ]; then   # a qube driving the Admin API (a test): right here, as this user
@@ -573,59 +573,40 @@ cmd_office_confirm() {
         *) die "$(printf '%s\n' "$out" | grep -m1 '^RESULT ' || echo 'no answer from the guest')" ;;
     esac
 }
-# office-activate-online (owner 2026-12-14: «fuck no, make a command»): the MAK office-activate installed, activated over
-# the network. With --netvm the qube gets that netvm for the call only: it is set while the qube is off (Windows takes
-# its address at boot), and on every exit the qube is shut down and its old netvm put back.
-ONLINE_VM="" ONLINE_OLD="" ONLINE_DEF=""
-online_netvm_restore() {
-    [ -n "$ONLINE_VM" ] || return 0
-    local vm=$ONLINE_VM; ONLINE_VM=""
-    say "shutting $vm down to put its netvm back"
-    qvm-shutdown "$vm" >/dev/null 2>&1
-    for _ in $(seq 1 60); do [ "$(state "$vm")" = Halted ] && break; sleep 10; done
-    [ "$(state "$vm")" = Halted ] || { say "$vm did not shut down in 10 min: its netvm is still the temporary one - put it back with qvm-prefs $vm netvm '$ONLINE_OLD'"; return 1; }
-    if [ "$ONLINE_DEF" = D ]; then qvm-prefs -D "$vm" netvm; else qvm-prefs "$vm" netvm "$ONLINE_OLD"; fi \
-        || { say "could not put $vm's netvm back: qvm-prefs $vm netvm '$ONLINE_OLD'"; return 1; }
-    say "$vm is shut down, netvm back to ${ONLINE_OLD:-none}"
-}
+# office-activate-online (owner 2026-12-14: «make a command», «you should do it with relay», «implement it now»): MAK
+# PROXY ACTIVATION. The Windows qube - a template too - never gets a network: it prints its installation ID and extended
+# product ID, a temporary networked qube (fetch.sh office-cid, the download qube) trades them with Microsoft's
+# BatchActivation service for a confirmation ID, and the qube deposits that offline, as office-confirm does.
 cmd_office_activate_online() {
-    local vm=${1:-} netvm="" partial="" old out
-    local use="usage: $PROG office-activate-online <qube> [--netvm <qube>] [--partial <last 5 of the key>]"
+    local vm=${1:-} partial="" out iid epid last5 cidf cid
+    local use="usage: $PROG office-activate-online <qube> [--partial <last 5 of the key>]"
     [ -n "$vm" ] || die "$use"; shift
-    while [ $# -gt 0 ]; do case "$1" in --netvm) netvm=${2:-}; shift 2 || die "$use" ;; --partial) partial=${2:-}; shift 2 || die "$use" ;;
-        *) die "$use" ;; esac; done
+    while [ $# -gt 0 ]; do case "$1" in --partial) partial=${2:-}; shift 2 || die "$use" ;; *) die "$use" ;; esac; done
     [ -z "$partial" ] || [[ "$partial" =~ ^[A-Z0-9]{5}$ ]] || die "--partial: the key's last 5 characters"
     need_tools iconv=glibc-common
-    # A template never gets a netvm (owner 2026-12-14: «you should do it with relay», «if it is template»). Through the
-    # template relay, online activation was measured BLOCKED as built (docs/PLAN-managed-accounts-and-activation.md,
-    # 2026-12-08): the licensing client fails 0x800704CF before it connects to any proxy. Until that route exists a
-    # template activates offline.
-    [ "$(qvm-prefs "$vm" klass 2>/dev/null)" != TemplateVM ] \
-        || die "$vm is a template: it never gets a netvm, and online activation through its relay does not work yet - use office-activate + office-confirm (offline)"
-    old=$(qvm-prefs "$vm" netvm 2>/dev/null) || die "no qube $vm"
-    if [ -n "$netvm" ] && [ "$netvm" != "$old" ]; then
-        if [ "$(state "$vm")" != Halted ]; then
-            say "shutting $vm down to give it $netvm"
-            qvm-shutdown "$vm" >/dev/null 2>&1
-            for _ in $(seq 1 60); do [ "$(state "$vm")" = Halted ] && break; sleep 10; done
-            [ "$(state "$vm")" = Halted ] || die "$vm did not shut down in 10 min"
-        fi
-        ONLINE_DEF=$(qvm-prefs "$vm" 2>/dev/null | awk '$1 == "netvm" { print $2; exit }')
-        qvm-prefs "$vm" netvm "$netvm" || die "could not give $vm the netvm $netvm"
-        ONLINE_VM=$vm ONLINE_OLD=$old
-        trap online_netvm_restore EXIT; trap 'exit 130' INT TERM
-    elif [ -z "$old" ]; then
-        die "$vm has no netvm: name one for this activation with --netvm <qube>"
-    fi
-    [ "$(state "$vm")" = Running ] || { say "starting $vm"; qvm-start "$vm" || die "qvm-start $vm"; }
-    say "activating Office in $vm online"
+    guest_alive "$vm" || die "$vm does not answer (start it; is Qubes Windows Tools installed?)"
     out=$(guest_run_ps "$vm" "$SHARE/guest/office-activate.ps1" -- -Online ${partial:+-Partial "$partial"})
+    printf '%s\n' "$out" | grep '^LIC' | sed 's/^/  /' >&2
+    case "$(printf '%s\n' "$out" | grep -m1 '^RESULT ')" in
+        "RESULT LICENSED"*) say "Office in $vm is already activated"; return 0 ;;
+        "RESULT IDS"*) ;;
+        *) die "$(printf '%s\n' "$out" | grep -m1 '^RESULT ' || echo 'no answer from the guest')" ;;
+    esac
+    iid=$(printf '%s\n' "$out" | sed -n 's/^IID \([0-9]\{45,72\}\)$/\1/p' | head -1)
+    epid=$(printf '%s\n' "$out" | sed -n 's/^EPID \([A-Za-z0-9.-]\{20,80\}\)$/\1/p' | head -1)
+    last5=$(printf '%s\n' "$out" | sed -n 's/^RESULT IDS partial=\([A-Z0-9]\{5\}\)$/\1/p')
+    [ -n "$iid" ] && [ -n "$epid" ] && [ -n "$last5" ] || die "the guest gave no usable installation ID and product ID"
+    say "asking Microsoft for the confirmation ID, from a temporary networked qube ($vm stays offline)"
+    cidf=$MEDIA/office-cid.$$
+    fetch_run office-cid "$cidf" "$epid" "$iid"
+    cid=$(tr -d '\r\n' < "$cidf"); rm -f "$cidf"
+    [[ "$cid" =~ ^[0-9]{48}$ ]] || die "the activation service's answer is not a 48-digit confirmation ID"
+    out=$(guest_run_ps "$vm" "$SHARE/guest/office-activate.ps1" -- -Partial "$last5" -ConfirmationId "$cid")
     printf '%s\n' "$out" | grep '^LIC' | sed 's/^/  /' >&2
     case "$(printf '%s\n' "$out" | grep -m1 '^RESULT ')" in
         "RESULT LICENSED"*) say "Office in $vm is activated" ;;
         *) die "$(printf '%s\n' "$out" | grep -m1 '^RESULT ' || echo 'no answer from the guest')" ;;
     esac
-    online_netvm_restore; trap - EXIT
 }
 cmd_office_status() {
     local vm=${1:-}; [ -n "$vm" ] || die "usage: $PROG office-status <qube>"

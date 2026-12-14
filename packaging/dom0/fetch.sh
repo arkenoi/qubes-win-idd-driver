@@ -23,6 +23,8 @@
 #   fetch.sh office <args>        args: channel (PerpetualVL2024), language (en-us), arch (x64), version or ''.
 #       An empty version is the channel's latestVersion from Microsoft's Office releases API
 #       (clients.config.office.net/releases/v1.0/OfficeReleases); then office-stage.sh.  Image on stdout.
+#   fetch.sh office-cid <args>    args: extended product ID, installation ID.  The confirmation ID on stdout
+#       (MAK proxy activation through Microsoft's BatchActivation service, the mode's comment below).
 #
 # As root (in the temporary qube) a missing tool is installed with the template's package manager; as a user
 # it is named (exit 3).
@@ -30,7 +32,7 @@ set -uo pipefail
 say() { printf 'fetch: %s\n' "$*" >&2; }
 die() { say "FAIL $*"; exit 1; }
 mode=${1:-}; argf=${2:-}
-[ -f "$argf" ] || die "usage: fetch.sh windows-mct|windows-web|office <argsfile>"
+[ -f "$argf" ] || die "usage: fetch.sh windows-mct|windows-web|office|office-cid <argsfile>"
 mapfile -t A < "$argf"
 HERE=$(cd "$(dirname "$0")" && pwd)
 flavor=regular
@@ -42,6 +44,7 @@ case "$mode" in
     windows-web) tools="curl python3"; dnfp="curl python3" aptp="curl python3" ;;
     office)      tools="curl python3 mformat mmd mcopy cabextract iconv"
                  dnfp="curl python3 mtools cabextract glibc-common" aptp="curl python3 mtools cabextract libc-bin" ;;
+    office-cid)  tools="python3"; dnfp="python3" aptp="python3" ;;
     *) die "unknown mode $mode" ;;
 esac
 # The tiny11sc builder's tools. Packages read from the distributions: Fedora 44 hivex (hivexget) + perl-hivex
@@ -149,5 +152,64 @@ sys.exit("no channel " + sys.argv[1]) if len(v) != 1 or not re.fullmatch(r"16\.0
     fi
     bash "$HERE/office-stage.sh" "$work/office.img" "$chan" "$ver" "$lid" "$arch" >&2 || die "office-stage.sh"
     cat "$work/office.img"
+    ;;
+office-cid)
+    # MAK PROXY ACTIVATION (owner 2026-12-14: «implement it now»): the Windows qube never touches a network. Its
+    # installation ID and extended product ID go to Microsoft's BatchActivation service from HERE, and the
+    # confirmation ID that comes back is deposited offline in the qube. The exchange is not documented by Microsoft;
+    # it is the one VAMT makes, as implemented by ActivationWs (github.com/dadorner-msft/activationws, MIT,
+    # src/web-app/ActivationWs/Services/ActivationService.cs, read 2026-12-14): the request XML encoded UTF-16LE,
+    # sent base64 with an HMAC-SHA256 digest under that file's fixed key, RequestType 1, the CID in ResponseXml.
+    pid=${A[0]:?extended product ID}; iid=${A[1]:?installation ID}
+    [[ "$pid" =~ ^[A-Za-z0-9.-]{20,80}$ ]] || die "not an extended product ID"
+    [[ "$iid" =~ ^[0-9]{45,72}$ ]] || die "not an installation ID"
+    [ -f "$HERE/microsoft-root-ca-2011.pem" ] || die "no microsoft-root-ca-2011.pem beside fetch.sh"
+    python3 -I - "$pid" "$iid" "$HERE/microsoft-root-ca-2011.pem" <<'PY' || die "Microsoft's activation service gave no confirmation ID - its answer is above"
+# intent: send an installation ID and extended product ID to Microsoft's BatchActivation service and print the confirmation ID
+import base64, hashlib, hmac, re, ssl, sys, urllib.request
+import xml.etree.ElementTree as ET
+pid, iid = sys.argv[1], sys.argv[2]
+# The service's chain ends at Microsoft Root Certificate Authority 2011 (serial 3f8bc8b5fc9fb29643b569d66c42e144,
+# Learn "Required trusted root certificates"), which Windows trusts and Linux CA stores do not: that root ONLY.
+TLS = ssl.create_default_context(cafile=sys.argv[3])
+URL = "https://activation.sls.microsoft.com/BatchActivation/BatchActivation.asmx"
+ACTION = "http://www.microsoft.com/BatchActivationService/BatchActivate"
+NS_SVC = "http://www.microsoft.com/BatchActivationService"
+NS_REQ = "http://www.microsoft.com/DRM/SL/BatchActivationRequest/1.0"
+NS_RSP = "http://www.microsoft.com/DRM/SL/BatchActivationResponse/1.0"
+KEY = bytes([254, 49, 152, 117, 251, 72, 132, 134, 156, 243, 241, 206, 153, 168, 144, 100,
+             171, 87, 31, 202, 71, 4, 80, 88, 48, 36, 226, 20, 98, 135, 121, 160]) + bytes(32)
+req = ('<ActivationRequest xmlns="%s"><VersionNumber>2.0</VersionNumber><RequestType>1</RequestType>'
+       '<Requests><Request><PID>%s</PID><IID>%s</IID></Request></Requests></ActivationRequest>' % (NS_REQ, pid, iid))
+raw = req.encode("utf-16-le")
+digest = base64.b64encode(hmac.new(KEY, raw, hashlib.sha256).digest()).decode()
+body = ('<?xml version="1.0" encoding="utf-8"?><soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/" '
+        'xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema"><soap:Body>'
+        '<BatchActivate xmlns="%s"><request><Digest>%s</Digest><RequestXml>%s</RequestXml></request></BatchActivate>'
+        '</soap:Body></soap:Envelope>' % (NS_SVC, digest, base64.b64encode(raw).decode()))
+r = urllib.request.Request(URL, data=body.encode("utf-8"), method="POST",
+                           # the front end refuses Python's default User-Agent with 403 (measured 2026-12-14)
+                           headers={"Content-Type": "text/xml; charset=utf-8", "SOAPAction": ACTION, "User-Agent": "qwt-ng"})
+try:
+    with urllib.request.urlopen(r, timeout=120, context=TLS) as f:
+        resp = f.read(1 << 20)
+except urllib.error.HTTPError as e:   # its body says why; untrusted, so printable ASCII only
+    sys.exit("fetch: FAIL the activation service: HTTP %d %s" % (e.code, re.sub(r"[^ -~]", ".", e.read(600).decode("ascii", "replace"))))
+except Exception as e:
+    sys.exit("fetch: FAIL the activation service: %s" % e)
+x = ET.fromstring(resp).find(".//{%s}ResponseXml" % NS_SVC)
+if x is None or not (x.text or "").strip():
+    sys.exit("fetch: FAIL the activation service's answer holds no ResponseXml")
+inner = ET.fromstring(re.sub(r"^\s*<\?xml[^>]*\?>", "", x.text).encode("utf-8"))
+err = inner.find(".//{%s}ErrorCode" % NS_RSP)
+if err is not None:
+    why = {"0x7F": "the MAK has used all its activations", "0x67": "the key is blocked", "0x68": "the key is invalid",
+           "0x86": "the key is not a MAK", "0x90": "the installation ID was not accepted"}.get(err.text, "")
+    sys.exit("fetch: FAIL Microsoft refused: ErrorCode %s %s" % (err.text, why))
+typ, cid = inner.find(".//{%s}ResponseType" % NS_RSP), inner.find(".//{%s}CID" % NS_RSP)
+if typ is None or typ.text != "1" or cid is None or not re.fullmatch(r"[0-9]{48}", cid.text or ""):
+    sys.exit("fetch: FAIL the activation service's answer holds no 48-digit confirmation ID")
+print(cid.text)
+PY
     ;;
 esac

@@ -117,8 +117,7 @@ qvm-start win11                           # create leaves the qube shut down
 qwt-ng office-activate win11 XXXXX-XXXXX-XXXXX-XXXXX-XXXXX      # installs your MAK, prints the installation ID
 qwt-ng office-activate win11 --key-file /home/user/office-mak.txt   # the same, the key read from a dom0 file
 qwt-ng office-confirm win11 <last 5 characters of the key>   # asks for the confirmation ID, activates offline
-qwt-ng office-activate-online win11 --netvm <netvm>   # or: activates the installed key online, then shuts win11 down
-                                                      # and puts its old netvm back
+qwt-ng office-activate-online win11   # or: online in one step; win11 stays offline (a template works too)
 qwt-ng office-status win11
 ```
 
@@ -173,10 +172,10 @@ qwt-ng office-status win11
   the 25-character key). Either way it reaches the guest as a file, never on a guest command line, and the guest
   deletes it on first read; a key typed on the command line stays in dom0's shell history. Office prints its installation ID; enter it at Microsoft's
   activation service, then run `office-confirm` with the key's last 5 characters and type the 48-digit confirmation ID at its prompt.
-  Or activate online: `office-activate-online <qube> --netvm <netvm>` gives the qube that netvm while it is off,
-  starts it, activates the installed key, then shuts it down and puts the old netvm back. A qube that already has a
-  netvm needs no `--netvm`. A template is refused: it never gets a netvm, and online activation through its updates
-  relay does not work yet, so a template activates offline.
+  Or in one step: `office-activate-online <qube>` reads the installation ID and product ID in the qube, a
+  temporary networked qube trades them with Microsoft's volume activation service for the confirmation ID (the
+  exchange VAMT makes), and the qube deposits it offline. The Windows qube never gets a network, so a template works
+  the same way.
 * **Defender.** `--nodefender` (or `install.cmd /nodefender` by hand) switches Microsoft Defender's real-time
   protection off and checks that it is off. Windows refuses this while Tamper Protection is on, which is the
   default on retail Windows 11: the installer then stops before changing anything and says so. With Defender
