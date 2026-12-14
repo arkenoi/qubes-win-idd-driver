@@ -119,6 +119,7 @@ qwt-ng office-activate win11 --key-file /home/user/office-mak.txt   # the same, 
 qwt-ng office-confirm win11 <last 5 characters of the key>   # asks for the confirmation ID, activates offline
 qwt-ng office-activate-online win11   # or: online in one step; win11 stays offline (a template works too)
 qwt-ng office-status win11
+qwt-ng purge-rollback win11               # after Windows moved to its next release: drop what it keeps to go back
 ```
 
 * **`create`** makes a TemplateVM (or `--class StandaloneVM`), installs Windows with an answer file, then QWT
@@ -131,8 +132,8 @@ qwt-ng office-status win11
   download page, the current build (26300.9457 on 2026-12-14; Microsoft bans an address for a day after a few
   requests, and a language other than English needs `--windows-language`) - or, with `--windows-source mct`, from
   the Media Creation Tool catalog (the file checked against the catalog's SHA-1, rebuilt into an install ISO
-  holding the one edition installed), which is **frozen at 24H2 26100.4349 of June 2025**: Microsoft's 25H2 tool
-  no longer reads that catalog. Until 2026-12-14 the catalog was the default, so a template made with an earlier
+  holding the one edition installed), which is **frozen at 24H2 26100.4349**: read on 2026-12-14, its
+  products.xml is dated 2025-06-08 and lists that build only. Until 2026-12-14 the catalog was the default, so a template made with an earlier
   4.3.50 `create` started on that build - and, with `--office`, Office LTSC 2024 at the
   newest version Microsoft lists, every file checked against Microsoft's published hash. dom0 has no network: the
   download runs in a temporary qube with one, made from your disposable template's template and removed
@@ -179,6 +180,14 @@ qwt-ng office-status win11
   temporary networked qube trades them with Microsoft's volume activation service for the confirmation ID (the
   exchange VAMT makes), and the qube deposits it offline. The Windows qube never gets a network, so a template works
   the same way.
+* **`purge-rollback`** removes what Windows keeps to undo an upgrade: the "go back" rollback (DISM
+  `/Remove-OSUninstall`), `Windows.old` and the setup folders (Disk Cleanup's Previous Installations and setup-file
+  handlers) and every superseded component (`DISM /StartComponentCleanup /ResetBase`), then retrims C:. On Qubes the
+  way back is the root volume's earlier revisions (`qvm-volume revert`), so none of it is needed. Installed updates
+  can no longer be uninstalled inside Windows afterwards. It is refused while Windows still owes a restart; shut the
+  qube down afterwards to keep the result (a template's AppVMs get it at their next start). Measured once, on a clone
+  of a retail 26300 golden: `Windows.old` removed, 2 min 20 s. Not measured yet: after a real feature update, and
+  whether the retrim hands blocks back to dom0's pool. The updater does not run it by itself yet.
 * **Defender.** `--nodefender` (or `install.cmd /nodefender` by hand) switches Microsoft Defender's real-time
   protection off and checks that it is off. Windows refuses this while Tamper Protection is on, which is the
   default on retail Windows 11: the installer then stops before changing anything and says so. With Defender

@@ -22,8 +22,8 @@
 # it all in single command») is fetched by fetch.sh in a TEMPORARY qube with a network, made from the disposable
 # template's template and removed afterwards; dom0 keeps the file in its media cache (~/.cache/qwt-ng/media). Windows
 # comes from Microsoft's download page, the current build (default), or the Media Creation Tool catalog
-# (--windows-source mct): that catalog (LinkId=2156292) is frozen at 24H2 26100.4349 of June 2025 - Microsoft's 25H2
-# tool asks Windows Update instead - so it was a default that gave every template an 18-month-old Windows;
+# (--windows-source mct): that catalog (LinkId=2156292) is frozen - read 2026-12-14, its products.xml is dated
+# 2025-06-08 and lists 24H2 26100.4349 only - so it was a default that gave every template an 18-month-old Windows;
 # Office from Microsoft's Office content service, at the newest version Microsoft lists for LTSC 2024.
 #
 # dom0 BUILDS AND PARSES NOTHING (owner 2026-12-12). The answer stick is made by stick.sh in a fresh disposable
@@ -618,7 +618,7 @@ cmd_office_activate_online() {
     esac
 }
 cmd_purge_rollback() {   # guest/purge-rollback.ps1 in a SYSTEM task, polled like office-install
-    local vm=${1:-} out res t0
+    local vm=${1:-} out res t0 step=""
     [ -n "$vm" ] || die "usage: $PROG purge-rollback <qube>"
     need_tools iconv=glibc-common
     [ "$(state "$vm")" = Running ] || { say "starting $vm"; qvm-start "$vm" || die "qvm-start $vm"; }
@@ -633,7 +633,8 @@ cmd_purge_rollback() {   # guest/purge-rollback.ps1 in a SYSTEM task, polled lik
         out=$(guest_run_ps "$vm" "$SHARE/guest/purge-rollback.ps1" -- -Status)
         res=$(printf '%s\n' "$out" | grep -m1 '^RESULT ')
         case "$res" in
-            "RESULT RUNNING"*) [ $(( $(date +%s) - t0 )) -lt 10800 ] || die "the purge in $vm is still running after 3 h (${res#RESULT })" ;;
+            "RESULT RUNNING"*) [ "${res#*step=}" = "$step" ] || { step=${res#*step=}; say "$vm: $step"; }
+                               [ $(( $(date +%s) - t0 )) -lt 10800 ] || die "the purge in $vm is still running after 3 h (${res#RESULT })" ;;
             *) break ;;
         esac
     done
