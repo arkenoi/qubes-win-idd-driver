@@ -88,14 +88,30 @@ try {
     if ($p.Count -ne 1) { "RESULT FAILED $($p.Count) Office licences carry a key ending $Partial"; exit 5 }
     if ($p[0].LicenseStatus -eq 1) { Write-Lic $p[0]; "RESULT LICENSED partial=$Partial (already)"; exit 0 }
     $iid = "$($p[0].OfflineInstallationId)"
+    # The verdict is the LicenseStatus read back after the call, never the call's own outcome alone: on 2026-12-14 a
+    # deposit of a confirmation ID Microsoft had just issued threw an error carrying no code (printed 0x00000000), and
+    # whether it had taken was unknown. A thrown error is reported whole - type, CIM status, native code, the
+    # licensing service's error_Code, message - so the next one names itself.
+    $fault = ''
     try {
       $r = Invoke-CimMethod -InputObject $p[0] -MethodName DepositOfflineConfirmationId -Arguments @{ InstallationId = $iid; ConfirmationId = $ConfirmationId }
-      if ($r.ReturnValue -ne 0) { "RESULT FAILED DepositOfflineConfirmationId 0x$('{0:X8}' -f [uint32]$r.ReturnValue)"; exit 4 }
-    } catch { "RESULT FAILED DepositOfflineConfirmationId $(Get-HResult $_)"; exit 4 }
-    Invoke-CimMethod -InputObject (Get-CimInstance SoftwareLicensingService) -MethodName RefreshLicenseStatus | Out-Null
+      if ($r.ReturnValue -ne 0) { $fault = "returned 0x$('{0:X8}' -f [uint32]$r.ReturnValue)" }
+    } catch {
+      $x = $_.Exception; $code = ''
+      if ($x.PSObject.Properties['ErrorData'] -and $x.ErrorData) {
+        $c = $x.ErrorData.CimInstanceProperties['error_Code']; if ($c -and $null -ne $c.Value) { $code = '0x{0:X8}' -f [uint32]$c.Value }
+      }
+      $status = $(if ($x.PSObject.Properties['StatusCode']) { "$($x.StatusCode)" })
+      $native = $(if ($x.PSObject.Properties['NativeErrorCode']) { "$($x.NativeErrorCode)" })
+      $fault = "threw $($x.GetType().FullName) hresult=0x$('{0:X8}' -f $x.HResult) status=$status native=$native error_Code=$code message=$(($x.Message -replace '\s+', ' ').Trim())"
+    }
+    try { Invoke-CimMethod -InputObject (Get-CimInstance SoftwareLicensingService) -MethodName RefreshLicenseStatus | Out-Null } catch { }
     $p = @(Get-OfficeProduct $Partial)
-    Write-Lic $p[0]
-    if ($p[0].LicenseStatus -eq 1) { "RESULT LICENSED partial=$Partial"; exit 0 }
+    if ($p.Count -ge 1) { Write-Lic $p[0] }
+    if ($p.Count -ge 1 -and $p[0].LicenseStatus -eq 1) {
+      "RESULT LICENSED partial=$Partial$(if ($fault) { " (the deposit call $fault, but the licence reads back licensed)" })"; exit 0
+    }
+    if ($fault) { "RESULT FAILED DepositOfflineConfirmationId $fault; status now $($p[0].LicenseStatus)"; exit 4 }
     "RESULT FAILED deposited, but status is $($p[0].LicenseStatus)"; exit 7
   }
   'RESULT REFUSE give -KeyFile, -ConfirmationId with -Partial, -Online, or -Status'; exit 2
