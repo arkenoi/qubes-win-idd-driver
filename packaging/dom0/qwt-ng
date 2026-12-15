@@ -72,6 +72,15 @@ need_tools() {   # need_tools <cmd>=<package> ...
 # Guest text, made safe for a terminal: printable characters only, bounded lines.
 clean() { tr -cd '[:print:]\n' | cut -c1-300; }
 state() { qvm-ls --raw-data --fields state "$1" 2>/dev/null; }
+# The qube's os feature, read through its template as Qubes itself does: an AppVM carries none of its own (create sets
+# it on the qube it makes - the template), and a disposable's chain is two templates deep.
+qube_os() {
+    local q=$1 o _
+    for _ in 1 2 3; do
+        o=$(qvm-features "$q" os 2>/dev/null); [ -n "$o" ] && { printf '%s\n' "$o"; return 0; }
+        q=$(qvm-prefs "$q" template 2>/dev/null) && [ -n "$q" ] || return 0
+    done
+}
 
 # ---- block devices: a file becomes a loop device on its holder -------------------------------------------------
 holder_loop() {   # holder_loop <[holder:]path> ro|rw -> prints holder:loopN
@@ -165,19 +174,18 @@ Remove-Item -LiteralPath \$s -Force -EA SilentlyContinue; if (\$k) { Remove-Item
 # without the disc and left halted: a create that waited for Halted once found it Running 4 s later, its profiles
 # being relocated at that boot (2026-12-15; what started it is not established).
 menu_defaults() {   # menu_defaults <qube>
-    local vm=$1 f want="" rep ps enc line ids n m
+    local vm=$1 f want="" rep ps enc line ids n m started=0
     for f in menu-items default-menu-items; do
         [ "$f" = default-menu-items ] && [ "$(qvm-prefs "$vm" klass 2>/dev/null)" != TemplateVM ] && continue
         [ -n "$(qvm-features "$vm" "$f" 2>/dev/null)" ] || want="$want $f"
     done
-    if [ "$(state "$vm")" != Halted ]; then
-        qvm-shutdown "$vm" >/dev/null 2>&1
-        for _ in $(seq 1 60); do [ "$(state "$vm")" = Halted ] && break; sleep 10; done
-        [ "$(state "$vm")" = Halted ] || die "$vm did not shut down within 10 min - shut it down before using it"
-    fi
     [ -n "$want" ] || { say "$vm keeps the application menu selection it has"; return 0; }
-    say "starting $vm once more to set its application menu"
-    timeout 300 qvm-start "$vm" >/dev/null 2>&1; [ "$(state "$vm")" = Running ] || die "could not start $vm to set its application menu"
+    # A qube already running (an AppVM in use) is left running; one this starts is shut down again.
+    if [ "$(state "$vm")" != Running ]; then
+        say "starting $vm once more to set its application menu"
+        timeout 300 qvm-start "$vm" >/dev/null 2>&1; [ "$(state "$vm")" = Running ] || die "could not start $vm to set its application menu"
+        started=1
+    fi
     need_session "$vm"
     # QREXEC_REMOTE_DOMAIN set (a shell started over qrexec) makes qvm-sync-appmenus read THAT domain instead.
     if ! env -u QREXEC_REMOTE_DOMAIN timeout 900 qvm-sync-appmenus "$vm" >/dev/null 2>&1; then
@@ -202,6 +210,7 @@ if (\$l) { \$m=Select-String -LiteralPath \$l.FullName -Pattern 'MENU-RECOMMENDA
         say "application menu of $vm: $m of its $n entries enabled ($(echo $want)); the rest stay in Settings -> Applications"
         [ "$SELF" = dom0 ] && { qvm-appmenus --update "$vm" >/dev/null 2>&1 || say "WARNING: qvm-appmenus --update $vm failed"; }
     fi
+    [ "$started" = 1 ] || return 0
     qvm-shutdown "$vm" >/dev/null 2>&1
     for _ in $(seq 1 60); do [ "$(state "$vm")" = Halted ] && break; sleep 10; done
     [ "$(state "$vm")" = Halted ] || die "$vm did not shut down within 10 min - shut it down before using it"
@@ -698,7 +707,7 @@ cmd_repair_aliases() {   # guest/repair-aliases.ps1, once: an AppVM made before 
     # keeps its profiles on its own private volume, so the template's install never repaired them (winget not recognized).
     local vm=${1:-} out
     [ -n "$vm" ] || die "usage: $PROG repair-aliases <qube>"
-    [ "$(qvm-features "$vm" os 2>/dev/null)" = Windows ] || die "$vm is not a Windows qube (feature os is not Windows)"
+    [ "$(qube_os "$vm")" = Windows ] || die "$vm is not a Windows qube (feature os, on it or its template, is not Windows)"
     need_tools iconv=glibc-common
     [ "$(state "$vm")" = Running ] || { say "starting $vm"; qvm-start "$vm" || die "qvm-start $vm"; }
     guest_alive "$vm" || die "$vm does not answer (is Qubes Windows Tools installed?)"
@@ -888,7 +897,7 @@ case "${1:-}" in
     repair-aliases) shift; cmd_repair_aliases "$@" ;;
     upgrade) shift; cmd_upgrade "$@" ;;
     menu) shift; [ $# = 1 ] || die "usage: $PROG menu <qube>"
-          [ "$(qvm-features "$1" os 2>/dev/null)" = Windows ] || die "$1 is not a Windows qube (feature os is not Windows)"
+          [ "$(qube_os "$1")" = Windows ] || die "$1 is not a Windows qube (feature os, on it or its template, is not Windows)"
           menu_defaults "$1" ;;
     -h|--help|help|'') usage ;;
     *) die "unknown command ${1} ($PROG --help)" ;;
