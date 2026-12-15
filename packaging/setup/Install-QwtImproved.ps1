@@ -501,8 +501,8 @@ function Warn-DisplayBlackout {
         '  in dom0 - including this installer window. Nothing has crashed.',
         '',
         '  DO NOT reboot the qube, and DO NOT run the installer again. It is still working.',
-        '  The windows come back by themselves when this stage finishes, or after the reboot',
-        '  the installer asks for.',
+        '  The windows come back only when the qube starts again: setup finishes by itself, then',
+        '  dom0 tells you the qube shuts down (or qwt-ng starts it again for you).',
         '',
         "  Progress is written to: $($script:LogFile)",
         '  Read it from dom0 at any time - it survives the blackout.',
@@ -1264,9 +1264,9 @@ function Set-QubesServiceRecovery {
 #   QubesGuiWatchdog HELD - not started at all. The very next thing this stage does is stop it for the
 #                    rest of the stage (GUI-QUIESCE: no capture agent during the display surgery), so
 #                    the MSI-era start was a start, a framebuffer grant, a broker launch and a stop
-#                    within seconds - pure churn at the most fragile moment. The end of the stage starts
-#                    it when nothing reboots the guest (gui_restored), and the reboot brings it up with
-#                    its auto-start type otherwise, exactly as before.
+#                    within seconds - pure churn at the most fragile moment. It is NOT started again in
+#                    this boot (a restarted agent maps no windows - gui_restored 'skipped: next start');
+#                    the next start brings it up with its auto-start type.
 # Each wait is OBSERVED and bounded only as a FAILURE DETECTOR: a service that never reaches RUNNING or
 # never becomes ready is an ERROR with a flag the harness grades (svc_serial_start_failed), the services
 # after it are NOT attempted (their dependency failed; asking the SCM would only start more things), and
@@ -6091,7 +6091,6 @@ public static class QdbPrime {
     if ("$($dd.svc_msi_started)" -ne '')                            { $errFlags += 'svc_msi_started' }
     if ("$($dd.gui_quiesce_failed)" -ne '')                         { $errFlags += 'gui_quiesce_failed' }
     if ("$($dd.gui_runtime_survivors)" -ne '')                      { $errFlags += 'gui_runtime_survivors' }
-    if ("$($dd.gui_restored)" -like 'FAILED*')                      { $errFlags += 'gui_restored' }
     if ("$($dd.pv_xenvif)" -like 'failed*')                         { $errFlags += 'pv_xenvif' }
     if ("$($dd.pnp_settle)" -like 'unavailable*')                   { $errFlags += 'pnp_settle' }
     if ("$($dd.private_disk_gate)" -like 'WARN*')                   { $errFlags += 'private_disk_gate' }
@@ -6160,7 +6159,12 @@ public static class QdbPrime {
     # Upgrade-time diagnostics do not depend on this: a notification with no route is queued by
     # NotifyDeferWrite and drained by the session bridge after the reboot (P1 NOTIFYLOSTINSESSIONGAP,
     # 8fe8828a), which survives the reboot where a 17-second agent cannot.
-    if ($script:GuiQuiesced -and $script:Result.reboot_needed -and -not ($Auto -and $RebootAtEnd)) {
+    # NO RESTART OF THE GUI AGENT, EVER (owner 2026-12-15: «"restarting" agent makes no sense: it loses dom0 connection
+    # and vanishes from the screen forever» and «faking "recovery" paths around agent restart that never worked»). The
+    # branch that restarted QubesGuiWatchdog when no reboot was pending, waited for a gui-agent.exe pid and wrote
+    # gui_restored=true, is DELETED: the restarted agent never mapped a window. A quiesced agent stays down whether a
+    # reboot is pending or not; the qube shows windows again at its next start.
+    if ($script:GuiQuiesced -and -not ($Auto -and $RebootAtEnd)) {
         # SAY IT, because the guest really is windowless until somebody reboots. The branch below
         # shouts when the restore FAILS; a deliberate skip that leaves the same condition must not be
         # the one silent path. The caller is told twice - a log line and a RESULT detail it can grade
@@ -6171,36 +6175,11 @@ public static class QdbPrime {
         # the part that must not be silent. Jev: noise=0.70 expected=0.27 defect=0.00. It fired 12
         # times in one campaign for 2 distinct wordings; a WARN per occurrence for intended
         # behaviour is the noise the gate is supposed to be free of.
-        Write-Log ('gui-agent NOT restarted: a reboot is pending (reboot_needed) and the agent would ' +
-                   'map no windows before it - this qube maps no windows until it is rebooted') 'INFO'
+        Write-Log ('gui-agent NOT restarted: a restarted agent maps no windows - this qube shows windows again ' +
+                   'at its next start') 'INFO'
         # A human who ran this by hand can see neither the line above nor the RESULT - there is no display path
         # left to show them. RESTART-TO-FINISH-NOTIFY below tells that caller through dom0.
-        $script:Result.detail.gui_restored = 'skipped: reboot pending'
-    }
-    elseif ($script:GuiQuiesced -and -not ($Auto -and $RebootAtEnd)) {
-        try {
-            Start-Service -Name 'QubesGuiWatchdog' -ErrorAction Stop
-            # VERIFY THE OUTCOME, not the cmdlet: Start-Service returning proves the WATCHDOG started,
-            # not that it launched gui-agent.exe. Bounded process-arrival wait; the flag is written
-            # from what is actually running. (audit 2026-09-16 #17)
-            $agentUp = $false
-            $wdDeadline = (Get-Date).AddSeconds(30)
-            while ((Get-Date) -lt $wdDeadline) {
-                if (Get-Process -Name 'gui-agent' -ErrorAction SilentlyContinue) { $agentUp = $true; break }
-                Start-Sleep -Seconds 2
-            }
-            if ($agentUp) {
-                Write-Log 'gui-agent restarted: this stage quiesced it and is NOT rebooting from here (gui-agent.exe verified running)'
-                $script:Result.detail.gui_restored = $true
-            } else {
-                Write-Log 'QubesGuiWatchdog started but gui-agent.exe is NOT running 30 s later - THIS QUBE WILL MAP NO WINDOWS until it is rebooted' 'ERROR'
-                $script:Result.detail.gui_restored = 'FAILED: watchdog started, gui-agent.exe not running after 30 s'
-            }
-        } catch {
-            Write-Log ("could not restart QubesGuiWatchdog: $($_.Exception.Message) - THIS QUBE WILL " +
-                       'MAP NO WINDOWS until it is rebooted') 'ERROR'
-            $script:Result.detail.gui_restored = "FAILED: $($_.Exception.Message)"
-        }
+        $script:Result.detail.gui_restored = 'skipped: next start'
     }
     # A PASSED password that could not be armed is a failure of the install, not a WARN inside
     # detail: the caller asked for a guest that comes back by itself and would otherwise read ok=true
@@ -6292,7 +6271,7 @@ public static class QdbPrime {
     # every path (owner: "ok lets not restart the gui agent when reboot is pending in upgrade").
     # ACTION, by the route's own definition: a human must act. Not under -Auto: there the caller restarts the qube.
     $powerOffForUser = $false
-    if (-not $Auto -and "$($script:Result.detail.gui_restored)" -eq 'skipped: reboot pending') {
+    if (-not $Auto -and "$($script:Result.detail.gui_restored)" -eq 'skipped: next start') {
         $powerOffForUser = $true
         $sentRs = 'unavailable:qrexec-not-running'
         $qa3 = Get-Service -Name 'QrexecAgent' -ErrorAction SilentlyContinue

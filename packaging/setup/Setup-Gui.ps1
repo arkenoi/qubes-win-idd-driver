@@ -68,7 +68,7 @@ $Steps = @{
     'uninstall'   = @('Removing the previous version', 'An older Qubes Windows Tools is removed first, so none of its files stay behind the new version.')
     'msi'         = @('Installing Qubes Windows Tools', 'The Windows Installer package installs the Qubes services, the Xen paravirtual drivers and the GUI agent. This is the longest step.')
     'services'    = @('Starting the Qubes services', 'The Qubes services start one at a time, and each one is checked before the next starts.')
-    'blackout'    = @('Screen goes dark (expected)','The Qubes GUI agent is stopped while the display and network drivers are replaced. While it is stopped, this qube shows NO windows in dom0, including this one.')
+    'blackout'    = @('Screen goes dark (expected)','The Qubes GUI agent is stopped while the display and network drivers are replaced. It stays stopped: until the qube starts again it shows NO windows in dom0, including this one.')
     'pvnet'       = @('Installing the network driver', 'The paravirtual network driver replaces the emulated network card. It takes over at the next start of the qube.')
     'idd'         = @('Installing the Qubes display driver', 'The Qubes display driver lets this qube''s resolution follow your dom0 windows. The emulated VGA adapter is switched off.')
     'tweaks'      = @('Adjusting applications', 'Browsers, Office and similar applications are set to draw in software. A qube has no GPU, and their GPU paths cause rendering glitches.')
@@ -383,7 +383,7 @@ function Enter-QwtStep([string]$Id) {
     else { $curTitle.Text = $Id; $curText.Text = '' }
     $warn.Visible = ($Id -eq 'blackout')
     if ($Id -eq 'blackout') {
-        $warn.Text = 'This window disappears from dom0 in a few seconds and comes back by itself. Nothing has crashed. Do not restart the qube and do not run setup again.'
+        $warn.Text = 'This window disappears from dom0 in a few seconds and does not come back: the qube shows windows again at its next start. Setup finishes by itself, then dom0 tells you the qube shuts down. Nothing has crashed. Do not restart the qube and do not run setup again.'
     }
     if ($at -ge 0 -and $S.StepIds.Count -gt 0) { $bar.Value = [int][Math]::Min(100, [Math]::Floor(100 * $at / $S.StepIds.Count)) }
 }
