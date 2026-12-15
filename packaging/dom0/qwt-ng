@@ -4,6 +4,9 @@
 #   qwt-ng create <qube> [--office] [options]           a new Windows qube: Windows 11 installed unattended, then Qubes
 #                                                       Windows Tools; Office LTSC 2024 too with --office. Windows and
 #                                                       Office are fetched from Microsoft unless given (--iso, --office-image)
+#   qwt-ng upgrade <qube> [--qwt-iso PATH]               upgrade the Qubes Windows Tools in a Windows template or
+#                                                       standalone qube to the version this package carries; it is
+#                                                       shut down at the end (a template's AppVMs get it at their next start)
 #   qwt-ng office-install <qube> <[holder:]image> [--product ID] [--language ll-cc]
 #   qwt-ng office-activate <qube> <key> | --key-file <dom0 file>  install a MAK; prints the INSTALLATION ID
 #   qwt-ng office-confirm <qube> <last5>                  type Microsoft's CONFIRMATION ID: Office activates offline
@@ -659,6 +662,85 @@ cmd_purge_rollback() {   # guest/purge-rollback.ps1 in a SYSTEM task, polled lik
     esac
     die "purge in $vm: ${res:-no answer}"
 }
+result_count() {   # result_count <qube> - how many installer RESULT lines C:\qwt-improved-install.log holds
+    # Every install appends to that log, so this run's RESULT is the one past the count taken before it starts.
+    guest_vmshell "$1" 'findstr /b /c:"=== RESULT ===" C:\qwt-improved-install.log | find /c "=== RESULT ==="' \
+        | tr -d '\r' | grep -ax '[0-9]\{1,6\}' | tail -1
+}
+cmd_upgrade() {   # the tools ISO as the qube's CD, install.cmd /auto started once over qrexec, waited on like create
+    local vm=${1:-} qwtiso=$QWT_ISO_DEFAULT flags="" timeout=60 cls cd d have want before n r t0 now halts=0 args f
+    [ -n "$vm" ] || die "usage: $PROG upgrade <qube> [--qwt-iso [holder:]path] [--install-flags \"...\"] [--timeout MIN]"
+    shift
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --qwt-iso) qwtiso=$2; shift 2 ;; --install-flags) flags=$2; shift 2 ;; --timeout) timeout=$2; shift 2 ;;
+            *) die "upgrade: $1" ;;
+        esac
+    done
+    [[ "$timeout" =~ ^[0-9]+$ ]] || die "--timeout takes minutes"
+    [[ "$flags" =~ ^[/A-Za-z0-9:\ ]*$ ]] || die "--install-flags: install.cmd switches only (/name or /name:value)"
+    cls=$(qvm-prefs "$vm" klass 2>/dev/null) || die "no qube $vm"
+    case "$cls" in
+        AppVM|DispVM) die "$vm is an $cls: its root comes from $(qvm-prefs "$vm" template 2>/dev/null) - upgrade that template" ;;
+    esac
+    [ "$(qvm-features "$vm" os 2>/dev/null)" = Windows ] || die "$vm is not a Windows qube (feature os is not Windows)"
+    [ "$(qvm-features "$vm" qrexec 2>/dev/null)" = 1 ] || die "$vm has no Qubes Windows Tools to upgrade - $PROG create installs them"
+    # The disc goes in at start: a CD is not attached to a running Windows qube.
+    if [ "$(state "$vm")" != Halted ]; then
+        say "shutting $vm down to start it with the tools disc"
+        qvm-shutdown "$vm" >/dev/null 2>&1 || die "qvm-shutdown $vm"
+        for n in $(seq 1 30); do [ "$(state "$vm")" = Halted ] && break; sleep 10; done
+        [ "$(state "$vm")" = Halted ] || die "$vm did not shut down within 5 min - close what holds it, then run this again"
+    fi
+    cd=$(holder_loop "$qwtiso" ro) || exit 1
+    say "starting $vm with the tools disc ($qwtiso)"
+    qvm-start "$vm" --cdrom="$cd" >/dev/null 2>&1 || { holder_unloop "$cd"; die "qvm-start $vm with the tools disc"; }
+    guest_alive "$vm" || { holder_unloop "$cd"; die "$vm does not answer after its start"; }
+    need_session "$vm"
+    # The disc is found by its content, never by an assumed letter.
+    d=$(guest_vmshell "$vm" 'for %d in (D E F G H I J K L M N) do @if exist %d:\install.cmd if exist %d:\MANIFEST.json echo QWTDISC=%d:' \
+        | tr -d '\r' | grep -ax 'QWTDISC=[D-N]:' | head -1)
+    d=${d#QWTDISC=}
+    [ -n "$d" ] || { holder_unloop "$cd"; die "$vm does not see the tools disc - is $qwtiso a QWT-NG installer ISO?"; }
+    want=$(guest_vmshell "$vm" "type $d\\MANIFEST.json" | grep -ao '"version": "[0-9]\{1,3\}\(\.[0-9]\{1,6\}\)\{3\}"' | head -1 | grep -ao '[0-9][0-9.]*')
+    [ -n "$want" ] || { holder_unloop "$cd"; die "the tools disc carries no version"; }
+    have=$(guest_vmshell "$vm" 'findstr /b /c:"=== RESULT ===" C:\qwt-improved-install.log' | tr -d '\r' | grep -a '^=== RESULT === {' \
+        | tail -1 | grep -ao '"package_version":"[0-9]\{1,3\}\(\.[0-9]\{1,6\}\)\{2\}' | grep -ao '[0-9][0-9.]*$')
+    say "$vm has ${have:-an unknown version}; the disc carries $want"
+    before=$(result_count "$vm"); [ -n "$before" ] || before=0
+    args="'/auto'"; for f in $flags; do args="$args,'$f'"; done
+    # Start-Process inherits no handles, so this call returns once the installer is launched (as quick-upgrade.sh does).
+    guest_vmshell "$vm" "powershell -NoProfile -Command \"Start-Process -WindowStyle Minimized -FilePath '$d\\install.cmd' -ArgumentList $args\"" >/dev/null
+    say "upgrading Qubes Windows Tools in $vm (install.cmd /auto $flags)"
+    t0=$(date +%s)
+    while :; do
+        sleep 20; now=$(date +%s)
+        [ $(( now - t0 )) -lt $(( timeout * 60 )) ] || { holder_unloop "$cd"; die "the upgrade in $vm did not finish within $timeout min"; }
+        case "$(state "$vm")" in
+            Halted)
+                halts=$((halts + 1))
+                [ "$halts" -le 4 ] || { holder_unloop "$cd"; die "$vm powered off $halts times without finishing - look at C:\\qwt-improved-install.log"; }
+                say "$vm powered off (stage $halts) - starting it again"
+                timeout 90 qvm-start "$vm" --cdrom="$cd" >/dev/null 2>&1 || say "qvm-start did not finish cleanly; the next poll decides"
+                ;;
+            Running)
+                n=$(result_count "$vm"); [ -n "$n" ] && [ "$n" -gt "$before" ] || continue
+                r=$(install_result "$vm")
+                case "$r" in
+                    ok) break ;;
+                    pending) : ;;
+                    *) holder_unloop "$cd"; die "QWT upgrade in $vm reports: $r" ;;
+                esac
+                ;;
+        esac
+    done
+    # The new drivers and agent take over at the next start: shut down, so that start is a fresh one without the disc.
+    qvm-shutdown "$vm" >/dev/null 2>&1
+    for n in $(seq 1 30); do [ "$(state "$vm")" = Halted ] && break; sleep 10; done
+    holder_unloop "$cd"
+    [ "$(state "$vm")" = Halted ] || die "the upgrade finished, but $vm did not shut down within 5 min - shut it down before using it"
+    say "Qubes Windows Tools $want is installed in $vm ($(( (now - t0) / 60 )) min); $vm is shut down, and a template's AppVMs get it at their next start"
+}
 cmd_office_status() {
     local vm=${1:-}; [ -n "$vm" ] || die "usage: $PROG office-status <qube>"
     need_tools iconv=glibc-common
@@ -727,6 +809,7 @@ case "${1:-}" in
     office-activate-online) shift; cmd_office_activate_online "$@" ;;
     office-status) shift; cmd_office_status "$@" ;;
     purge-rollback) shift; cmd_purge_rollback "$@" ;;
+    upgrade) shift; cmd_upgrade "$@" ;;
     -h|--help|help|'') usage ;;
     *) die "unknown command ${1} ($PROG --help)" ;;
 esac
