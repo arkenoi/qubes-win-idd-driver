@@ -125,9 +125,11 @@ From the ISO (recommended -- no networking needed):
      Manager, log back in, run install.cmd again -- from the CD or from
      C:\qwt-improved-setup\, either works. Starting a fresh qube here is not a
      workaround; it is what binds the Xen PV bus.
-  4. In that run the qube's windows disappear from dom0 (the GUI agent is stopped
-     for the driver work and is NOT started again in that boot), so the
-     installer's last lines cannot be seen. When it is done, dom0 shows a
+  4. In that run the qube's window STAYS FROZEN from the middle of it (the
+     emulated display it runs on is switched off for the driver work); on an
+     upgrade its windows disappear instead (the GUI agent is stopped and is NOT
+     started again in that boot). Either way the installer's last lines cannot
+     be seen. When it is done, dom0 shows a
      notification from the qube:
          Tools installed, qube shutting down
      and the qube powers itself off. Start it again from the Qube Manager. The seamless
