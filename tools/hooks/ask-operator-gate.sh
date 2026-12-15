@@ -61,8 +61,43 @@ if printf '%s' "$_hook_json" | grep -q '"hook_event_name"[[:space:]]*:[[:space:]
         echo "BLOCKED by tools/hooks/ask-operator-gate.sh: it is $(date +%H:%M) local, inside the ${NIGHT_FROM}:00-${NIGHT_TO}:00 night window. NO turn ends at night - not a report, not a hand-back, not a second stop. Owner 2026-12-03: «HALT THIS FUCKING CREATIVITY at all costs». Pick the next piece of work that needs no owner and do it; wait on a running job with Monitor, not by stopping." >&2
         exit 2
     fi
-    printf '%s' "$_hook_json" | grep -q '"stop_hook_active"[[:space:]]*:[[:space:]]*true' && exit 0
     _tp=$(printf '%s' "$_hook_json" | sed -n 's/.*"transcript_path"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p')
+    # MY OWN WORK, LISTED AS NOT DONE, IS NEVER A REASON TO END A TURN. Owner 2026-12-15 07:46, after a report that ended
+    # on launch blockers marked "Mine, not yet done": «FUCK YOU!!!!! NOW, ASSHOLE!!!!» and «NEVER DDARE TODO THAT
+    # AGAIN»; 2026-12-16: «I AM NOT WILLING TO TOLERATE THIS HAPPENING AGAIN». Until then this rule was prose only (a
+    # CLAUDE.md line, a memory note). Read BEFORE the stop_hook_active exit, which would let a second stop through. A
+    # line that truly cannot be done by me now says so on that line: OWNER-ONLY (a dom0/policy act or a number only the
+    # owner gives) or WAITING-ON:<job> (a running job, waited on with Monitor next turn, not by stopping).
+    # LIMIT, as the night comment above says of every wording test: a list phrased around these words passes. It catches
+    # the unthinking "next: / not yet done / waits behind" close that 12-15 was; it proves nothing about a clean close.
+    if [ -n "$_tp" ] && [ -r "$_tp" ]; then
+        _ownwork=$(python3 -I - "$_tp" <<'PYOWN'
+import json, re, sys
+last = ''
+try:
+    for line in open(sys.argv[1], encoding='utf-8', errors='replace'):
+        try: rec = json.loads(line)
+        except Exception: continue
+        if rec.get('type') != 'assistant': continue
+        ch = [c.get('text', '') for c in (rec.get('message') or {}).get('content') or []
+              if isinstance(c, dict) and c.get('type') == 'text']
+        if any(ch): last = '\n'.join(ch)
+except Exception:
+    sys.exit(0)
+OWN = re.compile(r"\b(not (yet )?done|still owed|i still owe|owed, not|left to do|still to do|waits? behind|"
+                 r"mine,? not|next,? i('ll| will)|i('ll| will) (do|start|run|build|fix|finish)\b[^.\n]{0,30}"
+                 r"\b(next|later|after|tomorrow|in the morning))\b|\bnext\W{0,3}:", re.I)
+for l in last.splitlines():
+    if OWN.search(l) and not re.search(r'OWNER-ONLY|WAITING-ON:', l):
+        print(l.strip()[:160]); break
+PYOWN
+)
+        if [ -n "$_ownwork" ]; then
+            echo "BLOCKED by tools/hooks/ask-operator-gate.sh: this turn ends on work you own, listed as not done: \"$_ownwork\". Owner 2026-12-15: a blocker I own is never an external blocker - do it now. If that line truly cannot be done by you now, mark it on that line: OWNER-ONLY (dom0/policy, a number only the owner gives) or WAITING-ON:<task id> (a running job you then wait on with Monitor)." >&2
+            exit 2
+        fi
+    fi
+    printf '%s' "$_hook_json" | grep -q '"stop_hook_active"[[:space:]]*:[[:space:]]*true' && exit 0
     [ -n "$_tp" ] && [ -r "$_tp" ] || exit 0
     # The last assistant text, and whether it hands something to the owner. Deliberately narrow: a
     # question mark in the closing lines, or an explicit hand-back. A report that merely CONTAINS a
