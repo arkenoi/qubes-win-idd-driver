@@ -383,7 +383,7 @@ function Enter-QwtStep([string]$Id) {
     else { $curTitle.Text = $Id; $curText.Text = '' }
     $warn.Visible = ($Id -eq 'blackout')
     if ($Id -eq 'blackout') {
-        $warn.Text = 'This window disappears from dom0 in a few seconds and does not come back until the qube starts again. Nothing has crashed, and setup finishes by itself. Do not run setup again.'
+        $warn.Text = 'This window disappears from dom0 in a few seconds and does not come back. The qube shows windows again at its next start. Nothing has crashed; setup finishes by itself. Do not run it again.'
     }
     if ($at -ge 0 -and $S.StepIds.Count -gt 0) { $bar.Value = [int][Math]::Min(100, [Math]::Floor(100 * $at / $S.StepIds.Count)) }
 }
