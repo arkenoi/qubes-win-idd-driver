@@ -661,12 +661,18 @@ foreach($stale in @(Get-ChildItem (Join-Path $WorkDir '*.msu') -EA SilentlyConti
 }
 # A STAGED package's download is kept for its restart (the install loop reclaims only what applied at once); after the restart
 # applied it, nothing else frees it - measured 2026-12-15: KB5127648's 4554 MB .msu still in the work dir after its restart,
-# beyond the purge's reach. Dropped here once Windows lists the KB as installed (HotFixID, an identifier).
-$hotfixes = @(Get-HotFix -EA SilentlyContinue | ForEach-Object { [string]$_.HotFixID })
-foreach($kbDir in @(Get-ChildItem -LiteralPath $WorkDir -Directory -Filter 'KB*' -EA SilentlyContinue)) {
-    if ($hotfixes -contains $kbDir.Name) {
-        Remove-Item -LiteralPath $kbDir.FullName -Recurse -Force -EA SilentlyContinue
-        Log "reclaimed the download of $($kbDir.Name): Windows lists it installed"
+# beyond the purge's reach. Dropped here once Windows lists the KB as installed (HotFixID, an identifier) AND no restart is
+# pending: while one is, a staged KB may already be listed, and its download is the one the retry needs.
+$kbDirs = @(Get-ChildItem -LiteralPath $WorkDir -Directory -Filter 'KB*' -EA SilentlyContinue)
+$restartPending = $true
+try { $restartPending = Test-Path -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending' -EA Stop } catch { }
+if ($kbDirs -and -not $restartPending) {
+    $hotfixes = @(Get-HotFix -EA SilentlyContinue | ForEach-Object { [string]$_.HotFixID })
+    foreach($kbDir in $kbDirs) {
+        if ($hotfixes -contains $kbDir.Name) {
+            Remove-Item -LiteralPath $kbDir.FullName -Recurse -Force -EA SilentlyContinue
+            Log "reclaimed the download of $($kbDir.Name): Windows lists it installed"
+        }
     }
 }
 # WHICH catalog package applies is a property of THIS guest, not a constant. Hardcoding
