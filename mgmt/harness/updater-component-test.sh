@@ -158,7 +158,9 @@ say "  install: $(grep -aE 'summary:' "$OUT/upgrade.out" | tail -1)"
 #    2026-10-09. reporter-env-build.sh brings the subject up to his record; env-assert must then pass
 #    on its own.
 say "step 2/4: reporter-env-build then env-assert against reporter $REPORTER"
-./mgmt/harness/reporter-env-build.sh "$VM" "$REPORTER" >"$OUT/reporter-env-build.out" 2>&1 \
+# OUT names THIS run's directory: the builder's default (scratchpad/reporter-env-<vm>) outlives the run and
+# refuses the next run on the same subject as contaminated.
+OUT="$OUT/reporter-env" ./mgmt/harness/reporter-env-build.sh "$VM" "$REPORTER" >"$OUT/reporter-env-build.out" 2>&1 \
   || say "  [WARN] reporter-env-build did not complete - see $OUT/reporter-env-build.out"
 ./mgmt/harness/env-assert.sh "$VM" "$REPORTER" >"$OUT/env-assert.out" 2>&1 \
   || say "  [WARN] env-assert did not pass - U7 will fail and say so"

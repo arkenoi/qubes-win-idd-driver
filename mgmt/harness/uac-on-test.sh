@@ -136,7 +136,9 @@ fi
 say "  install: $(grep -aE 'summary:' "$OUT/upgrade.out" | tail -1)"
 
 say "step 2/6: reporter-env-build then env-assert against reporter $REPORTER"
-./mgmt/harness/reporter-env-build.sh "$VM" "$REPORTER" >"$OUT/reporter-env-build.out" 2>&1 \
+# OUT names THIS run's directory: the builder's default (scratchpad/reporter-env-<vm>) outlives the run and
+# refuses the next run on the same subject as contaminated.
+OUT="$OUT/reporter-env" ./mgmt/harness/reporter-env-build.sh "$VM" "$REPORTER" >"$OUT/reporter-env-build.out" 2>&1 \
   || say "  [WARN] reporter-env-build did not complete - see $OUT/reporter-env-build.out"
 if ./mgmt/harness/env-assert.sh "$VM" "$REPORTER" >"$OUT/env-assert.out" 2>&1; then
   uo_row PASS precondition reporter-env "env-assert $VM $REPORTER passed"
