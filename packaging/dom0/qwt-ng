@@ -13,6 +13,9 @@
 #   qwt-ng office-activate-online <qube> [--partial <last5>]   or activate the installed key online, the qube itself
 #                                                       offline: a temporary qube fetches the confirmation ID
 #   qwt-ng office-status <qube>
+#   qwt-ng menu <qube>                                    give a Windows qube that has no application menu selection
+#                                                       the guest's application set (create and upgrade do it too);
+#                                                       on a template, also the default its new AppVMs take
 #   qwt-ng purge-rollback <qube>                          after Windows moved to its next release: remove what it keeps to
 #                                                       go back (Windows.old, setup files, superseded components); the
 #                                                       way back on Qubes is the root volume's revisions (qvm-volume
@@ -146,6 +149,52 @@ Remove-Item -LiteralPath \$s -Force -EA SilentlyContinue; if (\$k) { Remove-Item
     enc=$(printf '%s' "$wrap" | iconv -f UTF-8 -t UTF-16LE | base64 -w0)
     guest_vmshell "$vm" "powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand $enc" \
         | tr -d '\r' | grep -aE '^(RESULT|IID|EPID|LIC|STATUS|LOG|staged|setup\.exe|task) ' | clean
+}
+
+# ---- the application menu --------------------------------------------------------------------------------------
+# dom0 shows EVERY entry a qube reports until `menu-items` names a selection - and a new AppVM takes its template's
+# `default-menu-items` (qubesappmenus). A Windows guest reports every Start Menu shortcut: a fresh sc template, 46,
+# 19 of them system administration consoles. get-appmenus.ps1 is the one place that tells them apart; it logs its
+# selection as MENU-RECOMMENDATION. That line is applied here, keeping only names the guest reported in the same call.
+# A selection the qube already has is the user's and is left alone. The qube is started without the disc and left
+# halted: the installer's last stage restarts Windows by itself (relocating the profiles at that boot), and a create
+# that only waited for Halted once saw it come back 4 s later (2026-12-15).
+menu_defaults() {   # menu_defaults <qube>
+    local vm=$1 f want="" rep ps enc line ids n m
+    for f in menu-items default-menu-items; do
+        [ "$f" = default-menu-items ] && [ "$(qvm-prefs "$vm" klass 2>/dev/null)" != TemplateVM ] && continue
+        [ -n "$(qvm-features "$vm" "$f" 2>/dev/null)" ] || want="$want $f"
+    done
+    if [ "$(state "$vm")" != Halted ]; then
+        qvm-shutdown "$vm" >/dev/null 2>&1
+        for _ in $(seq 1 60); do [ "$(state "$vm")" = Halted ] && break; sleep 10; done
+        [ "$(state "$vm")" = Halted ] || die "$vm did not shut down within 10 min - shut it down before using it"
+    fi
+    [ -n "$want" ] || { say "$vm keeps the application menu selection it has"; return 0; }
+    say "starting $vm once more to set its application menu"
+    timeout 300 qvm-start "$vm" >/dev/null 2>&1; [ "$(state "$vm")" = Running ] || die "could not start $vm to set its application menu"
+    need_session "$vm"
+    # As the qube's default user, like dom0's own qvm-sync-appmenus: the Start Menu it reads is that user's.
+    rep=$(timeout 600 qvm-run -q --pass-io --no-gui --no-autostart --service "$vm" qubes.GetAppmenus </dev/null 2>/dev/null \
+        | tr -d '\r' | sed -n 's/^\([A-Za-z0-9._-]*\.desktop\):Name=.*/\1/p' | sort -u)
+    ps="\$d=[string](Get-ItemPropertyValue 'HKLM:\\Software\\Invisible Things Lab\\Qubes Tools' LogDir -EA Stop)
+\$l=Get-ChildItem -LiteralPath \$d -Filter 'get-appmenus.ps1-*.log' | Sort-Object LastWriteTime | Select-Object -Last 1
+if (\$l) { \$m=Select-String -LiteralPath \$l.FullName -Pattern 'MENU-RECOMMENDATION' | Select-Object -Last 1; if (\$m) { 'QWTMENU ' + \$m.Line } }"
+    enc=$(printf '%s' "$ps" | iconv -f UTF-8 -t UTF-16LE | base64 -w0)
+    line=$(guest_vmshell "$vm" "powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand $enc" | tr -d '\r' | grep -a '^QWTMENU ' | tail -1)
+    ids=$(printf '%s\n' "$line" | sed -n "s/.* menu-items '\([^']*\)'.*/\1/p" | tr ' ' '\n' | grep -xE '[A-Za-z0-9._-]+\.desktop' \
+        | grep -Fx -f <(printf '%s\n' "$rep") | paste -sd' ')
+    n=$(printf '%s\n' "$rep" | grep -c .); m=$(printf '%s' "$ids" | wc -w)
+    if [ -z "$rep" ]; then say "WARNING: $vm reported no application menu entries - its menu selection is not set"
+    elif [ -z "$ids" ]; then say "WARNING: $vm logged no menu recommendation to apply - its menu shows all $n entries"
+    else
+        for f in $want; do qvm-features "$vm" "$f" "$ids" || say "WARNING: could not set $f on $vm"; done
+        say "application menu of $vm: $m of its $n entries enabled ($(echo $want)); the rest stay in Settings -> Applications"
+        [ "$SELF" = dom0 ] && { qvm-appmenus --update "$vm" >/dev/null 2>&1 || say "WARNING: qvm-appmenus --update $vm failed"; }
+    fi
+    qvm-shutdown "$vm" >/dev/null 2>&1
+    for _ in $(seq 1 60); do [ "$(state "$vm")" = Halted ] && break; sleep 10; done
+    [ "$(state "$vm")" = Halted ] || die "$vm did not shut down within 10 min - shut it down before using it"
 }
 
 # ---- create ----------------------------------------------------------------------------------------------------
@@ -488,6 +537,7 @@ cmd_create() {
     create_cleanup; trap - EXIT
     if [ -n "$office" ]; then cmd_office_install "$vm" "$office" --product "$oprod" --language "$olang" || exit 1; fi
     if [ -n "$netvm" ]; then qvm-prefs "$vm" netvm "$netvm" || say "could not set netvm $netvm"; fi
+    menu_defaults "$vm"   # after Office, whose entries it then includes
     if [ "$flavor" = core ]; then say "done: $vm - minimal core, NOT UPDATABLE (skip-update is set)"; else say "done: $vm"; fi
 }
 
@@ -740,6 +790,7 @@ cmd_upgrade() {   # the tools ISO as the qube's CD, install.cmd /auto started on
     holder_unloop "$cd"
     [ "$(state "$vm")" = Halted ] || die "the upgrade finished, but $vm did not shut down within 5 min - shut it down before using it"
     say "Qubes Windows Tools $want is installed in $vm ($(( (now - t0) / 60 )) min); $vm is shut down, and a template's AppVMs get it at their next start"
+    menu_defaults "$vm"
 }
 cmd_office_status() {
     local vm=${1:-}; [ -n "$vm" ] || die "usage: $PROG office-status <qube>"
@@ -812,6 +863,9 @@ case "${1:-}" in
     office-status) shift; cmd_office_status "$@" ;;
     purge-rollback) shift; cmd_purge_rollback "$@" ;;
     upgrade) shift; cmd_upgrade "$@" ;;
+    menu) shift; [ $# = 1 ] || die "usage: $PROG menu <qube>"
+          [ "$(qvm-features "$1" os 2>/dev/null)" = Windows ] || die "$1 is not a Windows qube (feature os is not Windows)"
+          menu_defaults "$1" ;;
     -h|--help|help|'') usage ;;
     *) die "unknown command ${1} ($PROG --help)" ;;
 esac

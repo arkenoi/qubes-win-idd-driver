@@ -154,19 +154,17 @@ from inside a guest, so apply them yourself to each Windows qube:
                                         qrexec (measured 259 s); the 60 s default aborts the run
                                         at exactly that moment
 
-Optional, for a usable application menu. A Windows guest reports every Start Menu shortcut it can
-find, and dom0 ENABLES all of them until somebody makes a selection. MEASURED on a stock German
-Windows 11 25H2 with no third-party software: 37 entries, of which 20 are the single folder
-"Administrative Tools" - Registry Editor, services, Event Viewer, iSCSI Initiator, ODBC, Print
-Management and the rest of the MMC consoles. All 37 stay AVAILABLE in Settings -> Applications
-whatever you do here; this only picks what is enabled to begin with:
+The application menu. A Windows guest reports every Start Menu shortcut it can find, and dom0
+ENABLES all of them until somebody makes a selection - 46 on a fresh template, 19 of them system
+administration consoles (Registry Editor, services, Event Viewer, ODBC, Print Management and the
+rest of the MMC consoles). qwt-ng create and qwt-ng upgrade therefore set the guest's own
+application set as the selection: menu-items on the qube and, on a template, default-menu-items,
+which new AppVMs take. A selection already there is kept. For a qube made before this - an AppVM
+of an older template included:
 
-  qvm-features <qube> menu-items "<the .desktop names you want enabled>"
-  qvm-features <template> default-menu-items "<the same>"   new AppVMs inherit this one
+  qwt-ng menu <qube>
 
-You do not have to compose that list by hand. Every run of the guest's own appmenu service writes
-the suggested value to the guest log (Q:\Qubes Logs), on one line beginning MENU-RECOMMENDATION,
-with the administration consoles left out and the applications kept.
+Everything stays AVAILABLE in Settings -> Applications; this only picks what is enabled.
 
 UPDATES: with vmexec set, a Windows qube reports available updates to dom0 and is updated from
 the Qubes Update tool like any other qube - no separate command and no script from this package.
