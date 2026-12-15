@@ -680,11 +680,17 @@ $POL='HKLM:\SOFTWARE\Policies\Microsoft\Windows\CurrentVersion\Internet Settings
 # started, then polled to its RESULT. Not while a restart is owed (the pass's own reboot_needed, or the script's refusal on
 # CBS / WU's pending-restart keys): the next pass purges. Returns the result line without "RESULT "; a failed purge is the
 # pass's St.purge, never its updates' outcome (ADR 20, the owner's open point).
+# OWED (ADR 20 point 2, "the next pass purges"): a deferral is remembered in $PurgeOwedFile, beside the status file, because the
+# status file does not carry it - the boot scan after the restart rewrites it - and the next install pass, its restart done,
+# purges FIRST (phase 'purge-owed'). Measured 2026-12-15 (template-update-test, 1795): every pass that staged an update
+# deferred, and dom0 starts a pass only when there are updates, so the end-of-pass purge alone would never have run.
+$PurgeOwedFile = Join-Path (Split-Path -Parent $StatusFile) 'purge-owed'
 function Invoke-RollbackPurge {
+  param([string]$Phase = 'purge')
   if ($script:St.reboot_needed) { return 'DEFERRED a restart is pending - the next pass purges' }
   $p = Join-Path $PSScriptRoot 'purge-rollback.ps1'
   if (-not (Test-Path -LiteralPath $p)) { return "FAILED $p is missing - the updater was deployed without it" }
-  $script:St.phase = 'purge'; Save
+  $script:St.phase = $Phase; Save
   $last = { param($lines) @($lines | Where-Object { $_ -like 'RESULT *' }) | Select-Object -Last 1 }
   # A CHILD powershell, as qwt-ng runs it: the condition the script was measured under (its own scope, prefs and exit);
   # the same call shape as the autologon guard's ensure-autologon.ps1 below.
@@ -789,6 +795,13 @@ function Get-OfferRouteKey($u) {
 # ---- WU-ROWKEY-END
 # What the start gate (WU-PREVPASS-GATE) decided about a cut-off earlier pass goes on the record here.
 if ($script:St.recovered) { Log ("PREVPASS " + $script:St.recovered) }
+# The purge an earlier pass deferred (ADR 20 point 2): run now, before this pass installs, while no restart is owed - this pass's
+# own end may well defer again. DONE clears the marker; a refusal leaves it for the pass after.
+if ($Action -in 'install','full','wuinstall' -and (Test-Path -LiteralPath $PurgeOwedFile)) {
+  $script:St.purge_owed = Invoke-RollbackPurge 'purge-owed'; Save
+  Log "rollback purge owed by the previous pass (ADR-updater 20): $($script:St.purge_owed)" $(if ($script:St.purge_owed -like 'FAILED*') { 'ERROR' } else { $null })
+  if ($script:St.purge_owed -like 'DONE*') { Remove-Item -LiteralPath $PurgeOwedFile -Force -ErrorAction SilentlyContinue }
+}
 function SetV($p,$n,$v,$t){ if(-not(Test-Path $p)){New-Item -Path $p -Force|Out-Null}; New-ItemProperty -Path $p -Name $n -Value $v -PropertyType $t -Force|Out-Null }
 
 # On a template the proxy CONFIGURATION and the RELAY are both permanent (ADR-updater §18, 12.4 point 3): the relay is started
@@ -4180,6 +4193,10 @@ try {
   if ($Action -in 'install','full','wuinstall') {
     $script:St.purge = Invoke-RollbackPurge; Save
     Log "rollback purge (ADR-updater 20): $($script:St.purge)" $(if ($script:St.purge -like 'FAILED*') { 'ERROR' } else { $null })
+    try {
+      if ($script:St.purge -like 'DEFERRED*') { Set-Content -LiteralPath $PurgeOwedFile -Value (Get-Date).ToString('s') -ErrorAction Stop }
+      elseif ($script:St.purge -like 'DONE*') { Remove-Item -LiteralPath $PurgeOwedFile -Force -ErrorAction SilentlyContinue }
+    } catch { Log "rollback purge: the owed marker $PurgeOwedFile could not be written ($($_.Exception.Message)) - the next pass will not know a purge is owed" 'ERROR' }
   }
   Protect-Autologon
   $script:St.phase='done'; Complete-Pass

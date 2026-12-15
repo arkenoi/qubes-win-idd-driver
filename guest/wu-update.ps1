@@ -497,6 +497,7 @@ while ((Get-Date) -lt $deadline) {
             if ($st.installing) { Msg ("installing " + $st.installing.file) }
         }
         'purge'        { Prog 90; Msg 'removing what Windows keeps to go back (Windows.old, superseded components)' }
+        'purge-owed'   { Prog 2; Msg 'first removing what the last update left to go back (Windows.old, superseded components)' }
         'done'         { break }
         'error'        { break }
     }
@@ -511,6 +512,7 @@ switch ($st.phase) {
     'done' {
         Prog 100
         # ADR-updater 20: the pass ended with the rollback purge; its result is its own line, never the updates' outcome.
+        if ($st.PSObject.Properties.Name -contains 'purge_owed' -and $st.purge_owed) { $Err.WriteLine("rollback purge owed by the last update: $($st.purge_owed)") }
         if ($st.PSObject.Properties.Name -contains 'purge' -and $st.purge) { $Err.WriteLine("rollback purge: $($st.purge)") }
         if (@($st.available).Count -eq 0 -and -not $st.result) { Write-Output 'no updates available'; exit 100 }   # nothing OFFERED - `count` is what dom0 was told, which can be 0 with offers present (verified not installable)
 
