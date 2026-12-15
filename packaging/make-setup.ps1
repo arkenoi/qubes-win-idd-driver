@@ -51,6 +51,9 @@ param(
     # only because the release workflow does not build core-agent yet; absence WARNS loudly.
     [string]$CoreAgentBins,
     [Parameter(Mandatory = $true)][string]$VcRedist,
+    # The `kbdlayouts` artifact (.github/workflows/kbdlayouts.yml): the generated keyboard layout DLLs, each built and
+    # checked against XKB there, and their layouts.tsv. Staged into kbdlayouts\, where the installer registers them.
+    [Parameter(Mandatory = $true)][string]$KbdArtifact,
     [string]$RepoRoot = '.',
     [string]$OutDir = 'qwt-improved-setup'
 )
@@ -383,6 +386,17 @@ foreach ($g in 'pvnic-selfprime.ps1', 'qubesdb-read.ps1', 'health-check.ps1',
 # and the installers copy it from here next to every script they place in bin or the rpc directory -
 # a script without it exits 1. The same file the rpc sweep above stages into rpc\qubes-rpc-services.
 Copy-Item (Need (Join-Path $rpcSrcDir 'log.ps1') 'PowerShell log sink (core-agent log.ps1)') $OutDir -Force
+
+# --- the generated keyboard layouts (Install-QwtImproved.ps1 step 'kbdlayouts') ----------
+# Every DLL layouts.tsv lists must be there: the gui-agent's map names each KLID, and a missing one would leave that
+# dom0 layout unswitched on the guest with nothing failing at build time.
+$kbdOut = New-Item -ItemType Directory -Force (Join-Path $OutDir 'kbdlayouts')
+$kbdTsv = Need (Join-Path $KbdArtifact 'layouts.tsv') 'generated keyboard layouts list (kbdlayouts artifact layouts.tsv)'
+Copy-Item $kbdTsv $kbdOut -Force
+$kbdFiles = @(Get-Content -LiteralPath $kbdTsv -Encoding UTF8 | Where-Object { $_ -and -not $_.StartsWith('#') } | ForEach-Object { ($_ -split "`t")[4] })
+if (-not $kbdFiles.Count) { throw "the kbdlayouts artifact lists no layouts ($kbdTsv)" }
+foreach ($f in $kbdFiles) { Copy-Item (Need (Join-Path $KbdArtifact $f) "generated keyboard layout $f") $kbdOut -Force }
+Write-Host "staged $($kbdFiles.Count) generated keyboard layouts"
 
 # --- the MSI ---------------------------------------------------------------------------
 $msiSrc = Join-Path $MsiArtifact 'installer.msi'

@@ -319,8 +319,14 @@ jobs:
     with:
       build_rev: ${{ github.run_number }}
 
+  # The generated keyboard layouts (tools/kbdmap/gen-kbdlayout-dll.py): built AND checked key by key against XKB there.
+  kbd:
+    uses: ./.github/workflows/kbdlayouts.yml
+    with:
+      build_rev: ${{ github.run_number }}
+
   setup:
-    needs: [msi, idd, pv, cons]
+    needs: [msi, idd, pv, cons, kbd]
     runs-on: windows-2022
     timeout-minutes: 120   # a hung step must fail the job, not hold a concurrency slot for the 6-hour default
     steps:
@@ -346,6 +352,12 @@ jobs:
         with:
           name: pv-xenvif
           path: dl/pv
+
+      - name: Download the generated keyboard layouts artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: kbdlayouts
+          path: dl/kbd
 
       - name: Download PV xencons artifact
         uses: actions/download-artifact@v4
@@ -435,7 +447,10 @@ jobs:
           $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin" -Recurse -Filter signtool.exe |
               Where-Object FullName -match 'x64' | Select-Object -First 1
           if (-not $signtool) { throw 'signtool.exe not found' }
-          foreach ($f in @($env:BOOTSTRAP_EXE, $env:QUBESDB_READ_EXE)) {
+          # + the generated keyboard layout DLLs (the kbd job builds and checks them; OURS PEs like these two)
+          $kbdDlls = @(Get-ChildItem dl\kbd -Filter 'kbdq*.dll' | ForEach-Object FullName)
+          if (-not $kbdDlls.Count) { throw 'no generated keyboard layout DLLs in dl\kbd' }
+          foreach ($f in @($env:BOOTSTRAP_EXE, $env:QUBESDB_READ_EXE) + $kbdDlls) {
             if (-not $f -or -not (Test-Path -LiteralPath $f)) { throw "setup-job binary to sign is missing: '$f'" }
             & $signtool.FullName sign /fd sha256 /f cert.pfx /p $env:PFX_PASS $f
             if ($LASTEXITCODE -ne 0) { throw "signtool failed on $f" }
@@ -460,6 +475,7 @@ jobs:
               -VcRedist    "$env:VC_REDIST" `
               -QubesdbReadExe "$env:QUBESDB_READ_EXE" `
               -CoreAgentBins dl\qwt-full\core-agent-bins `
+              -KbdArtifact dl\kbd `
               -OutDir      qwt-improved-setup
 
       # THE OURS-WINS GUARD. Fails the build when any file this repo maintains a source

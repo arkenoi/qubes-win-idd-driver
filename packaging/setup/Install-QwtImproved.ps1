@@ -5036,6 +5036,57 @@ function Invoke-Stage2 {
       }
     }
 
+    # --- generated keyboard layouts ------------------------------------------------------
+    # Owner 2026-12-14: «you need to map them all». The 131 XKB variants with no Windows layout within 8 letter keys have
+    # one generated (tools/kbdmap/gen-kbdlayout-dll.py; each built and checked key by key against XKB on CI): the DLLs and
+    # their layouts.tsv sit in kbdlayouts\ beside this script. Each DLL goes into System32 and its KLID under
+    # Control\Keyboard Layouts (Layout File, Layout Text, Layout Id) - the gui-agent's map names these KLIDs (class G) and
+    # loads one when dom0 switches to that variant. A DLL already there with the same bytes is left alone; one that cannot
+    # be overwritten (a session has the layout loaded) is renamed aside - NTFS renames a mapped image - and the new one
+    # copied in; the aside copy goes at the next install. A Layout Id that a layout other than ours already uses is
+    # refused before anything is written: two layouts on one id would load the wrong one. Any failure fails the install.
+    Write-QwtStep 'kbdlayouts'
+    $kbdDir = Join-Path $Root 'kbdlayouts'
+    $kbdTsv = Join-Path $kbdDir 'layouts.tsv'
+    if (-not (Test-Path -LiteralPath $kbdTsv)) { Fail "the generated keyboard layouts are not in the payload ($kbdTsv). Not continuing." }
+    $kbdRows = @(Get-Content -LiteralPath $kbdTsv -Encoding UTF8 | Where-Object { $_ -and -not $_.StartsWith('#') } |
+        ForEach-Object { $f = $_ -split "`t"; [pscustomobject]@{ Klid = $f[2]; LayoutId = $f[3]; File = $f[4]; Text = $f[5] } })
+    $kbdRoot = 'HKLM:\SYSTEM\CurrentControlSet\Control\Keyboard Layouts'
+    $kbdOurs = @{}; foreach ($r in $kbdRows) { $kbdOurs[$r.Klid.ToUpperInvariant()] = $r.LayoutId.ToLowerInvariant() }
+    foreach ($key in Get-ChildItem -LiteralPath $kbdRoot) {
+        $id = [string](Get-ItemProperty -LiteralPath $key.PSPath -Name 'Layout Id' -ErrorAction SilentlyContinue).'Layout Id'
+        if ($id -and -not $kbdOurs.ContainsKey($key.PSChildName.ToUpperInvariant()) -and $kbdOurs.Values -contains $id.ToLowerInvariant()) {
+            Fail "keyboard layout $($key.PSChildName) already uses Layout Id $id, which a generated layout needs. Not continuing."
+        }
+    }
+    $sys32 = [Environment]::GetFolderPath('System')
+    Get-ChildItem -LiteralPath $sys32 -Filter 'kbdq*.dll.old-*' -ErrorAction SilentlyContinue | ForEach-Object {
+        try { Remove-Item -LiteralPath $_.FullName -Force -ErrorAction Stop } catch { Write-Log "keyboard layouts: $($_.Exception.Message) - an aside copy still in use stays until the next install" }
+    }
+    $kbdCopied = 0
+    foreach ($r in $kbdRows) {
+        $src = Join-Path $kbdDir $r.File; $dst = Join-Path $sys32 $r.File
+        if (-not (Test-Path -LiteralPath $src)) { Fail "keyboard layout $($r.File) is in layouts.tsv but not in the payload. Not continuing." }
+        if (-not ((Test-Path -LiteralPath $dst) -and (Get-FileHash -LiteralPath $dst).Hash -eq (Get-FileHash -LiteralPath $src).Hash)) {
+            try { Copy-Item -LiteralPath $src -Destination $dst -Force -ErrorAction Stop }
+            catch {
+                $aside = $dst + '.old-' + [DateTime]::UtcNow.ToString('yyyyMMddHHmmss', [Globalization.CultureInfo]::InvariantCulture)
+                try { Move-Item -LiteralPath $dst -Destination $aside -ErrorAction Stop; Copy-Item -LiteralPath $src -Destination $dst -Force -ErrorAction Stop }
+                catch { Fail "keyboard layout $($r.File): could not replace $dst ($($_.Exception.Message)). Not continuing." }
+            }
+            $kbdCopied++
+        }
+        $k = Join-Path $kbdRoot $r.Klid
+        try {
+            New-Item -Path $k -Force -ErrorAction Stop | Out-Null
+            Set-ItemProperty -LiteralPath $k -Name 'Layout File' -Value $r.File -ErrorAction Stop
+            Set-ItemProperty -LiteralPath $k -Name 'Layout Text' -Value $r.Text -ErrorAction Stop
+            Set-ItemProperty -LiteralPath $k -Name 'Layout Id' -Value $r.LayoutId -ErrorAction Stop
+        } catch { Fail "keyboard layout $($r.Klid): could not register it ($($_.Exception.Message)). Not continuing." }
+    }
+    Write-Log "generated keyboard layouts: $($kbdRows.Count) registered, $kbdCopied DLLs copied into $sys32"
+    $script:Result.detail.kbdlayouts = "$($kbdRows.Count) registered, $kbdCopied copied"
+
     # --- app hardware-acceleration pre-tweak (default ON, /noapptweaks skips) -----------
     # After the QWT install proper, before declaring the stage done: the policies are
     # order-independent (they apply to software installed later), and a failure here must

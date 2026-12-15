@@ -25,7 +25,7 @@
 # Two modes, because only one machine has libxkbcommon and only the other has kbd.h:
 #   tables <map header> <ids tsv> <tables json>   here (Linux): read every listed variant through libxkbcommon and write
 #                                                 packaging/kbdlayouts/tables.json - committed, the generated C is not
-#   emit <tables json> <out dir>                  CI (any machine, no libxkbcommon): the C, .def and .rc per layout,
+#   emit <tables json> <out dir>                  CI (any machine, no libxkbcommon): the C and .def per layout,
 #                                                 layouts.tsv, expect.tsv (what verify-kbdlayouts.ps1 checks), gaps.txt
 import importlib.util, json, os, re, sys, unicodedata
 
@@ -269,14 +269,9 @@ def main():
             c, gaps, expect = dll_source(name, "%s(%s) %s" % (ln, vn, desc), table)
             gapcount += len(gaps)
             open(os.path.join(out, name + ".c"), "w", encoding="utf-8").write(c)
+            # No .rc here: CI links every DLL with the one QWT-NG version resource
+            # (packaging/version-stamp/qwtng_version.rc), which the release verifier classifies OURS by.
             open(os.path.join(out, name + ".def"), "w").write("LIBRARY %s\n\nEXPORTS\n    KbdLayerDescriptor @1\n" % name.upper())
-            open(os.path.join(out, name + ".rc"), "w", encoding="utf-8").write(
-                "#include <windows.h>\nVS_VERSION_INFO VERSIONINFO\nFILEVERSION 1,0,0,0\nFILETYPE VFT_DLL\n"
-                "FILESUBTYPE VFT2_DRV_KEYBOARD\nBEGIN\n BLOCK \"StringFileInfo\"\n BEGIN\n  BLOCK \"000004B0\"\n  BEGIN\n"
-                "   VALUE \"FileDescription\", \"%s keyboard layout (Qubes, from XKB)\"\n"
-                "   VALUE \"OriginalFilename\", \"%s.dll\"\n  END\n END\n"
-                " BLOCK \"VarFileInfo\"\n BEGIN\n  VALUE \"Translation\", 0x0, 0x04B0\n END\nEND\n"
-                % (desc.replace('"', "'"), name))
             rows.append((ln, vn, klid, "%04x" % (0x0F00 + n), name + ".dll", desc, gaps))
             expects.extend((klid, sc, lv, want) for sc, lv, want in expect)
         with open(os.path.join(out, "layouts.tsv"), "w", encoding="utf-8") as f:
@@ -301,7 +296,11 @@ def main():
     global kbdmap                     # gen-kbdlayout-map.py: libxkbcommon at import, so only this mode loads it
     spec = importlib.util.spec_from_file_location("kbdmap", os.path.join(HERE, "gen-kbdlayout-map.py"))
     kbdmap = importlib.util.module_from_spec(spec); spec.loader.exec_module(kbdmap)
-    far = re.findall(r"^//   ([^(]+)\(([^)]*)\) (.*)$", open(header, encoding="utf-8").read(), re.M)
+    # The variants with no Windows equivalent: listed at the header's foot until a map run with tables.json has made
+    # them class G entries - read both, so a re-run regenerates the same set.
+    htext = open(header, encoding="utf-8").read()
+    far = (re.findall(r"^//   ([^(]+)\(([^)]*)\) (.*)$", htext, re.M)
+           + re.findall(r'^    \{ "([^"]*)", "([^"]*)", L"[^"]*", \'G\', "" \}, // (.*) -> $', htext, re.M))
     ids = {}
     if os.path.exists(ids_path):
         for line in open(ids_path, encoding="utf-8"):

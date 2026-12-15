@@ -1,16 +1,23 @@
-# Build the keyboard layout DLLs tools/kbdmap/gen-kbdlayout-dll.py generates into packaging/kbdlayouts/ (one per XKB
-# variant with no Windows equivalent), then PROVE them on this runner: tools/kbdmap/verify-kbdlayouts.ps1 registers
+# Build the keyboard layout DLLs tools/kbdmap/gen-kbdlayout-dll.py emits from packaging/kbdlayouts/tables.json (one per
+# XKB variant with no Windows equivalent), then PROVE them on this runner: tools/kbdmap/verify-kbdlayouts.ps1 registers
 # and loads each one and compares what ToUnicodeEx types, per scancode and level, with what XKB types. A DLL that does
 # not load or types one key differently fails the job. Link options are the WDK sample's (input/layout/kbdus): every
-# section merged into one read-only-executable .data, no entry point, no CRT.
+# section merged into one read-only-executable .data, no entry point, no CRT. Every DLL carries the one QWT-NG version
+# resource (packaging/version-stamp/qwtng_version.rc), stamped <agent/version>.<build_rev> like every OURS binary.
 name: kbdlayouts
 
 on:
   workflow_dispatch:
   workflow_call:
+    inputs:
+      build_rev:
+        description: 'FILEVERSION fourth field: the release-package run number (packaging/version-stamp). No default.'
+        type: string
+        required: true
   push:
     paths:
       - 'packaging/kbdlayouts/**'
+      - 'tools/kbdmap/gen-kbdlayout-dll.py'
       - 'tools/kbdmap/verify-kbdlayouts.ps1'
       - '.github/workflows/kbdlayouts.yml'
 
@@ -19,6 +26,8 @@ jobs:
     runs-on: windows-2022
     steps:
       - uses: actions/checkout@v4
+        with:
+          submodules: true     # agent/version: the release version every OURS binary is stamped with
 
       - name: Compile and verify the layout DLLs
         shell: pwsh
@@ -40,17 +49,25 @@ jobs:
           if ($LASTEXITCODE) { throw "gen-kbdlayout-dll.py emit exited $LASTEXITCODE" }
           $out = New-Item -ItemType Directory -Force kbdlayouts-out
           Copy-Item "$src\layouts.tsv", "$src\expect.tsv", "$src\gaps.txt" $out
+          # The version resource: release-package passes its run number; a standalone run (push, dispatch) is a dev
+          # build, 0 - the shape the release gates reject, as build.yml's.
+          $env:QWTNG_BUILD_REV = '${{ inputs.build_rev }}'
+          if (-not $env:QWTNG_BUILD_REV) { $env:QWTNG_BUILD_REV = '0' }
+          $ver = New-Item -ItemType Directory -Force kbdlayouts-ver
+          & powershell -NoProfile -ExecutionPolicy Bypass -File tools\stamp-version.ps1 agent\version "$ver\qwtng_version.h" 'QWT-NG keyboard layout, generated from XKB'
+          if ($LASTEXITCODE) { throw 'stamp-version.ps1 failed (see its FAIL line above)' }
+          & rc.exe /nologo /I $ver /DQWT_FILETYPE=VFT_DLL /DQWT_FILESUBTYPE=VFT2_DRV_KEYBOARD /fo "$ver\version.res" packaging\version-stamp\qwtng_version.rc
+          if ($LASTEXITCODE) { throw 'rc qwtng_version.rc' }
           foreach ($c in Get-ChildItem "$src\kbdq*.c") {
             $n = $c.BaseName
-            & rc.exe /nologo /fo "$out\$n.res" "$src\$n.rc"; if ($LASTEXITCODE) { throw "rc $n" }
             & cl.exe /nologo /c /O1 /GS- /Zl /W3 /I $kbdh.DirectoryName /Fo"$out\$n.obj" $c.FullName; if ($LASTEXITCODE) { throw "cl $n" }
             & link.exe /nologo /DLL /NOENTRY /NODEFAULTLIB /RELEASE /MACHINE:X64 /SUBSYSTEM:NATIVE `
                 /MERGE:.edata=.data /MERGE:.rdata=.data /MERGE:.text=.data /MERGE:.bss=.data /SECTION:.data,re /IGNORE:4254 `
-                /DEF:"$src\$n.def" /OUT:"$out\$n.dll" "$out\$n.obj" "$out\$n.res"
+                /DEF:"$src\$n.def" /OUT:"$out\$n.dll" "$out\$n.obj" "$ver\version.res"
             if ($LASTEXITCODE) { throw "link $n" }
           }
-          Remove-Item "$out\*.obj", "$out\*.res", "$out\*.lib", "$out\*.exp" -ErrorAction SilentlyContinue
-          Write-Host "built $((Get-ChildItem "$out\*.dll").Count) layout DLLs"
+          Remove-Item "$out\*.obj", "$out\*.lib", "$out\*.exp" -ErrorAction SilentlyContinue
+          Write-Host "built $((Get-ChildItem "$out\*.dll").Count) layout DLLs, version $((Get-Item "$out\kbdq001.dll").VersionInfo.FileVersion)"
           & pwsh -NoProfile -File tools\kbdmap\verify-kbdlayouts.ps1 -Dir $out
           if ($LASTEXITCODE) { throw "verify-kbdlayouts.ps1 exited $LASTEXITCODE" }
 
