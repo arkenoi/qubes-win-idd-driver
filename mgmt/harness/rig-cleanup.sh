@@ -118,7 +118,12 @@ if [ "$GO" != 1 ]; then
   exit 0
 fi
 
-for n in $candidates; do
+# A template with an AppVM cannot be removed (2026-12-15: win11r-c1836 refused while win11r-c1836-app existed, a
+# second run needed): everything that is not a template goes first.
+ordered=""
+for n in $candidates; do [ "$(qvm-prefs "$n" klass 2>/dev/null)" = TemplateVM ] || ordered="$ordered$n "; done
+for n in $candidates; do [ "$(qvm-prefs "$n" klass 2>/dev/null)" = TemplateVM ] && ordered="$ordered$n "; done
+for n in $ordered; do
   if $QVM_REMOVE -f "$n" >/dev/null 2>&1; then
     say "  removed $n"
     removed=$((removed+1))
