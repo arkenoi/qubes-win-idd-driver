@@ -264,7 +264,7 @@ $script:GuiQuiesced = $false
 $script:GuiQuiesceHeld = $false
 # Set by Start-QwtServicesSerially when it leaves QubesGuiWatchdog unstarted after msiexec (the stage quiesces
 # the GUI agent right after; a service about to be stopped is not started). The GUI-QUIESCE block reads it and
-# records the held watchdog as quiesced, so the end of the stage restores it on the no-reboot path.
+# records the held watchdog as quiesced; it stays stopped until the qube's next start.
 $script:GuiWatchdogHeld = $false
 # THE QREXEC HOLD (docs/ADR-boot.md 2). Set by Start-QwtServicesSerially when it leaves QrexecAgent unstarted after msiexec, so the
 # stage's device work runs with no qrexec service open (no call from dom0 can land in it); released by Start-HeldQrexecAgent at the
@@ -1532,7 +1532,7 @@ function Start-QwtServicesSerially {
             # HELD, not started - see the header. Recorded as held; the quiesce block reads the flag.
             $script:GuiWatchdogHeld = $true
             $narr[$svc] = 'held-for-quiesce'
-            Write-Log "serial start: $svc HELD - not started; the stage quiesces the GUI agent next, and the end of the stage (or the reboot) brings it up"
+            Write-Log "serial start: $svc HELD - not started; the stage quiesces the GUI agent next, and the qube's next start brings it up"
             continue
         }
         if ($failedSvc -ne '') {

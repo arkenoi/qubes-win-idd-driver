@@ -130,10 +130,7 @@ From the ISO (recommended -- no networking needed):
      installer's last lines cannot be seen. When it is done, dom0 shows a
      notification from the qube:
          Tools installed, qube shutting down
-     and the qube powers itself off. Start it again from the Qube Manager. If
-     the qube was not in seamless mode (no GUI agent running), its window stays
-     frozen instead and nothing powers it off: shut it down from the Qube Manager
-     when the log ends with RESULT, and start it again. The seamless
+     and the qube powers itself off. Start it again from the Qube Manager. The seamless
      desktop appears in dom0 within about a minute of that start, and the Xen PV
      disk and network drivers take over from the emulated ones at the same time,
      which is how stock Qubes Windows Tools leaves a qube too.

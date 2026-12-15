@@ -360,6 +360,18 @@ function Enter-QwtStep([string]$Id) {
     if ($S.Current -and $S.Current -ne $Id) { $S.Done[$S.Current] = $true }
     # An id outside the planned list is appended, never dropped.
     if ($S.StepIds -notcontains $Id) { Set-QwtStepState (@($S.StepIds) + $Id) }
+    # The blackout interrupts whichever step runs now - it is not a fixed place in the sequence. An in-place upgrade
+    # blacks out BEFORE the MSI (Install-QwtImproved.ps1, the in-place branch), a fresh install after the services.
+    # At its planned place an upgrade's last visible screen marked 'Installing Qubes Windows Tools' as not needed
+    # (captured on win11r-up 2026-12-15): it is moved to just after the current step, so what is still to come
+    # stays shown as still to come.
+    if ($Id -eq 'blackout' -and $S.Current -and $S.Current -ne $Id) {
+        $rest = @($S.StepIds | Where-Object { $_ -ne $Id })
+        $ci = [array]::IndexOf([object[]]$rest, $S.Current)
+        $after = @()
+        if ($ci + 1 -lt $rest.Count) { $after = @($rest[($ci + 1)..($rest.Count - 1)]) }
+        Set-QwtStepState (@($rest[0..$ci]) + @($Id) + $after)
+    }
     $S.Current = $Id
     $at = [array]::IndexOf([object[]]$S.StepIds, $Id)
     for ($i = 0; $i -lt $S.StepIds.Count; $i++) {
