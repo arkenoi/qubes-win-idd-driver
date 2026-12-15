@@ -3447,6 +3447,58 @@ $script:MsiFeatureTable = @(
     @{ Feature = 'MoveUsers';        OptOut = 'NoMoveUsers' }
 )
 
+# APP EXECUTION ALIASES THAT MoveUsers TURNED INTO DIRECTORIES. relocate-dir copied every reparse point as a directory
+# (core-agent/src/relocate-dir/io.c FileCopyReparsePoint, fixed with this change), and an app execution alias is a FILE: in
+# every relocated profile %LOCALAPPDATA%\Microsoft\WindowsApps\winget.exe (python.exe, wt.exe ...) kept the right reparse
+# data and could not be run - 'winget' is not recognized, by name or by full path (measured 2026-12-15, win11r-qwt and a
+# serviceable core). A profile relocated before the fix is repaired here, on every install and upgrade: each alias that is
+# a directory carrying IO_REPARSE_TAG_APPEXECLINK becomes an empty file with the same reparse data. Rewritten by hand on a
+# win11r-qwt clone, the user's bare `winget --version` answered v1.11.510.
+function Repair-QwtAppExecAliases {
+    try {
+        Add-Type @'
+using System; using System.Runtime.InteropServices; using Microsoft.Win32.SafeHandles;
+public static class QwtAppExecAlias {
+    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    static extern SafeFileHandle CreateFile(string n, uint acc, uint share, IntPtr sa, uint disp, uint flags, IntPtr t);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool DeviceIoControl(SafeFileHandle h, uint code, byte[] inb, int inl, byte[] outb, int outl, out int ret, IntPtr ov);
+    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)] static extern bool RemoveDirectory(string n);
+    // 0 rewritten, 1 not an app execution alias (left alone), any other value the Win32 error of the step that failed
+    public static int Rewrite(string path) {
+        byte[] buf = new byte[16384]; int got;
+        using (var h = CreateFile(path, 0x80000000, 7, IntPtr.Zero, 3, 0x02000000 | 0x00200000, IntPtr.Zero)) {
+            if (h.IsInvalid) return Marshal.GetLastWin32Error();
+            if (!DeviceIoControl(h, 0x900A8, null, 0, buf, buf.Length, out got, IntPtr.Zero)) return Marshal.GetLastWin32Error();
+        }
+        if (BitConverter.ToUInt32(buf, 0) != 0x8000001B) return 1;
+        if (!RemoveDirectory(path)) return Marshal.GetLastWin32Error();
+        using (var f = CreateFile(path, 0xC0000000, 0, IntPtr.Zero, 1, 0x20 | 0x00200000, IntPtr.Zero)) {
+            if (f.IsInvalid) return Marshal.GetLastWin32Error();
+            byte[] set = new byte[got]; Array.Copy(buf, set, got); int r;
+            if (!DeviceIoControl(f, 0x900A4, set, set.Length, null, 0, out r, IntPtr.Zero)) return Marshal.GetLastWin32Error();
+        }
+        return 0;
+    }
+}
+'@
+    } catch { Write-Log "app execution aliases: the repair helper did not compile ($($_.Exception.Message))" 'WARN'; return }
+    $fixed = 0; $failed = 0
+    foreach ($k in @(Get-ChildItem 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList' -EA SilentlyContinue)) {
+        if ($k.PSChildName -notlike 'S-1-5-21-*') { continue }
+        $img = [Environment]::ExpandEnvironmentVariables([string](Get-ItemProperty -LiteralPath $k.PSPath -Name ProfileImagePath -EA SilentlyContinue).ProfileImagePath)
+        if (-not $img) { continue }
+        $wa = Join-Path $img 'AppData\Local\Microsoft\WindowsApps'
+        foreach ($d in @(Get-ChildItem -LiteralPath $wa -Directory -Force -EA SilentlyContinue)) {
+            if (-not ($d.Attributes -band [IO.FileAttributes]::ReparsePoint)) { continue }
+            $rc = [QwtAppExecAlias]::Rewrite($d.FullName)
+            if ($rc -eq 0) { $fixed++ }
+            elseif ($rc -ne 1) { $failed++; Write-Log "app execution alias $($d.FullName): not rewritten, Win32 error $rc" 'WARN' }
+        }
+    }
+    Write-Log "app execution aliases: $fixed rewritten from directories to files, $failed failed"
+}
+
 # ------------------------------------------------------------------------------- stage 2
 function Invoke-Stage2 {
     param([Parameter(Mandatory)][string]$Root)
@@ -6230,6 +6282,7 @@ public static class QdbPrime {
     # ---- UPDATER-DEPLOY-VERDICT-END
     # Every executable is in place by now (the MSI, the updater agent), and nothing below writes one.
     Write-QwtStep 'finish'
+    Repair-QwtAppExecAliases
     Initialize-QwtSigningLevelCache
     # The next boot is the first with a dom0-local RTC, so settle the convention for it HERE, where
     # qubesdb is finally readable (the pre-flight's attempt runs before the Qubes services exist).
