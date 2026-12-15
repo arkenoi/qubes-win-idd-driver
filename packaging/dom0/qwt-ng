@@ -257,7 +257,7 @@ install_result() {   # ok | pending | <error>, from the last "=== RESULT ===" li
 }
 cmd_create() {
     local vm="" iso="" image="Windows 11 Pro" locale=en-US kbd="" user=user pwfile="" class=TemplateVM label=black
-    local mem=4096 vcpus=2 root=32 private=10nodef=0 privsw="" qwtiso=$QWT_ISO_DEFAULT flags="" office="" oprod=ProPlus2024Volume olang=en-us
+    local mem=4096 vcpus=2 root=32 private=10 nodef=0 privsw="" qwtiso=$QWT_ISO_DEFAULT flags="" office="" oprod=ProPlus2024Volume olang=en-us
     local key="" netvm="" tags=() timeout=180 pw="" wsrc=web wlang="" getoffice=0 refresh=0 flavor=""
     vm=${1:-}; [ -n "$vm" ] && [ "${vm#-}" = "$vm" ] || die "usage: $PROG create <qube> [options] ($PROG --help)"; shift
     while [ $# -gt 0 ]; do
