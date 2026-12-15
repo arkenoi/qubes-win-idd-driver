@@ -795,13 +795,6 @@ function Get-OfferRouteKey($u) {
 # ---- WU-ROWKEY-END
 # What the start gate (WU-PREVPASS-GATE) decided about a cut-off earlier pass goes on the record here.
 if ($script:St.recovered) { Log ("PREVPASS " + $script:St.recovered) }
-# The purge an earlier pass deferred (ADR 20 point 2): run now, before this pass installs, while no restart is owed - this pass's
-# own end may well defer again. DONE clears the marker; a refusal leaves it for the pass after.
-if ($Action -in 'install','full','wuinstall' -and (Test-Path -LiteralPath $PurgeOwedFile)) {
-  $script:St.purge_owed = Invoke-RollbackPurge 'purge-owed'; Save
-  Log "rollback purge owed by the previous pass (ADR-updater 20): $($script:St.purge_owed)" $(if ($script:St.purge_owed -like 'FAILED*') { 'ERROR' } else { $null })
-  if ($script:St.purge_owed -like 'DONE*') { Remove-Item -LiteralPath $PurgeOwedFile -Force -ErrorAction SilentlyContinue }
-}
 function SetV($p,$n,$v,$t){ if(-not(Test-Path $p)){New-Item -Path $p -Force|Out-Null}; New-ItemProperty -Path $p -Name $n -Value $v -PropertyType $t -Force|Out-Null }
 
 # On a template the proxy CONFIGURATION and the RELAY are both permanent (ADR-updater §18, 12.4 point 3): the relay is started
@@ -3401,6 +3394,15 @@ if ($vmClassLive -eq 'TemplateVM') {
   exit 0
 }
 try {
+  # The purge an earlier pass deferred (ADR 20 point 2): run now, before this pass installs, while no restart is owed - this
+  # pass's own end may well defer again. HERE, after the class and sign-in skips: an AppVM's root carries its template's marker,
+  # and purging a root that is thrown away at shutdown would only spend the pass's time. DONE clears the marker; a refusal
+  # leaves it for the pass after.
+  if ($Action -in 'install','full','wuinstall' -and (Test-Path -LiteralPath $PurgeOwedFile)) {
+    $script:St.purge_owed = Invoke-RollbackPurge 'purge-owed'; Save
+    Log "rollback purge owed by the previous pass (ADR-updater 20): $($script:St.purge_owed)" $(if ($script:St.purge_owed -like 'FAILED*') { 'ERROR' } else { $null })
+    if ($script:St.purge_owed -like 'DONE*') { Remove-Item -LiteralPath $PurgeOwedFile -Force -ErrorAction SilentlyContinue }
+  }
   if (-not $script:Direct) {
     $script:St.phase='ensure-proxy'; Save; Ensure-Proxy
     # Through the relay CryptoAPI fetches no revocation data, so it is fetched here; on its own route Windows fetches it itself.
