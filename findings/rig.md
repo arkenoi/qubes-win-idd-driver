@@ -4,6 +4,7 @@
 - [verified 2026-12-15] **AUTOMATION GAPS - OPEN, mine to fix, one line each (owner 2026-12-15: note every step that turned out not automated, a missing mutex, or a lock that does not name its holder; delete the line when fixed):**
   - [verified 2026-12-15] quick-upgrade re-clones the subject from its golden without saying so first: Office and any open app on it are lost.
   - [verified 2026-12-15] The Office click scripts read `Q:\Qubes Logs` while quick-upgrade's log volume moves LogDir to `Z:\qwt-logs\<vm>`; nothing says which one is live.
+  - [verified 2026-12-15] clone-to-template does not tag its TemplateVM win-idd-subject, so rig-cleanup protects it as a template: win11r-rtpl needed the tag by hand before `--go` took it; and the script fails on its own without PRIME_NETVM, after creating both qubes.
   - [verified 2026-12-15] The serial-rig gate has no queue: an owner request for a second guest means killing a running test by hand.
   - [verified 2026-12-15] The installer mutex `Global\QwtImprovedSetup` refusal does not name the holder (pid, command line).
   - [verified 2026-12-15] TaskStop on a harness leaves its subject running and its partial evidence directory behind; cleanup is by hand.
