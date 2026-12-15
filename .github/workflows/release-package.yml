@@ -50,6 +50,11 @@ on:
       - '.github/workflows/qwt-full.yml'
       - '.github/workflows/pv-xenvif.yml'
       - '.github/workflows/pv-xencons.yml'
+      # jobs.kbd: the generated keyboard layouts - the workflow, the generator that emits their C from
+      # packaging/kbdlayouts/tables.json (under packaging/**), and the checker that gates them.
+      - '.github/workflows/kbdlayouts.yml'
+      - 'tools/kbdmap/gen-kbdlayout-dll.py'
+      - 'tools/kbdmap/verify-kbdlayouts.ps1'
       # The ONE version generator: every OURS binary's FILEVERSION and the INF DriverVer come
       # out of it (packaging/version-stamp), so a change to it changes every shipped byte.
       - 'tools/stamp-version.ps1'
