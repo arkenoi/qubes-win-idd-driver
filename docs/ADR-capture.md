@@ -198,6 +198,11 @@ applications repaint because they were asked to paint (§8), so a timed render i
 
 The one real job these did, content that has no change signal, is §7.
 
+**Owner ruling, 2026-12-15:** «no it was NOT alloved settle. actually timed captures should be avoided whenever
+possible, only absolutely necessary exceptions allowed. record this explicitly.» A delay counted from an event is a
+timer, not the event. Timed captures are avoided wherever an event can drive them; each exception is named here with
+why no event exists.
+
 ## 5. A window's change is a change of its OWN visible pixels
 
 **Status:** ACCEPTED, 2026-09-30. Jev: accept 0.76, accept-measure-owed 0.22; cost bounded 0.83; conflicts
