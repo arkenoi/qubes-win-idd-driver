@@ -21,10 +21,10 @@ public static class KbdCheck {
     public static extern uint MapVirtualKeyExW(uint code, uint mapType, IntPtr hkl);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     public static extern int ToUnicodeEx(uint vk, uint sc, byte[] state, StringBuilder buf, int cch, uint flags, IntPtr hkl);
-    // What the layout types at one scancode and level: char:XXXX, dead:XXXX, none, or vk:0 when the scancode maps to no VK.
+    // What the layout types at one scancode and level: char:XXXX, dead:XXXX or none.
     public static string Type(IntPtr hkl, uint sc, int level) {
         uint vk = MapVirtualKeyExW(sc, 1, hkl);
-        if (vk == 0) return "vk:0";
+        if (vk == 0) return "none";        // the scancode gives no VK: the key types nothing
         byte[] st = new byte[256];
         if (level == 1 || level == 3) { st[0x10] = 0x80; st[0xA0] = 0x80; }
         if (level >= 2) { st[0x11] = 0x80; st[0xA2] = 0x80; st[0x12] = 0x80; st[0xA5] = 0x80; }
