@@ -72,12 +72,14 @@ $Steps = @{
     'pvnet'       = @('Installing the network driver', 'The paravirtual network driver replaces the emulated network card. It takes over at the next start of the qube.')
     'idd'         = @('Installing the Qubes display driver', 'The Qubes display driver lets this qube''s resolution follow your dom0 windows. The emulated VGA adapter is switched off.')
     'tweaks'      = @('Adjusting applications', 'Browsers, Office and similar applications are set to draw in software. A qube has no GPU, and their GPU paths cause rendering glitches.')
-    'desktop'     = @('Preparing the desktop', 'The idle lock screen is switched off, because dom0''s own screen lock protects this machine. Other per-guest settings follow.')
+    'kbdlayouts'  = @('Adding keyboard layouts', 'Keyboard layouts for the dom0 layouts Windows has none for are added, so typing in this qube follows the layout you use in dom0.')
+    'desktop'     = @('Preparing the desktop', 'The idle lock screen is switched off, because dom0''s own screen lock protects this machine.')
+    'tools'       = @('Setting up the Qubes services', 'The Qubes services and tools get this release''s updated files and settings: command handlers, the notification proxy account, and the settings that take effect at the next start.')
     'updater'     = @('Installing the update agent', 'Windows updates in a Qubes qube are run by dom0, as for every other qube. This agent reports available updates to dom0 and installs them when dom0 asks.')
     'finish'      = @('Finishing', 'Setup records what it installed and writes its result.')
 }
 $Stage1Steps = @('verify', 'copy', 'preflight', 'defender', 'certs', 'testsigning', 'autologon', 'stage1-done')
-$Stage2Steps = @('verify', 'copy', 'defender', 'settle', 'certs', 'uninstall', 'msi', 'services', 'blackout', 'pvnet', 'idd', 'tweaks', 'desktop', 'updater', 'finish')
+$Stage2Steps = @('verify', 'copy', 'defender', 'settle', 'certs', 'kbdlayouts', 'tweaks', 'desktop', 'uninstall', 'msi', 'services', 'blackout', 'pvnet', 'idd', 'tools', 'updater', 'finish')
 
 $Version = ''
 try {
