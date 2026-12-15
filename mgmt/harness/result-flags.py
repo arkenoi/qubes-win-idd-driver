@@ -248,6 +248,7 @@ INFORMATIONAL = (
     'svc_msi_started_actor',     # Assert-NoServiceStartedByMsi: WHO started them (the previous install's armed SCM recovery, the MSI, or us); the verdict lives in svc_msi_started
     'svc_msi_started_evidence',  # the same check's evidence: the MSI log's StartServices condition plus the System 7023/7024/7031/7036 lines it read
     'xenbus_monitor',            # L438 'disabled'
+    'kbdlayouts',                # step 'kbdlayouts': '<n> registered, <m> copied' - written only on success; every failure there Fails
     'swept_binaries_restored',   # L770 what the Fail path put back
     'next',                      # L1149/L1942 what the next boot does
     'bin_dir', 'leftovers_targeted', 'existing_qwt', 'upgrade_mode',      # L1741/L1742/L1754-1757/L1853 records
