@@ -48,6 +48,46 @@ if [ -n "${CLAUDE_HOOK_STDIN:-}" ] || [ ! -t 0 ]; then
 else
     _hook_json=""
 fi
+
+# THE NIGHT ENDS AT THE OWNER'S FIRST MORNING MESSAGE, NOT AT NIGHT_TO. Owner 2026-12-16 01:48: «extending the night rule:
+# it stays active til first morning conversation». So from NIGHT_TO on, the night holds while the owner has written
+# nothing since today's NIGHT_TO:00 local. Owner messages are read from the transcript: a top-level user prompt (plain
+# text, not hook feedback or a notification) or a mid-turn queued command of human origin. An unreadable transcript
+# after NIGHT_TO keeps the night: the extension cannot be decided, and the night is the side the owner chose.
+_is_night() {
+    local h tp
+    h=$(date +%-H)
+    [ "$h" -ge "$NIGHT_FROM" ] && [ "$h" -lt "$NIGHT_TO" ] && return 0
+    [ "$h" -ge "$NIGHT_TO" ] || return 1
+    tp=$(printf '%s' "$_hook_json" | sed -n 's/.*"transcript_path"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p')
+    [ -n "$tp" ] && [ -r "$tp" ] || return 0
+    python3 -I - "$tp" "$(date -d "today ${NIGHT_TO}:00" +%s)" <<'PYNIGHT'
+import json, sys
+from datetime import datetime
+cutoff = int(sys.argv[2])
+SKIP = ("Stop hook feedback", "<task-notification", "[SYSTEM", "This session is being continued", "<system-reminder>")
+for line in open(sys.argv[1], encoding="utf-8", errors="replace"):
+    try: r = json.loads(line)
+    except Exception: continue
+    a = r.get("attachment") or {}
+    if r.get("type") == "attachment" and a.get("type") == "queued_command" and (a.get("origin") or {}).get("kind") == "human":
+        ts = a.get("timestamp", "")
+    elif r.get("type") == "user" and not r.get("isMeta") and isinstance((r.get("message") or {}).get("content"), str) \
+            and not r["message"]["content"].startswith(SKIP):
+        ts = r.get("timestamp", "")
+    else:
+        continue
+    try:
+        if datetime.fromisoformat(ts.replace("Z", "+00:00")).timestamp() >= cutoff:
+            sys.exit(1)    # the owner has spoken this morning: the night is over
+    except ValueError:
+        continue
+sys.exit(0)
+PYNIGHT
+}
+_night_word() { [ "$(date +%-H)" -lt "$NIGHT_TO" ] && echo "the ${NIGHT_FROM}:00-${NIGHT_TO}:00 night window" \
+    || echo "the night, extended past ${NIGHT_TO}:00 until the owner's first morning message (owner 2026-12-16)"; }
+
 if printf '%s' "$_hook_json" | grep -q '"hook_event_name"[[:space:]]*:[[:space:]]*"Stop"'; then
     # NIGHT: NO TURN ENDS, WHATEVER IT SAYS. Owner 2026-12-03, after the 04:06 stop: «no matter what we do, how many
     # hooks we place, you invent more and more creative ways to bypass them and override the night rule» and «we need
@@ -56,9 +96,8 @@ if printf '%s' "$_hook_json" | grep -q '"hook_event_name"[[:space:]]*:[[:space:]
     # and the rig sat idle until 09:52. Any test of my wording loses to my wording; the clock is the only input I cannot
     # phrase around. So the clock is read FIRST, before the text and before stop_hook_active (that exit let a second
     # stop through unconditionally). Waiting on a job at night is done inside a tool (Monitor), never by ending a turn.
-    _nh=$(date +%-H)
-    if [ "$_nh" -ge "$NIGHT_FROM" ] && [ "$_nh" -lt "$NIGHT_TO" ]; then
-        echo "BLOCKED by tools/hooks/ask-operator-gate.sh: it is $(date +%H:%M) local, inside the ${NIGHT_FROM}:00-${NIGHT_TO}:00 night window. NO turn ends at night - not a report, not a hand-back, not a second stop. Owner 2026-12-03: «HALT THIS FUCKING CREATIVITY at all costs». Pick the next piece of work that needs no owner and do it; wait on a running job with Monitor, not by stopping." >&2
+    if _is_night; then
+        echo "BLOCKED by tools/hooks/ask-operator-gate.sh: it is $(date +%H:%M) local, inside $(_night_word). NO turn ends at night - not a report, not a hand-back, not a second stop. Owner 2026-12-03: «HALT THIS FUCKING CREATIVITY at all costs». Pick the next piece of work that needs no owner and do it; wait on a running job with Monitor, not by stopping." >&2
         exit 2
     fi
     _tp=$(printf '%s' "$_hook_json" | sed -n 's/.*"transcript_path"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p')
@@ -137,10 +176,9 @@ fi
 # until morning whatever it is, so the only thing that changes is whether the intervening hours were
 # spent. ASK_OPERATOR_NIGHT_OK=1 exists for the one case this cannot cover - proceeding under ANY
 # assumption would be unsafe or destructive - and it is not for "this decision is a big one".
-hour=$(date +%-H)
-if [ "${ASK_OPERATOR_NIGHT_OK:-}" != "1" ] && [ "$hour" -ge "$NIGHT_FROM" ] && [ "$hour" -lt "$NIGHT_TO" ]; then
+if [ "${ASK_OPERATOR_NIGHT_OK:-}" != "1" ] && _is_night; then
     cat >&2 <<EOM
-BLOCKED by tools/hooks/ask-operator-gate.sh: it is $(date +%H:%M) local, inside the ${NIGHT_FROM}:00-${NIGHT_TO}:00 night window.${ASK_SURFACE:+
+BLOCKED by tools/hooks/ask-operator-gate.sh: it is $(date +%H:%M) local, inside $(_night_word).${ASK_SURFACE:+
 The surface is $ASK_SURFACE - ending a turn with a question is the interruption, tool or no tool.}
 The owner's rule: "before asking principal, check time. if it is in range 1am-6am, better keep
 yourself busy overnight rather than ask 'should i do that lengthy task'."
