@@ -73,7 +73,7 @@ C:\Windows\tiny11sc\tiny11sc.cmd -Cleanup                    drop superseded pay
 Capabilities and features come from Windows Update unless you pass `-Source`. Apps come from the Store through winget, and Edge and
 WebView2 from winget. **On the template itself, with no netvm, winget works**: QWT's relay carries it to the updates proxy
 (ADR-updater §18 point 7 - winget identified by binary and path, any host). Run it as the signed-in user; as SYSTEM, App Installer
-is refused. Before QWT 4.3.50.1819 the bare `winget` command was not recognized at all on a qube whose profile QWT relocated (its
+is refused. Before QWT 4.3.50.1820 the bare `winget` command was not recognized at all on a qube whose profile QWT relocated (its
 app execution aliases were copied as directories); that QWT repairs them on install and upgrade. Measured 2026-12-15 on a
 serviceable-core TemplateVM, through tiny11sc's full-path fallback: `-Winget Mozilla.Firefox` found, downloaded,
 verified and installed Firefox 162.0. On an AppVM or StandaloneVM, winget goes direct through the qube's netvm.
