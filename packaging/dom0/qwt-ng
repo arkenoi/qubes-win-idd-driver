@@ -14,10 +14,13 @@
 #                                                       offline: a temporary qube fetches the confirmation ID
 #   qwt-ng office-status <qube>
 #   qwt-ng repair-aliases <qube>                          once, in an AppVM made before its template's upgrade to 4.3.50.1820:
-#                                                       'winget' (and every app execution alias) runs again
+#                                                       'winget' (and every app execution alias) runs again; starts the
+#                                                       qube if halted and leaves it running
 #   qwt-ng menu <qube>                                   give a Windows qube that has no application menu selection
-#                                                       the guest's application set (create and upgrade do it too);
-#                                                       on a template, also the default its new AppVMs take
+#                                                       the guest's short default set (create and upgrade do it too);
+#                                                       on a template, also the default its new AppVMs take. A running
+#                                                       qube stays running (restart an AppVM after its template's
+#                                                       upgrade first); one it starts is shut down again
 #   qwt-ng purge-rollback <qube>                          after Windows moved to its next release: remove what it keeps to
 #                                                       go back (Windows.old, setup files, superseded components); the
 #                                                       way back on Qubes is the root volume's revisions (qvm-volume
@@ -554,7 +557,13 @@ cmd_create() {
     qvm-shutdown "$vm" >/dev/null 2>&1
     for _ in $(seq 1 60); do [ "$(state "$vm")" = Halted ] && break; sleep 10; done
     create_cleanup; trap - EXIT
-    if [ -n "$office" ]; then cmd_office_install "$vm" "$office" --product "$oprod" --language "$olang" || exit 1; fi
+    if [ -n "$office" ]; then
+        cmd_office_install "$vm" "$office" --product "$oprod" --language "$olang" || exit 1
+        # office-install leaves the qube running, and menu_defaults leaves a running qube running: create ends Halted.
+        qvm-shutdown "$vm" >/dev/null 2>&1
+        for _ in $(seq 1 60); do [ "$(state "$vm")" = Halted ] && break; sleep 10; done
+        [ "$(state "$vm")" = Halted ] || die "$vm did not shut down within 10 min after Office - shut it down before using it"
+    fi
     if [ -n "$netvm" ]; then qvm-prefs "$vm" netvm "$netvm" || say "could not set netvm $netvm"; fi
     menu_defaults "$vm"   # after Office, whose entries it then includes
     if [ "$flavor" = core ]; then say "done: $vm - minimal core, NOT UPDATABLE (skip-update is set)"; else say "done: $vm"; fi
