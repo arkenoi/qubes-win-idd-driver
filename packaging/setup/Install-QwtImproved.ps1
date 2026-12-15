@@ -4391,10 +4391,8 @@ function Invoke-Stage2 {
     # a state anything was designed for, and on 2026-09-08 a clean install stopped dead inside it.
     # There is no defined behaviour to fall back on there, so the state is removed instead: the
     # agent does not run during the second half of its own installation.
-    # Brought back at the end of this stage when nothing is going to reboot the guest (see the tail:
-    # Result.reboot_needed is a REPORT, the restart itself happens only under -Auto -RebootAtEnd);
-    # on the rebooting path the untouched service start types bring it back on the next boot, with
-    # the device topology already final.
+    # NOT brought back in this boot (a restarted agent maps no windows - owner 2026-12-15): the untouched
+    # service start types bring it up at the qube's next start, with the device topology already final.
     # ---- GUI-QUIESCE-BEGIN  (tools/tests/procown-sites-test.ps1 extracts this block by marker)
     $script:GuiQuiesced = $false
     $quiesceStoppedNow = $false   # a watchdog this block actually stopped (the settle below is for that case only)
@@ -4414,13 +4412,12 @@ function Invoke-Stage2 {
             $wdStop = Stop-ServiceProcess -Name 'QubesGuiWatchdog' -TimeoutSec 30
             Write-Log "QubesGuiWatchdog: $($wdStop.detail)"
             # Quiesced = the SERVICE reached Stopped (a stop that threw inside the helper did not; the
-            # survivor count below says so). This is also what the end of the stage restarts.
+            # survivor count below says so).
             $script:GuiQuiesced = [bool]$wdStop.stopped
             $quiesceStoppedNow = [bool]$wdStop.stopped
         } elseif ($script:GuiWatchdogHeld) {
             # The serialized start after msiexec HELD the watchdog instead of starting it (SVC-SERIAL-START):
-            # held IS quiesced - nothing ran, nothing to stop - and the end of the stage restores it on the
-            # no-reboot path exactly as it would a watchdog this block had stopped.
+            # held IS quiesced - nothing ran, nothing to stop - and it stays stopped until the next start.
             Write-Log 'QubesGuiWatchdog held by the serialized start - never started in this stage; counted as quiesced (it stays stopped until the qube starts again)'
             $script:GuiQuiesced = $true
         } else {

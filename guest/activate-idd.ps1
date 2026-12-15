@@ -42,7 +42,7 @@ $script:GuiQuiesced = $false
 # Secondary error route (docs/DESIGN-error-notify.md): ACTION-severity failures below are ALSO sent
 # to dom0 as a notification, in addition to the Log line - never instead of it. The helper ships
 # next to this script; if it is absent this stays a no-op (fail-open), and Send-QwtError itself
-# never throws. Gated by service.notify-errors (default OFF); rides qrexec, so it delivers nothing
+# never throws. Gated by service.notify-errors (default ON; dom0 sets 0 to turn it off); rides qrexec, so it delivers nothing
 # on a guest whose qrexec is down.
 $script:QwtNotifyLog = { param($m) Log "NOTIFYERR $m" 'WARN' }
 if (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'qwt-notify-error.ps1')) { . (Join-Path $PSScriptRoot 'qwt-notify-error.ps1') }

@@ -114,8 +114,9 @@ From the ISO (recommended -- no networking needed):
      password), then every step with what it does and a progress bar. "Show
      details" shows the log as it is written. The window is only a front end:
      closing it does not stop setup, and the log below is the full record.
-     During step 2 the qube's windows disappear from dom0 for a while (the GUI
-     agent is being replaced) -- the window says so before it happens.
+     During step 2 the qube's windows disappear from dom0 and do not come back
+     until the qube starts again (the GUI agent is stopped for the driver work)
+     -- the window says so before it happens.
      With switches on the command line the window skips the options and starts
      at once. /console runs the same install in the console window instead, and
      /auto (unattended) never opens a window.
@@ -124,13 +125,15 @@ From the ISO (recommended -- no networking needed):
      Manager, log back in, run install.cmd again -- from the CD or from
      C:\qwt-improved-setup\, either works. Starting a fresh qube here is not a
      workaround; it is what binds the Xen PV bus.
-  4. That run finishes WITHOUT taking the guest down, and the qube's window STAYS
-     FROZEN from the middle of it (on an upgrade its windows disappear instead):
-     the old display path is switched off during the install and the new one starts
-     at the next boot, so the installer's last lines cannot be seen. When it is
-     done, dom0 shows a notification from the qube:
-         The tools install is complete - restart this qube
-     Shut the qube down from the Qube Manager and start it again. The seamless
+  4. In that run the qube's windows disappear from dom0 (the GUI agent is stopped
+     for the driver work and is NOT started again in that boot), so the
+     installer's last lines cannot be seen. When it is done, dom0 shows a
+     notification from the qube:
+         Tools installed, qube shutting down
+     and the qube powers itself off. Start it again from the Qube Manager. If
+     the qube was not in seamless mode (no GUI agent running), its window stays
+     frozen instead and nothing powers it off: shut it down from the Qube Manager
+     when the log ends with RESULT, and start it again. The seamless
      desktop appears in dom0 within about a minute of that start, and the Xen PV
      disk and network drivers take over from the emulated ones at the same time,
      which is how stock Qubes Windows Tools leaves a qube too.
