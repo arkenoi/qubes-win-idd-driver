@@ -7,6 +7,11 @@
 #   qwt-ng upgrade <qube> [--qwt-iso PATH]               upgrade the Qubes Windows Tools in a Windows template or
 #                                                       standalone qube to the version this package carries; it is
 #                                                       shut down at the end (a template's AppVMs get it at their next start)
+#   qwt-ng appvm <qube> --template <template> [--label L] [--netvm N] [--tag T]
+#                                                       a new AppVM of a Windows template, with what qvm-create does not
+#                                                       take from the template (HVM, no Linux kernel, memory, vCPUs,
+#                                                       qrexec timeout, os/timezone features) and its application menu.
+#                                                       netvm: Qubes' default unless --netvm ('' for none)
 #   qwt-ng office-install <qube> <[holder:]image> [--product ID] [--language ll-cc]
 #   qwt-ng office-activate <qube> <key> | --key-file <dom0 file>  install a MAK; prints the INSTALLATION ID
 #   qwt-ng office-confirm <qube> <last5>                  type Microsoft's CONFIRMATION ID: Office activates offline
@@ -712,6 +717,38 @@ cmd_office_activate_online() {
         *) die "$(printf '%s\n' "$out" | grep -m1 '^RESULT ' || echo 'no answer from the guest')" ;;
     esac
 }
+cmd_appvm() {   # a Windows AppVM: qvm-create takes the template's volumes and features, not these prefs
+    local vm="" tpl="" label=red netvm="" setnet=0 tags=() p v t
+    vm=${1:-}; [ -n "$vm" ] && [ "${vm#-}" = "$vm" ] \
+        || die "usage: $PROG appvm <qube> --template <template> [--label L] [--netvm N] [--tag T]"; shift
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --template) tpl=$2; shift 2 ;;   --label) label=$2; shift 2 ;;
+            --netvm) netvm=$2; setnet=1; shift 2 ;;   --tag) tags+=("$2"); shift 2 ;;
+            *) die "appvm: unknown option $1" ;;
+        esac
+    done
+    [ -n "$tpl" ] || die "appvm: --template <template> is required"
+    [ "$(qvm-prefs "$tpl" klass 2>/dev/null)" = TemplateVM ] || die "$tpl is not a TemplateVM"
+    [ "$(qvm-features "$tpl" os 2>/dev/null)" = Windows ] || die "$tpl is not a Windows template (feature os is not Windows)"
+    [ "$(qvm-features "$tpl" qrexec 2>/dev/null)" = 1 ] || die "$tpl has no Qubes Windows Tools - $PROG create installs them"
+    [ -z "$(qvm-prefs "$vm" klass 2>/dev/null)" ] || die "$vm exists already"
+    qvm-create --class AppVM --template "$tpl" --label "$label" "$vm" || die "qvm-create $vm"
+    for t in "${tags[@]}"; do qvm-tags "$vm" add "$t" || die "tag $t"; done
+    # An AppVM's own defaults for these are a Linux qube's (PVH, dom0's kernel, 400 MB): Windows would not boot.
+    for p in virt_mode kernel memory maxmem vcpus qrexec_timeout; do
+        v=$(qvm-prefs "$tpl" "$p" 2>/dev/null) || die "could not read $p of $tpl"
+        qvm-prefs "$vm" "$p" "$v" || die "could not set $p of $vm"
+    done
+    qvm-features "$vm" os Windows || die "qvm-features os"
+    for p in timezone vmexec; do
+        v=$(qvm-features "$tpl" "$p" 2>/dev/null); [ -z "$v" ] || qvm-features "$vm" "$p" "$v" || die "qvm-features $p"
+    done
+    if [ "$setnet" = 1 ]; then qvm-prefs "$vm" netvm "$netvm" || die "could not set netvm '$netvm' of $vm"; fi
+    say "$vm created from $tpl (netvm: $(qvm-prefs "$vm" netvm 2>/dev/null))"
+    menu_defaults "$vm"
+    say "done: $vm"
+}
 cmd_repair_aliases() {   # guest/repair-aliases.ps1, once: an AppVM made before its template's upgrade to 4.3.50.1820
     # keeps its profiles on its own private volume, so the template's install never repaired them (winget not recognized).
     local vm=${1:-} out
@@ -897,6 +934,7 @@ EOF
 
 case "${1:-}" in
     create) shift; cmd_create "$@" ;;
+    appvm) shift; cmd_appvm "$@" ;;
     office-install) shift; cmd_office_install "$@" ;;
     office-activate) shift; cmd_office_activate "$@" ;;
     office-confirm) shift; cmd_office_confirm "$@" ;;
