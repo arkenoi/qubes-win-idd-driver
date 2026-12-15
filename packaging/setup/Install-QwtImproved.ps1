@@ -3517,10 +3517,13 @@ function Invoke-Stage2 {
     Write-QwtStep 'certs'
     [void](Import-PayloadCerts -Root $Root -Why 'stage 2, before msiexec')
 
-    # KEYBOARD LAYOUTS, APP TWEAKS AND SESSION LOCK RUN HERE, before the GUI agent stops (owner 2026-12-15: «keeps
-    # more steps visible»). None needs the MSI's files or the device work: the layouts go into System32 and HKLM, the
-    # tweaks are policies; on an upgrade the agent stops right below (in-place branch), so the setup window shows
-    # these finishing. The two hive-writing scripts wait (bounded, 120 s) for an autologon still in flight.
+    # KEYBOARD LAYOUTS AND APP TWEAKS RUN HERE, before the GUI agent stops (owner 2026-12-15: «keeps more steps
+    # visible»). Neither needs the MSI's files or the device work: the layouts go into System32 and HKLM, the tweaks are
+    # policies (disable-hw-accel.ps1 reads nothing of the Tools; its hive guard waits up to 120 s for an autologon in
+    # flight); on an upgrade the agent stops right below (in-place branch), so the setup window shows these finishing.
+    # The session lock does NOT move: disable-session-lock.ps1 reads SeamlessMode under the Qubes Tools key, which a
+    # fresh install has only after the MSI - before it the script would take the qube for fullscreen and leave UAC on
+    # the secure desktop the agent cannot show.
     # --- generated keyboard layouts ------------------------------------------------------
     # Owner 2026-12-14: «you need to map them all». The 131 XKB variants with no Windows layout within 8 letter keys have
     # one generated (tools/kbdmap/gen-kbdlayout-dll.py; each built and checked key by key against XKB on CI): the DLLs and
@@ -3573,7 +3576,7 @@ function Invoke-Stage2 {
     $script:Result.detail.kbdlayouts = "$($kbdRows.Count) registered, $kbdCopied copied"
 
     # --- app hardware-acceleration pre-tweak (default ON, /noapptweaks skips) -----------
-    # After the QWT install proper, before declaring the stage done: the policies are
+    # Before the QWT install proper (see above): the policies are
     # order-independent (they apply to software installed later), and a failure here must
     # never fail the QWT install - it is an optimization, not a dependency.
     Write-QwtStep 'tweaks'
@@ -3618,42 +3621,6 @@ function Invoke-Stage2 {
         }
     }
 
-    # --- session lock: never let the guest take the input desktop ----------------------
-    # A Windows lock screen is a secure-desktop surface, which the agent refuses to map (that
-    # rule is what stopped the field "black window"), so an idle lock leaves the qube looking
-    # frozen with no way in. dom0's own screen lock is the one that protects the machine, and a
-    # guest lock would invite typing a password into an untrusted VM. Not gated by /noapptweaks:
-    # this is correctness for a Qubes guest, not a cosmetic tweak.
-    Write-QwtStep 'desktop'
-    $nolock = Join-Path $Root 'disable-session-lock.ps1'
-    if (Test-Path -LiteralPath $nolock) {
-        Write-Log 'preventing guest session lock / screen blank (dom0 owns the screen lock)'
-        try {
-            $no = & $nolock 2>&1
-            $tr = @($no) | Where-Object { $_ -match '=== RESULT === changed=(\d+) failed=(\d+)' } | Select-Object -Last 1
-            if ($tr -match 'changed=(\d+) failed=(\d+)') {
-                $script:Result.detail.session_lock = "changed=$($Matches[1]) failed=$($Matches[2])"
-                # Same hive guard as the HW-accel tweak (audit #2/#15, b473ba4): failed>0 with the guard's own
-                # FAIL/SKIP lines means a logon was in flight or a hive was left locked - error-class, logged,
-                # consulted by the final ok= write. This site used to record the trailer and log NOTHING.
-                if ([int]$Matches[2] -gt 0) {
-                    $guardLines = @($no | Where-Object { "$_" -match '^(FAIL|SKIP)\s' -and "$_" -match 'loaded hive|resolve to a SID|PROFILE LEFT LOCKED|NOT loaded' })
-                    if ($guardLines.Count -gt 0) {
-                        foreach ($gl in $guardLines) { Write-Log "  session-lock: $gl" 'ERROR' }
-                        $script:Result.detail.session_lock_failed = $true
-                    } else {
-                        Write-Log "session-lock prevention: $($Matches[2]) write(s) failed (non-fatal)" 'WARN'
-                    }
-                }
-            } else { $script:Result.detail.session_lock = 'ran, no result trailer' }
-        } catch {
-            Write-Log "session-lock prevention failed: $($_.Exception.Message) (non-fatal)" 'WARN'
-            $script:Result.detail.session_lock = "error: $($_.Exception.Message)"
-        }
-    } else {
-        Write-Log 'disable-session-lock.ps1 not in payload - guest may idle-lock' 'WARN'
-        $script:Result.detail.session_lock = 'not in payload'
-    }
 
     # --- remove any previously installed QWT ----------------------------------------
     # Rationale in the file header. Without this the MSI reports success while silently
@@ -5187,8 +5154,45 @@ function Invoke-Stage2 {
     }
 
 
+    # --- session lock: never let the guest take the input desktop ----------------------
+    # A Windows lock screen is a secure-desktop surface, which the agent refuses to map (that
+    # rule is what stopped the field "black window"), so an idle lock leaves the qube looking
+    # frozen with no way in. dom0's own screen lock is the one that protects the machine, and a
+    # guest lock would invite typing a password into an untrusted VM. Not gated by /noapptweaks:
+    # this is correctness for a Qubes guest, not a cosmetic tweak.
+    Write-QwtStep 'desktop'
+    $nolock = Join-Path $Root 'disable-session-lock.ps1'
+    if (Test-Path -LiteralPath $nolock) {
+        Write-Log 'preventing guest session lock / screen blank (dom0 owns the screen lock)'
+        try {
+            $no = & $nolock 2>&1
+            $tr = @($no) | Where-Object { $_ -match '=== RESULT === changed=(\d+) failed=(\d+)' } | Select-Object -Last 1
+            if ($tr -match 'changed=(\d+) failed=(\d+)') {
+                $script:Result.detail.session_lock = "changed=$($Matches[1]) failed=$($Matches[2])"
+                # Same hive guard as the HW-accel tweak (audit #2/#15, b473ba4): failed>0 with the guard's own
+                # FAIL/SKIP lines means a logon was in flight or a hive was left locked - error-class, logged,
+                # consulted by the final ok= write. This site used to record the trailer and log NOTHING.
+                if ([int]$Matches[2] -gt 0) {
+                    $guardLines = @($no | Where-Object { "$_" -match '^(FAIL|SKIP)\s' -and "$_" -match 'loaded hive|resolve to a SID|PROFILE LEFT LOCKED|NOT loaded' })
+                    if ($guardLines.Count -gt 0) {
+                        foreach ($gl in $guardLines) { Write-Log "  session-lock: $gl" 'ERROR' }
+                        $script:Result.detail.session_lock_failed = $true
+                    } else {
+                        Write-Log "session-lock prevention: $($Matches[2]) write(s) failed (non-fatal)" 'WARN'
+                    }
+                }
+            } else { $script:Result.detail.session_lock = 'ran, no result trailer' }
+        } catch {
+            Write-Log "session-lock prevention failed: $($_.Exception.Message) (non-fatal)" 'WARN'
+            $script:Result.detail.session_lock = "error: $($_.Exception.Message)"
+        }
+    } else {
+        Write-Log 'disable-session-lock.ps1 not in payload - guest may idle-lock' 'WARN'
+        $script:Result.detail.session_lock = 'not in payload'
+    }
+
     # The overlays, accounts and latches below need the MSI's files, so they stay after the device work; the steps
-    # that need neither (keyboard layouts, app tweaks, session lock) run before the GUI agent stops, right after certs.
+    # that need neither (keyboard layouts, app tweaks) run before the GUI agent stops, right after certs.
     Write-QwtStep 'tools'
 
     # --- qrexec rpc scripts + service definitions: place OUR copies over the stock ones -

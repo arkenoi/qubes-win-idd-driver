@@ -79,7 +79,7 @@ $Steps = @{
     'finish'      = @('Finishing', 'Setup records what it installed and writes its result.')
 }
 $Stage1Steps = @('verify', 'copy', 'preflight', 'defender', 'certs', 'testsigning', 'autologon', 'stage1-done')
-$Stage2Steps = @('verify', 'copy', 'defender', 'settle', 'certs', 'kbdlayouts', 'tweaks', 'desktop', 'uninstall', 'msi', 'services', 'blackout', 'pvnet', 'idd', 'tools', 'updater', 'finish')
+$Stage2Steps = @('verify', 'copy', 'defender', 'settle', 'certs', 'kbdlayouts', 'tweaks', 'uninstall', 'msi', 'services', 'blackout', 'pvnet', 'idd', 'desktop', 'tools', 'updater', 'finish')
 
 $Version = ''
 try {
@@ -354,7 +354,7 @@ function Set-QwtStepState {
         $l = New-Text '' 0 $y 232 20
         $list.Controls.Add($l)
         $S.Rows[$id] = $l
-        $y += 22
+        $y += 21   # 17 stage-2 rows end at 356 px inside the 370 px list (22 overflowed it into a scrollbar)
     }
     $S.StepIds = @($Ids)
 }
