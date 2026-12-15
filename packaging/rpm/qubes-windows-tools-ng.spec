@@ -162,10 +162,12 @@ fresh template - and dom0 ENABLES all of them until somebody makes a selection. 
 qwt-ng upgrade set a short default, as on Linux: the browser, Open File Manager, Command Prompt and
 Windows PowerShell (each also as Administrator), Notepad, and the Office programs when Office is
 in the qube. It is menu-items on the qube and, on a template, default-menu-items, which new
-AppVMs take. A selection already there is kept. For a qube made before this - an AppVM of an
-older template included:
+AppVMs take. A selection already there is kept (qvm-features --unset <qube> menu-items, and
+default-menu-items on a template, to take the default). The default comes from the guest's own
+Tools, so upgrade a template first (qwt-ng upgrade sets its menu); for an AppVM made before that,
+restart it, then:
 
-  qwt-ng menu <qube>
+  qwt-ng menu <appvm>
 
 Everything stays AVAILABLE in Settings -> Applications; this only picks what is enabled.
 
