@@ -884,8 +884,18 @@ Copy-Item (Join-Path $SetupRoot 'wininet-machine-proxy.ps1') (Join-Path $BinDir 
 Copy-Item (Join-Path $SetupRoot 'purge-rollback.ps1') (Join-Path $BinDir 'purge-rollback.ps1') -Force
 Log "placed agent -> $agent"
 
-# 3. register the scheduled scan task. Past StartBoundary is fine - the repetition schedules the
-#    next occurrence. Runs as SYSTEM/HighestAvailable so it works with no user logged on.
+# 3. register the scheduled scan task. Runs as SYSTEM/HighestAvailable so it works with no user logged on.
+#    StartBoundary is the NEXT tick of the 03:00 + n*Interval grid, never a past one: with StartWhenAvailable a past
+#    boundary makes the latest past tick "missed" at registration, and the scheduler ran it at once - inside the install
+#    that registers it, whose reboot then cut the scan (SCANCUTBYINSTALLREBOOT, 1791 precheck: 0x8024001E). Ticks missed
+#    while the qube is off still run when it is next up, and the BootTrigger scans 2 min after every boot.
+$tick0 = New-Object DateTime 2026, 1, 1, 3, 0, 0
+$step  = [System.Xml.XmlConvert]::ToTimeSpan($Interval)
+$now   = Get-Date
+$next  = $tick0
+if ($now -gt $tick0) { $next = $tick0.AddTicks([math]::Ceiling(($now - $tick0).Ticks / $step.Ticks) * $step.Ticks) }
+$startBoundary = $next.ToString('yyyy-MM-ddTHH:mm:ss', [Globalization.CultureInfo]::InvariantCulture)
+Log "scan task: time trigger from $startBoundary, every $Interval (the next tick, so registering it runs no missed one)"
 $cmd  = 'powershell.exe'
 # -Scheduled marks this as the AUTOMATIC background refresh: the only pass allowed to be skipped
 # when another has just completed (the debounce in the agent). It belongs to this task alone -
@@ -898,7 +908,7 @@ $xml = @"
   <RegistrationInfo><Description>QWT-NG: scan Windows Update over the Qubes proxy and report availability to dom0</Description></RegistrationInfo>
   <Triggers>
     <BootTrigger><Enabled>true</Enabled><Delay>PT2M</Delay></BootTrigger>
-    <TimeTrigger><Enabled>true</Enabled><StartBoundary>2026-01-01T03:00:00</StartBoundary><Repetition><Interval>$Interval</Interval></Repetition></TimeTrigger>
+    <TimeTrigger><Enabled>true</Enabled><StartBoundary>$startBoundary</StartBoundary><Repetition><Interval>$Interval</Interval></Repetition></TimeTrigger>
   </Triggers>
   <Principals><Principal id="Author"><UserId>S-1-5-18</UserId><RunLevel>HighestAvailable</RunLevel></Principal></Principals>
   <Settings>

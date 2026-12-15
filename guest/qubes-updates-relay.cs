@@ -1455,7 +1455,7 @@ static class Relay
                 await Task.WhenAny(Task.WhenAll(t1, t2), Task.Delay(DrainMs()));
             }
         }
-        catch (Exception e) { Log('E', "CONN token=" + token + " error " + e.Message); }
+        catch (Exception e) { Log('E', "CONN token=" + token + " error " + ExCode(e)); }
         finally { _gate.Release(); Log("CONN warm=" + (warm ? 1 : 0) + " up=" + up + " down=" + down + " ttfb=" + ttfb + " ms=" + sw.ElapsedMilliseconds + " eof=" + eofSide + " " + (endReasons != null ? endReasons() : "upEnd=- downEnd=-") + " [" + connHdr + "] req=[" + reqLine + "]"); }
     }
 
@@ -1713,7 +1713,7 @@ static class Relay
                             await ch.Stream.FlushAsync();
                             r = await ReadResponse(ch.Stream, a, isHead);
                         }
-                        catch (Exception e) { Log('W', "PLAIN read error " + e.GetType().Name + ": " + e.Message); }
+                        catch (Exception e) { Log('W', "PLAIN read error " + ExCode(e)); }
                     }
                     // A spilled response is already on the client's wire. It cannot be retried and it
                     // must not be written again - it IS the answer, complete or not, and the log below
@@ -1789,7 +1789,7 @@ static class Relay
                 }
             }
         }
-        catch (Exception e) { Log('W', "PLAIN error " + e.Message); }
+        catch (Exception e) { Log('W', "PLAIN error " + ExCode(e)); }
         finally
         {
             _gate.Release();
@@ -1863,7 +1863,7 @@ static class Relay
         }
         catch (Exception e)
         {
-            Log('W', "CHAN token=" + token + " error " + e.Message);
+            Log('W', "CHAN token=" + token + " error " + ExCode(e));
             // An exception between accept and return used to LEAK the accepted connect-back socket:
             // nothing owned it, so it - and the handler pumping into it - lingered. Close is
             // synchronous, so this is legal in a C# 5 catch (no await here).
@@ -2075,6 +2075,19 @@ static class Relay
     // 'I' unless the call site reports a failure (E) or an anomaly (W).
     static void Log(string msg) { QwtLog.Write('I', msg); }
     static void Log(char level, string msg) { QwtLog.Write(level, msg); }
+    // An exception for a log line WITHOUT its Message: Windows localizes that text (a German guest wrote "Ausnahme von
+    // HRESULT" and an IOException sentence the sweep could not reduce - SCANCUTBYINSTALLREBOOT). The type, the HResult and
+    // the first inner SocketException's code are locale-free and say the same thing.
+    static string ExCode(Exception e)
+    {
+        string s = e.GetType().Name + " hr=0x" + e.HResult.ToString("X8");
+        for (Exception i = e.InnerException; i != null; i = i.InnerException)
+        {
+            System.Net.Sockets.SocketException se = i as System.Net.Sockets.SocketException;
+            if (se != null) return s + " socket=" + se.SocketErrorCode + "(" + se.ErrorCode + ")";
+        }
+        return s;
+    }
 }
 
 // THE ONE LOG DIRECTORY AND THE ONE LINE SHAPE (docs/ADR-logging.md, Decision 2026-11-01), written by the windows-utils
