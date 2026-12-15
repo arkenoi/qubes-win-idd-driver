@@ -398,7 +398,7 @@ cmd_create() {
     # The wait has three exits: done (QWT answers and its stage-2 RESULT is ok); terminal (the stick or a RESULT
     # says the installer failed, or more halts than an install has stages); the deadline. Each power-off is a
     # Setup or installer stage: start again, without the CD.
-    local t0 now st halts=0 m r cdfree=0 peek strip=""
+    local t0 now st halts=0 m r cdfree=0 peek strip="" usbgone=0
     t0=$(date +%s); peek=$t0
     while :; do
         sleep 20; now=$(date +%s)
@@ -416,6 +416,18 @@ cmd_create() {
                     say "QWT setup FAILED in $vm (installer exit $m - stage 1 or 2). From its log, on the stick:"
                     printf '%s\n' "$r" | sed -n 's/^LOG //p' | tail -8 | clean >&2
                     exit 1
+                fi
+                # STAGE 1 IS DONE: THE EMULATED STICK GOES (findings/issues.md QWTNGINSTALLFREEZE). WinPE, Setup and stage 1
+                # run without PV drivers and reach the stick only as QEMU's usb-storage; xenvbd binds at the next start
+                # (Install-QwtImproved.ps1, stage 1's power-off), so from here the same block assignment is a PV disk and
+                # the stage-2 failure report still finds the QWTSETUP label. Kept, the usb-storage would put every write
+                # to a writethrough stick through the stub domain's QEMU main loop - the Class A shape, vCPUs waiting on a
+                # long synchronous QEMU operation (findings/wedge.md) - and show the stick twice. Both create freezes
+                # (sc4 in stage 2, olag in stage 3) were in boots that still had it. Takes effect at the next start.
+                if [ "$m" = 10 ] && [ "$usbgone" = 0 ]; then
+                    qvm-features --unset "$vm" qemu-extra-args || die "could not take the emulated answer stick off $vm"
+                    usbgone=1
+                    say "QWT stage 1 is done in $vm: the next boots reach the answer stick as a Xen PV disk, not emulated USB"
                 fi
                 # sc/core: strip.ps1's result, copied to the stick at first sign-in. Said once; not fatal - the qube
                 # works with a partial strip, it is only bigger than it should be.
