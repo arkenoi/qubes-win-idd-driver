@@ -13,7 +13,9 @@
 #   qwt-ng office-activate-online <qube> [--partial <last5>]   or activate the installed key online, the qube itself
 #                                                       offline: a temporary qube fetches the confirmation ID
 #   qwt-ng office-status <qube>
-#   qwt-ng menu <qube>                                    give a Windows qube that has no application menu selection
+#   qwt-ng repair-aliases <qube>                          once, in an AppVM made before its template's upgrade to 4.3.50.1820:
+#                                                       'winget' (and every app execution alias) runs again
+#   qwt-ng menu <qube>                                   give a Windows qube that has no application menu selection
 #                                                       the guest's application set (create and upgrade do it too);
 #                                                       on a template, also the default its new AppVMs take
 #   qwt-ng purge-rollback <qube>                          after Windows moved to its next release: remove what it keeps to
@@ -52,6 +54,8 @@ FETCHSH=$SHARE/fetch.sh
 GETWIN=$SHARE/get-win-iso.sh; [ -f "$GETWIN" ] || GETWIN=$HERE/../../tools/get-win-iso.sh
 # the same file the QWT updater runs at the end of every pass (ADR-updater 20)
 PURGEPS=$SHARE/guest/purge-rollback.ps1; [ -f "$PURGEPS" ] || PURGEPS=$HERE/../../guest/purge-rollback.ps1
+# the same file QWT setup runs at its finish step: app execution aliases MoveUsers made directories become files again
+REPAIRPS=$SHARE/guest/repair-aliases.ps1; [ -f "$REPAIRPS" ] || REPAIRPS=$HERE/../../guest/repair-aliases.ps1
 T11=$SHARE/tiny11sc; [ -d "$T11" ] || T11=$HERE/../../mgmt/tiny11sc   # the sc/core builder, installed or in the tree
 MEDIA=${XDG_CACHE_HOME:-$HOME/.cache}/qwt-ng/media
 QWT_ISO_DEFAULT=/usr/lib/qubes/qubes-windows-tools.iso
@@ -155,10 +159,11 @@ Remove-Item -LiteralPath \$s -Force -EA SilentlyContinue; if (\$k) { Remove-Item
 # dom0 shows EVERY entry a qube reports until `menu-items` names a selection - and a new AppVM takes its template's
 # `default-menu-items` (qubesappmenus). A Windows guest reports every Start Menu shortcut: a fresh sc template, 46,
 # 19 of them system administration consoles. get-appmenus.ps1 is the one place that tells them apart; it logs its
-# selection as MENU-RECOMMENDATION. That line is applied here, keeping only names the guest reported in the same call.
-# A selection the qube already has is the user's and is left alone. The qube is started without the disc and left
-# halted: the installer's last stage restarts Windows by itself (relocating the profiles at that boot), and a create
-# that only waited for Halted once saw it come back 4 s later (2026-12-15).
+# selection as MENU-RECOMMENDATION. qvm-sync-appmenus runs that service (as the default user) and stores what dom0
+# shows - after Office or an upgrade too, which nothing else re-reads - and the line it logged is applied, keeping
+# only names dom0 now holds. A selection the qube already has is the user's and is left alone. The qube is started
+# without the disc and left halted: a create that waited for Halted once found it Running 4 s later, its profiles
+# being relocated at that boot (2026-12-15; what started it is not established).
 menu_defaults() {   # menu_defaults <qube>
     local vm=$1 f want="" rep ps enc line ids n m
     for f in menu-items default-menu-items; do
@@ -174,18 +179,23 @@ menu_defaults() {   # menu_defaults <qube>
     say "starting $vm once more to set its application menu"
     timeout 300 qvm-start "$vm" >/dev/null 2>&1; [ "$(state "$vm")" = Running ] || die "could not start $vm to set its application menu"
     need_session "$vm"
-    # As the qube's default user, like dom0's own qvm-sync-appmenus: the Start Menu it reads is that user's.
-    rep=$(timeout 600 qvm-run -q --pass-io --no-gui --no-autostart --service "$vm" qubes.GetAppmenus </dev/null 2>/dev/null \
-        | tr -d '\r' | sed -n 's/^\([A-Za-z0-9._-]*\.desktop\):Name=.*/\1/p' | sort -u)
+    # QREXEC_REMOTE_DOMAIN set (a shell started over qrexec) makes qvm-sync-appmenus read THAT domain instead.
+    if ! env -u QREXEC_REMOTE_DOMAIN timeout 900 qvm-sync-appmenus "$vm" >/dev/null 2>&1; then
+        # The log would then hold an older recommendation (before Office, say), and "only when unset" would keep it.
+        say "WARNING: qvm-sync-appmenus $vm failed - its menu selection is not set; $PROG menu $vm sets it later"
+        want=""
+    fi
+    # For the count only: dom0 enables only names it holds, so a recommended name it lacks costs nothing.
+    rep=$(env -u QREXEC_REMOTE_DOMAIN qvm-appmenus --get-available --i-understand-format-is-unstable "$vm" 2>/dev/null \
+        | sed -n 's/^\([A-Za-z0-9._-]*\.desktop\) - .*/\1/p' | sort -u)
     ps="\$d=[string](Get-ItemPropertyValue 'HKLM:\\Software\\Invisible Things Lab\\Qubes Tools' LogDir -EA Stop)
 \$l=Get-ChildItem -LiteralPath \$d -Filter 'get-appmenus.ps1-*.log' | Sort-Object LastWriteTime | Select-Object -Last 1
 if (\$l) { \$m=Select-String -LiteralPath \$l.FullName -Pattern 'MENU-RECOMMENDATION' | Select-Object -Last 1; if (\$m) { 'QWTMENU ' + \$m.Line } }"
     enc=$(printf '%s' "$ps" | iconv -f UTF-8 -t UTF-16LE | base64 -w0)
     line=$(guest_vmshell "$vm" "powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand $enc" | tr -d '\r' | grep -a '^QWTMENU ' | tail -1)
-    ids=$(printf '%s\n' "$line" | sed -n "s/.* menu-items '\([^']*\)'.*/\1/p" | tr ' ' '\n' | grep -xE '[A-Za-z0-9._-]+\.desktop' \
-        | grep -Fx -f <(printf '%s\n' "$rep") | paste -sd' ')
+    ids=$(printf '%s\n' "$line" | sed -n "s/.* menu-items '\([^']*\)'.*/\1/p" | tr ' ' '\n' | grep -xE '[A-Za-z0-9._-]+\.desktop' | paste -sd' ')
     n=$(printf '%s\n' "$rep" | grep -c .); m=$(printf '%s' "$ids" | wc -w)
-    if [ -z "$rep" ]; then say "WARNING: $vm reported no application menu entries - its menu selection is not set"
+    if [ -z "$want" ]; then :
     elif [ -z "$ids" ]; then say "WARNING: $vm logged no menu recommendation to apply - its menu shows all $n entries"
     else
         for f in $want; do qvm-features "$vm" "$f" "$ids" || say "WARNING: could not set $f on $vm"; done
@@ -684,6 +694,19 @@ cmd_office_activate_online() {
         *) die "$(printf '%s\n' "$out" | grep -m1 '^RESULT ' || echo 'no answer from the guest')" ;;
     esac
 }
+cmd_repair_aliases() {   # guest/repair-aliases.ps1, once: an AppVM made before its template's upgrade to 4.3.50.1820
+    # keeps its profiles on its own private volume, so the template's install never repaired them (winget not recognized).
+    local vm=${1:-} out
+    [ -n "$vm" ] || die "usage: $PROG repair-aliases <qube>"
+    [ "$(qvm-features "$vm" os 2>/dev/null)" = Windows ] || die "$vm is not a Windows qube (feature os is not Windows)"
+    need_tools iconv=glibc-common
+    [ "$(state "$vm")" = Running ] || { say "starting $vm"; qvm-start "$vm" || die "qvm-start $vm"; }
+    guest_alive "$vm" || die "$vm does not answer (is Qubes Windows Tools installed?)"
+    out=$(guest_run_ps "$vm" "$REPAIRPS")
+    printf '%s\n' "$out" | sed 's/^/  /' >&2
+    printf '%s\n' "$out" | grep -q '^RESULT DONE' || die "the app execution aliases in $vm were not all repaired (above)"
+    say "app execution aliases in $vm repaired: winget and the other aliases run for its users now"
+}
 cmd_purge_rollback() {   # guest/purge-rollback.ps1 in a SYSTEM task, polled like office-install
     local vm=${1:-} out res t0 step=""
     [ -n "$vm" ] || die "usage: $PROG purge-rollback <qube>"
@@ -862,6 +885,7 @@ case "${1:-}" in
     office-activate-online) shift; cmd_office_activate_online "$@" ;;
     office-status) shift; cmd_office_status "$@" ;;
     purge-rollback) shift; cmd_purge_rollback "$@" ;;
+    repair-aliases) shift; cmd_repair_aliases "$@" ;;
     upgrade) shift; cmd_upgrade "$@" ;;
     menu) shift; [ $# = 1 ] || die "usage: $PROG menu <qube>"
           [ "$(qvm-features "$1" os 2>/dev/null)" = Windows ] || die "$1 is not a Windows qube (feature os is not Windows)"

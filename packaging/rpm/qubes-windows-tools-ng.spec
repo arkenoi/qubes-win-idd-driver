@@ -50,6 +50,7 @@ Source12:       get-win-iso.sh
 # The tiny11sc builder for qwt-ng's sc/core flavors: build-tiny11sc.sh, reg/, guest/ (mgmt/tiny11sc).
 Source13:       tiny11sc.tar
 Source14:       purge-rollback.ps1
+Source15:       repair-aliases.ps1
 
 # qwt-ng (owner 2026-12-11: «all packaged into our rpm») builds a Windows qube from an install ISO and
 # installs and activates Office, from dom0 commands. It needs NO extra package in dom0: dom0 builds and parses
@@ -98,6 +99,7 @@ install -m 0644 %{SOURCE6} %{buildroot}%{qwtng_share}/diskprep.cmd
 install -m 0644 %{SOURCE7} %{buildroot}%{qwtng_share}/guest/office-install.ps1
 install -m 0644 %{SOURCE8} %{buildroot}%{qwtng_share}/guest/office-activate.ps1
 install -m 0644 %{SOURCE14} %{buildroot}%{qwtng_share}/guest/purge-rollback.ps1
+install -m 0644 %{SOURCE15} %{buildroot}%{qwtng_share}/guest/repair-aliases.ps1
 install -m 0755 %{SOURCE9} %{buildroot}%{qwtng_share}/office-stage.sh
 install -m 0644 %{SOURCE10} %{buildroot}%{qwtng_share}/stick.sh
 install -m 0644 %{SOURCE11} %{buildroot}%{qwtng_share}/fetch.sh
@@ -120,6 +122,7 @@ install -m 0644 %{SOURCE2} %{buildroot}%{_docdir}/%{name}/README-qvm-create-wind
 %{qwtng_share}/guest/office-install.ps1
 %{qwtng_share}/guest/office-activate.ps1
 %{qwtng_share}/guest/purge-rollback.ps1
+%{qwtng_share}/guest/repair-aliases.ps1
 %{qwtng_share}/office-stage.sh
 %{qwtng_share}/stick.sh
 %{qwtng_share}/fetch.sh
@@ -154,17 +157,22 @@ from inside a guest, so apply them yourself to each Windows qube:
                                         qrexec (measured 259 s); the 60 s default aborts the run
                                         at exactly that moment
 
-The application menu. A Windows guest reports every Start Menu shortcut it can find, and dom0
-ENABLES all of them until somebody makes a selection - 46 on a fresh template, 19 of them system
-administration consoles (Registry Editor, services, Event Viewer, ODBC, Print Management and the
-rest of the MMC consoles). qwt-ng create and qwt-ng upgrade therefore set the guest's own
-application set as the selection: menu-items on the qube and, on a template, default-menu-items,
-which new AppVMs take. A selection already there is kept. For a qube made before this - an AppVM
-of an older template included:
+The application menu. A Windows guest reports every Start Menu shortcut it can find - 46 on a
+fresh template - and dom0 ENABLES all of them until somebody makes a selection. qwt-ng create and
+qwt-ng upgrade set a short default, as on Linux: the browser, Open File Manager, Command Prompt and
+Windows PowerShell (each also as Administrator), Notepad, and the Office programs when Office is
+in the qube. It is menu-items on the qube and, on a template, default-menu-items, which new
+AppVMs take. A selection already there is kept. For a qube made before this - an AppVM of an
+older template included:
 
   qwt-ng menu <qube>
 
 Everything stays AVAILABLE in Settings -> Applications; this only picks what is enabled.
+
+'winget' not recognized in an AppVM made before its template was upgraded to 4.3.50.1820: the
+upgrade repairs the template and the AppVMs made after it; for one made before, once:
+
+  qwt-ng repair-aliases <appvm>
 
 UPDATES: with vmexec set, a Windows qube reports available updates to dom0 and is updated from
 the Qubes Update tool like any other qube - no separate command and no script from this package.

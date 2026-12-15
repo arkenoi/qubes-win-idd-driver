@@ -57,10 +57,15 @@ shortcut it finds. Measured on a stock German Windows 11 25H2 with no third-part
 entries, of which **20 are the single folder `Administrative Tools`** (Registry Editor, services,
 Event Viewer, iSCSI Initiator, ODBC ×2, Print Management, …). Every run of the guest's appmenu
 service therefore writes a suggested value to the guest log (`Q:\Qubes Logs`) on one line beginning
-`MENU-RECOMMENDATION`, listing the applications and leaving the administration consoles out.
-`qwt-ng` (dom0) reads that line after a create or an upgrade, or on `qwt-ng menu <qube>`, runs the
-guest's `qubes.GetAppmenus` as the default user in the same pass, and sets the names both agree on -
-46 reported and 27 enabled on a fresh sc template (2026-12-15). Nothing is hidden by this: all 37 remain available in
+`MENU-RECOMMENDATION`: a short default, as on Linux (owner 2026-12-15) - the browser, Open File
+Manager, Command Prompt and Windows PowerShell (each also as Administrator), Notepad, and the Office
+programs when installed - picked by the program each entry starts, never by a displayed name.
+Measured: 7 of 79 entries on a retail Windows 11 clone, 6 of 46 on a serviceable-core template (no
+Edge there).
+`qwt-ng` (dom0), after a create or an upgrade or on `qwt-ng menu <qube>`, runs `qvm-sync-appmenus`
+(the guest's service, as the default user; dom0 then holds the current list, Office's entries
+included), reads the line that run logged and sets it - each feature only when unset, nothing at
+all when the sync fails. Nothing is hidden by this: all 37 remain available in
 Settings → Applications, which is the point. An earlier version of `get-appmenus.ps1` instead
 dropped those 20 from the report, which removed them from the available list too and made them
 impossible to enable at all; that was reverted.
