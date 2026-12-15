@@ -18,7 +18,6 @@ import ctypes, ctypes.util, glob, json, locale, os, re, sys, unicodedata
 import xml.etree.ElementTree as ET
 from collections import Counter
 
-KLC_DIR, OUT = sys.argv[1], sys.argv[2]
 XML = "/usr/share/X11/xkb/rules/evdev.xml"
 
 # Writing-system keys: digits row, three letter rows, the ISO extra key (LSGT) and the two JIS/ABNT extras.
@@ -210,6 +209,7 @@ def write_map_header(path, rows, far, names, src):
     open(path, "w", encoding="utf-8").write("\n".join(lines) + "\n")
 
 def main():
+    KLC_DIR, OUT = sys.argv[1], sys.argv[2]
     names = {}
     for l in open(os.path.join(KLC_DIR, "klids.tsv"), encoding="utf-8"):
         k, n = l.rstrip("\n").split("\t", 1)
@@ -250,4 +250,5 @@ def main():
     if failed:
         sys.exit(1)
 
-main()
+if __name__ == "__main__":
+    main()

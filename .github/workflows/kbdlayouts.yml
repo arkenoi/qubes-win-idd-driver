@@ -1,0 +1,61 @@
+# Build the keyboard layout DLLs tools/kbdmap/gen-kbdlayout-dll.py generates into packaging/kbdlayouts/ (one per XKB
+# variant with no Windows equivalent), then PROVE them on this runner: tools/kbdmap/verify-kbdlayouts.ps1 registers
+# and loads each one and compares what ToUnicodeEx types, per scancode and level, with what XKB types. A DLL that does
+# not load or types one key differently fails the job. Link options are the WDK sample's (input/layout/kbdus): every
+# section merged into one read-only-executable .data, no entry point, no CRT.
+name: kbdlayouts
+
+on:
+  workflow_dispatch:
+  workflow_call:
+  push:
+    paths:
+      - 'packaging/kbdlayouts/**'
+      - 'tools/kbdmap/verify-kbdlayouts.ps1'
+      - '.github/workflows/kbdlayouts.yml'
+
+jobs:
+  build:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Compile and verify the layout DLLs
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -version '[17.0,19.0)' `
+                  -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (-not $vs) { throw 'no Visual Studio with the x64 C++ tools' }
+          Import-Module (Join-Path $vs 'Common7\Tools\Microsoft.VisualStudio.DevShell.dll')
+          Enter-VsDevShell -VsInstallPath $vs -SkipAutomaticLocation -DevCmdArguments '-arch=x64 -host_arch=x64'
+          $kbdh = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\Include" -Recurse -Filter kbd.h -ErrorAction SilentlyContinue |
+                  Sort-Object FullName -Descending | Select-Object -First 1
+          if (-not $kbdh) { throw 'kbd.h is not in any Windows Kits include directory on this runner' }
+          Write-Host "kbd.h: $($kbdh.FullName)"
+          # tables.json is the committed XKB data (gen-kbdlayout-dll.py tables, on a machine with libxkbcommon);
+          # the C sources are emitted from it here and never committed
+          $src = 'kbdlayouts-src'
+          & python -I tools\kbdmap\gen-kbdlayout-dll.py emit packaging\kbdlayouts\tables.json $src
+          if ($LASTEXITCODE) { throw "gen-kbdlayout-dll.py emit exited $LASTEXITCODE" }
+          $out = New-Item -ItemType Directory -Force kbdlayouts-out
+          Copy-Item "$src\layouts.tsv", "$src\expect.tsv", "$src\gaps.txt" $out
+          foreach ($c in Get-ChildItem "$src\kbdq*.c") {
+            $n = $c.BaseName
+            & rc.exe /nologo /fo "$out\$n.res" "$src\$n.rc"; if ($LASTEXITCODE) { throw "rc $n" }
+            & cl.exe /nologo /c /O1 /GS- /Zl /W3 /I $kbdh.DirectoryName /Fo"$out\$n.obj" $c.FullName; if ($LASTEXITCODE) { throw "cl $n" }
+            & link.exe /nologo /DLL /NOENTRY /NODEFAULTLIB /RELEASE /MACHINE:X64 /SUBSYSTEM:NATIVE `
+                /MERGE:.edata=.data /MERGE:.rdata=.data /MERGE:.text=.data /MERGE:.bss=.data /SECTION:.data,re /IGNORE:4254 `
+                /DEF:"$src\$n.def" /OUT:"$out\$n.dll" "$out\$n.obj" "$out\$n.res"
+            if ($LASTEXITCODE) { throw "link $n" }
+          }
+          Remove-Item "$out\*.obj", "$out\*.res", "$out\*.lib", "$out\*.exp" -ErrorAction SilentlyContinue
+          Write-Host "built $((Get-ChildItem "$out\*.dll").Count) layout DLLs"
+          & pwsh -NoProfile -File tools\kbdmap\verify-kbdlayouts.ps1 -Dir $out
+          if ($LASTEXITCODE) { throw "verify-kbdlayouts.ps1 exited $LASTEXITCODE" }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kbdlayouts
+          path: kbdlayouts-out
+          if-no-files-found: error
