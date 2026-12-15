@@ -68,13 +68,15 @@ $Steps = @{
     'uninstall'   = @('Removing the previous version', 'An older Qubes Windows Tools is removed first, so none of its files stay behind the new version.')
     'msi'         = @('Installing Qubes Windows Tools', 'The Windows Installer package installs the Qubes services, the Xen paravirtual drivers and the GUI agent. This is the longest step.')
     'services'    = @('Starting the Qubes services', 'The Qubes services start one at a time, and each one is checked before the next starts.')
-    'blackout'    = @('Screen goes dark (expected)','The Qubes GUI agent is stopped while the display and network drivers are replaced. It stays stopped: until the qube starts again it shows NO windows in dom0, including this one.')
+    # Owner 2026-12-15: «it stays on empty desktop for a while and goes dark THEN». The windows go first; black comes only
+    # with the IDD step, about a minute later (56-60 s in both 1836 upgrade cells).
+    'blackout'    = @('Windows disappear (expected)','The Qubes GUI agent is stopped while the display and network drivers are replaced. It stays stopped: until the qube starts again it shows NO windows in dom0, including this one. An empty desktop shows for about a minute, then the screen turns black when the display driver takes over. Both are expected.')
     'pvnet'       = @('Installing the network driver', 'The paravirtual network driver replaces the emulated network card. It takes over at the next start of the qube.')
     'idd'         = @('Installing the Qubes display driver', 'The Qubes display driver lets this qube''s resolution follow your dom0 windows. The emulated VGA adapter is switched off.')
     'tweaks'      = @('Adjusting applications', 'Browsers, Office and similar applications are set to draw in software. A qube has no GPU, and their GPU paths cause rendering glitches.')
     'kbdlayouts'  = @('Adding keyboard layouts', 'Keyboard layouts for the dom0 layouts Windows has none for are added, so typing in this qube follows the layout you use in dom0.')
     'desktop'     = @('Preparing the desktop', 'The idle lock screen is switched off, because dom0''s own screen lock protects this machine.')
-    'tools'       = @('Setting up the Qubes services', 'The Qubes services and tools get this release''s updated files and settings: command handlers, the notification proxy account, and the settings that take effect at the next start.')
+    'tools'       = @('Applying Qubes settings', 'The Qubes services and tools get this release''s updated files and settings: command handlers, the notification proxy account, and the settings that take effect at the next start.')
     'updater'     = @('Installing the update agent', 'Windows updates in a Qubes qube are run by dom0, as for every other qube. This agent reports available updates to dom0 and installs them when dom0 asks.')
     'finish'      = @('Finishing', 'Setup records what it installed and writes its result.')
 }
