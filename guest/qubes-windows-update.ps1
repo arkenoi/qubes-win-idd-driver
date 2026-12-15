@@ -659,6 +659,16 @@ New-Item -ItemType Directory -Force $WorkDir | Out-Null
 foreach($stale in @(Get-ChildItem (Join-Path $WorkDir '*.msu') -EA SilentlyContinue)) {
     Remove-Item -LiteralPath $stale.FullName -Force -EA SilentlyContinue
 }
+# A STAGED package's download is kept for its restart (the install loop reclaims only what applied at once); after the restart
+# applied it, nothing else frees it - measured 2026-12-15: KB5127648's 4554 MB .msu still in the work dir after its restart,
+# beyond the purge's reach. Dropped here once Windows lists the KB as installed (HotFixID, an identifier).
+$hotfixes = @(Get-HotFix -EA SilentlyContinue | ForEach-Object { [string]$_.HotFixID })
+foreach($kbDir in @(Get-ChildItem -LiteralPath $WorkDir -Directory -Filter 'KB*' -EA SilentlyContinue)) {
+    if ($hotfixes -contains $kbDir.Name) {
+        Remove-Item -LiteralPath $kbDir.FullName -Recurse -Force -EA SilentlyContinue
+        Log "reclaimed the download of $($kbDir.Name): Windows lists it installed"
+    }
+}
 # WHICH catalog package applies is a property of THIS guest, not a constant. Hardcoding
 # "x64 + 24H2|26100" made KB5120708 unresolvable on 25H2, where the applicable entry is titled
 # "... for Windows 11, version 25H2 for x64" - the scan offered it and nothing could install it.

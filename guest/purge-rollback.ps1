@@ -87,6 +87,9 @@ $run = Join-Path $work 'run.cmd'
   ">`"$stepFile`" echo disk-cleanup",
   "start `"`" /wait `"$cleanmgr`" /sagerun:42",
   ">>`"$exitFile.tmp`" echo cleanmgr_rc=%errorlevel%",
+  # Windows Setup leaves an EMPTY C:\Windows.old on a qube qwt-ng created, and Disk Cleanup does not remove an empty one
+  # (measured 2026-12-15, win11r-upg1: created at Setup time, 0 files). rd without /s removes only an empty folder.
+  (($left | ForEach-Object { "rd `"$_`" 2>nul" }) -join ' & '),
   ">`"$stepFile`" echo component-cleanup",
   "dism.exe /Online /Cleanup-Image /StartComponentCleanup /ResetBase >>`"$log`" 2>&1",
   ">>`"$exitFile.tmp`" echo resetbase_rc=%errorlevel%",
