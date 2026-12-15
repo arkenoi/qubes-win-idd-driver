@@ -361,7 +361,8 @@ function Enter-QwtStep([string]$Id) {
     # An id outside the planned list is appended, never dropped.
     if ($S.StepIds -notcontains $Id) { Set-QwtStepState (@($S.StepIds) + $Id) }
     # The blackout interrupts whichever step runs now - it is not a fixed place in the sequence. An in-place upgrade
-    # blacks out BEFORE the MSI (Install-QwtImproved.ps1, the in-place branch), a fresh install after the services.
+    # blacks out BEFORE the MSI (Install-QwtImproved.ps1, the in-place branch); the GUI-QUIESCE block's own warning comes
+    # after the services, only when a watchdog is running then (a fresh install holds it and logs no blackout at all).
     # At its planned place an upgrade's last visible screen marked 'Installing Qubes Windows Tools' as not needed
     # (captured on win11r-up 2026-12-15): it is moved to just after the current step, so what is still to come
     # stays shown as still to come.
