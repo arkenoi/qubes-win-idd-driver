@@ -383,7 +383,7 @@ function Enter-QwtStep([string]$Id) {
     else { $curTitle.Text = $Id; $curText.Text = '' }
     $warn.Visible = ($Id -eq 'blackout')
     if ($Id -eq 'blackout') {
-        $warn.Text = 'This window disappears from dom0 in a few seconds and does not come back: the qube shows windows again at its next start. Setup finishes by itself, then dom0 tells you the qube shuts down. Nothing has crashed. Do not restart the qube and do not run setup again.'
+        $warn.Text = 'This window disappears from dom0 in a few seconds and does not come back until the qube starts again. Nothing has crashed, and setup finishes by itself. Do not run setup again.'
     }
     if ($at -ge 0 -and $S.StepIds.Count -gt 0) { $bar.Value = [int][Math]::Min(100, [Math]::Floor(100 * $at / $S.StepIds.Count)) }
 }
@@ -532,7 +532,7 @@ function Show-QwtWatchEnd {
         $S.Finished = $true
         $endTitle.Text = 'This step is done - the qube turns off and starts again'
         $endTitle.ForeColor = $blue
-        $endText.Text = "Setup continues by itself after the restart, and this window comes back with it.`r`n`r`nThe full record is in $LogFile."
+        $endText.Text = "Setup continues by itself after the restart, and a new setup window opens at the next sign-in.`r`n`r`nThe full record is in $LogFile."
         Show-QwtPage $pEnd
     } else {
         Show-QwtFinish $(if ($r.ok) { 0 } else { 1 })

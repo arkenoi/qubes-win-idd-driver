@@ -4402,7 +4402,7 @@ function Invoke-Stage2 {
         $wd = Get-Service -Name 'QubesGuiWatchdog' -ErrorAction SilentlyContinue
         if ($wd -and $wd.Status -ne 'Stopped') {
             Warn-DisplayBlackout
-            Write-Log 'stopping QubesGuiWatchdog for the rest of stage 2 (restarted at the end of the stage, or by the reboot)'
+            Write-Log 'stopping QubesGuiWatchdog for the rest of stage 2 (it stays stopped until the qube starts again)'
             # THE OWNER STOPS ITS CHILD. The watchdog started gui-agent.exe and holds its handle; since
             # 2026-10-03 (watchdog.c StopOwnAgent) its service stop signals QGA_SHUTDOWN, waits on that
             # handle, terminates it if it must, and reports STOPPED only once the agent is gone. So the
@@ -4421,7 +4421,7 @@ function Invoke-Stage2 {
             # The serialized start after msiexec HELD the watchdog instead of starting it (SVC-SERIAL-START):
             # held IS quiesced - nothing ran, nothing to stop - and the end of the stage restores it on the
             # no-reboot path exactly as it would a watchdog this block had stopped.
-            Write-Log 'QubesGuiWatchdog held by the serialized start - never started in this stage; counted as quiesced (restored at the end of the stage, or by the reboot)'
+            Write-Log 'QubesGuiWatchdog held by the serialized start - never started in this stage; counted as quiesced (it stays stopped until the qube starts again)'
             $script:GuiQuiesced = $true
         } else {
             Write-Log 'QubesGuiWatchdog not running - nothing to quiesce before the stage-2 device work'
