@@ -3489,11 +3489,18 @@ public static class QwtAppExecAlias {
         $img = [Environment]::ExpandEnvironmentVariables([string](Get-ItemProperty -LiteralPath $k.PSPath -Name ProfileImagePath -EA SilentlyContinue).ProfileImagePath)
         if (-not $img) { continue }
         $wa = Join-Path $img 'AppData\Local\Microsoft\WindowsApps'
-        foreach ($d in @(Get-ChildItem -LiteralPath $wa -Directory -Force -EA SilentlyContinue)) {
-            if (-not ($d.Attributes -band [IO.FileAttributes]::ReparsePoint)) { continue }
-            $rc = [QwtAppExecAlias]::Rewrite($d.FullName)
-            if ($rc -eq 0) { $fixed++ }
-            elseif ($rc -ne 1) { $failed++; Write-Log "app execution alias $($d.FullName): not rewritten, Win32 error $rc" 'WARN' }
+        # The aliases on PATH sit at the top; each package keeps its own copy one level down
+        # (WindowsApps\Microsoft.DesktopAppInstaller_8wekyb3d8bbwe\winget.exe), and App Installer's re-registration
+        # failed on that one (0x80073CF6, "Cannot create a file when that file already exists").
+        $plain = @(Get-ChildItem -LiteralPath $wa -Directory -Force -EA SilentlyContinue |
+                   Where-Object { -not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) } | ForEach-Object FullName)
+        foreach ($dir in @($wa) + $plain) {
+            foreach ($d in @(Get-ChildItem -LiteralPath $dir -Directory -Force -EA SilentlyContinue)) {
+                if (-not ($d.Attributes -band [IO.FileAttributes]::ReparsePoint)) { continue }
+                $rc = [QwtAppExecAlias]::Rewrite($d.FullName)
+                if ($rc -eq 0) { $fixed++ }
+                elseif ($rc -ne 1) { $failed++; Write-Log "app execution alias $($d.FullName): not rewritten, Win32 error $rc" 'WARN' }
+            }
         }
     }
     Write-Log "app execution aliases: $fixed rewritten from directories to files, $failed failed"
