@@ -17,8 +17,8 @@
 #     the VK of its character (, . - + =) or a spare OEM VK. The digit row keeps VK_1..VK_0.
 #   - one 5-column VK_TO_WCHARS table: none, Shift, Ctrl, AltGr (Ctrl+Alt), Shift+AltGr; CAPLOK where Shift is the
 #     upper case of the plain letter, CAPLOKALTGR the same for AltGr. KLLF_ALTGR when any key has an AltGr level.
-#   - dead keys: XKB's dead_* names (gen-kbdlayout-map.py's DEAD_XKB), each as its spacing accent; compositions are the
-#     NFC of every character the layout types plus the accent's combining mark, space giving the accent itself.
+#   - dead keys: XKB's dead_* names (gen-kbdlayout-map.py's DEAD_XKB), each as its spacing accent; compositions are
+#     libxkbcommon's en_US.UTF-8 Compose sequences <dead_X> <base> for every base the layout types (compose_table).
 # Not generated, listed in the run's gaps.txt: a key whose symbol is outside the BMP (a WCHAR cannot hold it), and an
 # XKB key that types more than one symbol (a ligature; xkb_table reads it as no symbol) - both come out WCH_NONE.
 #
@@ -27,7 +27,7 @@
 #                                                 packaging/kbdlayouts/tables.json - committed, the generated C is not
 #   emit <tables json> <out dir>                  CI (any machine, no libxkbcommon): the C and .def per layout,
 #                                                 layouts.tsv, expect.tsv (what verify-kbdlayouts.ps1 checks), gaps.txt
-import importlib.util, json, os, re, sys, unicodedata
+import ctypes, importlib.util, json, os, re, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 kbdmap = None          # gen-kbdlayout-map.py, loaded by the tables mode only
@@ -88,16 +88,74 @@ def wch(c):
     return "0x%04x" % ord(c)
 
 
-def compositions(chars, dead):
+# The Compose table dead keys compose by: XKB's, through libxkbcommon - what a Linux desktop in that locale types,
+# not Unicode NFC (NFC gave dead_acute + space the spacing accent; Compose gives the apostrophe). en_US.UTF-8 is the
+# table most locales' Compose files include.
+COMPOSE_LOCALE = "en_US.UTF-8"
+
+
+def compose_table(loc):
+    """{accent: [[base, result], ...]} - every two-keysym Compose sequence <dead_X> <keysym> giving one BMP
+    character, base being the second keysym's character, or "DEAD:<accent>" for <dead_X> <dead_X>."""
+    x = kbdmap.xkb
+    x.xkb_compose_table_new_from_locale.restype = ctypes.c_void_p
+    x.xkb_compose_table_new_from_locale.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_int]
+    x.xkb_compose_table_iterator_new.restype = ctypes.c_void_p
+    x.xkb_compose_table_iterator_new.argtypes = [ctypes.c_void_p]
+    x.xkb_compose_table_iterator_next.restype = ctypes.c_void_p
+    x.xkb_compose_table_iterator_next.argtypes = [ctypes.c_void_p]
+    x.xkb_compose_table_iterator_free.argtypes = [ctypes.c_void_p]
+    x.xkb_compose_table_unref.argtypes = [ctypes.c_void_p]
+    x.xkb_compose_table_entry_sequence.restype = ctypes.POINTER(ctypes.c_uint32)
+    x.xkb_compose_table_entry_sequence.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_size_t)]
+    x.xkb_compose_table_entry_utf8.restype = ctypes.c_char_p
+    x.xkb_compose_table_entry_utf8.argtypes = [ctypes.c_void_p]
+    tab = x.xkb_compose_table_new_from_locale(kbdmap.CTX, loc.encode(), 0)
+    if not tab:
+        sys.exit("gen-kbdlayout-dll: libxkbcommon has no Compose table for %s" % loc)
+    b1, b2 = ctypes.create_string_buffer(64), ctypes.create_string_buffer(64)
+    out = {}
+    it = x.xkb_compose_table_iterator_new(tab)
+    while True:
+        e = x.xkb_compose_table_iterator_next(it)
+        if not e:
+            break
+        n = ctypes.c_size_t(0)
+        seq = x.xkb_compose_table_entry_sequence(e, ctypes.byref(n))
+        res = (x.xkb_compose_table_entry_utf8(e) or b"").decode("utf-8", "replace")
+        if n.value != 2 or len(res) != 1 or ord(res) > 0xFFFF:
+            continue
+        x.xkb_keysym_get_name(seq[0], b1, 64)
+        x.xkb_keysym_get_name(seq[1], b2, 64)
+        acc = kbdmap.DEAD_XKB.get(b1.value.decode())
+        if acc is None:
+            continue
+        second = b2.value.decode()
+        if second in kbdmap.DEAD_XKB:
+            if kbdmap.DEAD_XKB[second] != acc:
+                continue
+            base = "DEAD:" + acc
+        else:
+            u = x.xkb_keysym_to_utf32(seq[1])
+            if not u or u > 0xFFFF:
+                continue
+            base = chr(u)
+        out.setdefault(acc, []).append([base, res])
+    x.xkb_compose_table_iterator_free(it)
+    x.xkb_compose_table_unref(tab)
+    return {a: sorted(v) for a, v in sorted(out.items())}
+
+
+def compositions(chars, dead, compose):
+    """(base, dead key's character, result) per composition the layout can type: Compose's <dead_X> <base> for a
+    base the layout types (space included), <dead_X> <dead_X> as the dead key's own character pressed twice."""
     out = []
     for accent, (spacing, mark) in sorted(dead.items()):
-        out.append((" ", spacing, spacing))
-        out.append((spacing, spacing, spacing))
-        if mark:
-            for b in sorted(chars):
-                n = unicodedata.normalize("NFC", b + mark)
-                if len(n) == 1 and n != b:
-                    out.append((b, spacing, n))
+        for b, n in compose.get(accent, []):
+            if b == "DEAD:" + accent:
+                out.append((spacing, spacing, n))
+            elif b in chars:
+                out.append((b, spacing, n))
     seen, uniq = set(), []
     for b, s, n in out:
         if (b, s) not in seen:
@@ -105,7 +163,7 @@ def compositions(chars, dead):
     return uniq
 
 
-def dll_source(name, desc, table):
+def dll_source(name, desc, table, compose):
     gaps = []
     vk = assign_vks(table)
     rows, dead, chars = [], {}, set()
@@ -157,7 +215,7 @@ def dll_source(name, desc, table):
                  ("VK_RETURN", "'\\r', '\\r', '\\n'"), ("VK_SPACE", "' ', ' ', ' '")):
         rows.append("    {%s, 0, %s, WCH_NONE, WCH_NONE}," % (v, a))
     chars.add(" ")
-    dk = compositions(chars, dead)
+    dk = compositions(chars, dead, compose)
     t = {sc: vk[sc] for sc in vk if any(table.get(sc, [None] * 4))}
     # A writing key that types nothing keeps kbd.h's VK - unless another key took that VK by its character: then it
     # would type that key's characters (verify-kbdlayouts caught it: fr(ergol_iso) 0x30 typed 'b'). It gets 0xFF, no
@@ -266,7 +324,7 @@ def main():
             ln, vn, desc, n, klid = e["layout"], e["variant"], e["text"], e["index"], e["klid"]
             table = {int(sc, 16): lv for sc, lv in e["keys"].items()}
             name = "kbdq%03x" % n
-            c, gaps, expect = dll_source(name, "%s(%s) %s" % (ln, vn, desc), table)
+            c, gaps, expect = dll_source(name, "%s(%s) %s" % (ln, vn, desc), table, data["compose"])
             gapcount += len(gaps)
             open(os.path.join(out, name + ".c"), "w", encoding="utf-8").write(c)
             # No .rc here: CI links every DLL with the one QWT-NG version resource
@@ -334,10 +392,13 @@ def main():
             nolang.append("%s(%s)" % (ln, vn)); lid = 0x0409
         layouts.append({"layout": ln, "variant": vn, "text": desc, "index": n, "klid": "A%03X%04X" % (n, lid),
                         "keys": {"%02x" % sc: lv for sc, lv in sorted(table.items())}})
+    compose = compose_table(COMPOSE_LOCALE)
     with open(tables_path, "w", encoding="utf-8") as f:
         json.dump({"source": "gen-kbdlayout-dll.py tables, from %s (xkeyboard-config %s) through libxkbcommon"
                              % (kbdmap.XML, root.get("version", "")),
-                   "scancodes": kbdmap.SCANCODES, "layouts": layouts}, f, ensure_ascii=False, indent=0)
+                   "scancodes": kbdmap.SCANCODES, "layouts": layouts,
+                   "compose_source": "libxkbcommon %s Compose table" % COMPOSE_LOCALE, "compose": compose},
+                  f, ensure_ascii=False, indent=0)
         f.write("\n")
     print("gen-kbdlayout-dll tables: %d layouts, %d with no Windows language (0409): %s"
           % (len(layouts), len(nolang), " ".join(nolang)))
