@@ -89,6 +89,9 @@ xml.dom.minidom.parseString(t.encode("utf-8"))
 open(dst + "/Autounattend.xml", "w", encoding="utf-8").write(t)
 setup = ["@echo off",
          r"echo qwt-ng first sign-in > C:\qwt-ng-firstlogon.log",
+         # Stage 2 owes this create a report on the stick; Install-QwtImproved.ps1 Send-ResultToAnswerStick deletes the
+         # marker once it has reported, so a later `qwt-ng upgrade` (also /auto, no stick) says nothing.
+         r"echo qwt-ng create > C:\qwt-ng-create-pending.txt",
          # sc/core: strip.ps1 ran in SetupComplete, before this sign-in. Copied FIRST, so a later QWT stage that
          # never returns cannot take its result with it. On a regular image both copies find nothing.
          r'copy /y C:\Windows\tiny11sc\strip.log "%~d0\strip.log" >nul 2>&1',

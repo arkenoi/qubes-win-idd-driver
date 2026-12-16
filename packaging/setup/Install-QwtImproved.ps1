@@ -553,10 +553,10 @@ function Send-ResultToAnswerStick {
         if (-not (Test-TestSigningActive)) { return }   # stage 1: payload\setup.cmd reports install.cmd's exit itself
         $vol = Get-Volume -FileSystemLabel 'QWTSETUP' -ErrorAction SilentlyContinue | Where-Object { $_.DriveLetter } | Select-Object -First 1
         if (-not $vol) {
-            # Silent in every boot without a stick (all harness paths). A qwt-ng create guest - the one place
-            # payload\setup.cmd ran, leaving C:\qwt-ng-firstlogon.log - must have one: say so, or dom0 learns of this
-            # stage 2 only at its deadline (GitHub issue 12: a partitionless stick got no volume on the PV disk).
-            if (Test-Path -LiteralPath 'C:\qwt-ng-firstlogon.log') {
+            # Silent in every boot without a stick (all harness paths, and `qwt-ng upgrade`). A create in flight -
+            # payload\setup.cmd left C:\qwt-ng-create-pending.txt and no report has removed it - must have one: say so,
+            # or dom0 learns of this stage 2 only at its deadline (GitHub issue 12: a partitionless stick got no volume).
+            if (Test-Path -LiteralPath 'C:\qwt-ng-create-pending.txt') {
                 Write-Log "stage 2 $($what), but no QWTSETUP answer stick volume is visible: qwt-ng create cannot learn of it before its deadline" 'ERROR'
             }
             return
@@ -566,6 +566,7 @@ function Send-ResultToAnswerStick {
         Copy-Item -LiteralPath $script:LogFile -Destination (Join-Path $stick 'qwt-install.log') -Force -ErrorAction SilentlyContinue
         if ($ExitCode -eq 0) { Set-Content -LiteralPath (Join-Path $stick 'qwt-done.txt') -Value '0' -Encoding ASCII -ErrorAction Stop }
         else { Set-Content -LiteralPath (Join-Path $stick 'qwt-result.txt') -Value "$ExitCode" -Encoding ASCII -ErrorAction Stop }
+        Remove-Item -LiteralPath 'C:\qwt-ng-create-pending.txt' -Force -ErrorAction SilentlyContinue   # reported: create owes nothing more
         $global:LASTEXITCODE = $null
         try { & shutdown.exe /s /f /t 2 /c "Qubes Windows Tools setup $what" 2>&1 | Out-Null } catch { }
         if ($LASTEXITCODE -ne 0) { Write-Log "shutdown.exe /s /f was refused (rc '$LASTEXITCODE'): dom0 sees that stage 2 $what only at its deadline" 'ERROR' }
