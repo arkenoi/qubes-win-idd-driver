@@ -15,6 +15,7 @@ classified entries whose head said OPEN as closed. Full text is in git history i
 - WINGETNOTONPATH - FIXED 7f14c4b2 + 08ee8070 + core-agent d308395, both paths proven 2026-12-15, released in v4.3.50-agentb50209f.
 - QWTNGINSTALLFREEZE - RETIRED by the owner's ruling 2026-12-16: «why do you place "freeze" into release notes if it could not happen under normal cirmustances» - every rig freeze was in create's qrexec poll during the tools install, removed by 1bb56c12 (in v4.3.50-agentb50209f); owner's hand create passed.
 - QWTNGANCIENTMEDIA - FIXED 91ba365e (create fetches the current Windows from Microsoft's download page by default), released in v4.3.50-agentb50209f; no rig create from the default source (the owner's hand create passed, source not named).
+- RELAYOWNEDDESTINATION - RETIRED 2026-12-16 (owner order «purge obsolete P1 issues»): last verified 2026-09-30, on 26100.1742 only, a parked patch never shipped; unseen for over two months.
 - MAXIMIZEOVERHANG - FIXED agent 7998a54, shipped since 4.3.46, owner accepted the inferred measurement (win11r 1429); the row was last verified 2026-11-21, with no report since.
 - STARTASAPPMENUWINDOW - SHIPPED in build-4.3.48.1657 and released since; its open sub-items had no user effect measured.
 - STANDALONEUPDATEREPORTSERROR - FIXED dcda5f99 2026-12-14: a StandaloneVM updates as on Linux - online over its own route, offline "no updates available" (exit 100).
