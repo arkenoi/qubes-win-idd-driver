@@ -21,9 +21,15 @@ Anywhere this README says "stock", it means unmodified upstream QWT 4.2.2 as shi
 
 ## Download
 
-Release **[v4.3.50-agentb50209f](https://github.com/arkenoi/qubes-win-idd-driver/releases/tag/v4.3.50-agentb50209f)** — agent `b50209f`, package `4.3.50`, built from commit `1bb56c12`. See
-[`docs/RELEASE-NOTES-4.3.50.md`](docs/RELEASE-NOTES-4.3.50.md) for what changed and what was
-verified.
+Release **[v4.3.51-agent3006273](https://github.com/arkenoi/qubes-win-idd-driver/releases/tag/v4.3.51-agent3006273)** — agent `3006273`, package `4.3.51`, built from commit `931623fb`. A
+**hotfix** of 4.3.50: `qwt-ng create` finishes again (the answer stick now has a partition table). See
+[`docs/RELEASE-NOTES-4.3.51.md`](docs/RELEASE-NOTES-4.3.51.md).
+
+> **Published as a HOTFIX, without an acceptance campaign, on the owner's order.** What ran on these exact bytes:
+> `qwt-ng create` of a Windows 10 22H2 template and of a Windows 11 26300 template from Microsoft's ISOs, both
+> finished through the answer stick (16 and 24 min). Everything else is 4.3.50's, whose acceptance follows.
+
+4.3.50 ([notes](docs/RELEASE-NOTES-4.3.50.md)):
 
 > **Published with no override, on a CLEAN acceptance record and a met change-scoped gate.**
 > - On these exact bytes the full eight-cell matrix ran: clean install, same-version reinstall, in-place
@@ -34,9 +40,9 @@ verified.
 > - **All 18 modules this diff requires were covered** (20 ran)
 >   ([`docs/ADR-acceptance.md`](docs/ADR-acceptance.md)).
 >
-> **Known defects:** in v4.3.50, `qwt-ng create` does not finish: QWT installs, but the guest cannot report it on
-> the answer stick, so create waits out its `--timeout` (the stick needs a partition table; a fix is on main, not yet
-> proven by a real create and not yet in a release). A dom0-driven update pass can lose its channel to the guest (cause not measured). winget's
+> **Known defects:** `qwt-ng create --iso <your ISO>` of media with several editions needs `--install-key` with
+> the generic key of the edition you name: without it Setup asks for a key and create waits out its `--timeout`
+> (qwt-ng adds the key itself only when it downloads Windows). A dom0-driven update pass can lose its channel to the guest (cause not measured). winget's
 > `msstore` source fails on a template (a certificate mismatch through the updates relay); `--source winget` works.
 > A notification's banner can reach dom0 late (about 11 s, seen once on a test build; cause not yet known).
 > A notification queued behind a banner shown in the guest, for which Windows then never shows a banner, still
@@ -47,7 +53,7 @@ verified.
 | fix | exercised? |
 |---|---|
 | winget run as SYSTEM installs a browser into a template with no netvm | **yes, on 4.3.50.1849** (a Windows 11 template upgraded to 1849; both browser lines exit 0, run over qrexec; by hand from dom0 with `qvm-run -u SYSTEM`, Firefox in machine scope, into a serviceable-core template on a 4.3.50 release candidate) |
-| `qwt-ng create`: a serviceable-core template from dom0 | **no, on 4.3.50.1849**: create does not finish (see Known defects). It finished end to end by hand on an earlier 4.3.50 candidate (1838), which learned of the finished install over qrexec; the default download source not measured on the rig |
+| `qwt-ng create`: a template from dom0 | **yes, on 4.3.51.1855, from an ISO**: Windows 10 22H2 and Windows 11 26300 from Microsoft's ISOs with `--iso` and the generic Pro key, each finished through the answer stick (16 and 24 min). On 4.3.50.1849 create did not finish. The default download path (serviceable core) finished by hand on 4.3.50 candidate 1838 only; not run on 4.3.51 |
 | Office LTSC 2024 activated from dom0 with `office-activate-online` | **yes, on 4.3.50.1779** (licence status read back: licensed); activation in a template carries to its AppVMs, checked by hand |
 | A serviceable-core template installs its first update from dom0 | **yes, on a 4.3.50 test build** |
 | An update pass ends by removing what Windows keeps to go back | **yes, once on 4.3.50.1795** (3648 MB); not after a feature update |
@@ -92,16 +98,16 @@ is told; they are still offered, installed and recorded.
 
 | file | use it for |
 |---|---|
-| [`qubes-windows-tools-ng-4.3.50-1849.agentb50209fcb50d.noarch.rpm`](https://github.com/arkenoi/qubes-win-idd-driver/releases/download/v4.3.50-agentb50209f/qubes-windows-tools-ng-4.3.50-1849.agentb50209fcb50d.noarch.rpm) | **dom0** — installs the ISO at `/usr/lib/qubes/qubes-windows-tools.iso`, auto-patches `qvm-create-windows-qube` to use it, and runs nothing in dom0 |
-| [`qwt-improved-setup.iso`](https://github.com/arkenoi/qubes-win-idd-driver/releases/download/v4.3.50-agentb50209f/qwt-improved-setup.iso) | attach to a running Windows qube as a CD and run `install.cmd` elevated |
-| [`qubes-tools-4.3.50.exe`](https://github.com/arkenoi/qubes-win-idd-driver/releases/download/v4.3.50-agentb50209f/qubes-tools-4.3.50.exe) | the installer on its own, if you already have a way to get a file into the guest |
-| [`qubes-updates-relay.exe`](https://github.com/arkenoi/qubes-win-idd-driver/releases/download/v4.3.50-agentb50209f/qubes-updates-relay.exe), [`qubes-posix-cat.exe`](https://github.com/arkenoi/qubes-win-idd-driver/releases/download/v4.3.50-agentb50209f/qubes-posix-cat.exe), [`qwtng-netsetup.exe`](https://github.com/arkenoi/qubes-win-idd-driver/releases/download/v4.3.50-agentb50209f/qwtng-netsetup.exe) | the signed guest tools the ISO already carries, published on their own |
-| [`SHA256SUMS.txt`](https://github.com/arkenoi/qubes-win-idd-driver/releases/download/v4.3.50-agentb50209f/SHA256SUMS.txt) | checksums for all of them |
+| [`qubes-windows-tools-ng-4.3.51-1855.agent3006273648db.noarch.rpm`](https://github.com/arkenoi/qubes-win-idd-driver/releases/download/v4.3.51-agent3006273/qubes-windows-tools-ng-4.3.51-1855.agent3006273648db.noarch.rpm) | **dom0** — installs the ISO at `/usr/lib/qubes/qubes-windows-tools.iso`, auto-patches `qvm-create-windows-qube` to use it, and runs nothing in dom0 |
+| [`qwt-improved-setup.iso`](https://github.com/arkenoi/qubes-win-idd-driver/releases/download/v4.3.51-agent3006273/qwt-improved-setup.iso) | attach to a running Windows qube as a CD and run `install.cmd` elevated |
+| [`qubes-tools-4.3.51.exe`](https://github.com/arkenoi/qubes-win-idd-driver/releases/download/v4.3.51-agent3006273/qubes-tools-4.3.51.exe) | the installer on its own, if you already have a way to get a file into the guest |
+| [`qubes-updates-relay.exe`](https://github.com/arkenoi/qubes-win-idd-driver/releases/download/v4.3.51-agent3006273/qubes-updates-relay.exe), [`qubes-posix-cat.exe`](https://github.com/arkenoi/qubes-win-idd-driver/releases/download/v4.3.51-agent3006273/qubes-posix-cat.exe), [`qwtng-netsetup.exe`](https://github.com/arkenoi/qubes-win-idd-driver/releases/download/v4.3.51-agent3006273/qwtng-netsetup.exe) | the signed guest tools the ISO already carries, published on their own |
+| [`SHA256SUMS.txt`](https://github.com/arkenoi/qubes-win-idd-driver/releases/download/v4.3.51-agent3006273/SHA256SUMS.txt) | checksums for all of them |
 
 The dom0 RPM is unsigned, so `qubes-dom0-update` will refuse it; install it directly:
 
 ```
-sudo rpm -Uvh qubes-windows-tools-ng-4.3.50-1849.agentb50209fcb50d.noarch.rpm
+sudo rpm -Uvh qubes-windows-tools-ng-4.3.51-1855.agent3006273648db.noarch.rpm
 ```
 
 It supersedes the legacy `qubes-windows-tools` package in place: if that is installed, the same command removes it
@@ -133,8 +139,9 @@ core* (below), then Qubes Windows Tools from this package. It ends with the temp
 plus the first download. `--office` adds Office LTSC 2024, `--nodefender` (only on the `regular` flavor) switches
 Defender off, and `qwt-ng --help` lists every option. dom0's Qubes Update tool updates the template like any other;
 it needs no netvm. dom0 needs about 8 GiB free for the downloaded serviceable core. A serviceable-core
-template has been made from dom0 end to end by hand on an earlier 4.3.50 candidate (1838); **on the 4.3.50 release
-create does not finish** - see Known defects.
+template has been made from dom0 end to end by hand on an earlier 4.3.50 candidate (1838). On 4.3.51, create
+finished from Microsoft's Windows 10 and Windows 11 ISOs given with `--iso`; this default download path was not
+run on 4.3.51.
 
 **2. Put a browser into the template.** The template needs no netvm: like a Linux template, it downloads through
 the updates proxy, and Qubes Windows Tools lets winget through it.

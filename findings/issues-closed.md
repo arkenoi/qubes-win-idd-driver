@@ -10,6 +10,7 @@ failed." Status was decided by Jev per entry, not by keyword matching; my own ma
 classified entries whose head said OPEN as closed. Full text is in git history if ever needed.
 
 ## History
+- QWTNGCREATESTICKINVISIBLE - FIXED ffb96e07 (+ ca0f326d marker, 931623fb --iso locale), measured 2026-12-17 on 4.3.51.1855: qwt-ng create of Windows 10 22H2 (16 min) and Windows 11 26300 (24 min) each finished through the partitioned stick on the PV disk, rc 0; released in v4.3.51-agent3006273 (hotfix).
 - WINGETAPPVMALIASES - FIXED 689dcdfc + 354de946, measured 2026-12-15 (win11r-rtpl AppVM: file aliases, bare `winget --version`), released in v4.3.50-agentb50209f.
 - WINGETSYSTEMDENIEDONTEMPLATE - FIXED 0d39b38a, measured on 4.3.50.1849 (README lines as SYSTEM on a no-netvm template, rc=0), owner installed Firefox from dom0 with -u SYSTEM by hand; released in v4.3.50-agentb50209f.
 - WINGETNOTONPATH - FIXED 7f14c4b2 + 08ee8070 + core-agent d308395, both paths proven 2026-12-15, released in v4.3.50-agentb50209f.
