@@ -131,7 +131,7 @@ core* (below), then Qubes Windows Tools from this package. It ends with the temp
 plus the first download. `--office` adds Office LTSC 2024, `--nodefender` (only on the `regular` flavor) switches
 Defender off, and `qwt-ng --help` lists every option. dom0's Qubes Update tool updates the template like any other;
 it needs no netvm. dom0 needs about 8 GiB free for the downloaded serviceable core. A serviceable-core
-template was made this way end to end by hand on 4.3.50.
+template has been made from dom0 end to end by hand (build not recorded).
 
 **2. Put a browser into the template.** The template needs no netvm: like a Linux template, it downloads through
 the updates proxy, and Qubes Windows Tools lets winget through it.
@@ -337,7 +337,7 @@ unattended.
 * 4.3.37 — the Start menu is a window you can move, and three things that failed silently now say so.
 
 **Provenance.** Every asset above is built by GitHub Actions from this repository at the tagged
-commit; the agent is `355e7fc` on
+commit; the agent is `b50209f` on
 [arkenoi/qubes-gui-agent-windows](https://github.com/arkenoi/qubes-gui-agent-windows). The
 Windows build is not timestamp-reproducible, so binary hashes differ across rebuilds of identical
 source; `MANIFEST.json` inside each asset records the exact source commits the build came from.

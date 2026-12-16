@@ -117,8 +117,9 @@ open, so the new bridge's lines fell a day early and the sweep could not tell wh
 anchors those lines to the collection time (86962468), and the two cells were re-run on the same package: both
 clean, with the new bridge's lines counted.
 
-toast-hold-test: 25 rows, 21 PASS, 0 FAIL, 0 ungraded; two rows graded by a person from dom0 screenshots, both read
-and matching (S3iii: the banner showed the first toast's title until the second arrived, then the second's - the
+toast-hold-test: 25 rows, 21 PASS, 0 FAIL; two INFO rows name paths this run did not exercise (S5, the whole guest
+desktop as one dom0 window; and a banner re-mapped after the hold unmapped it); two rows graded by a person from dom0
+screenshots, both read and matching (S3iii: the banner showed the first toast's title until the second arrived, then the second's - the
 swap sits between captures at 14:19:14Z and 14:19:27Z, the second toast at 14:19:20Z; S3iv: the reminder's own
 banner with its button, and no copy of the bridged toast in it).
 
