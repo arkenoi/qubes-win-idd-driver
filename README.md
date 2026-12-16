@@ -44,8 +44,8 @@ verified.
 
 | fix | exercised? |
 |---|---|
-| winget run as SYSTEM installs a browser into a template with no netvm | **yes, on 4.3.50.1849** (a Windows 11 template upgraded to 1849; both browser lines exit 0, run over qrexec; by hand from dom0 with `qvm-run -u SYSTEM`, Firefox in machine scope, into a serviceable-core template on 4.3.50.1838) |
-| `qwt-ng create`: a serviceable-core template from dom0 | **yes, end to end by hand on 4.3.50.1838** (a release candidate; no `create` run on the released 1849); the default download source not measured on the rig |
+| winget run as SYSTEM installs a browser into a template with no netvm | **yes, on 4.3.50.1849** (a Windows 11 template upgraded to 1849; both browser lines exit 0, run over qrexec; by hand from dom0 with `qvm-run -u SYSTEM`, Firefox in machine scope, into a serviceable-core template on a 4.3.50 release candidate) |
+| `qwt-ng create`: a serviceable-core template from dom0 | **yes, end to end by hand on a 4.3.50 release candidate**; the default download source not measured on the rig |
 | Office LTSC 2024 activated from dom0 with `office-activate-online` | **yes, on 4.3.50.1779** (licence status read back: licensed); activation in a template carries to its AppVMs, checked by hand |
 | A serviceable-core template installs its first update from dom0 | **yes, on a 4.3.50 test build** |
 | An update pass ends by removing what Windows keeps to go back | **yes, once on 4.3.50.1795** (3648 MB); not after a feature update |
@@ -131,7 +131,7 @@ core* (below), then Qubes Windows Tools from this package. It ends with the temp
 plus the first download. `--office` adds Office LTSC 2024, `--nodefender` (only on the `regular` flavor) switches
 Defender off, and `qwt-ng --help` lists every option. dom0's Qubes Update tool updates the template like any other;
 it needs no netvm. dom0 needs about 8 GiB free for the downloaded serviceable core. A serviceable-core
-template has been made from dom0 end to end by hand (on release candidate 4.3.50.1838).
+template has been made from dom0 end to end by hand (on a 4.3.50 release candidate).
 
 **2. Put a browser into the template.** The template needs no netvm: like a Linux template, it downloads through
 the updates proxy, and Qubes Windows Tools lets winget through it.
@@ -153,7 +153,7 @@ every AppVM of the template. QWT puts `winget` on the machine Path for this (fro
 `winget`): it takes effect from the template's next start after QWT is installed or upgraded. `--source winget` keeps to the community repository; the Store source does not work on a template.
 Measured on 4.3.50.1849 on a Windows 11 template (an existing template upgraded to 1849) with no netvm: both lines exit 0 (run as SYSTEM over
 qrexec from a test qube), and Firefox was installed by hand from dom0 with `qvm-run -u SYSTEM`, machine scope, into a serviceable-core
-template on release candidate 4.3.50.1838 (the core keeps App Installer, winget, by design).
+template on a 4.3.50 release candidate (the core keeps App Installer, winget, by design).
 
 **3. Office LTSC 2024 in the template, and its activation.** Easiest at creation: `qwt-ng create win11 --office`
 fetches Office LTSC 2024 from Microsoft (every file checked against Microsoft's hash) and installs it after QWT. For

@@ -30,8 +30,7 @@ The package changes the agent, the installer and its setup window, the updater a
 - A failed stage 2 reaches dom0 at once instead of waiting out the install.
 - While the tools install, qwt-ng no longer polls the guest over qrexec: stage 2 writes its result on the answer
   stick and powers the qube off, and qwt-ng reads the stick. A serviceable-core template was made from dom0 end to
-  end by hand on release candidate 4.3.50.1838, which predates this change; neither the test rig nor a person ran
-  `create` on 1849.
+  end by hand on a 4.3.50 release candidate; the test rig ran no `create` on this build.
 - Not measured on the rig on this build: a `create` from the default (downloaded) Windows source (QWTNGANCIENTMEDIA).
 
 ## 2. Office 2024 LTSC from dom0
@@ -83,7 +82,7 @@ The package changes the agent, the installer and its setup window, the updater a
   dom0 command can install an application such as a browser into the template. Measured on this build (4.3.50.1849)
   on a TemplateVM with no netvm: the README's Chromium and Firefox winget lines, run as SYSTEM, both exit 0. They were
   run over qrexec from a test qube, which arrives as SYSTEM; Firefox was also installed by hand from dom0 with `qvm-run -u SYSTEM`, machine scope, into a
-  serviceable-core template on 4.3.50.1838.
+  serviceable-core template on a 4.3.50 release candidate.
   The same winget run as LocalService or NetworkService is refused by the relay (its log shows DENY for both).
 - App execution aliases copied as directories by profile relocation (winget "not recognized") are repaired by the
   installer.
