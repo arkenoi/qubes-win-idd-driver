@@ -35,8 +35,8 @@ verified.
 >   ([`docs/ADR-acceptance.md`](docs/ADR-acceptance.md)).
 >
 > **Known defects:** in v4.3.50, `qwt-ng create` does not finish: QWT installs, but the guest cannot report it on
-> the answer stick, so create waits out its `--timeout` (the stick needs a partition table; fixed on main, not yet
-> in a release). A dom0-driven update pass can lose its channel to the guest (cause not measured). winget's
+> the answer stick, so create waits out its `--timeout` (the stick needs a partition table; a fix is on main, not yet
+> proven by a real create and not yet in a release). A dom0-driven update pass can lose its channel to the guest (cause not measured). winget's
 > `msstore` source fails on a template (a certificate mismatch through the updates relay); `--source winget` works.
 > A notification's banner can reach dom0 late (about 11 s, seen once on a test build; cause not yet known).
 > A notification queued behind a banner shown in the guest, for which Windows then never shows a banner, still
@@ -47,7 +47,7 @@ verified.
 | fix | exercised? |
 |---|---|
 | winget run as SYSTEM installs a browser into a template with no netvm | **yes, on 4.3.50.1849** (a Windows 11 template upgraded to 1849; both browser lines exit 0, run over qrexec; by hand from dom0 with `qvm-run -u SYSTEM`, Firefox in machine scope, into a serviceable-core template on a 4.3.50 release candidate) |
-| `qwt-ng create`: a serviceable-core template from dom0 | **yes, end to end by hand on a 4.3.50 release candidate**; the default download source not measured on the rig |
+| `qwt-ng create`: a serviceable-core template from dom0 | **no, on 4.3.50.1849**: create does not finish (see Known defects). It finished end to end by hand on an earlier 4.3.50 candidate (1838), which learned of the finished install over qrexec; the default download source not measured on the rig |
 | Office LTSC 2024 activated from dom0 with `office-activate-online` | **yes, on 4.3.50.1779** (licence status read back: licensed); activation in a template carries to its AppVMs, checked by hand |
 | A serviceable-core template installs its first update from dom0 | **yes, on a 4.3.50 test build** |
 | An update pass ends by removing what Windows keeps to go back | **yes, once on 4.3.50.1795** (3648 MB); not after a feature update |
@@ -133,7 +133,8 @@ core* (below), then Qubes Windows Tools from this package. It ends with the temp
 plus the first download. `--office` adds Office LTSC 2024, `--nodefender` (only on the `regular` flavor) switches
 Defender off, and `qwt-ng --help` lists every option. dom0's Qubes Update tool updates the template like any other;
 it needs no netvm. dom0 needs about 8 GiB free for the downloaded serviceable core. A serviceable-core
-template has been made from dom0 end to end by hand (on a 4.3.50 release candidate).
+template has been made from dom0 end to end by hand on an earlier 4.3.50 candidate (1838); **on the 4.3.50 release
+create does not finish** - see Known defects.
 
 **2. Put a browser into the template.** The template needs no netvm: like a Linux template, it downloads through
 the updates proxy, and Qubes Windows Tools lets winget through it.

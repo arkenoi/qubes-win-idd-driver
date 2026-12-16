@@ -29,8 +29,13 @@ The package changes the agent, the installer and its setup window, the updater a
   `qwt-ng purge-rollback` removes what Windows keeps to go back.
 - A failed stage 2 reaches dom0 at once instead of waiting out the install.
 - While the tools install, qwt-ng no longer polls the guest over qrexec: stage 2 writes its result on the answer
-  stick and powers the qube off, and qwt-ng reads the stick. A serviceable-core template was made from dom0 end to
-  end by hand on a 4.3.50 release candidate; the test rig ran no `create` on this build.
+  stick and powers the qube off, and qwt-ng reads the stick. **KNOWN DEFECT (found after the cut): on this build
+  create does not finish on any Windows.** After stage 1 the stick is a fixed Xen PV disk, Windows gives a
+  partitionless FAT on a fixed disk no volume, so stage 2 cannot write its result and create waits out its
+  `--timeout` with QWT installed (measured on Windows 10 19045 and Windows 11 26300; reported as GitHub issue 12).
+  A fix that partitions the stick is on main, not yet proven by a real create. The serviceable-core template made
+  from dom0 end to end by hand was on an earlier candidate (1838), which learned of the finished install over
+  qrexec; the test rig ran no `create` on this build.
 - Not measured on the rig on this build: a `create` from the default (downloaded) Windows source.
 
 ## 2. Office 2024 LTSC from dom0
