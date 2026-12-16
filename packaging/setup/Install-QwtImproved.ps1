@@ -3500,6 +3500,8 @@ function Repair-QwtAppExecAliases {
 # its own folder goes on the machine Path: an account with the alias runs the alias, SYSTEM runs App Installer's
 # winget.exe from its newest x64 folder - the same image path ADR-updater 18 point 7's relay identifies winget by.
 # Services read the machine Path at boot, so `qvm-run -u SYSTEM <vm> 'winget ...'` works from the next start.
+# On a TemplateVM the relay serves this SYSTEM winget by ADR-updater 18 point 7's LocalSystem clause: SYSTEM has no
+# App Installer registration, so its winget carries no package identity.
 $script:WingetShimDir = 'C:\Program Files\Qubes Tools\path'
 function Install-QwtSystemWinget {
     $shim = @(

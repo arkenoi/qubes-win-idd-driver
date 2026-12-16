@@ -782,8 +782,9 @@ static class Relay
     //
     // The owner, 2026-11-21: «we want the command line winget to run. can we identify it by binary and path, not by
     // executable name?» and, on which hosts: «yes lets allow any host». So one more identity is served, and only it
-    // reaches hosts outside AllowList(): App Installer's winget.exe, run by whoever runs it (no LocalSystem rule - the
-    // user's own command line is the point). Both halves are required, because each alone is forgeable:
+    // reaches hosts outside AllowList(): App Installer's winget.exe, run by whoever runs it. Both halves are required for
+    // a user, because each alone is forgeable; a LocalSystem token with no package identity needs the PATH half only
+    // (dom0's SYSTEM winget, owner 2026-12-16, see PeerIsWinget):
     //   PATH     QueryFullProcessImageNameW (the real image, never an alias) must be exactly
     //            %ProgramFiles%\WindowsApps\Microsoft.DesktopAppInstaller_<version>_<arch>__8wekyb3d8bbwe\winget.exe.
     //            Only the AppX deployment service writes under WindowsApps, and it names a package folder after the
@@ -792,9 +793,9 @@ static class Relay
     //   PACKAGE  GetPackageFamilyName on the process must say Microsoft.DesktopAppInstaller_8wekyb3d8bbwe. Windows sets
     //            that, not the process - but Invoke-CommandInDesktopPackage runs ANY program under a package's identity,
     //            which is why the path is required as well.
-    // What winget then launches (an installer, msiexec) is a different process and is judged on its own. NOT RUN ON A
-    // GUEST YET: the section 18 point 2 refusal test (renamed curl, Invoke-CommandInDesktopPackage, a user powershell
-    // refused; winget served) is owed before this ships.
+    // What winget then launches (an installer, msiexec) is a different process and is judged on its own. The section 18
+    // point 2 refusal test (renamed curl, Invoke-CommandInDesktopPackage, a user powershell refused; winget served) ran
+    // on build 1445 (2026-11-21, win11de-p46) and with the LocalSystem branch on 1843 (2026-12-16, win11dn-tq4).
     const string WingetFamily = "Microsoft.DesktopAppInstaller_8wekyb3d8bbwe";
 
     // Pure, so it can be argued about without a guest. programFiles is %ProgramFiles%.
@@ -845,6 +846,15 @@ static class Relay
         string fam = ProcessPackageFamily(pid);
         if (!string.Equals(fam, WingetFamily, StringComparison.OrdinalIgnoreCase))
         {
+            // dom0's `qvm-run -u SYSTEM <template> 'winget ...'` (the installer's machine-Path shim) has no identity to
+            // give: App Installer is registered per user, never for SYSTEM, and Invoke-CommandInDesktopPackage fails from
+            // SYSTEM (measured 2026-12-16). So the genuine image on a LocalSystem token is winget too, as PeerIsUpdate takes
+            // an admin-rooted image on LocalSystem. Owner 2026-12-16: «yes, go 1».
+            if (fam == null && ProcessTokenIsSystem(pid))
+            {
+                why = "winget (pid " + pid + ", LocalSystem, no package identity, any host)";
+                return true;
+            }
             why = "winget (pid " + pid + ") - image " + path + " but package identity " + (fam ?? "(none)");
             return false;
         }

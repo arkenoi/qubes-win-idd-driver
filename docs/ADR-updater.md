@@ -662,8 +662,10 @@ process more tidy, but that would be it."*
    `%ProgramFiles%\WindowsApps\Microsoft.DesktopAppInstaller_<version>_<arch>__8wekyb3d8bbwe\winget.exe` (only the AppX
    deployment service writes there, and it names the folder after the signer's publisher id) and its package family,
    read from the process, is `Microsoft.DesktopAppInstaller_8wekyb3d8bbwe`. Path alone admits nothing a user can
-   place; identity alone is forgeable with `Invoke-CommandInDesktopPackage`. No LocalSystem rule applies to it, and
-   only it skips the host allowlist; Windows Update, Delivery Optimization and BITS keep that allowlist, since any user
+   place; identity alone is forgeable with `Invoke-CommandInDesktopPackage`. That image on a LocalSystem token with no
+   package identity is winget too: App Installer is registered per user and never for SYSTEM, so dom0's
+   `qvm-run -u SYSTEM <template> 'winget ...'` (the installer's machine-Path shim) cannot carry one. The owner,
+   2026-12-16, on that clause: *"yes, go 1"*. Only winget skips the host allowlist; Windows Update, Delivery Optimization and BITS keep that allowlist, since any user
    can drive them. Built in `PeerIsWinget` and `IsWingetImagePath` (the relay). Point 2's test on a template guest: a
    renamed curl, curl under `Invoke-CommandInDesktopPackage` and a user's powershell are refused, and winget's own
    search is served, which needs the package-identity call to answer.
