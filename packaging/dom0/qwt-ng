@@ -474,7 +474,7 @@ cmd_create() {
     local cd; cd=$(holder_loop "$iso" ro) || exit 1
     say "starting $vm from $iso - Windows Setup runs by itself; its window shows the progress"
     qvm-start "$vm" --cdrom="$cd" || { holder_unloop "$cd"; die "qvm-start"; }
-    # The wait has three exits: done (QWT answers and its stage-2 RESULT is ok); terminal (the stick or a RESULT
+    # The wait has three exits: done (stage 2 wrote DONE onto the stick and powered off); terminal (the stick or a RESULT
     # says the installer failed, or more halts than an install has stages); the deadline. Each power-off is a
     # Setup or installer stage: start again, without the CD.
     local t0 now st halts=0 m r cdfree=0 peek strip="" usbgone=0
@@ -508,6 +508,11 @@ cmd_create() {
                     usbgone=1
                     say "QWT stage 1 is done in $vm: the next boots reach the answer stick as a Xen PV disk, not emulated USB"
                 fi
+                # THE DONE EXIT: stage 2 wrote qwt-done.txt onto the stick and powered off (Install-QwtImproved.ps1
+                # Send-ResultToAnswerStick). Read here, never over qrexec - see the Running branch.
+                if printf '%s\n' "$r" | grep -qx 'DONE ok'; then
+                    say "Qubes Windows Tools is installed in $vm ($(( (now - t0) / 60 )) min)"; break
+                fi
                 # sc/core: strip.ps1's result, copied to the stick at first sign-in. Said once; not fatal - the qube
                 # works with a partial strip, it is only bigger than it should be.
                 if [ -z "$strip" ]; then
@@ -524,17 +529,11 @@ cmd_create() {
                 timeout 90 qvm-start "$vm" >/dev/null 2>&1 || say "qvm-start did not finish cleanly; the next poll decides"
                 ;;
             Running)
-                # ONE qrexec call per poll: an install_result answer already proves the guest is alive, and every call
-                # is a vchan opened and closed while the guest's session is starting (owner 2026-11-17: combine vchan
-                # load whenever possible). An unreachable guest reads as pending, as before.
-                if [ "$(qvm-features "$vm" qrexec 2>/dev/null)" = 1 ]; then
-                    r=$(install_result "$vm")
-                    case "$r" in
-                        ok) say "Qubes Windows Tools is installed in $vm ($(( (now - t0) / 60 )) min)"; break ;;
-                        pending) : ;;
-                        *) die "QWT setup in $vm reports: $r" ;;
-                    esac
-                elif [ "$halts" = 0 ] && [ $(( now - peek )) -ge 180 ]; then
+                # NO QREXEC CALL WHILE QWT INSTALLS (findings/issues.md QWTNGINSTALLFREEZE). This branch used to ask the
+                # guest for its RESULT every 20 s; each call ends in a vchan close whose grant unmap makes Xen wait on the
+                # stub domain's QEMU, and in 2 of 2 kept freeze specimens that wait never returned. Both ends of the
+                # install now come back on the stick at a power-off (the Halted branch): stage 2's success and failure.
+                if [ "$halts" = 0 ] && [ $(( now - peek )) -ge 180 ]; then
                     # Still in WinPE. Windows Setup's "installation has failed" dialog never powers the qube off,
                     # so without this the wait sat out --timeout (2026-12-12). diskprep.cmd copies Setup's logs
                     # onto the stick; a fatal one is reported here, read in a fresh disposable like the rest.

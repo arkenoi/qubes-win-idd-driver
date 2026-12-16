@@ -110,6 +110,8 @@ read)
     head -c 4294967296 > "$work/stick.img"
     read -r dev mp < <(loop_mount "$work/stick.img" ro) || die "could not mount the stick"
     [ -f "$mp/qwt-result.txt" ] && printf 'MARK %s\n' "$(head -c 64 "$mp/qwt-result.txt" | tr -cd '0-9' | head -c 6)"
+    # Stage 2 finished ok and powered off (Install-QwtImproved.ps1 Send-ResultToAnswerStick): create's done exit.
+    [ -f "$mp/qwt-done.txt" ] && echo 'DONE ok'
     # reg.exe's line is "    StripResult    REG_SZ    <value>": the value is the last field.
     [ -f "$mp/strip-result.txt" ] && tr -d '\r' < "$mp/strip-result.txt" | awk '$1=="StripResult"{print "STRIP " $NF}' \
         | tr -cd '[:print:]\n' | cut -c1-80

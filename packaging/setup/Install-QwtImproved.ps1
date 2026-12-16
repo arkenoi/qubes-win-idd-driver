@@ -530,32 +530,39 @@ function Emit-Result {
     Write-Host $json
     try { Add-Content -LiteralPath $script:LogFile -Value "=== RESULT === $json" -Encoding UTF8 } catch { }
     Write-MirrorLine "=== RESULT === $json"
-    if ($Auto -and $ExitCode -notin 0, 10) { Send-FailToAnswerStick -ExitCode $ExitCode }
+    if ($Auto -and $ExitCode -ne 10) { Send-ResultToAnswerStick -ExitCode $ExitCode }
     exit $ExitCode
 }
 # ---- EMIT-RESULT-END
 
-# A FAILED STAGE 2 MUST REACH qwt-ng's ANSWER STICK TOO (findings/issues.md QWTNGSTAGE2SILENTFAIL). `qwt-ng create`
-# (packaging/dom0/qwt-ng) learns of a stage-1 failure from the marker payload\setup.cmd writes onto its QWTSETUP stick, and
-# of the finished install over qrexec. Stage 2 runs from the -Auto resume task, not setup.cmd, and a failure there leaves
-# no QWT and so no qrexec: dom0 waited out its whole deadline (180 min) with the qube Running and nothing said. So in a
-# stage-2 boot (testsigning active) a failing -Auto exit writes the same marker and this log onto that stick and powers
-# off; dom0's "Halted + marker" exit reports it at once. No stick (every harness path), or stage 1: nothing changes.
-function Send-FailToAnswerStick {
+# STAGE 2'S OUTCOME, OK OR FAILED, REACHES qwt-ng's ANSWER STICK, SO dom0 NEVER POLLS OVER QREXEC. `qwt-ng create`
+# (packaging/dom0/qwt-ng) learns of a stage-1 failure from the marker payload\setup.cmd writes onto its QWTSETUP stick.
+# FAILED (findings/issues.md QWTNGSTAGE2SILENTFAIL): stage 2 runs from the -Auto resume task, not setup.cmd, and a failure
+# there leaves no QWT and so no qrexec - dom0 waited out its whole deadline (180 min) with nothing said. So qwt-result.txt
+# carries the exit code. OK (findings/issues.md QWTNGINSTALLFREEZE): create used to learn of the finished install by a
+# qrexec call every 20 s; each ends in a vchan close, a grant unmap, and Xen then waits on the stub domain's QEMU to
+# invalidate its map cache - the call 2 of 2 kept freeze specimens sat in (vCPU0 pause_flags=4 at grant_table_op from
+# qrexec-wrapper) and never returned. So qwt-done.txt says done; create shut the qube down right after that answer anyway.
+# Either way this log goes onto the stick and the guest powers off; dom0's "Halted + marker" exit reads it. Only in a
+# stage-2 boot (testsigning active) with the stick: no stick (every harness path), or stage 1, changes nothing.
+function Send-ResultToAnswerStick {
     param([int]$ExitCode)
+    $what = if ($ExitCode -eq 0) { 'finished' } else { "failed (exit $ExitCode)" }
+    $level = if ($ExitCode -eq 0) { 'INFO' } else { 'ERROR' }
     try {
         if (-not (Test-TestSigningActive)) { return }   # stage 1: payload\setup.cmd reports install.cmd's exit itself
         $vol = Get-Volume -FileSystemLabel 'QWTSETUP' -ErrorAction SilentlyContinue | Where-Object { $_.DriveLetter } | Select-Object -First 1
         if (-not $vol) { return }
         $stick = "$($vol.DriveLetter):\"
-        Write-Log "stage 2 failed (exit $ExitCode): reporting it on the answer stick $stick and powering off, so dom0 reads it" 'ERROR'
+        Write-Log "stage 2 $($what): reporting it on the answer stick $stick and powering off, so dom0 reads it without qrexec" $level
         Copy-Item -LiteralPath $script:LogFile -Destination (Join-Path $stick 'qwt-install.log') -Force -ErrorAction SilentlyContinue
-        Set-Content -LiteralPath (Join-Path $stick 'qwt-result.txt') -Value "$ExitCode" -Encoding ASCII -ErrorAction Stop
+        if ($ExitCode -eq 0) { Set-Content -LiteralPath (Join-Path $stick 'qwt-done.txt') -Value '0' -Encoding ASCII -ErrorAction Stop }
+        else { Set-Content -LiteralPath (Join-Path $stick 'qwt-result.txt') -Value "$ExitCode" -Encoding ASCII -ErrorAction Stop }
         $global:LASTEXITCODE = $null
-        try { & shutdown.exe /s /f /t 2 /c 'Qubes Windows Tools setup failed' 2>&1 | Out-Null } catch { }
-        if ($LASTEXITCODE -ne 0) { Write-Log "shutdown.exe /s /f was refused (rc '$LASTEXITCODE'): dom0 sees this failure only at its deadline" 'ERROR' }
+        try { & shutdown.exe /s /f /t 2 /c "Qubes Windows Tools setup $what" 2>&1 | Out-Null } catch { }
+        if ($LASTEXITCODE -ne 0) { Write-Log "shutdown.exe /s /f was refused (rc '$LASTEXITCODE'): dom0 sees that stage 2 $what only at its deadline" 'ERROR' }
     } catch {
-        try { Write-Log "could not report the failure on the answer stick: $($_.Exception.Message)" 'ERROR' } catch { }
+        try { Write-Log "could not report on the answer stick that stage 2 $($what): $($_.Exception.Message)" 'ERROR' } catch { }
     }
 }
 
