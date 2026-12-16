@@ -3626,6 +3626,14 @@ for c in $CELLS; do
 done
 # No cell is running from here on: the checks below grade the campaign, and their rows say so.
 MATRIX_CELL=""; _mx_result running
+# THE LAST CELL'S SUBJECT IS HALTED HERE. Every other cell's subject is halted by the cell after it;
+# the last one outlived the run, because its cold UPDATER check STARTS it (qubes.VMExec on a Halted
+# qube) and nothing below needs a guest. 2026-12-16: win11-acc ran 70 min past the upgrade re-run,
+# up for any dom0 notice and blocking the next rig job at the serial-rig gate.
+if [ -n "${_slv:-}" ] && [ "$(w_state "$_slv")" = Running ]; then
+  say "  halting $_slv: the last cell left it running"
+  qwt_shutdown "$_slv" 600 >>"$M/campaign-end-halt.out" 2>&1 || say "  [WARN] $_slv did not halt at the end of the campaign"
+fi
 
 # THE COLD CALLER PATH MUST HAVE BEEN MEASURED, AND ZERO MEASUREMENTS IS NOT A PASS.
 #
