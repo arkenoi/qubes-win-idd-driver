@@ -33,6 +33,20 @@
 # Usage:
 #     tools/cut-release.sh --run <release-package-run-id> [--draft]
 #     tools/cut-release.sh --run <id> --acceptance-override "<reason>"   (see OVERRIDE)
+#     tools/cut-release.sh --run <id> --hotfix "<reason>"                (see HOTFIX)
+#
+# ======================================================================================
+# HOTFIX
+# ======================================================================================
+# --hotfix "<reason>" publishes WITHOUT an acceptance campaign: no acceptance record for the ISO and
+# no coverage receipt are required. Added 2026-12-17 on the owner's order «test a hotfix and publish it
+# bypassing general acceptance» (the v4.3.50 `qwt-ng create` could not finish on any Windows), with the
+# owner's pick of this route over a hand cut or a reduced campaign. The reason names what WAS tested.
+# It relaxes exactly those two lookups. The build identity (the run's build tag on the manifest's build
+# commit) and every check on the BYTES still fail closed: green release-package run, manifest bound,
+# PACKAGE COMPLETE, no fault injector, re-download byte compare. The published notes lead with a banner
+# saying no acceptance campaign ran and quoting the reason. tools/hooks/release-cut-gate.sh lets this
+# exact command form through after the build tag resolves.
 #
 # ======================================================================================
 # OVERRIDE
@@ -67,9 +81,15 @@ RUN=""
 DRAFT=""
 OVERRIDE=""
 COVOVERRIDE=""
+HOTFIX=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --run)   RUN="${2:-}"; shift 2 ;;
+    --hotfix)
+      HOTFIX="${2:-}"
+      [ "${#HOTFIX}" -ge 24 ] || die "--hotfix needs a reason of at least 24 characters (got ${#HOTFIX}).
+  It is published: say what was tested and that no acceptance campaign ran."
+      shift 2 ;;
     --draft) DRAFT="--draft"; shift ;;
     --acceptance-override)
       OVERRIDE="${2:-}"
@@ -278,6 +298,10 @@ ISO="$(find "$WORK/assets" -maxdepth 1 -name '*.iso' | head -1)"
 [ -n "$ISO" ] || die "no ISO among the fetched assets"
 ISOSHA="$(sha256sum "$ISO" | cut -d' ' -f1)"
 REC="scratchpad/acceptance-records/${ISOSHA}.json"
+if [ -n "$HOTFIX" ]; then
+  say "HOTFIX: no acceptance record is required (owner's order); reason: $HOTFIX"
+  OVERRIDE=""   # no record was read, so there is no verdict for an acceptance override to override
+else
 [ -f "$REC" ] || die "NO ACCEPTANCE RECORD for this ISO (sha ${ISOSHA:0:16}).
   Full acceptance must have RUN, on THESE bytes, before this package can be published.
   Run the campaign against $ISO, then:
@@ -310,6 +334,7 @@ else
 
 OVR
 fi
+fi   # HOTFIX
 
 # ---------------------------------------------------------------- gate: the COVERAGE RECEIPT
 # WHY THIS IS HERE (2026-10-30), AND IT IS NOT THAT THE GATE WAS MISSING.
@@ -365,6 +390,10 @@ _tagsha="$(git rev-parse --verify --quiet "refs/tags/${BUILDTAG}^{commit}" 2>/de
 [ "$_tagsha" = "$BUILDSHA" ] || die "tag $BUILDTAG points at ${_tagsha:-nothing}, not at this package's build commit ${BUILDSHA:0:12}.
   The tag and the manifest disagree about what was built; nothing here can say which is right."
 COVREC="scratchpad/gate-coverage-${BUILDTAG}.json"
+if [ -n "$HOTFIX" ]; then
+  say "HOTFIX: no coverage receipt is required (owner's order); the build tag $BUILDTAG names this build"
+  COVOVERRIDE=""
+else
 [ -f "$COVREC" ] || die "NO COVERAGE RECEIPT for $BUILDTAG ($COVREC).
   tools/gate-scope.py decides which suites THIS diff requires, and nothing here recorded that they
   ran. Produce one with the committed gate, then cut:
@@ -409,6 +438,7 @@ else
 
 COV
 fi
+fi   # HOTFIX
 
 # ---------------------------------------------------------------- notes
 NOTES_FILE="docs/RELEASE-NOTES-${VER}.md"
@@ -418,9 +448,27 @@ NOTES_FILE="docs/RELEASE-NOTES-${VER}.md"
 # text. The committed notes file is NOT edited: a release-specific fact about one cut does not
 # belong in the tree, and touching the tree here would also move HEAD under a running campaign.
 PUBNOTES="$NOTES_FILE"
-if [ -n "$OVERRIDE" ] || [ -n "$COVOVERRIDE" ]; then
+if [ -n "$OVERRIDE" ] || [ -n "$COVOVERRIDE" ] || [ -n "$HOTFIX" ]; then
   PUBNOTES="$WORK/RELEASE-NOTES-published.md"
   : > "$PUBNOTES" || die "cannot write $PUBNOTES"
+fi
+if [ -n "$HOTFIX" ]; then
+  {
+    echo "> ## HOTFIX: published without an acceptance campaign"
+    echo ">"
+    echo "> This release was cut with \`--hotfix\`, on the owner's order: no full acceptance campaign ran on"
+    echo "> these bytes and no coverage receipt was required."
+    echo ">"
+    echo "> **What was tested, as given at the cut:** ${HOTFIX}"
+    echo ">"
+    echo "> Enforced as normal: the package is from green release-package run ${RUN}, built at"
+    echo "> \`${BUILDSHA}\` (build tag \`${BUILDTAG}\`), it passes \`verify-release-package\` as PACKAGE COMPLETE,"
+    echo "> it carries no fault injector, and the published assets were re-downloaded and byte-compared."
+    echo ""
+    echo "---"
+    echo ""
+  } >> "$PUBNOTES" || die "cannot write $PUBNOTES"
+  say "published notes lead with the HOTFIX banner ($PUBNOTES)"
 fi
 if [ -n "$OVERRIDE" ]; then
   {

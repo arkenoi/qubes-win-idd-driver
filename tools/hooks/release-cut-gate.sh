@@ -105,6 +105,15 @@ base = git('describe', '--tags', '--abbrev=0', '--match', 'v[0-9]*', f'{build}^'
 rng = f'{base}..{build}'
 receipt = Path('scratchpad') / f'gate-coverage-{tag}.json'
 
+# HOTFIX (owner 2026-12-17: «test a hotfix and publish it bypassing general acceptance», and the owner's pick
+# of a documented hotfix mode): the sanctioned cut script with --hotfix and a reason of 24+ characters passes
+# without a coverage receipt - the build tag above still had to resolve to this run. tools/cut-release.sh
+# then skips only the acceptance record and the coverage receipt, keeps every check on the bytes, and leads
+# the published notes with the reason. A hand-typed tag or gh release create is never a hotfix.
+hf = re.search(r'\bcut-release\.sh\b[^|;&\n]*\s--hotfix[=\s]+(?:"([^"]*)"|\'([^\']*)\')', cmd)
+if hf and len(hf.group(1) or hf.group(2) or '') >= 24:
+    sys.exit(0)
+
 if not receipt.exists():
     block(f"""BLOCKED by tools/hooks/release-cut-gate.sh: no gate-coverage receipt for {tag} (run {run}, built from {build[:12]}).
   A release is cut only when the gate's coverage of that build includes what its diff requires
