@@ -34,7 +34,9 @@ verified.
 > - **All 18 modules this diff requires were covered** (20 ran)
 >   ([`docs/ADR-acceptance.md`](docs/ADR-acceptance.md)).
 >
-> **Known defects:** a dom0-driven update pass can lose its channel to the guest (cause not measured). winget's
+> **Known defects:** in v4.3.50, `qwt-ng create` does not finish: QWT installs, but the guest cannot report it on
+> the answer stick, so create waits out its `--timeout` (the stick needs a partition table; fixed on main, not yet
+> in a release). A dom0-driven update pass can lose its channel to the guest (cause not measured). winget's
 > `msstore` source fails on a template (a certificate mismatch through the updates relay); `--source winget` works.
 > A notification's banner can reach dom0 late (about 11 s, seen once on a test build; cause not yet known).
 > A notification queued behind a banner shown in the guest, for which Windows then never shows a banner, still
