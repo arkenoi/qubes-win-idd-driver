@@ -1982,10 +1982,17 @@ def blog_level(msg):
 
 
 
-def parse_blog(lf, raw_lines, anchor):
+def parse_blog(lf, raw_lines, anchor, cap=None):
     """HH:MM:SS lines. Dated backwards from `anchor` (the file's LastWriteTime, or the capture time): the last
     line's time of day is <= the anchor's (else it was the day before); every earlier line whose time of day is
-    later than its successor's is a day earlier again. Without an anchor the lines stay undated."""
+    later than its successor's is a day earlier again. Without an anchor the lines stay undated.
+
+    `cap` is the capture time. A LastWriteTime LAGS a file still held open - MEASURED 2026-12-16, win10-upgrade
+    cell of run 49751866145: the resident notifhost's Z:\\...\\bridge.log read LastWriteTime 12:26:52 with its last
+    line at 12:27:16, so "later than the anchor -> the day before" put every 4.3.50.1849 notifhost line on
+    2026-12-15, outside the window, and the sweep reported notifhost's newest build silent (INVALID-SWEEP-DATA). A
+    last line cannot have been written before the file's last recorded write, so a time of day later than the
+    anchor's that still fits on the anchor's day before the capture is that day."""
     items = []
     for i, raw in enumerate(raw_lines):
         lf.scanned += 1
@@ -2000,6 +2007,10 @@ def parse_blog(lf, raw_lines, anchor):
         items.append((i, int(hh), int(mi), int(ss), msg, raw))
     date = anchor.date() if anchor else None
     nxt_tod = anchor.time() if anchor else None
+    if items and anchor and cap:
+        last = dt.datetime.combine(anchor.date(), dt.time(*items[-1][1:4]))
+        if anchor < last <= cap:
+            nxt_tod = None                    # the anchor lagged an open handle: the last line is the anchor's day
     dated = [None] * len(items)
     for j in range(len(items) - 1, -1, -1):
         i, hh, mi, ss, msg, raw = items[j]
@@ -2229,14 +2240,14 @@ def has_m8_records(raw_lines):
     return any(M8_RE.match(l.strip()) for l in raw_lines[:2000])
 
 
-def parse_file(lf, raw_lines, anchor):
+def parse_file(lf, raw_lines, anchor, cap=None):
     fam = lf.family
     if fam == "marker":
         parse_marker(lf, raw_lines)
     elif fam in WINUTILS_FAMILIES:
         parse_winutils(lf, raw_lines)
     elif fam in BLOG_FAMILIES:
-        parse_blog(lf, raw_lines, anchor)
+        parse_blog(lf, raw_lines, anchor, cap)
     elif fam == "installer":
         parse_installer(lf, raw_lines)
     elif fam == "msi":
@@ -2496,7 +2507,7 @@ def load_logs(logsdir, paths=None):
         if anchor is None and lf.family in BLOG_FAMILIES | {"msi"}:
             # corpus mode: date BLog lines from the newest windows-utils line in the same directory, if any
             anchor = None
-        parse_file(lf, raw, anchor)
+        parse_file(lf, raw, anchor, now)
         structured = lf.family in STRUCTURED_FAMILIES and not getattr(lf, "ledger", False)
         kept = len(lf.lines) + lf.skipped
         if structured and kept == 0 and (lf.scanned - lf.ignored) > 0:
