@@ -3631,8 +3631,9 @@ MATRIX_CELL=""; _mx_result running
 # the last one outlived the run, because its cold UPDATER check STARTS it (qubes.VMExec on a Halted
 # qube) and nothing below needs a guest. 2026-12-16: win11-acc ran 70 min past the upgrade re-run,
 # up for any dom0 notice and blocking the next rig job at the serial-rig gate.
-# ONLY A CLEAN LAST CELL: one that wrote a FAIL or INVALID row is a specimen the caller collects after this
-# returns (collect-failure.sh reads it live), so it stays up and the log says why.
+# ONLY A CLEAN LAST CELL: one that wrote a FAIL or INVALID row is a specimen for the failure package, which
+# the operator collects after this returns (acceptance skill step 4; collect-failure.sh reads it live), so it
+# stays up and the log says why.
 if [ -n "${_slv:-}" ] && [ "$(w_state "$_slv")" = Running ]; then
   if [ "${FAIL:-0}" -eq "${_CELL_FAIL0:-0}" ]; then
     say "  halting $_slv: the last cell left it running"
