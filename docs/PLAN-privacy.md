@@ -43,7 +43,7 @@ undone at the next start. None of it depends on `/noapptweaks` (fixed in adc882d
 | Online speech, touch keyboard, handwriting, dictation off | `AllowInputPersonalization=0`, TextInput policies, speech/handwriting capabilities removed | install only | `/inputpanel` | M |
 | Windows Error Reporting sends no dumps or files | `DontSendAdditionalData=1` (Pro) | at boot | - | D |
 | Office sends no client diagnostics | `SendTelemetry=3`, per user (covers LTSC 2024 Volume, which the dom0 flow installs) | at boot | - | D |
-| Edge diagnostics off | `Edge\DiagnosticData=0` (Edge 122+; Learn names Windows 10, not Windows 11) | at boot | - | D; whether an unmanaged guest honours it is unread |
+| Edge diagnostic data policy set to Off | `Edge\DiagnosticData=0` (Edge 122+; Learn names Windows 10, not Windows 11) | at boot | - | D; whether an unmanaged guest honours it is unread |
 | Compatibility inventory off | `AppCompat\DisableInventory=1`; on 24H2+ also `DisableInstallTracing`, `DisableApplicationFootprint` | at boot | - | D |
 | Defender cloud and sample submission off | `SpynetReporting=0`, `SubmitSamplesConsent=2` | install only | only under `/nodefender` | D |
 | Malicious Software Removal Tool follows Defender | the updater drops KB890830 when Defender is not kept | each update pass | - | our code; not measured in a real pass here |
@@ -59,13 +59,17 @@ Exposure is therefore an AppVM or StandaloneVM with a netvm.
 
 ## 3. Where our own code is still wrong
 
-1. **Seven values are written that Microsoft documents as having no effect on Pro.** These are
-   `ConnectedSearchUseWeb` (measured inert as well), `DisableWindowsConsumerFeatures`, `DisableSoftLanding`,
-   `DisableWindowsSpotlightFeatures` and `DisableConsumerAccountStateContent`. The last of the seven,
-   `TurnOffWindowsCopilot`, is a user-scope policy written to HKLM, deprecated, and does not govern the
-   current Copilot app. The install log prints "SET" for each, which implies an effect.
-   `guest/quiet-desktop.ps1` now says so in a comment. The values themselves stay until someone decides
-   to remove them.
+1. **Seven values are written that have no effect on Pro, by Microsoft's documentation.**
+   - `ConnectedSearchUseWeb`: documented and measured inert.
+   - `DisableWindowsConsumerFeatures`, `DisableSoftLanding`, `DisableWindowsSpotlightFeatures` and
+     `DisableConsumerAccountStateContent`: documented as not applying to Pro.
+   - `TurnOffWindowsCopilot`: a user-scope policy written to HKLM, deprecated, and it does not govern the
+     current Copilot app.
+   - `AllowTelemetry=0`: Pro treats it as 1, Required.
+
+   The install log prints "SET" for each, which implies an effect. `guest/quiet-desktop.ps1` comments on
+   only three of them: `AllowTelemetry`, `TurnOffWindowsCopilot` and `DisableWindowsSpotlightFeatures`.
+   The values themselves stay until someone decides to remove them.
 2. **Only part of the result is checked.** quiet-desktop counts its writes. It never reads the result
    back, and it has never been checked in `edge://policy` or `Get-MpPreference`.
 
@@ -104,7 +108,8 @@ Ranked by what leaves.
 - **A per-AppVM computer name, SID or activation state.** Each needs a restart, and the restart reverts `C:`.
 - **Reading or filtering diagnostic data in transit.** It is TLS with certificate pinning.
 - **A firewall rule that follows a Microsoft service by name.** Names resolve once, when the rule loads.
-- **A hosts-file block while Defender runs.** Defender flags and resets the file.
+- **A hosts-file block while Defender runs.** Defender flags and resets the file (press reports only,
+  not documented by Microsoft or measured by us).
 - **Enforcing anything from dom0 on the user's behalf.** netvm and `qvm-firewall` are the user's settings.
 
 ## 6. Improvement plan
@@ -131,12 +136,15 @@ quiet-desktop read each value back after writing it.
 **Step 3: the remaining no-cost, Pro-documented switches (no owner decision).** These are one line each
 in `guest/quiet-desktop.ps1`, so they are re-applied at every boot:
 
-| Switch | Stops |
+None of the four stops much on today's defaults. They are cheap insurance, and they matter most if DiagTrack is
+ever turned back on (`/telemetry`).
+
+| Switch | Effect |
 |---|---|
-| `TextInput\AllowLinguisticDataCollection=0` | typing and inking samples (already off by default since 1809; makes it hold) |
-| `CloudContent\DisableTailoredExperiencesWithDiagnosticData=1` (per user) | diagnostic data being used for tips and ads |
-| `DataCollection\LimitDiagnosticLogCollection=1`, `LimitDumpCollection=1` | diagnostic logs and full dumps |
-| `System\EnableActivityFeed`, `PublishUserActivities`, `UploadUserActivities` = 0 | activity history (Windows 10 mainly) |
+| `TextInput\AllowLinguisticDataCollection=0` | typing and inking samples; already off by default since 1809, so this only makes it hold |
+| `CloudContent\DisableTailoredExperiencesWithDiagnosticData=1` (per user) | stops diagnostic data already collected being used for tips and ads; stops nothing from leaving |
+| `DataCollection\LimitDiagnosticLogCollection=1`, `LimitDumpCollection=1` | diagnostic logs and full dumps; these are sent only at the Optional level, so they matter with `/telemetry` only |
+| `System\EnableActivityFeed`, `PublishUserActivities`, `UploadUserActivities` = 0 | activity history; the feature is discontinued in new versions and uploads only with an account, so the gain is low and Windows 10 mainly |
 
 The MRT infection report switch (`DontReportInfectionInformation`) is documented only for Enterprise. It
 waits for step 1 to show whether it matters.
