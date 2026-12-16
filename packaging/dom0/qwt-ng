@@ -382,7 +382,9 @@ cmd_create() {
     case "$iso" in /*) [ -f "$iso" ] || die "no such file: $iso" ;; esac
     [ -f "$qwtiso" ] || die "no QWT ISO at $qwtiso"
     # The download page names languages in words, not codes: English is assumed only for en-US, never guessed.
-    if [ "$wsrc" = web ] && [ -z "$wlang" ]; then
+    # Only when qwt-ng FETCHES the media: an --iso is installed as it is, and refusing an en-GB create from the
+    # user's own ISO over a download that never happens was a bug (measured 2026-12-17, 4.3.51.1854).
+    if [ -z "$iso" ] && [ "$wsrc" = web ] && [ -z "$wlang" ]; then
         [ "$locale" = en-US ] && wlang=English || die "--windows-source web with --locale $locale: name the language as Microsoft's download page lists it, --windows-language (e.g. German)"
     fi
     [ -z "$wlang" ] || [[ "$wlang" =~ ^[A-Za-z\ \(\)]+$ ]] || die "--windows-language: a language name as Microsoft's download page lists it, e.g. English"
