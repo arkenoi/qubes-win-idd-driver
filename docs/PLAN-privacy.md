@@ -1,0 +1,172 @@
+# Privacy: status and improvement plan
+
+Status as of 2026-12-16 (release v4.3.50). Scope: what a Windows 10/11 **Pro** guest sends to Microsoft
+in the background, and what the installer and dom0 can switch off. Running a guest with a managed or
+Microsoft account is a separate configuration with its own plan (`docs/PLAN-managed-accounts-and-activation.md`);
+the two are mutually exclusive (owner 2026-12-08), and nothing below applies to it.
+
+How sure each statement is:
+- **M**: measured by us on a guest.
+- **D**: documented on Microsoft Learn, but not measured by us.
+- **I**: inferred.
+
+Most of this page is D. The first item of the plan turns it into M.
+
+## 1. The finding that shapes everything
+
+On Pro, no policy turns Windows diagnostic data off. `AllowTelemetry=0` applies only to Enterprise,
+Education and Server; on Pro Windows treats it as 1, Required (D, Policy CSP System/AllowTelemetry).
+Several popular "privacy" policies are likewise marked as not applying to Pro in Microsoft's own edition
+tables. On Pro, data is stopped by three means only:
+- stopping the uploader itself (a service, a process),
+- cutting its route (firewall, no netvm),
+- the per-product switches that do apply to Pro.
+
+The installer uses all three.
+
+Tracking is also not one channel. DiagTrack carries Windows diagnostic data. Windows Error Reporting,
+Defender, Edge, Office, the compatibility inventory and Delivery Optimization each have their own
+uploader and their own switch (D).
+
+## 2. What ships today (v4.3.50)
+
+Applied on every install and upgrade. Under "re-applied", "at boot" means the `QubesQuietDesktopGuard`
+task re-applies the setting one minute after every boot, so a feature update that rewrites policy is
+undone at the next start. None of it depends on `/noapptweaks` (fixed in adc882df).
+
+| Default | Mechanism | Re-applied | Opt out | Evidence |
+|---|---|---|---|---|
+| DiagTrack (Connected User Experiences) off | service Disabled + stopped | at boot | `/telemetry` | M (service state read back) |
+| Start and Search off the network | outbound firewall block on `StartMenuExperienceHost`, `SearchHost`, `SearchApp`, plus a rule on the Search package | install only | `/startmenuweb` | M: with only the search policies, Start still showed Bing results and an IP-located weather card; the rules ended it |
+| Bing suggestions in Start off | `DisableSearchBoxSuggestions`, per user | at boot | `/startmenuweb` | M |
+| Start "Recommended" section off | `HideRecommendedSection` (Pro, Win11 22H2+) | at boot | - | D |
+| Online speech, touch keyboard, handwriting, dictation off | `AllowInputPersonalization=0`, TextInput policies, speech/handwriting capabilities removed | install only | `/inputpanel` | M |
+| Windows Error Reporting sends no dumps or files | `DontSendAdditionalData=1` (Pro) | at boot | - | D |
+| Office sends no client diagnostics | `SendTelemetry=3`, per user (covers LTSC 2024 Volume, which the dom0 flow installs) | at boot | - | D |
+| Edge diagnostics off | `Edge\DiagnosticData=0` (Edge 122+; Learn names Windows 10, not Windows 11) | at boot | - | D; whether an unmanaged guest honours it is unread |
+| Compatibility inventory off | `AppCompat\DisableInventory=1`; on 24H2+ also `DisableInstallTracing`, `DisableApplicationFootprint` | at boot | - | D |
+| Defender cloud and sample submission off | `SpynetReporting=0`, `SubmitSamplesConsent=2` | install only | only under `/nodefender` | D |
+| Malicious Software Removal Tool follows Defender | the updater drops KB890830 when Defender is not kept | each update pass | - | our code; not measured in a real pass here |
+| Advertising ID, Widgets/News, Cortana, search location and highlights, OneDrive client, feedback prompts, Store auto-download, Recall, Game DVR | machine and user policies | at boot | - | D |
+| Start menu entry and process removed | - | - | opt in with `/disablestartmenu` | M |
+
+`install.cmd /defaultprivacy` forgets every recorded opt-in. Opt-ins hold across upgrades that do not
+repeat them.
+
+**What a template sends:** only through the update relay, which serves update services alone and refuses
+every other process. The relay is what closes that path in a template; the firewall block is not.
+Exposure is therefore an AppVM or StandaloneVM with a netvm.
+
+## 3. Where our own code is still wrong
+
+1. **Seven values are written that Microsoft documents as having no effect on Pro.** These are
+   `ConnectedSearchUseWeb` (measured inert as well), `DisableWindowsConsumerFeatures`, `DisableSoftLanding`,
+   `DisableWindowsSpotlightFeatures` and `DisableConsumerAccountStateContent`. The last of the seven,
+   `TurnOffWindowsCopilot`, is a user-scope policy written to HKLM, deprecated, and does not govern the
+   current Copilot app. The install log prints "SET" for each, which implies an effect.
+   `guest/quiet-desktop.ps1` now says so in a comment. The values themselves stay until someone decides
+   to remove them.
+2. **Only part of the result is checked.** quiet-desktop counts its writes. It never reads the result
+   back, and it has never been checked in `edge://policy` or `Get-MpPreference`.
+
+## 4. What still leaves a guest with the defaults
+
+Ranked by what leaves.
+
+1. **Defender cloud protection and sample submission, with Defender kept (the default).** "Safe samples"
+   means executables and scripts, so in a development qube that includes the user's own unreleased
+   binaries. We saw `MpDefenderCoreService` holding a :443 connection two minutes after boot with DiagTrack
+   off (M). Tamper protection pins cloud protection on. Turning either off weakens protection (block at
+   first sight is lost), so it is the owner's decision.
+2. **Identifiers shared between AppVMs of one template.** Every AppVM of one template boots the same `C:`.
+   So `MachineGuid`, the SQM machine ID, `SUSclientID`, the machine SID and the computer name are probably
+   identical across siblings. That links qubes of different purposes as one device (I; probe owed).
+   - If anyone signs in to a Microsoft account in one AppVM, that person's name lands on the ID all the
+     siblings present.
+   - Whatever the template's own profile holds is copied into every new AppVM.
+3. **Delivery Optimization.** It groups devices behind one public IP. It also registers a GUID, the
+   private address and subnet, and "whether the device is a VM" (D). The updater sets its mode only for
+   the length of an update pass.
+4. **Smaller beacons that carry no identifier:**
+   - the connectivity probe (`msftconnecttest.com`),
+   - Windows time sync,
+   - OneSettings configuration downloads,
+   - SmartScreen reputation lookups.
+5. **Windows Error Reporting's first-level report.** The dumps no longer leave; the report itself still
+   does. Switching it off entirely collides with `docs/ADR-supervision.md`: the death reporter reads the
+   local WER record.
+6. **The Copilot app (24H2/25H2).** On Pro, no policy route exists.
+
+## 5. Cannot be done from here
+
+- **Diagnostic data "off" on Pro or Home.** Microsoft supports it on no edition we ship.
+- **Hiding that the guest is a Xen HVM.** The SMBIOS strings and MAC come from dom0.
+- **A per-AppVM computer name, SID or activation state.** Each needs a restart, and the restart reverts `C:`.
+- **Reading or filtering diagnostic data in transit.** It is TLS with certificate pinning.
+- **A firewall rule that follows a Microsoft service by name.** Names resolve once, when the rule loads.
+- **A hosts-file block while Defender runs.** Defender flags and resets the file.
+- **Enforcing anything from dom0 on the user's behalf.** netvm and `qvm-firewall` are the user's settings.
+
+## 6. Improvement plan
+
+Ordered. Every item says who decides; "owner" means it has a user-visible cost or touches an ADR.
+
+**Step 1: measure (no decision needed, first).** Each step below is graded against these measurements:
+- An idle AppVM with the defaults, its egress counted by destination name for one hour at a proxy qube.
+  Then the same with the step 3 set applied. This is the measured counterpart of Microsoft's Pro endpoint
+  table, and it settles four open questions:
+  - Do the inventory and Edge's diagnostics already go quiet with DiagTrack off?
+  - What does Defender's cloud path send?
+  - What do Delivery Optimization and the connectivity probe send at rest?
+- Read-backs on a guest:
+  - `edge://policy` shows `DiagnosticData` as applied.
+  - `Get-MpPreference` on the `/nodefender` path shows `MAPSReporting` 0 and `SubmitSamplesConsent` 2.
+  - DiagTrack is still disabled after a feature update.
+- The identifier probe: read the IDs listed in section 4 item 2 in a template and two of its AppVMs.
+
+**Step 2: make the shipped code true (owner: removing values).** Remove or relabel the seven inert
+values in section 3 item 1, so the install log stops claiming effects that do not happen. Have
+quiet-desktop read each value back after writing it.
+
+**Step 3: the remaining no-cost, Pro-documented switches (no owner decision).** These are one line each
+in `guest/quiet-desktop.ps1`, so they are re-applied at every boot:
+
+| Switch | Stops |
+|---|---|
+| `TextInput\AllowLinguisticDataCollection=0` | typing and inking samples (already off by default since 1809; makes it hold) |
+| `CloudContent\DisableTailoredExperiencesWithDiagnosticData=1` (per user) | diagnostic data being used for tips and ads |
+| `DataCollection\LimitDiagnosticLogCollection=1`, `LimitDumpCollection=1` | diagnostic logs and full dumps |
+| `System\EnableActivityFeed`, `PublishUserActivities`, `UploadUserActivities` = 0 | activity history (Windows 10 mainly) |
+
+The MRT infection report switch (`DontReportInfectionInformation`) is documented only for Enterprise. It
+waits for step 1 to show whether it matters.
+
+**Step 4: owner decisions.** Each item is a tradeoff the user would notice.
+
+| Item | Gains | Costs |
+|---|---|---|
+| Defender cloud and samples off with Defender kept | no file samples or detection metadata leave | weaker detection; tamper protection must be off first, by hand |
+| Delivery Optimization mode 99 standing in AppVMs | no peer grouping, no DO cloud registration | an updater-plane decision (`findings/updates.md`) |
+| `NoActiveProbe=1` | no "Windows came up at this address" beacon | Outlook and Windows Update can believe they are offline |
+| SmartScreen off | no URL or file reputation lookups | no download warnings |
+| WER `Disabled=1` | no crash reports at all | collides with ADR-supervision's death reporter |
+| Windows time client off | no NTP to Microsoft | needs the dom0 clock path to cover drift (`docs/ADR-clock.md`) |
+| `DisableOneSettingsDownloads=1` | no remote configuration fetch | Microsoft: "Don't block"; some apps may stop working |
+| Copilot app removed or firewalled like Search | no Copilot traffic | user loses Copilot |
+| Edge sign-in, sync, address-bar suggestions off | typed text stops going to Bing | user loses sync and suggestions |
+| Office connected experiences off | no online templates, translation, Copilot traffic | those features go |
+| Per-AppVM identifiers regenerated at boot | AppVMs no longer present as one device | depends on the step 1 identifier probe; a race with DiagTrack's start |
+
+**Step 5: user guidance (no code; README).** The strongest controls are the user's own Qubes settings.
+Say so in the README:
+- **The route.** Give a qube no netvm, or a `qvm-firewall` allowlist with default drop. On Pro this is
+  the only complete control.
+- **The template's profile.** Never sign in, open Edge or open the Store in it. AppVMs inherit everything
+  in it.
+- **Accounts.** No Microsoft account in any AppVM of a shared template.
+- **Separate templates.** One separately installed template per identity domain. A `qvm-clone` copies
+  every ID; a separate install does not.
+
+**Step 6: activation.** Keep the relay update-only. AppVM-side activation switches (`NoGenTicket`,
+`AllowWindowsEntitlementReactivation=0`) wait for the measurement of whether an AppVM contacts the
+activation hosts on its own.
