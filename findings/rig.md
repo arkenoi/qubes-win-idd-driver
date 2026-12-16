@@ -7,6 +7,7 @@
   - [verified 2026-12-15] clone-to-template does not tag its TemplateVM win-idd-subject, so rig-cleanup protects it as a template: win11r-rtpl needed the tag by hand before `--go` took it; and the script fails on its own without PRIME_NETVM, after creating both qubes.
   - [verified 2026-12-15] The serial-rig gate has no queue: an owner request for a second guest means killing a running test by hand.
   - [verified 2026-12-15] The installer mutex `Global\QwtImprovedSetup` refusal does not name the holder (pid, command line).
+  - [verified 2026-12-16] quick-upgrade attaches its log stick (quick-upgrade.sh:526, qemu-extra-args) and never detaches it - it ends with the guest up, and logvol_detach needs it halted - so a TemplateVM subject keeps `-drive file=/dev/xvdj`, and an AppVM made from it inherits that and fails to start ("libxenlight failed to create new domain", win11dn-tqa 06:09); remedy by hand: `qvm-features --unset <template> qemu-extra-args` once the template is halted.
   - [verified 2026-12-15] TaskStop on a harness leaves its subject running and its partial evidence directory behind; cleanup is by hand.
   - [verified 2026-12-15] The Office click probe run by hand returned NOTARGET eight times; nothing checks Word's pane before a trial.
   - [verified 2026-12-15] `qvm-clone` typed by hand is refused here (tag-based policy); nothing stops the typing - `mgmt/clone-guest.sh` is the procedure, and the refused call still reaches dom0's log.
