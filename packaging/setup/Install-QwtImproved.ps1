@@ -3462,6 +3462,47 @@ function Repair-QwtAppExecAliases {
     if ($rc -ne 0) { Write-Log "app execution aliases: repair-aliases.ps1 exit code '$rc'" 'WARN' }
 }
 
+# WINGET FOR SYSTEM. Owner 2026-12-16, of `qvm-run -u SYSTEM <vm> 'for /d %i in (...WindowsApps\...) do "%i\winget.exe" ...'`:
+# «thats fucking ugly as fuck. fix the path instead». `winget` is an app execution alias, a file in each user's
+# %LOCALAPPDATA%\Microsoft\WindowsApps; SYSTEM has none, so dom0's `qvm-run -u SYSTEM` (admin rights, which
+# `--scope machine` needs on winget 1.9) could reach winget only by the versioned package folder. So a winget.cmd in
+# its own folder goes on the machine Path: an account with the alias runs the alias, SYSTEM runs App Installer's
+# winget.exe from its newest x64 folder - the same image path ADR-updater 18 point 7's relay identifies winget by.
+# Services read the machine Path at boot, so `qvm-run -u SYSTEM <vm> 'winget ...'` works from the next start.
+$script:WingetShimDir = 'C:\Program Files\Qubes Tools\path'
+function Install-QwtSystemWinget {
+    $shim = @(
+        '@echo off',
+        'rem Qubes Windows Tools: winget for every account, SYSTEM included (dom0: qvm-run -u SYSTEM <vm> "winget ...").',
+        'if exist "%LOCALAPPDATA%\Microsoft\WindowsApps\winget.exe" (',
+        '  "%LOCALAPPDATA%\Microsoft\WindowsApps\winget.exe" %*',
+        '  exit /b',
+        ')',
+        'set "QWT_WINGET="',
+        'for /f "delims=" %%i in (''dir /b /ad /o:d "%ProgramFiles%\WindowsApps\Microsoft.DesktopAppInstaller_*_x64__8wekyb3d8bbwe" 2^>nul'') do if exist "%ProgramFiles%\WindowsApps\%%i\winget.exe" set "QWT_WINGET=%ProgramFiles%\WindowsApps\%%i\winget.exe"',
+        'if not defined QWT_WINGET (',
+        '  echo winget: App Installer ^(Microsoft.DesktopAppInstaller^) is not installed in this Windows 1>&2',
+        '  exit /b 9009',
+        ')',
+        '"%QWT_WINGET%" %*'
+    ) -join "`r`n"
+    try {
+        New-Item -ItemType Directory -Force -Path $script:WingetShimDir | Out-Null
+        [IO.File]::WriteAllText((Join-Path $script:WingetShimDir 'winget.cmd'), $shim + "`r`n", [Text.Encoding]::ASCII)
+        $k = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey('SYSTEM\CurrentControlSet\Control\Session Manager\Environment', $true)
+        try {
+            $cur = [string]$k.GetValue('Path', '', [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+            $parts = @($cur -split ';' | Where-Object { $_ -ne '' })
+            if ($parts | Where-Object { $_.TrimEnd('\') -ieq $script:WingetShimDir }) {
+                Write-Log "winget for SYSTEM: $script:WingetShimDir\winget.cmd written; the folder is already on the machine Path"
+            } else {
+                $k.SetValue('Path', (($parts + $script:WingetShimDir) -join ';'), [Microsoft.Win32.RegistryValueKind]::ExpandString)
+                Write-Log "winget for SYSTEM: $script:WingetShimDir\winget.cmd written and the folder added to the machine Path (services see it from the next boot)"
+            }
+        } finally { $k.Close() }
+    } catch { Write-Log "winget for SYSTEM: not set up ($($_.Exception.Message)) - dom0's qvm-run -u SYSTEM must name winget.exe by its package folder" 'WARN' }
+}
+
 # ------------------------------------------------------------------------------- stage 2
 function Invoke-Stage2 {
     param([Parameter(Mandatory)][string]$Root)
@@ -6235,6 +6276,7 @@ public static class QdbPrime {
     # Every executable is in place by now (the MSI, the updater agent), and nothing below writes one.
     Write-QwtStep 'finish'
     Repair-QwtAppExecAliases -Root $Root
+    Install-QwtSystemWinget
     Initialize-QwtSigningLevelCache
     # The next boot is the first with a dom0-local RTC, so settle the convention for it HERE, where
     # qubesdb is finally readable (the pre-flight's attempt runs before the Qubes services exist).
