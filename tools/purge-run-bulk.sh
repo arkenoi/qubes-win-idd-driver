@@ -69,6 +69,11 @@ if [ "${#ROOTS[@]}" -eq 0 ]; then
   # suite was taken out by a disk cleanup. These files are re-fetchable but NOT from our CI, so
   # they are not "a gh run download away" the way every other binary here is.
   KEEP_PATHS+=( "$R/artifacts/chromerepro.exe" "$R/scratchpad/gweck" "$R/scratchpad/openshell" )
+  # qwt-ng create's Windows media cache: an .iso there is downloaded again by the next create that needs it (5.9 GB of
+  # it left /home 5.7 GB free on 2026-12-16, short of one wedge core). The staged Office image is kept: README's Office
+  # steps install from it.
+  ROOTS+=( "$HOME/.cache/qwt-ng/media" )
+  for x in "$HOME"/.cache/qwt-ng/media/office-*; do KEEP_PATHS+=( "$x" ); done
 fi
 
 BULK=( -name '*.iso' -o -name '*.exe' -o -name '*.rpm' -o -name '*.msi' -o -name '*.cab'

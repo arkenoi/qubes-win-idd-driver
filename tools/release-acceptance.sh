@@ -97,6 +97,14 @@ fi
 WORK="${WORK:-$HOME/qwt-accept/rel-$RUN}"
 mkdir -p "$WORK/dl"
 LOG="$WORK/release-acceptance.log"
+# SPACE FIRST, WITHOUT ASKING. Owner 2026-12-16: «clean up the space (and do it before every acceptance without asking)».
+# Re-downloadable bulk only (tools/purge-run-bulk.sh: never a wedge core, a loop-backed file or a kept tree), then the
+# floor a wedge core needs (fetch-wedge-core.sh: guest RAM + 1 GiB; ACC_FREE_GIB, default 10). Short = no run: a freeze
+# in the campaign would be refused its core.
+tools/purge-run-bulk.sh --apply --keep "$WORK" >"$WORK/purge.out" 2>&1
+_free_gib=$(df -Pk "$HOME" | awk 'NR==2 {printf "%d", $4/1048576}')
+[ "$_free_gib" -ge "${ACC_FREE_GIB:-10}" ] \
+  || { echo "ERROR: $_free_gib GiB free on $HOME after the purge ($WORK/purge.out), under the ${ACC_FREE_GIB:-10} GiB one wedge core needs" >&2; exit 2; }
 # EVERY LINE DECLARES A LEVEL. This logger emitted none, so sweep-gate could not judge a single line
 # of the run's top-level narration - including its own FAIL verdicts. The level follows the prefix
 # this script already writes, so the words it has used for years keep their meaning:
