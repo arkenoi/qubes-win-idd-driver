@@ -2009,7 +2009,9 @@ def parse_blog(lf, raw_lines, anchor, cap=None):
     nxt_tod = anchor.time() if anchor else None
     if items and anchor and cap:
         last = dt.datetime.combine(anchor.date(), dt.time(*items[-1][1:4]))
-        if anchor < last <= cap:
+        # `cap` is the collector's BEGIN time and the pull runs after it: a line notifhost writes during the pull is
+        # later than the cap and still the anchor's day. An hour covers a pull far slower than any measured (~10 s).
+        if anchor < last <= cap + dt.timedelta(hours=1):
             nxt_tod = None                    # the anchor lagged an open handle: the last line is the anchor's day
     dated = [None] * len(items)
     for j in range(len(items) - 1, -1, -1):
