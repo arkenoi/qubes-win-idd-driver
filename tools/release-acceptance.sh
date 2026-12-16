@@ -706,7 +706,7 @@ if [ "$SKIP_FEATURES" -eq 0 ]; then
         # an update-outcome symptom (fa5b416a, 2026-10-19: a bare `{ }` made the compile dead code,
         # and the silence was attributed to four other causes in turn). Same gates run again as
         # template-update's own preflight; one implementation in mgmt/harness/updater-gates-lib.sh.
-        VM=win11de-uc PKG="$SETUP" FAMILY=win11dn REPORTER=gweckLOG="$WORK/$t.log" OUT="$WORK/$t.d" \
+        VM=win11de-uc PKG="$SETUP" FAMILY=win11dn REPORTER=gweck LOG="$WORK/$t.log" OUT="$WORK/$t.d" \
           ./mgmt/harness/updater-component-test.sh >>"$WORK/$t.out" 2>&1
         rc=$? ;;
       template-update)
@@ -714,7 +714,7 @@ if [ "$SKIP_FEATURES" -eq 0 ]; then
         # ever run an update pass on one - every update run was on StandaloneVM subjects (phase=skipped-standalone), which is how
         # GWeck's first-contact failure shipped in every release from 4.3.30 on. Owner: "the point of updater test is that it is
         # templateVM!" The subject is upgraded over the reporter's sealed German 25H2 TemplateVM golden and env-asserted as his.
-        VM=win11de-tup PKG="$SETUP" FAMILY=win11dn REPORTER=gweckLOG="$WORK/$t.log" OUT="$WORK/$t.d" \
+        VM=win11de-tup PKG="$SETUP" FAMILY=win11dn REPORTER=gweck LOG="$WORK/$t.log" OUT="$WORK/$t.d" \
           ./mgmt/harness/template-update-test.sh >>"$WORK/$t.out" 2>&1
         rc=$? ;;
       supervision-gate)
@@ -758,7 +758,7 @@ if [ "$SKIP_FEATURES" -eq 0 ]; then
         # THE ONE SUBJECT WITH UAC ON. The reporter runs with it on and every other subject here has it off, so the
         # fixes that only a split token triggers - the bridge's leftovers, the handoff file's delete, the elevated
         # sender - had no check that could fail. Over his sealed German 25H2 golden, env-asserted as his.
-        VM=win11de-uac PKG="$SETUP" FAMILY=win11dn REPORTER=gweckLOG="$WORK/$t.log" OUT="$WORK/$t.d" \
+        VM=win11de-uac PKG="$SETUP" FAMILY=win11dn REPORTER=gweck LOG="$WORK/$t.log" OUT="$WORK/$t.d" \
           ./mgmt/harness/uac-on-test.sh >>"$WORK/$t.out" 2>&1
         rc=$? ;;
       *)

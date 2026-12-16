@@ -41,7 +41,7 @@ SMOKE = "win11-clean"          # the driver's own cell smoke runs it alone befor
 # evidence there is gone by the time `verify` runs again before plan cell 3.
 PRECHECK = {
     "updater-component": {   # the driver's own invocation, with the paths under precheck/:
-        # VM=win11de-uc PKG=<work>/dl/qwt-improved-setup FAMILY=win11de REPORTER=gweck LOG=<work>/precheck/updater-component.log \
+        # VM=win11de-uc PKG=<work>/dl/qwt-improved-setup FAMILY=win11dn REPORTER=gweck LOG=<work>/precheck/updater-component.log \
         #   OUT=<work>/precheck/updater-component.d ./mgmt/harness/updater-component-test.sh 2>&1 | tee <work>/precheck/updater-component.out
         "out": "precheck/updater-component.out",
         "pass": r"VERDICT: PASS\b",
