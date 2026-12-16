@@ -552,7 +552,15 @@ function Send-ResultToAnswerStick {
     try {
         if (-not (Test-TestSigningActive)) { return }   # stage 1: payload\setup.cmd reports install.cmd's exit itself
         $vol = Get-Volume -FileSystemLabel 'QWTSETUP' -ErrorAction SilentlyContinue | Where-Object { $_.DriveLetter } | Select-Object -First 1
-        if (-not $vol) { return }
+        if (-not $vol) {
+            # Silent in every boot without a stick (all harness paths). A qwt-ng create guest - the one place
+            # payload\setup.cmd ran, leaving C:\qwt-ng-firstlogon.log - must have one: say so, or dom0 learns of this
+            # stage 2 only at its deadline (GitHub issue 12: a partitionless stick got no volume on the PV disk).
+            if (Test-Path -LiteralPath 'C:\qwt-ng-firstlogon.log') {
+                Write-Log "stage 2 $($what), but no QWTSETUP answer stick volume is visible: qwt-ng create cannot learn of it before its deadline" 'ERROR'
+            }
+            return
+        }
         $stick = "$($vol.DriveLetter):\"
         Write-Log "stage 2 $($what): reporting it on the answer stick $stick and powering off, so dom0 reads it without qrexec" $level
         Copy-Item -LiteralPath $script:LogFile -Destination (Join-Path $stick 'qwt-install.log') -Force -ErrorAction SilentlyContinue

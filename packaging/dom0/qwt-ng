@@ -499,7 +499,9 @@ cmd_create() {
                 # STAGE 1 IS DONE: THE EMULATED STICK GOES (findings/issues.md QWTNGINSTALLFREEZE). WinPE, Setup and stage 1
                 # run without PV drivers and reach the stick only as QEMU's usb-storage; xenvbd binds at the next start
                 # (Install-QwtImproved.ps1, stage 1's power-off), so from here the same block assignment is a PV disk and
-                # the stage-2 failure report still finds the QWTSETUP label. Kept, the usb-storage would put every write
+                # stage 2's report finds the QWTSETUP volume ONLY because stick.sh partitions the stick: Windows shows the PV
+                # disk as fixed and gives a partitionless FAT on a fixed disk no volume (measured 2026-12-16 on Windows 10
+                # 19045 and Windows 11 26300; GitHub issue 12 - create then waited out its deadline). Kept, the usb-storage would put every write
                 # to a writethrough stick through the stub domain's QEMU main loop - the Class A shape, vCPUs waiting on a
                 # long synchronous QEMU operation (findings/wedge.md) - and show the stick twice. Both create freezes
                 # (sc4 in stage 2, olag in stage 3) were in boots that still had it. Takes effect at the next start.

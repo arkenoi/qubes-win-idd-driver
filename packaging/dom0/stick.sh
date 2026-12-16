@@ -20,14 +20,21 @@ for t in python3 mkfs.vfat; do command -v "$t" >/dev/null || { printf 'MISSING %
 ROOT=0; [ "$(id -u)" = 0 ] && ROOT=1
 [ "$ROOT" = 1 ] || command -v udisksctl >/dev/null || { printf 'MISSING udisksctl (or run as root)\n' >&2; exit 3; }
 
-loop_mount() {   # loop_mount <image> ro|rw -> prints "<loopdev> <mountpoint>"
-    local img=$1 mode=$2 dev mp
+# THE STICK IS A PARTITIONED DISK: an MBR and one FAT32 partition at STICK_OFF. After QWT stage 1 qwt-ng takes the
+# emulated USB view away and the guest reaches the same image only as a Xen PV disk, which Windows presents as FIXED;
+# Windows gives a partitionless FAT ("superfloppy") on a fixed disk no volume at all, so stage 2 could not report
+# (MEASURED 2026-12-16, Windows 10 19045: the bare image got no volume, the partitioned one got a letter; GitHub
+# issue 12; findings/misc.md, the DIAG volume). WinPE and Setup see it as a partitioned USB disk, which they read.
+# The reader mounts at the same fixed offset and never parses a table the guest could have rewritten.
+STICK_OFF=1048576
+loop_mount() {   # loop_mount <image> ro|rw [offset] -> prints "<loopdev> <mountpoint>"
+    local img=$1 mode=$2 off=${3:-} dev mp
     if [ "$ROOT" = 1 ]; then
-        dev=$(losetup $([ "$mode" = ro ] && echo -r) -f --show -- "$img") || return 1
+        dev=$(losetup $([ "$mode" = ro ] && echo -r) ${off:+-o "$off"} -f --show -- "$img") || return 1
         mp=$(mktemp -d) || return 1
         mount -o "$mode" "$dev" "$mp" || { losetup -d "$dev"; return 1; }
     else
-        dev=$(udisksctl loop-setup $([ "$mode" = ro ] && echo -r) --no-user-interaction -f "$img" 2>/dev/null | grep -o '/dev/loop[0-9]*' | head -1)
+        dev=$(udisksctl loop-setup $([ "$mode" = ro ] && echo -r) ${off:+--offset "$off" --no-partition-scan} --no-user-interaction -f "$img" 2>/dev/null | grep -o '/dev/loop[0-9]*' | head -1)
         [ -n "$dev" ] || return 1
         sleep 1   # a desktop session may auto-mount a new loop device
         mp=$(findmnt -n -o TARGET "$dev" 2>/dev/null | head -1)
@@ -96,9 +103,20 @@ setup = ["@echo off",
 open(dst + "/payload/setup.cmd", "w", encoding="ascii", newline="").write("\r\n".join(setup) + "\r\n")
 PY
     kb=$(du -sk "$work/tree" | cut -f1)
-    truncate -s $(( (kb + 65536) * 1024 )) "$work/stick.img" || die "no room for the stick"
-    mkfs.vfat -n QWTSETUP "$work/stick.img" >/dev/null || die mkfs.vfat
-    read -r dev mp < <(loop_mount "$work/stick.img" rw) || die "could not mount the new stick"
+    truncate -s $(( (kb + 65536) * 1024 + STICK_OFF )) "$work/stick.img" || die "no room for the stick"
+    # FAT32 from STICK_OFF to the end, then the MBR naming exactly that: one primary partition, type 0x0C (FAT32 LBA),
+    # matching the filesystem, and a disk signature, which Windows keys an MBR disk on.
+    mkfs.vfat -F 32 --offset $(( STICK_OFF / 512 )) -n QWTSETUP "$work/stick.img" >/dev/null || die mkfs.vfat
+    python3 - "$work/stick.img" "$STICK_OFF" <<'PY' || die "could not write the stick's partition table"
+import os, struct, sys
+img, off = sys.argv[1], int(sys.argv[2])
+size = os.path.getsize(img)
+entry = struct.pack('<B3sB3sII', 0, b'\xfe\xff\xff', 0x0C, b'\xfe\xff\xff', off // 512, (size - off) // 512)
+with open(img, 'r+b') as f:
+    f.seek(0x1B8)
+    f.write(os.urandom(4) + b'\0\0' + entry + b'\0' * 48 + b'\x55\xaa')
+PY
+    read -r dev mp < <(loop_mount "$work/stick.img" rw "$STICK_OFF") || die "could not mount the new stick"
     cp -r "$work/tree"/. "$mp"/; rc=$?
     sync; loop_umount "$dev" "$mp"
     [ "$rc" = 0 ] || die "could not fill the stick"
@@ -108,7 +126,7 @@ read)
     work=$(mktemp -d "${TMPDIR:-/var/tmp}/qwtng-read.XXXXXX") || die mktemp
     trap 'rm -rf "$work"' EXIT
     head -c 4294967296 > "$work/stick.img"
-    read -r dev mp < <(loop_mount "$work/stick.img" ro) || die "could not mount the stick"
+    read -r dev mp < <(loop_mount "$work/stick.img" ro "$STICK_OFF") || die "could not mount the stick"
     [ -f "$mp/qwt-result.txt" ] && printf 'MARK %s\n' "$(head -c 64 "$mp/qwt-result.txt" | tr -cd '0-9' | head -c 6)"
     # Stage 2 finished ok and powered off (Install-QwtImproved.ps1 Send-ResultToAnswerStick): create's done exit.
     [ -f "$mp/qwt-done.txt" ] && echo 'DONE ok'
