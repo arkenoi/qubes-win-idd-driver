@@ -254,7 +254,7 @@ def open_records(changed, base, build):
                     pkg = "PROSE ONLY - claims a package status but cites no fix commit: unverified, not a fact"
                 else:
                     pkg = "no fix commit cited"
-                ruling = owner_launch_ruling(t, key, name, base)
+                ruling = owner_launch_ruling(t, key, name, base, build)
                 hits.append("findings/%s:%d [names %s] [quotes-owner %s] [new-in-range %s] [package: %s]%s: %s%s%s" % (
                     name, i, ", ".join(named), "yes" if OWNER_RE.search(t) else "no", new, pkg,
                     " [owner-ruling %s]" % ruling if ruling else "",
@@ -269,19 +269,24 @@ def open_records(changed, base, build):
 # messages in this project's session transcripts, sent once the row was registered and after the range's base - the owner
 # ruled on a row that existed, for this range. Not "after the build commit": that ruling came at 08:05:47Z, before the
 # build commit it approved (1bb56c12, 08:16:37Z). A quote I write into a row and the owner never sent matches nothing,
-# so it stays a question for Jev.
-RULING_RE = re.compile(r"LAUNCH RULING[^«]{0,400}«([^»]{8,})»")
+# so it stays a question for Jev. A ruling is on ONE candidate: the stamp must name the version of the build tag at the
+# plan's build commit ("(it did: build 4.3.50.1849)"), so a stamp left in a row does not carry to the next package.
+RULING_RE = re.compile(r"LAUNCH RULING[^«]{0,400}«([^»]{8,})»([^\]]{0,200})")
 TRANSCRIPTS = os.path.expanduser("~/.claude/projects/-home-user-qubes-win-idd-driver")
 
 
-def owner_launch_ruling(text, key, fname, base):
-    """'verified <transcript> <utc>' when the row's LAUNCH RULING quote is in an owner message sent after both the
-    commit that registered the row's key in findings/<fname> and the range's base; 'NOT FOUND ...' when it is not;
-    '' when the row carries none."""
+def owner_launch_ruling(text, key, fname, base, build):
+    """'verified <transcript> <utc>' when the row's LAUNCH RULING names this build's version and its quote is in an owner
+    message sent after both the commit that registered the row's key in findings/<fname> and the range's base;
+    'NOT FOUND ...' when it is not; '' when the row carries none."""
     m = RULING_RE.search(text)
     if not m:
         return ""
     quote = m.group(1).strip()
+    _, tags, _ = git("tag", "--points-at", build, "--list", "build-*")
+    versions = [t[len("build-"):] for t in tags.split()]
+    if not any(re.search(r"\bbuild %s\b" % re.escape(v), m.group(2)) for v in versions):
+        return "NOT FOUND: the ruling names no build of this package (%s)" % (", ".join(versions) or "no build tag")
     rc, bct, _ = git("show", "-s", "--format=%ct", base)
     rc2, kct, _ = git("log", "--reverse", "--format=%ct", "-S", key, "--", "findings/" + fname)
     if rc != 0 or rc2 != 0 or not kct.split():
