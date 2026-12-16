@@ -254,10 +254,67 @@ def open_records(changed, base, build):
                     pkg = "PROSE ONLY - claims a package status but cites no fix commit: unverified, not a fact"
                 else:
                     pkg = "no fix commit cited"
-                hits.append("findings/%s:%d [names %s] [quotes-owner %s] [new-in-range %s] [package: %s]: %s%s%s" % (
+                ruling = owner_launch_ruling(t, key, name, base)
+                hits.append("findings/%s:%d [names %s] [quotes-owner %s] [new-in-range %s] [package: %s]%s: %s%s%s" % (
                     name, i, ", ".join(named), "yes" if OWNER_RE.search(t) else "no", new, pkg,
+                    " [owner-ruling %s]" % ruling if ruling else "",
                     t[:400], " [+%d chars]" % (len(t) - 400) if len(t) > 400 else "", past))
     return hits
+
+
+# AN OWNER LAUNCH RULING IS DECIDED IN CODE, NEVER ASKED. Owner 2026-12-16 ~10:05, on the candidate 4.3.50.1849:
+# «good. did the SYSTEM winget fix land also? if yes, just run acceptance.» Written into the seven rows readiness left
+# undecided, it moved no verdict: the RULE makes "a defect new in the range" block whatever the owner then says, and a row's
+# prose is only weighed. A row's «quote» after "LAUNCH RULING" counts when those exact words are in one of the OWNER'S OWN
+# messages in this project's session transcripts, sent once the row was registered and after the range's base - the owner
+# ruled on a row that existed, for this range. Not "after the build commit": that ruling came at 08:05:47Z, before the
+# build commit it approved (1bb56c12, 08:16:37Z). A quote I write into a row and the owner never sent matches nothing,
+# so it stays a question for Jev.
+RULING_RE = re.compile(r"LAUNCH RULING[^«]{0,400}«([^»]{8,})»")
+TRANSCRIPTS = os.path.expanduser("~/.claude/projects/-home-user-qubes-win-idd-driver")
+
+
+def owner_launch_ruling(text, key, fname, base):
+    """'verified <transcript> <utc>' when the row's LAUNCH RULING quote is in an owner message sent after both the
+    commit that registered the row's key in findings/<fname> and the range's base; 'NOT FOUND ...' when it is not;
+    '' when the row carries none."""
+    m = RULING_RE.search(text)
+    if not m:
+        return ""
+    quote = m.group(1).strip()
+    rc, bct, _ = git("show", "-s", "--format=%ct", base)
+    rc2, kct, _ = git("log", "--reverse", "--format=%ct", "-S", key, "--", "findings/" + fname)
+    if rc != 0 or rc2 != 0 or not kct.split():
+        return "NOT FOUND: the base commit's or the row's registration time is unreadable"
+    since = max(int(bct.strip()), int(kct.split()[0]))
+    for name in sorted(os.listdir(TRANSCRIPTS)) if os.path.isdir(TRANSCRIPTS) else []:
+        path = os.path.join(TRANSCRIPTS, name)
+        if not name.endswith(".jsonl") or os.path.getmtime(path) < since:
+            continue
+        for line in open(path, encoding="utf-8", errors="replace"):
+            if quote[:40] not in line:
+                continue
+            try:
+                r = json.loads(line)
+            except ValueError:
+                continue
+            # ONLY the record the owner typed: a queued_command attachment of origin human. A "user" record with string
+            # content is also the compaction summary (isCompactSummary), which is my text quoting the owner - measured
+            # 2026-12-16, the summary carries this very ruling - so no other shape counts.
+            a = r.get("attachment") or {}
+            if r.get("type") != "attachment" or a.get("type") != "queued_command" or (a.get("origin") or {}).get("kind") != "human":
+                continue
+            said, ts = json.dumps(a.get("prompt") or a.get("content") or a, ensure_ascii=False), r.get("timestamp")
+            if quote not in said.replace("\\n", "\n"):
+                continue
+            try:
+                from datetime import datetime
+                when = datetime.fromisoformat(str(ts).replace("Z", "+00:00")).timestamp()
+            except ValueError:
+                continue
+            if when >= since:
+                return "verified %s %s" % (name, ts)
+    return "NOT FOUND in an owner message after the row was registered and the range base"
 
 
 FIXSHA_RE = re.compile(r"\b(?:FIX-LANDED|FIX|[Ff]ixed in)\s+(?:(agent|winutils)\s+)?([0-9a-f]{7,40})\b")
@@ -377,7 +434,12 @@ def ask_jev(facts, run):
     rec_of = dict(zip(keys, recs))
     env = dict(os.environ)
     env.setdefault("JEV_WIRE_LOG", os.path.join(REPO, "scratchpad", "jev-wire.jsonl"))
-    got, asked = {}, keys
+    got = {k: {"record": rec_of[k][:160], "choice": "owner_ruling", "confidence": 1.0, "probabilities": None,
+               "reasked": False, "not_jev": re.search(r"\[owner-ruling (verified [^\]]*)\]", rec_of[k]).group(1)}
+           for k in keys if "[owner-ruling verified " in rec_of[k]}     # decided in code, never asked: not a Jev verdict
+    for k in got:
+        print("RECORD %s OWNER RULING (not a Jev verdict): %s - %s" % (k, got[k]["not_jev"], rec_of[k][:160]))
+    asked = [k for k in keys if k not in got]
     for wide in (False, True):
         if not asked:
             break
@@ -408,7 +470,8 @@ def ask_jev(facts, run):
                       "probabilities": a.get("probabilities"), "reasked": wide}
         asked = [k for k in asked if got[k]["choice"] == "insufficient_evidence" or got[k]["confidence"] < FLOOR]
     blk = [k for k in keys if got[k]["choice"] == "blocks" and got[k]["confidence"] >= FLOOR]
-    weak = [k for k in keys if k not in blk and (got[k]["choice"] != "does_not_block" or got[k]["confidence"] < FLOOR)]
+    weak = [k for k in keys if k not in blk and got[k]["choice"] != "owner_ruling" and
+            (got[k]["choice"] != "does_not_block" or got[k]["confidence"] < FLOOR)]
     for k in blk + weak:
         print("RECORD %s %s: %s %.2f%s - %s" % (k, "BLOCKS" if k in blk else "UNDECIDED", got[k]["choice"],
               got[k]["confidence"], " (re-asked)" if got[k]["reasked"] else "", rec_of[k][:200]))
