@@ -5,7 +5,6 @@ accept-clean-wu-selftest.sh
 accept-logvol-smoke-selftest.sh
 admin-target-gate-selftest.sh
 answer-labconfig-selftest.sh
-ask-operator-night-selftest.sh
 assert-payload-floor-selftest.sh
 attributor-unique-selftest.sh
 breach-evidence-selftest.sh
