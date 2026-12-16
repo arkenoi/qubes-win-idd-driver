@@ -6,6 +6,7 @@
   - [verified 2026-12-15] The Office click scripts read `Q:\Qubes Logs` while quick-upgrade's log volume moves LogDir to `Z:\qwt-logs\<vm>`; nothing says which one is live.
   - [verified 2026-12-15] clone-to-template does not tag its TemplateVM win-idd-subject, so rig-cleanup protects it as a template: win11r-rtpl needed the tag by hand before `--go` took it; and the script fails on its own without PRIME_NETVM, after creating both qubes.
   - [verified 2026-12-15] The serial-rig gate has no queue: an owner request for a second guest means killing a running test by hand.
+  - [verified 2026-12-16] A vmlock is held while its recorded pid is alive, and pids recycle: /tmp/qwt-vmlock-win11r-sct2e (2026-12-13, holder and sentinel dead) refused a launch today because its pid now belonged to the restarted xerj node; removed by hand.
   - [verified 2026-12-15] The installer mutex `Global\QwtImprovedSetup` refusal does not name the holder (pid, command line).
   - [verified 2026-12-15] TaskStop on a harness leaves its subject running and its partial evidence directory behind; cleanup is by hand.
   - [verified 2026-12-15] The Office click probe run by hand returned NOTARGET eight times; nothing checks Word's pane before a trial.
