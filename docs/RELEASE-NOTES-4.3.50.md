@@ -81,7 +81,7 @@ The package changes the agent, the installer and its setup window, the updater a
 - winget is on the machine Path, and the updates relay serves dom0's SYSTEM winget on a template (no netvm), so a
   dom0 command can install an application such as a browser into the template. Measured on this build (4.3.50.1849)
   on a TemplateVM with no netvm: the README's Chromium and Firefox winget lines, run as SYSTEM, both exit 0. They were
-  run over qrexec from a test qube, which arrives as SYSTEM; dom0's own `qvm-run -u SYSTEM` wrapper is not measured.
+  run over qrexec from a test qube, which arrives as SYSTEM; the install with dom0's own `qvm-run -u SYSTEM` was also done by hand in dom0.
   The same winget run as LocalService or NetworkService is refused by the relay (its log shows DENY for both).
 - App execution aliases copied as directories by profile relocation (winget "not recognized") are repaired by the
   installer.
@@ -124,7 +124,6 @@ swap sits between captures at 14:19:14Z and 14:19:27Z, the second toast at 14:19
 banner with its button, and no copy of the bridged toast in it).
 
 **Open items.**
-- dom0's `qvm-run -u SYSTEM` wrapper around the winget lines is not measured (section 6).
 - **winget's `msstore` source fails on a template** (a server certificate mismatch through the relay); the `winget`
   source works (section 6).
 - **A dom0-driven update pass can lose its channel to the guest**; the cause is not measured.

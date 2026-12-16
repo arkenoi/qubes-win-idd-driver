@@ -44,7 +44,7 @@ verified.
 
 | fix | exercised? |
 |---|---|
-| winget run as SYSTEM installs a browser into a template with no netvm | **yes, on 4.3.50.1849** (a Windows 11 template upgraded to 1849; both browser lines exit 0, run over qrexec - dom0's `qvm-run -u SYSTEM` itself and a serviceable-core template not measured) |
+| winget run as SYSTEM installs a browser into a template with no netvm | **yes, on 4.3.50.1849** (a Windows 11 template upgraded to 1849; both browser lines exit 0, run over qrexec; the install with dom0's `qvm-run -u SYSTEM` also done by hand in dom0; a serviceable-core template not measured) |
 | `qwt-ng create`: a serviceable-core template from dom0 | **yes, end to end by hand** (build not recorded); the default download source not measured on the rig |
 | Office LTSC 2024 activated from dom0 with `office-activate-online` | **yes, on 4.3.50.1779** (licence status read back: licensed); activation in a template carries to its AppVMs, checked by hand |
 | A serviceable-core template installs its first update from dom0 | **yes, on a 4.3.50 test build** |
@@ -152,7 +152,7 @@ Windows template finishing an install often takes longer.
 every AppVM of the template. QWT puts `winget` on the machine Path for this (from 4.3.50; before it, SYSTEM had no
 `winget`): it takes effect from the template's next start after QWT is installed or upgraded. `--source winget` keeps to the community repository; the Store source does not work on a template.
 Measured on 4.3.50.1849 on a Windows 11 template (an existing template upgraded to 1849) with no netvm: both lines exit 0 (run as SYSTEM over
-qrexec from a test qube; dom0's `qvm-run -u SYSTEM` itself is not measured). On a serviceable-core template winget
+qrexec from a test qube), and the install with dom0's `qvm-run -u SYSTEM` was also done by hand in dom0. On a serviceable-core template winget
 is not yet measured: the core keeps App Installer (winget) by design, read in its build script.
 
 **3. Office LTSC 2024 in the template, and its activation.** Easiest at creation: `qwt-ng create win11 --office`
