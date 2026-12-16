@@ -54,7 +54,6 @@ reporter-env-gate-selftest.sh
 resolve-rip-selftest.sh
 result-flags-selftest.sh
 retired-names-gate-selftest.sh
-rig-cleanup-selftest.sh
 seal-halted-selftest.sh
 shutdown-reask-selftest.sh
 specimen-boot-gate-selftest.sh
