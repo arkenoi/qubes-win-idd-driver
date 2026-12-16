@@ -55,13 +55,19 @@ fi
 # text, not hook feedback or a notification) or a mid-turn queued command of human origin. An unreadable transcript
 # after NIGHT_TO keeps the night: the extension cannot be decided, and the night is the side the owner chose.
 _is_night() {
-    local h tp
+    local h
     h=$(date +%-H)
     [ "$h" -ge "$NIGHT_FROM" ] && [ "$h" -lt "$NIGHT_TO" ] && return 0
     [ "$h" -ge "$NIGHT_TO" ] || return 1
+    _owner_spoke_since "$(date -d "today ${NIGHT_TO}:00" +%s)"; [ $? -ne 0 ]
+}
+# _owner_spoke_since <unix time>: 0 when the transcript holds an owner message at or after it, 1 when none, 2 when the
+# transcript cannot be read.
+_owner_spoke_since() {
+    local tp
     tp=$(printf '%s' "$_hook_json" | sed -n 's/.*"transcript_path"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p')
-    [ -n "$tp" ] && [ -r "$tp" ] || return 0
-    python3 -I - "$tp" "$(date -d "today ${NIGHT_TO}:00" +%s)" <<'PYNIGHT'
+    [ -n "$tp" ] && [ -r "$tp" ] || return 2
+    python3 -I - "$tp" "$1" <<'PYNIGHT'
 import json, sys
 from datetime import datetime
 cutoff = int(sys.argv[2])
@@ -79,10 +85,10 @@ for line in open(sys.argv[1], encoding="utf-8", errors="replace"):
         continue
     try:
         if datetime.fromisoformat(ts.replace("Z", "+00:00")).timestamp() >= cutoff:
-            sys.exit(1)    # the owner has spoken this morning: the night is over
+            sys.exit(0)    # the owner has spoken since then
     except ValueError:
         continue
-sys.exit(0)
+sys.exit(1)
 PYNIGHT
 }
 _night_word() { [ "$(date +%-H)" -lt "$NIGHT_TO" ] && echo "the ${NIGHT_FROM}:00-${NIGHT_TO}:00 night window" \
@@ -96,7 +102,11 @@ if printf '%s' "$_hook_json" | grep -q '"hook_event_name"[[:space:]]*:[[:space:]
     # and the rig sat idle until 09:52. Any test of my wording loses to my wording; the clock is the only input I cannot
     # phrase around. So the clock is read FIRST, before the text and before stop_hook_active (that exit let a second
     # stop through unconditionally). Waiting on a job at night is done inside a tool (Monitor), never by ending a turn.
-    if _is_night; then
+    # THE NIGHT NEVER STOPS ME ANSWERING THE OWNER. Owner 2026-12-16 02:20: «The gate SHOULD NOT prevent you from
+    # answering my questions». That night the owner was awake and writing, the gate refused every stop, and my answers
+    # sat inside one turn that could not end. A turn may end at night when the owner wrote in the last
+    # ASK_GATE_OWNER_MIN minutes: it is answering them. The own-work check below still runs.
+    if _is_night && ! _owner_spoke_since "$(( $(date +%s) - ${ASK_GATE_OWNER_MIN:-15} * 60 ))"; then
         echo "BLOCKED by tools/hooks/ask-operator-gate.sh: it is $(date +%H:%M) local, inside $(_night_word). NO turn ends at night - not a report, not a hand-back, not a second stop. Owner 2026-12-03: «HALT THIS FUCKING CREATIVITY at all costs». Pick the next piece of work that needs no owner and do it; wait on a running job with Monitor, not by stopping." >&2
         exit 2
     fi
