@@ -178,9 +178,15 @@ def coverage_line(path, suites, work, run):
     return "NOT COVERED: none of %s runs before the matrix and none has a standalone precheck in PRECHECK" % suites, False
 
 
-def open_records(changed, base):
+PKG_PROSE_RE = re.compile(r"\b(not in (an? |the )?(RPM|package|build|release)|in the tree)\b", re.I)
+
+
+def open_records(changed, base, build):
     """Top-level findings bullets naming a changed product file, with an open marker and no closing marker; each says
-    whether it quotes the owner and whether its key is absent from that findings file at `base`."""
+    whether it quotes the owner, whether its key is absent from that findings file at `base`, and whether the fix commits
+    it cites are in the package's `build` - COMPUTED. 2026-12-15: two records read "FIX in the tree, not in an RPM yet"
+    with no commit cited; that prose reached Jev and my report as a blocker while both fixes were in the package."""
+    pointer = {s: git("rev-parse", "%s:%s" % (build, s))[1].strip() for s in ("agent", "winutils")}
     _, ls, _ = git("ls-files")
     base_n = {}
     for f in ls.split():
@@ -240,14 +246,35 @@ def open_records(changed, base):
                             new = "yes (introduced %s, not in %s)" % (sha, base)
                         else:                                   # an error is not a measured non-ancestor
                             new += " (ancestry of %s unreadable, rc %d; key absence decides)" % (sha, arc)
-                hits.append("findings/%s:%d [names %s] [quotes-owner %s] [new-in-range %s]: %s%s%s" % (
-                    name, i, ", ".join(named), "yes" if OWNER_RE.search(t) else "no", new,
+                cites = list(dict.fromkeys(FIXSHA_RE.findall(t)))
+                if cites:
+                    pkg = "; ".join("fix %s in this build: %s" % (("%s %s" % (s, h)) if s else h,
+                                                                   fix_in_build(s, h, build, pointer)) for s, h in cites)
+                elif PKG_PROSE_RE.search(t):
+                    pkg = "PROSE ONLY - claims a package status but cites no fix commit: unverified, not a fact"
+                else:
+                    pkg = "no fix commit cited"
+                hits.append("findings/%s:%d [names %s] [quotes-owner %s] [new-in-range %s] [package: %s]: %s%s%s" % (
+                    name, i, ", ".join(named), "yes" if OWNER_RE.search(t) else "no", new, pkg,
                     t[:400], " [+%d chars]" % (len(t) - 400) if len(t) > 400 else "", past))
     return hits
 
 
 FIXSHA_RE = re.compile(r"\b(?:FIX-LANDED|FIX|[Ff]ixed in)\s+(?:(agent|winutils)\s+)?([0-9a-f]{7,40})\b")
 INTRO_RE = re.compile(r"\b[Ii]ntroduced (?:by |in )?(?:(agent|winutils|core-agent) )?([0-9a-f]{7,40})\b")
+
+
+def fix_in_build(sub, sha, build, pointer):
+    """yes | no (naming where it was looked for) | unresolvable: is a cited fix commit in the package's build? A bare sha
+    is held when the build OR either submodule pointer contains it (findings/install.md:44 cites an agent commit bare)."""
+    homes = [(os.path.join(REPO, sub), pointer[sub], sub + " pointer")] if sub else \
+            [(REPO, build, "build")] + [(os.path.join(REPO, s), pointer[s], s + " pointer") for s in ("agent", "winutils")]
+    known = [h for h in homes if git("cat-file", "-e", sha + "^{commit}", cwd=h[0])[0] == 0]
+    if not known:
+        return "unresolvable"
+    if any(git("merge-base", "--is-ancestor", sha, h[1], cwd=h[0])[0] == 0 for h in known):
+        return "yes"
+    return "no (%s)" % ", ".join("%s %s" % (h[2], h[1][:8]) for h in known)
 
 
 def included_fixes(build, gs, m):
@@ -270,18 +297,14 @@ def included_fixes(build, gs, m):
                     cited.setdefault((sub, sha), "findings/%s:%d" % (name, i))
     held = 0
     for (sub, sha), where in sorted(cited.items()):
-        # A record often cites a submodule commit bare (findings/install.md:44: "fixed in 71fa0a4", an agent commit), so a
-        # bare sha is held when the build OR either submodule pointer contains it.
-        homes = [(os.path.join(REPO, sub), pointer[sub], sub + " pointer")] if sub else \
-                [(REPO, build, "build")] + [(os.path.join(REPO, s), pointer[s], s + " pointer") for s in ("agent", "winutils")]
         label = ("%s %s" % (sub, sha)) if sub else sha
-        known = [h for h in homes if git("cat-file", "-e", sha + "^{commit}", cwd=h[0])[0] == 0]
-        if not known:
+        got = fix_in_build(sub, sha, build, pointer)
+        if got == "unresolvable":
             lines.append("  unresolvable here: fix %s cited at %s" % (label, where))
-        elif any(git("merge-base", "--is-ancestor", sha, h[1], cwd=h[0])[0] == 0 for h in known):
+        elif got == "yes":
             held += 1
         else:
-            misses.append("fix %s cited at %s is not in the package (%s)" % (label, where, ", ".join("%s %s" % (h[2], h[1][:8]) for h in known)))
+            misses.append("fix %s cited at %s is not in the package %s" % (label, where, got[3:]))
     lines.insert(0, "  %d fix commit(s) cited in findings/*.md are in the package; %d product commit(s) on main are not" % (held, len(ahead and log.splitlines())))
     return lines, misses
 
@@ -308,8 +331,9 @@ def build_facts(plan_path):
     if plan.get("ready") is not True:
         blocks.insert(0, "the plan says ready=%s blocked=%s" % (plan.get("ready"), json.dumps(plan.get("blocked"))))
     _, log, _ = git("log", "--format=%h %s", rng, "--", *[p for p in product if p in files] or ["."])
-    recs = open_records([p for p in product if p not in links], rng.split("..")[0])   # a gitlink names no file
-    fix_lines, fix_misses = included_fixes(plan.get("build") or rng.split("..")[-1], gs, m)
+    build = plan.get("build") or rng.split("..")[-1]
+    recs = open_records([p for p in product if p not in links], rng.split("..")[0], build)   # a gitlink names no file
+    fix_lines, fix_misses = included_fixes(build, gs, m)
     blocks += fix_misses
     lines = ["LAUNCH-READINESS FACTS - every line computed by tools/launch-readiness.py; none is written by hand",
              "PLAN: %s sha256=%s range=%s package_run=%s ready=%s blocked=%s" % (
