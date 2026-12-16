@@ -14,9 +14,8 @@ classified entries whose head said OPEN as closed. Full text is in git history i
 - WINGETSYSTEMDENIEDONTEMPLATE - FIXED 0d39b38a, measured on 4.3.50.1849 (README lines as SYSTEM on a no-netvm template, rc=0), owner installed Firefox from dom0 with -u SYSTEM by hand; released in v4.3.50-agentb50209f.
 - WINGETNOTONPATH - FIXED 7f14c4b2 + 08ee8070 + core-agent d308395, both paths proven 2026-12-15, released in v4.3.50-agentb50209f.
 - QWTNGINSTALLFREEZE - RETIRED by the owner's ruling 2026-12-16: «why do you place "freeze" into release notes if it could not happen under normal cirmustances» - every rig freeze was in create's qrexec poll during the tools install, removed by 1bb56c12 (in v4.3.50-agentb50209f); owner's hand create passed.
-- QWTNGANCIENTMEDIA - FIXED 91ba365e (create fetches the current Windows from Microsoft's download page by default), released in v4.3.50-agentb50209f; the owner's serviceable-core create from dom0 (which fetches its media) passed end to end by hand.
-- MAXIMIZEOVERHANG - FIXED agent 7998a54, shipped since 4.3.46, owner accepted the inferred measurement (win11r 1429); not seen since 2026-11-21.
-- WEDGEHUNTSTOPPED - OBSOLETE: the rows it governed (WEDGESIMULTANEOUSSTOP, WEDGERECUR) are gone, and the owner's 2026-11-22 wedge rule (acceptance skill) replaced its restart policy; the open qrexec-close stall stays as VCPU0HELDINXEN4340.
+- QWTNGANCIENTMEDIA - FIXED 91ba365e (create fetches the current Windows from Microsoft's download page by default), released in v4.3.50-agentb50209f; no rig create from the default source (the owner's hand create passed, source not named).
+- MAXIMIZEOVERHANG - FIXED agent 7998a54, shipped since 4.3.46, owner accepted the inferred measurement (win11r 1429); the row was last verified 2026-11-21, with no report since.
 - STARTASAPPMENUWINDOW - SHIPPED in build-4.3.48.1657 and released since; its open sub-items had no user effect measured.
 - STANDALONEUPDATEREPORTSERROR - FIXED dcda5f99 2026-12-14: a StandaloneVM updates as on Linux - online over its own route, offline "no updates available" (exit 100).
 - WUSTATUSSECONDPASSDROPSREBOOT - FIXED 8b614bb7 2026-12-14: the request-stands branch keeps reboot_needed=true.

@@ -31,7 +31,7 @@ The package changes the agent, the installer and its setup window, the updater a
 - While the tools install, qwt-ng no longer polls the guest over qrexec: stage 2 writes its result on the answer
   stick and powers the qube off, and qwt-ng reads the stick. A serviceable-core template was made from dom0 end to
   end by hand on a 4.3.50 release candidate; the test rig ran no `create` on this build.
-- Not measured on the rig on this build: a `create` from the default (downloaded) Windows source (QWTNGANCIENTMEDIA).
+- Not measured on the rig on this build: a `create` from the default (downloaded) Windows source.
 
 ## 2. Office 2024 LTSC from dom0
 
