@@ -109,12 +109,14 @@ receipt = Path('scratchpad') / f'gate-coverage-{tag}.json'
 # of a documented hotfix mode): the sanctioned cut script with --hotfix and a reason of 24+ characters passes
 # without a coverage receipt - the build tag above still had to resolve to this run. tools/cut-release.sh
 # then skips only the acceptance record and the coverage receipt, keeps every check on the bytes, and leads
-# the published notes with the reason. A hand-typed tag or gh release create is never a hotfix.
+# the published notes with the reason. A hand-typed tag or gh release create is never a hotfix, and a command
+# that ALSO matches any other cut pattern (a chained tag or push) is not one either. It waives the coverage
+# receipt only: CI must still be green for the build commit (below).
 hf = re.search(r'\bcut-release\.sh\b[^|;&\n]*\s--hotfix[=\s]+(?:"([^"]*)"|\'([^\']*)\')', cmd)
-if hf and len(hf.group(1) or hf.group(2) or '') >= 24:
-    sys.exit(0)
+hotfix = bool(hf and len(hf.group(1) or hf.group(2) or '') >= 24
+              and sum(1 for rx, _ in CUT if rx.search(cmd)) == 1)
 
-if not receipt.exists():
+if not hotfix and not receipt.exists():
     block(f"""BLOCKED by tools/hooks/release-cut-gate.sh: no gate-coverage receipt for {tag} (run {run}, built from {build[:12]}).
   A release is cut only when the gate's coverage of that build includes what its diff requires
   (docs/ADR-acceptance.md; the owner replaced 'full acceptance every time' with this on 2026-10-07).
@@ -126,9 +128,9 @@ if not receipt.exists():
       tools/gate-scope.py check {receipt} {rng}
   The command refused was: {why}.""")
 
-p = subprocess.run([sys.executable, 'tools/gate-scope.py', 'check', str(receipt), rng],
-                   capture_output=True, text=True)
-if p.returncode != 0:
+p = None if hotfix else subprocess.run([sys.executable, 'tools/gate-scope.py', 'check', str(receipt), rng],
+                                       capture_output=True, text=True)
+if p is not None and p.returncode != 0:
     block(f"""BLOCKED by tools/hooks/release-cut-gate.sh: the gate's coverage of {tag} does not satisfy its diff.
 {p.stdout.strip()}
 {p.stderr.strip()}
