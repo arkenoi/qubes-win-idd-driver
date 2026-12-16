@@ -3312,6 +3312,7 @@ for c in $CELLS; do
   # Every row written from here to the end of this iteration belongs to this cell, and the result
   # file says which cell is running - a quiet stdout has been read as a stall while cells passed.
   MATRIX_CELL="$c"; _mx_result running
+  _CELL_FAIL0=${FAIL:-0}   # the end-of-campaign halt reads it: a last cell with a FAIL/INVALID row stays up
   # PER CELL, NOT ONCE. The start-of-campaign check cannot see a pool that fills at cell 11, which is
   # the case that matters: stopping cleanly between cells leaves every completed cell's verdict
   # trustworthy, while filling MID-cell leaves a half-provisioned guest and a result nobody can read.
@@ -3630,9 +3631,15 @@ MATRIX_CELL=""; _mx_result running
 # the last one outlived the run, because its cold UPDATER check STARTS it (qubes.VMExec on a Halted
 # qube) and nothing below needs a guest. 2026-12-16: win11-acc ran 70 min past the upgrade re-run,
 # up for any dom0 notice and blocking the next rig job at the serial-rig gate.
+# ONLY A CLEAN LAST CELL: one that wrote a FAIL or INVALID row is a specimen the caller collects after this
+# returns (collect-failure.sh reads it live), so it stays up and the log says why.
 if [ -n "${_slv:-}" ] && [ "$(w_state "$_slv")" = Running ]; then
-  say "  halting $_slv: the last cell left it running"
-  qwt_shutdown "$_slv" 600 >>"$M/campaign-end-halt.out" 2>&1 || say "  [WARN] $_slv did not halt at the end of the campaign"
+  if [ "${FAIL:-0}" -eq "${_CELL_FAIL0:-0}" ]; then
+    say "  halting $_slv: the last cell left it running"
+    qwt_shutdown "$_slv" 600 >>"$M/campaign-end-halt.out" 2>&1 || say "  [WARN] $_slv did not halt at the end of the campaign"
+  else
+    say "  leaving $_slv running: the last cell wrote $(( FAIL - _CELL_FAIL0 )) FAIL/INVALID row(s), so it is a specimen to collect"
+  fi
 fi
 
 # THE COLD CALLER PATH MUST HAVE BEEN MEASURED, AND ZERO MEASUREMENTS IS NOT A PASS.
