@@ -89,6 +89,17 @@
         ]
       },
       {
+        "matcher": "Write|Edit|MultiEdit|SendUserFile",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"$CLAUDE_PROJECT_DIR/tools/hooks/ask-operator-gate.sh\"",
+            "timeout": 15,
+            "statusMessage": "Checking no decision is parked for the owner at night"
+          }
+        ]
+      },
+      {
         "matcher": "AskUserQuestion|ExitPlanMode",
         "hooks": [
           {

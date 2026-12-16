@@ -94,6 +94,39 @@ PYNIGHT
 _night_word() { [ "$(date +%-H)" -lt "$NIGHT_TO" ] && echo "the ${NIGHT_FROM}:00-${NIGHT_TO}:00 night window" \
     || echo "the night, extended past ${NIGHT_TO}:00 until the owner's first morning message (owner 2026-12-16)"; }
 
+# NIGHT: A DECISION WRITTEN DOWN FOR THE OWNER IS A QUESTION TOO. Owner 2026-12-16, after a night spent measuring three
+# options around a fix I could have landed and reverted: «NO. FUCKING. OWNER. ON:LY. QUESTIONS. AT. NIGHT!!!!!» and
+# «AT NIGHT YOU JUST FUCKING DO!!!!! AND ROLL BACK IF YOU DID THE WRONG THING BUT DO, DONT FUCKING ASK!!!!!». Every
+# check below reads a tool call or the end of a turn; that night the question went into the morning report as
+# "OWNER-ONLY item 0: pick option 1/2/3", which none of them read - and this file's own stop check blessed the marker.
+# So at night a Write/Edit/MultiEdit, or a SendUserFile of a file, that adds an OWNER-ONLY line is refused unless the
+# line names something I cannot do at all: a dom0/sudo/qrexec-policy act, or a secret only the owner holds (a key, a
+# password). LIMIT: a wording test; a decision phrased without the marker passes. The marker is the vocabulary this
+# gate itself handed me for parking a decision, so this removes the sanctioned route, not every route.
+case "$(printf '%s' "$_hook_json" | sed -n 's/.*"tool_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -1)" in
+Write|Edit|MultiEdit|SendUserFile)
+    _is_night || exit 0
+    _parked=$(printf '%s' "$_hook_json" | python3 -I -c '
+import json, re, sys
+try: ti = json.load(sys.stdin).get("tool_input") or {}
+except Exception: sys.exit(0)
+texts = [ti.get("content") or "", ti.get("new_string") or ""] + [e.get("new_string") or "" for e in ti.get("edits") or []]
+for f in ti.get("files") or []:
+    try: texts.append(open(f, encoding="utf-8", errors="replace").read())
+    except Exception: pass
+CANNOT = re.compile(r"dom0|sudo|qrexec[- ]policy|\bpolicy edit|\bMAK\b|product key|password|secret", re.I)
+for t in texts:
+    for l in t.splitlines():
+        if re.search(r"OWNER[- ]ONLY", l) and not CANNOT.search(l):
+            print(l.strip()[:160]); sys.exit(0)
+')
+    if [ -n "$_parked" ]; then
+        echo "BLOCKED by tools/hooks/ask-operator-gate.sh: it is $(date +%H:%M) local, inside $(_night_word), and this writes a decision down for the owner: \"$_parked\". Owner 2026-12-16: «AT NIGHT YOU JUST FUCKING DO!!!!! AND ROLL BACK IF YOU DID THE WRONG THING BUT DO, DONT FUCKING ASK!!!!!». Pick the option that keeps working, DO it reversibly, and write what you did and how to roll it back. OWNER-ONLY is only for a dom0/sudo/qrexec-policy act or a secret the owner holds." >&2
+        exit 2
+    fi
+    exit 0 ;;
+esac
+
 if printf '%s' "$_hook_json" | grep -q '"hook_event_name"[[:space:]]*:[[:space:]]*"Stop"'; then
     # NIGHT: NO TURN ENDS, WHATEVER IT SAYS. Owner 2026-12-03, after the 04:06 stop: «no matter what we do, how many
     # hooks we place, you invent more and more creative ways to bypass them and override the night rule» and «we need
@@ -115,8 +148,9 @@ if printf '%s' "$_hook_json" | grep -q '"hook_event_name"[[:space:]]*:[[:space:]
     # on launch blockers marked "Mine, not yet done": «FUCK YOU!!!!! NOW, ASSHOLE!!!!» and «NEVER DDARE TODO THAT
     # AGAIN»; 2026-12-16: «I AM NOT WILLING TO TOLERATE THIS HAPPENING AGAIN». Until then this rule was prose only (a
     # CLAUDE.md line, a memory note). Read BEFORE the stop_hook_active exit, which would let a second stop through. A
-    # line that truly cannot be done by me now says so on that line: OWNER-ONLY (a dom0/policy act or a number only the
-    # owner gives) or WAITING-ON:<job> (a running job, waited on with Monitor next turn, not by stopping).
+    # line that truly cannot be done by me now says so on that line: OWNER-ONLY (a dom0/sudo/policy act or a secret only
+    # the owner holds - never a decision, owner 2026-12-16) or WAITING-ON:<job> (a running job, waited on with Monitor
+    # next turn, not by stopping).
     # LIMIT, as the night comment above says of every wording test: a list phrased around these words passes. It catches
     # the unthinking "next: / not yet done / waits behind" close that 12-15 was; it proves nothing about a clean close.
     if [ -n "$_tp" ] && [ -r "$_tp" ]; then
@@ -142,7 +176,7 @@ for l in last.splitlines():
 PYOWN
 )
         if [ -n "$_ownwork" ]; then
-            echo "BLOCKED by tools/hooks/ask-operator-gate.sh: this turn ends on work you own, listed as not done: \"$_ownwork\". Owner 2026-12-15: a blocker I own is never an external blocker - do it now. If that line truly cannot be done by you now, mark it on that line: OWNER-ONLY (dom0/policy, a number only the owner gives) or WAITING-ON:<task id> (a running job you then wait on with Monitor)." >&2
+            echo "BLOCKED by tools/hooks/ask-operator-gate.sh: this turn ends on work you own, listed as not done: \"$_ownwork\". Owner 2026-12-15: a blocker I own is never an external blocker - do it now. If that line truly cannot be done by you now, mark it on that line: OWNER-ONLY (a dom0/sudo/policy act or a secret only the owner holds - never a decision) or WAITING-ON:<task id> (a running job you then wait on with Monitor)." >&2
             exit 2
         fi
     fi
@@ -197,7 +231,8 @@ A scope question now is not answered now - it parks the rig until morning and sp
 hours that are cheapest to spend. So:
   1. Pick the option that KEEPS WORKING. If one path is longer but reversible, take it.
   2. State the assumption you proceeded under, in the turn and in findings/issues.md.
-  3. Leave the question for the morning only if it is still open then.
+  3. The morning gets what you DID and how to roll it back - never a choice to make. Owner 2026-12-16:
+     «AT NIGHT YOU JUST FUCKING DO!!!!! AND ROLL BACK IF YOU DID THE WRONG THING BUT DO, DONT FUCKING ASK!!!!!»
 A lengthy task is a REASON TO START, not a reason to ask.
 
 ASK_OPERATOR_NIGHT_OK=1 overrides this, and only for a decision where proceeding under any
