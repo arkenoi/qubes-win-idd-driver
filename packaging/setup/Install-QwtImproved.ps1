@@ -2250,9 +2250,9 @@ function Stop-QwtUpdateTasks {
     # A task WE end reports 267014 / 0x41306 instead, which qwt-report-death.ps1 already ignores as
     # "a stop that was asked for, not a death" - so this needs no change in the reporter, and it is
     # the declaration the inference would have had to reconstruct.
-    # /end BEFORE /disable, because /disable does NOT stop an instance already running - and a
-    # running instance is precisely this case. /disable then keeps one from starting while the MSI
-    # holds our files. Both are re-enabled by the updater deploy at the end of this stage, and by
+    # /disable does NOT stop an instance already running - and a running instance is precisely this
+    # case - so a running pass is waited for (below, since 2026-12-16; until then it was /end-ed
+    # first). /disable keeps a new one from starting while the MSI holds our files. Both are re-enabled by the updater deploy at the end of this stage, and by
     # the Fail path, so a failed install never leaves updates switched off.
     # schtasks, not the ScheduledTasks cmdlets: the same reason install-updater-agent.ps1 gives -
     # the cmdlet set is not present on every guest this runs on, and /change is spelled the same
@@ -2279,16 +2279,47 @@ function Stop-QwtUpdateTasks {
         # this. rc=0 from /query means the task exists, and that is the whole question.
         # RESET PER TASK. $ended and $disabled were assigned only inside the try, so a throw left
         # the PREVIOUS task's values standing and this task was graded on them.
+        # A RUNNING UPDATE PASS IS SETTLED, NOT ENDED. MEASURED 2026-12-16, quick-upgrade of win11r-up to 4.3.50.1841: the
+        # boot scan started at 02:56:06, this call ended it the same second, the task finished with 0x8007050B (not the
+        # 267014 a clean /end gives, which the reporter ignores), and dom0 was told "The Windows Update scan task failed"
+        # (update-scan.death-1) about a scan our own upgrade stopped. Owner: «settle it properly instead of ugly kill».
+        # So, as the death reporter's tasks are quiesced above (2b): /disable first, so no new pass starts, then wait on
+        # the Task Scheduler's NUMERIC state until it is 1 - TASK_STATE_DISABLED, "no instances queued or running" -
+        # for the pass to finish by itself. QubesUpdatesRelay is the exception: on a template it runs from boot and
+        # never finishes, so it is ended as before. A pass not finished in 30 min is ended then, and said as a WARN.
         $exists = $false; $ended = $false; $disabled = $false
         $prev = $ErrorActionPreference
         $ErrorActionPreference = 'Continue'
         try {
             $null = & schtasks /query /tn $t 2>&1
             $exists = ($LASTEXITCODE -eq 0)
-            $null = & schtasks /end /tn $t 2>&1
-            $ended = ($LASTEXITCODE -eq 0)
+            if ($t -eq 'QubesUpdatesRelay') {
+                $null = & schtasks /end /tn $t 2>&1
+                $ended = ($LASTEXITCODE -eq 0)
+            }
             $null = & schtasks /change /tn $t /disable 2>&1
             $disabled = ($LASTEXITCODE -eq 0)
+            if ($exists -and $disabled -and $t -ne 'QubesUpdatesRelay') {
+                $tk = $null
+                try { $sch = New-Object -ComObject Schedule.Service; $sch.Connect(); $tk = $sch.GetFolder('\').GetTask($t) }
+                catch { Write-Log "${Site}: $t - the Task Scheduler could not read its state ($($_.Exception.Message)) - ending it instead" 'WARN' }
+                if ($tk) {
+                    $t0 = Get-Date
+                    if ($tk.State -ne 1) { Write-Log "${Site}: $t has a pass running (task state $($tk.State)) - waiting for it to finish, not ending it" }
+                    while ($tk.State -ne 1 -and ((Get-Date) - $t0).TotalMinutes -lt 30) { Start-Sleep -Milliseconds 500 }
+                    $el = [math]::Round(((Get-Date) - $t0).TotalSeconds, 1)
+                    if ($tk.State -eq 1) {
+                        $ended = $true
+                        if ($el -ge 1) { Write-Log "${Site}: $t's pass finished by itself after ${el}s" }
+                    } else {
+                        Write-Log "${Site}: $t's pass still running after ${el}s (task state $($tk.State)) - ending it" 'WARN'
+                    }
+                }
+                if (-not $ended) {
+                    $null = & schtasks /end /tn $t 2>&1
+                    $ended = ($LASTEXITCODE -eq 0)
+                }
+            }
         } finally { $ErrorActionPreference = $prev }
         if ($disabled) { $script:UpdTasksDisabled += $t }
         $script:UpdTaskPrestop[$t] = if ($ended -and $disabled) { 'ended+disabled' }
