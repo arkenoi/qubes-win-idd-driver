@@ -216,8 +216,11 @@ test-harness quiet window: the property is enforced in the product.
    `qrexec`=1 `gui`=1 within a minute and answered; a stick report that throws after an OK stage (win11-fi3) -
    ERROR "could not report on the answer stick", the qube stayed up gui-only for 24 min with no `qrexec` in dom0
    and 0 incoming calls, create stopped at its deadline ("not finished after 45 min"), and after a shutdown the
-   next start advertised `qrexec`=1 in 42 s. NOT RUN: a stick failure on the Fail path, the one branch that starts
-   the agent in full in this boot. Jev on
+   next start advertised `qrexec`=1 in 42 s. A stick failure on the Fail path (win11-fi4, both injections, build
+   4.3.52.1865): the `answer-stick-failed` start ran - QrexecAgent RUNNING 0.4 s after the ERROR - and dom0's
+   `qubes.GetAppmenus` landed 1 s later IN THE INSTALL BOOT, 96 calls in all: ngk1's trigger shape, which this
+   one branch takes by design (no path leaves the guest up without qrexec). It did not freeze in 29 min (n=1, not
+   a rate); create stopped at its deadline. Jev on
    this avoidance before the run, not a verdict: "removes ngk1's path" 0.59 (floor 0.70); refusing calls in the
    agent, and arming the PV-disk latch on a clean install, were dropped at 0.99 and 1.00.
 6. Two errors of their own, both red in `mgmt/harness/result-flags.py`: a RESULT written on a non-power-off path
