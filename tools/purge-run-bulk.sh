@@ -75,6 +75,14 @@ if [ "${#ROOTS[@]}" -eq 0 ]; then
   ROOTS+=( "$HOME/.cache/qwt-ng/media" )
   for x in "$HOME"/.cache/qwt-ng/media/office-*; do KEEP_PATHS+=( "$x" ); done
 fi
+# THE N-1 RELEASE TREE A FIXTURE REBUILD INSTALLS IS NEVER BULK, whoever calls this. Measured 2026-12-17: the
+# acceptance launch's purge (--keep its own run only) deleted 153 binaries from qwt-accept/prev-4.3.51/setup
+# (scratchpad/purge-deleted-20261217T012708Z.txt), and the next `rebuild-rig --only iqi10` died at the installer's
+# payload check. The path is rebuild-rig.sh's own N1_TREE default, read from there, not guessed; its parent is kept
+# so the release ISO it was extracted from stays too. A rebuild-rig that names no default stops the purge.
+N1=$(sed -nE 's/^N1_TREE="\$\{N1_TREE:-([^}]*)\}".*/\1/p' "$(dirname "$0")/../mgmt/harness/rebuild-rig.sh" | head -1)
+[ -n "$N1" ] || { echo "purge-run-bulk: mgmt/harness/rebuild-rig.sh names no N1_TREE default - refusing" >&2; exit 2; }
+KEEP_PATHS+=( "$(dirname "$N1")" )
 
 BULK=( -name '*.iso' -o -name '*.exe' -o -name '*.rpm' -o -name '*.msi' -o -name '*.cab'
        -o -name '*.tar' -o -name '*.tar.gz' -o -name '*.tgz' -o -name '*.zip' -o -name '*.png'
