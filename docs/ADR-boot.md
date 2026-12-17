@@ -35,7 +35,7 @@ flowchart TD
     D -->|"normal interactive path"| E["QREXEC-RELEASE: start QrexecAgent, observe RUNNING<br/>RESULT records the site and the held seconds"]
     D -->|"Fail / main catch / refused power-off"| E
     D -->|"-Auto -RebootAtEnd, or a qwt-ng create (rule 5a)"| F["Still held at the release site<br/>RESULT = held-past-release"]
-    D -->|"qwt-ng create: Fail / main catch"| L["Held to the answer-stick power-off, no gui=1<br/>RESULT = held-to-power-off; started in full only if the stick report cannot power off"]
+    D -->|"qwt-ng create: Fail / main catch"| L["Held to the answer-stick power-off, no gui=1<br/>RESULT = held-to-power-off; still held if the stick report cannot power off"]
     L --> G
     E --> U["Windows Update agent deploy - not device work, so after the release<br/>(it may wait for the previous updater's running scan, with qrexec up)"]
     F --> U
@@ -192,8 +192,8 @@ test-harness quiet window: the property is enforced in the product.
    call lands. A stage that FAILS (Fail, the main catch) leaves it held to the power-off: the stick carries the
    failure to create, which stops on it, and dom0 is not told gui=1 for an install that did not finish. Neither
    writes `svc_qrexec_never_started`: the stage powers off. If the stick cannot be written or the power-off is
-   refused, the guest stays up, so the agent is started in full there - after the RESULT, so the log records it,
-   not the RESULT; once the gui-only start already ran, that is rule 5's refused power-off: dom0 holds no `qrexec`
+   refused, the guest stays up and the agent STAYS HELD in that boot - it runs on the emulated disk (win11-fi4
+   below) - and qrexec comes at the qube's next start; the log records it, not the RESULT; once the gui-only start already ran, that is rule 5's refused power-off: dom0 holds no `qrexec`
    until the next start. A create whose stick shows no volume does not latch and takes rule 3, ngk1's path, and
    `Send-ResultToAnswerStick` already says so at ERROR. The first `qrexec`=1, and template-postinstall with it,
    comes at create's next start (office-install or the application-menu step). The installer does not arm the
@@ -219,8 +219,10 @@ test-harness quiet window: the property is enforced in the product.
    next start advertised `qrexec`=1 in 42 s. A stick failure on the Fail path (win11-fi4, both injections, build
    4.3.52.1865): the `answer-stick-failed` start ran - QrexecAgent RUNNING 0.4 s after the ERROR - and dom0's
    `qubes.GetAppmenus` landed 1 s later IN THE INSTALL BOOT, 96 calls in all: ngk1's trigger shape, which this
-   one branch takes by design (no path leaves the guest up without qrexec). It did not freeze in 29 min (n=1, not
-   a rate); create stopped at its deadline. Jev on
+   branch took by design then (no path left the guest up without qrexec). It did not freeze in 29 min (n=1, not
+   a rate); create stopped at its deadline. CHANGED after it (Jev: stay held 0.91 against start in full 0.04): that
+   branch now keeps QrexecAgent held and logs an ERROR, as fi2 and fi3 already left the qube - the next start brings
+   qrexec. Jev on
    this avoidance before the run, not a verdict: "removes ngk1's path" 0.59 (floor 0.70); refusing calls in the
    agent, and arming the PV-disk latch on a clean install, were dropped at 0.99 and 1.00.
 6. Two errors of their own, both red in `mgmt/harness/result-flags.py`: a RESULT written on a non-power-off path

@@ -597,10 +597,12 @@ function Send-ResultToAnswerStick {
         try { Write-Log "could not report on the answer stick that stage 2 $($what): $($_.Exception.Message)" 'ERROR' } catch { }
     } finally {
         # A create stage 2 that kept QrexecAgent held for this power-off (docs/ADR-boot.md 2 rule 5a) and is NOT powering off -
-        # no volume after all, a failed write, a refused shutdown - stays up, so the agent starts now, as on any path that
-        # does not power off. After the RESULT: this log records it, the RESULT cannot.
+        # no volume after all, a failed write, a refused shutdown - KEEPS IT HELD: this boot runs on the emulated disk, and a
+        # full start here let dom0's GetAppmenus land in it 1 s later, ngk1's trigger (win11-fi4, 2026-12-17). The qube's next
+        # start brings qrexec, as it does after a stage that powered off (win11-fi2, win11-fi3). Jev: stay held 0.91. After
+        # the RESULT: this log records it, the RESULT cannot. (An OK stage already started it for the gui-only advertise.)
         if (-not $poweringOff -and $script:QrexecAgentHeld -and -not $script:QrexecAgentReleased -and $script:QwtNgCreateInFlight) {
-            try { [void](Start-HeldQrexecAgent -Site 'answer-stick-failed') } catch { try { Write-Log "the qrexec release after the failed stick report failed too: $($_.Exception.Message)" 'ERROR' } catch { } }
+            try { Write-Log "qwt-ng create stage 2 did not power off after its answer-stick report: QrexecAgent STAYS HELD in this boot (emulated disk, docs/ADR-boot.md 2 rule 5a) - qrexec answers from the qube's next start" 'ERROR' } catch { }
         }
     }
 }
@@ -654,7 +656,7 @@ function Fail {
     # service is started here, observed, BEFORE the RESULT - the start or its failure is in it. Nothing held = nothing done (a Fail
     # before msiexec, an agent the MSI had started, a QdbDaemon failure the serialized start already reported).
     # A qwt-ng create stage 2 powers off through the answer stick after this RESULT instead (docs/ADR-boot.md 2 rule 5a):
-    # held, and gui=1 not sent for an install that failed; Send-ResultToAnswerStick starts it if it cannot power off.
+    # held, and gui=1 not sent for an install that failed; if it cannot power off it STAYS held (Send-ResultToAnswerStick).
     if (Get-Command Start-HeldQrexecAgent -ErrorAction SilentlyContinue) {
         if ($script:QrexecAgentHeld -and -not $script:QrexecAgentReleased -and (Test-QwtNgCreateInFlight)) {
             $script:Result.detail.svc_qrexec_start = 'held-to-power-off: qwt-ng create reports this failure on the answer stick'
@@ -1621,7 +1623,8 @@ function Start-QwtServicesSerially {
 function Start-HeldQrexecAgent {
     # THE RELEASE OF THE HOLD (docs/ADR-boot.md 2). Called at the QREXEC-RELEASE site once the stage's device work is done,
     # and by every exit path after msiexec that does not power off - Fail, the main catch, a refused power-off - so no such
-    # path leaves the guest running with no qrexec service. Idempotent and site-stamped: the first caller starts the service,
+    # path leaves the guest running with no qrexec service - except a qwt-ng create stage 2 whose stick report cannot power
+    # off: that boot runs on the emulated disk, so it stays held there (docs/ADR-boot.md 2 rule 5a). Idempotent and site-stamped: the first caller starts the service,
     # observed RUNNING exactly as the serialized start observes (Start-QwtServiceObserved), and the RESULT records which site
     # did it and how long the hold lasted (svc_qrexec_start, svc_qrexec_held_secs); later callers find it released. Nothing
     # held = nothing to do: an agent the MSI had started, one not attempted after a QdbDaemon failure, a path before msiexec -
@@ -1645,7 +1648,7 @@ function Skip-HeldQrexecAgentForPowerOff {
     # THE RELEASE SITE LEAVES THE HOLD IN PLACE ON -Auto -RebootAtEnd (docs/ADR-boot.md 2): the stage still deploys the updater
     # agent and grades itself, and none of that needs dom0 to reach the guest. The service starts only right before the
     # power-off, for the gui-only advertise (Start-QrexecAgentForGuiOnlyAdvertise), which overwrites this record. NOT marked
-    # released, so that start - or a refused power-off, Fail, the main catch - still finds it held.
+    # released, so that start - or Fail, the main catch - still finds it held.
     if (-not $script:QrexecAgentHeld -or $script:QrexecAgentReleased) { return }
     $held = [math]::Round(((Get-Date) - $script:QrexecAgentHeldAt).TotalSeconds, 1)
     Write-Log "QrexecAgent still held at the release site (-Auto -RebootAtEnd, or a qwt-ng create): it starts right before the power-off, for the gui-only advertise (held ${held}s)"
@@ -6065,8 +6068,9 @@ public static class QdbPrime {
     # QrexecAgent behind this site.)
     # On -Auto -RebootAtEnd, and in a qwt-ng create stage 2 (docs/ADR-boot.md 2 rule 5a: create powers off through the
     # answer stick right after the RESULT), the service stays held here and starts right before the power-off, for the
-    # gui-only advertise (Start-QrexecAgentForGuiOnlyAdvertise); Fail, the main catch and a refused power-off start it on
-    # their paths. Nothing here is a pause: the start is observed, like every start of this stage.
+    # gui-only advertise (Start-QrexecAgentForGuiOnlyAdvertise); in a create, Fail and the main catch keep it held to the
+    # stick power-off and a stick report that cannot power off keeps it held in this boot; on -Auto -RebootAtEnd, Fail,
+    # the main catch and a refused power-off start it on their paths. Nothing here is a pause: the start is observed, like every start of this stage.
     if (($Auto -and $RebootAtEnd) -or (Test-QwtNgCreateInFlight)) {
         Skip-HeldQrexecAgentForPowerOff
     } else {
