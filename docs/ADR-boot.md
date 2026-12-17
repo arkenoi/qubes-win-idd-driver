@@ -222,7 +222,10 @@ test-harness quiet window: the property is enforced in the product.
    branch took by design then (no path left the guest up without qrexec). It did not freeze in 29 min (n=1, not
    a rate); create stopped at its deadline. CHANGED after it (Jev: stay held 0.91 against start in full 0.04): that
    branch now keeps QrexecAgent held and logs an ERROR, as fi2 and fi3 already left the qube - the next start brings
-   qrexec. Jev on
+   qrexec. MEASURED win11-fi5 (build 4.3.52.1867, same two injections): the ERROR "QrexecAgent STAYS HELD in this
+   boot" at 20:46:31, no `qrexec` in dom0 for that boot (watched 10 min, the desktop up and idle); after a shutdown
+   (11 s) the next start advertised `qrexec`=1 in 50 s, and the agent's first start and dom0's first
+   `qubes.GetAppmenus` were both in that start. Jev on
    this avoidance before the run, not a verdict: "removes ngk1's path" 0.59 (floor 0.70); refusing calls in the
    agent, and arming the PV-disk latch on a clean install, were dropped at 0.99 and 1.00.
 6. Two errors of their own, both red in `mgmt/harness/result-flags.py`: a RESULT written on a non-power-off path
