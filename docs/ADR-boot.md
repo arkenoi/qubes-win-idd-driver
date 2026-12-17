@@ -205,8 +205,8 @@ test-harness quiet window: the property is enforced in the product.
    dom0's features read every 30 s through that boot: `qrexec` never set, `gui`=1 just before the power-off.
    The guest's qrexec-agent log for that boot: 11 lines, 0 incoming calls, its own NotifyTools only. The first
    incoming calls (template-postinstall's `qubes.GetAppmenus`, create's `qubes.VMShell`) came in the next boot,
-   which started with `DISKS`=1 and the VBD enum key present; the boot after it logged `XENSRC PVDISK bus=SCSI`
-   (the menu boot itself wrote no per-boot disk line). Second create, Windows 10 22H2 with Office from an
+   the menu boot; its disk bus is INFERRED from `DISKS`=1 read at the end of stage 2, not read in that boot,
+   which wrote no per-boot disk line (the boot after it logged `XENSRC PVDISK bus=SCSI`). Second create, Windows 10 22H2 with Office from an
    image (win10-a1k2, same build, 26 min, `done`): the same four RESULT fields, `pvdisk_latch_disks`="1", 0
    incoming calls in the install boot; the first, `qubes.GetAppmenus` from dom0, came 5 s into the Office
    boot, which logged `XENSRC PVDISK bus=SCSI`. n=2: the path is gone, not a freeze rate. Jev on
