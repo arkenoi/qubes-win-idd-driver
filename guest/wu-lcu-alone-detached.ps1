@@ -60,45 +60,11 @@ if (-not $lcu) { Write-Output 'cumulative .msu not cached - nothing to test'; ex
 Write-Output ("package = {0} ({1:N0} bytes)" -f $lcu.Name, $lcu.Length)
 
 # The detached worker: everything it learns goes to $out, nothing depends on a live connection.
-$worker = @'
-$out = "C:\ProgramData\Qubes\wu\lcu-alone-result.txt"
-function W($m) { Add-Content -LiteralPath $out -Value ((Get-Date -Format "HH:mm:ss") + " " + $m) }
-Remove-Item -LiteralPath $out -Force -ErrorAction SilentlyContinue
-$cv = Get-ItemProperty "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion"
-W ("build_before=" + $cv.CurrentBuild + "." + $cv.UBR)
-$lcu = Get-ChildItem "C:\ProgramData\Qubes\wu" -Recurse -Filter "*kb5121003*.msu" | Select-Object -First 1
-W ("package=" + $lcu.Name)
-$t0 = Get-Date
-& DISM /Online /Add-Package /PackagePath:"$($lcu.FullName)" /NoRestart /Quiet /LogPath:"C:\ProgramData\Qubes\wu\dism-lcu-alone.log" | Out-Null
-W ("dism_rc=" + $LASTEXITCODE + " minutes=" + [math]::Round(((Get-Date)-$t0).TotalMinutes,1))
-W ("cbs_reboot_pending=" + (Test-Path "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending"))
-$pkgRoot = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\Packages"
-$hit = @(Get-ChildItem $pkgRoot -ErrorAction SilentlyContinue | Where-Object { $_.PSChildName -match "5121003" })
-W ("cbs_packages_matching=" + $hit.Count)
-foreach ($h in ($hit | Select-Object -First 3)) {
-  W ("  " + $h.PSChildName + " CurrentState=" + (Get-ItemProperty $h.PSPath -ErrorAction SilentlyContinue).CurrentState)
-}
-W "DONE"
-'@
+$worker = (Get-Content -LiteralPath (Join-Path $PSScriptRoot 'wu-lcu-alone-detached.worker.ps1') -Raw).TrimEnd("`r","`n")
 $workerPath = 'C:\ProgramData\Qubes\wu\lcu-alone-worker.ps1'
 Set-Content -LiteralPath $workerPath -Value $worker -Encoding ASCII
 
-$xml = @"
-<?xml version="1.0" encoding="UTF-16"?>
-<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
-  <RegistrationInfo><Description>QWT-NG diagnostic: install the cumulative alone, detached</Description></RegistrationInfo>
-  <Triggers />
-  <Principals><Principal id="Author"><UserId>S-1-5-18</UserId><RunLevel>HighestAvailable</RunLevel></Principal></Principals>
-  <Settings>
-    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
-    <ExecutionTimeLimit>PT2H</ExecutionTimeLimit>
-    <AllowHardTerminate>true</AllowHardTerminate>
-    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
-    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
-  </Settings>
-  <Actions Context="Author"><Exec><Command>powershell.exe</Command><Arguments>-NoProfile -ExecutionPolicy Bypass -File "$workerPath"</Arguments></Exec></Actions>
-</Task>
-"@
+$xml = (Get-Content -LiteralPath (Join-Path $PSScriptRoot 'wu-lcu-alone-detached.task.xml') -Raw).TrimEnd("`r","`n").Replace('@@WORKERPATH@@', "$($workerPath)")
 $f = Join-Path $env:TEMP 'lcu-alone.xml'
 [IO.File]::WriteAllText($f, $xml, [Text.Encoding]::Unicode)
 & schtasks /create /tn QwtLcuAlone /xml "$f" /f | Out-Null
