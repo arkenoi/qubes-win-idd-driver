@@ -18,23 +18,7 @@ Write-Output "persisted -> $qBin"
 
 # PT2H, the update tasks' bound: the guard's work takes seconds, so only a hang reaches the limit, and its stop
 # (event 329) is what the death reporter tells dom0. PT5M was reached by PowerShell's own start on a slow boot.
-$qXml = @"
-<?xml version="1.0" encoding="UTF-16"?>
-<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
-  <RegistrationInfo><Description>QWT-NG: re-assert the consumer-nag policies at boot (feature updates and new user profiles undo them)</Description></RegistrationInfo>
-  <Triggers><BootTrigger><Enabled>true</Enabled><Delay>PT1M</Delay></BootTrigger></Triggers>
-  <Principals><Principal id="Author"><UserId>S-1-5-18</UserId><RunLevel>HighestAvailable</RunLevel></Principal></Principals>
-  <Settings>
-    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
-    <StartWhenAvailable>true</StartWhenAvailable>
-    <ExecutionTimeLimit>PT2H</ExecutionTimeLimit>
-    <AllowHardTerminate>true</AllowHardTerminate>
-    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
-    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
-  </Settings>
-  <Actions Context="Author"><Exec><Command>powershell.exe</Command><Arguments>-NoProfile -ExecutionPolicy Bypass -File "$qBin"</Arguments></Exec></Actions>
-</Task>
-"@
+$qXml = (Get-Content -LiteralPath (Join-Path $PSScriptRoot 'apply-quiet-desktop.boot-guard.xml') -Raw).TrimEnd("`r","`n").Replace('@@QBIN@@', "$($qBin)")
 $qf = Join-Path $env:TEMP 'qubes-quiet-desktop.xml'
 [IO.File]::WriteAllText($qf, $qXml, [Text.Encoding]::Unicode)
 $qr = & schtasks /create /tn QubesQuietDesktopGuard /xml "$qf" /f 2>&1
