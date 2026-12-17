@@ -209,7 +209,15 @@ test-harness quiet window: the property is enforced in the product.
    which wrote no per-boot disk line (the boot after it logged `XENSRC PVDISK bus=SCSI`). Second create, Windows 10 22H2 with Office from an
    image (win10-a1k2, same build, 26 min, `done`): the same four RESULT fields, `pvdisk_latch_disks`="1", 0
    incoming calls in the install boot; the first, `qubes.GetAppmenus` from dom0, came 5 s into the Office
-   boot, which logged `XENSRC PVDISK bus=SCSI`. n=2: the path is gone, not a freeze rate. Jev on
+   boot, which logged `XENSRC PVDISK bus=SCSI`. n=2: the path is gone, not a freeze rate. The other branches,
+   MEASURED the same day with one-shot fault ISOs (scratch only, never committed): a `Fail` at the release site
+   (win11-fi2) - RESULT `svc_qrexec_start` "held-to-power-off ...", held 25.3 s, no agent birth in that boot,
+   create stopped on "QWT setup FAILED ... installer exit 1" with the FATAL line, and the next start advertised
+   `qrexec`=1 `gui`=1 within a minute and answered; a stick report that throws after an OK stage (win11-fi3) -
+   ERROR "could not report on the answer stick", the qube stayed up gui-only for 24 min with no `qrexec` in dom0
+   and 0 incoming calls, create stopped at its deadline ("not finished after 45 min"), and after a shutdown the
+   next start advertised `qrexec`=1 in 42 s. NOT RUN: a stick failure on the Fail path, the one branch that starts
+   the agent in full in this boot. Jev on
    this avoidance before the run, not a verdict: "removes ngk1's path" 0.59 (floor 0.70); refusing calls in the
    agent, and arming the PV-disk latch on a clean install, were dropped at 0.99 and 1.00.
 6. Two errors of their own, both red in `mgmt/harness/result-flags.py`: a RESULT written on a non-power-off path
