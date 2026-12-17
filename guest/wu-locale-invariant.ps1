@@ -67,22 +67,7 @@ W 'DONE'
 $wp = Join-Path $wu 'locale-invariant-worker.ps1'
 Set-Content -LiteralPath $wp -Value $worker -Encoding ASCII
 
-$xml = @"
-<?xml version="1.0" encoding="UTF-16"?>
-<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
-  <RegistrationInfo><Description>QWT-NG: catalog resolution must be language-invariant</Description></RegistrationInfo>
-  <Triggers />
-  <Principals><Principal id="Author"><UserId>S-1-5-18</UserId><RunLevel>HighestAvailable</RunLevel></Principal></Principals>
-  <Settings>
-    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
-    <ExecutionTimeLimit>PT30M</ExecutionTimeLimit>
-    <AllowHardTerminate>true</AllowHardTerminate>
-    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
-    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
-  </Settings>
-  <Actions Context="Author"><Exec><Command>powershell.exe</Command><Arguments>-NoProfile -ExecutionPolicy Bypass -File "$wp"</Arguments></Exec></Actions>
-</Task>
-"@
+$xml = (Get-Content -LiteralPath (Join-Path $PSScriptRoot 'wu-locale-invariant.task.xml') -Raw).TrimEnd("`r","`n").Replace('@@WP@@', "$($wp)")
 $f = Join-Path $env:TEMP 'wu-locale-invariant.xml'
 [IO.File]::WriteAllText($f, $xml, [Text.Encoding]::Unicode)
 & schtasks /create /tn QwtLocaleInvariant /xml "$f" /f | Out-Null

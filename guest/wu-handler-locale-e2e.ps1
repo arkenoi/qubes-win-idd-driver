@@ -30,16 +30,7 @@ Write-Output '=== RESULT ==='
 if (-not (Test-Path $handler)) { Write-Output "handler not deployed at $handler"; exit 1 }
 
 # A stand-in for the updater task: stays Running long enough for the handler to poll, does nothing.
-$dummy = @"
-<?xml version="1.0" encoding="UTF-16"?>
-<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
-  <RegistrationInfo><Description>QWT-NG test stand-in - does nothing, just occupies a Running state</Description></RegistrationInfo>
-  <Triggers />
-  <Principals><Principal id="Author"><UserId>S-1-5-18</UserId><RunLevel>HighestAvailable</RunLevel></Principal></Principals>
-  <Settings><MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy><ExecutionTimeLimit>PT5M</ExecutionTimeLimit><AllowHardTerminate>true</AllowHardTerminate></Settings>
-  <Actions Context="Author"><Exec><Command>powershell.exe</Command><Arguments>-NoProfile -Command "Start-Sleep -Seconds 25"</Arguments></Exec></Actions>
-</Task>
-"@
+$dummy = (Get-Content -LiteralPath (Join-Path $PSScriptRoot 'wu-handler-locale-e2e.dummy-task.xml') -Raw).TrimEnd("`r","`n")
 $f = Join-Path $env:TEMP 'qwt-locale-dummy.xml'
 [IO.File]::WriteAllText($f, $dummy, [Text.Encoding]::Unicode)
 & schtasks /create /tn $task /xml "$f" /f | Out-Null

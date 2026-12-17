@@ -34,9 +34,7 @@ while (`$sw.ElapsedMilliseconds -lt ($Seconds * 1000)) {
 `$out | Set-Content 'C:\toastprobe\winmotion.txt'
 "@ | Set-Content "$work\winmotion-inner.ps1" -Encoding ASCII
 
-@'
-CreateObject("WScript.Shell").Run "powershell -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File ""C:\toastprobe\winmotion-inner.ps1""", 0, False
-'@ | Set-Content "$work\winmotion.vbs" -Encoding ASCII
+(Get-Content -LiteralPath (Join-Path $PSScriptRoot 'sample-window-motion.launcher.vbs') -Raw).TrimEnd("`r","`n") | Set-Content "$work\winmotion.vbs" -Encoding ASCII
 
 & schtasks /create /tn QwtWinMotion /tr "wscript.exe //B //Nologo $work\winmotion.vbs" /sc once /st 00:00 /ru user /it /f *>&1 | Out-Null
 & schtasks /run /tn QwtWinMotion *>&1 | Out-Null
