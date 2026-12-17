@@ -196,14 +196,19 @@ test-harness quiet window: the property is enforced in the product.
    not the RESULT; once the gui-only start already ran, that is rule 5's refused power-off: dom0 holds no `qrexec`
    until the next start. A create whose stick shows no volume does not latch and takes rule 3, ngk1's path, and
    `Send-ResultToAnswerStick` already says so at ERROR. The first `qrexec`=1, and template-postinstall with it,
-   comes at create's next start (office-install or the application-menu step). WHETHER THAT BOOT IS ON THE PV
-   DISK IS NOT KNOWN: on a clean install the latch is not armed here (section 6 rules 3 and 4: the first boot is
-   emulated, `PvDiskEmulatedBootExpected`), yet xenvbd is live in stage 2 and may arm the unplug itself; no
-   guest log has shown either. The not-armed branch therefore reads the latch back and logs `DISKS`
-   (`pvdisk_latch_disks`). If it reads 0, this rule moves the first call to another emulated boot instead of
-   removing it, and that next boot needs the same treatment. Jev on this avoidance, not a verdict: "removes
-   ngk1's path" 0.59 (floor 0.70); refusing calls in the agent, and arming the PV-disk latch on a clean install,
-   were dropped at 0.99 and 1.00.
+   comes at create's next start (office-install or the application-menu step). The installer does not arm the
+   PV-disk latch on a clean install (section 6 rules 3 and 4), and the not-armed branch reads it back and logs
+   `DISKS` (`pvdisk_latch_disks`): 0 would mean this rule only moved the first call to another emulated boot.
+   MEASURED 2026-12-17, one Windows 11 create (win11-a1k1, build 4.3.52.1861, 28 min, `done`): stage 2's RESULT
+   `qwtng_create_in_flight`=true, `svc_qrexec_start` "gui-only-before-power-off", `gui_only_advertise` handed in
+   0.7 s, `pvdisk_latch_disks`="1" - xenvbd, live in stage 2 for the PV answer stick, armed the unplug itself.
+   dom0's features read every 30 s through that boot: `qrexec` never set, `gui`=1 just before the power-off.
+   The guest's qrexec-agent log for that boot: 11 lines, 0 incoming calls, its own NotifyTools only. The first
+   incoming calls (template-postinstall's `qubes.GetAppmenus`, create's `qubes.VMShell`) came in the next boot,
+   which started with `DISKS`=1 and the VBD enum key present; the boot after it logged `XENSRC PVDISK bus=SCSI`
+   (the menu boot itself wrote no per-boot disk line). n=1: it shows the path is gone, not a freeze rate. Jev on
+   this avoidance before the run, not a verdict: "removes ngk1's path" 0.59 (floor 0.70); refusing calls in the
+   agent, and arming the PV-disk latch on a clean install, were dropped at 0.99 and 1.00.
 6. Two errors of their own, both red in `mgmt/harness/result-flags.py`: a RESULT written on a non-power-off path
    with the service still held (`svc_qrexec_never_started`), and a release that does not reach RUNNING
    (`svc_qrexec_start_failed`).
@@ -228,8 +233,8 @@ test-harness quiet window: the property is enforced in the product.
   5a) qrexec answers in stage 2 only for the seconds of the gui-only advertise (rule 5), and no call lands in them
   (below). For create the qube powers off right after, and two things change. The stage's own notices to dom0
   that need the running agent are not sent from that boot: "Time zone reset to match dom0" (create's answer file
-  sets no zone, so whenever Setup's default is not dom0's zone it is replaced - how often that is on create has not
-  been measured) and "Windows Update agent not
+  sets no zone, so Setup's default is replaced: measured on win11-a1k1, 'Pacific Standard Time' -> dom0's zone)
+  and "Windows Update agent not
   installed" (only when that deploy failed). The log and the RESULT still carry both, and the first logs an
   ERROR line that create does not grade. And dom0 tools that start the created qube next (`qwt-ng
   office-install`) wait for its first answer instead of asking once. A create that FAILS powers off with
