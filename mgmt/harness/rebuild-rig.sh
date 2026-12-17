@@ -49,7 +49,7 @@ RUN_ID="rebuild-$(date -u +%Y%m%d-%H%M%S)"
 OUT="$PWD/evidence/$RUN_ID"; mkdir -p "$OUT"
 LOG="$OUT/rebuild.log"
 MANIFEST="$OUT/manifest.jsonl"
-N1_TREE="${N1_TREE:-/home/user/qwt-accept/prev-4.3.51/setup}"   # the last release (v4.3.51 ISO, sha256 3afb9962...98f5 = the release API); owner 2026-12-14: «move our upgrade cell base to some newer release»
+N1_TREE="${N1_TREE:-/home/user/qwt-accept/prev-4.3.49/setup}"   # the last release; owner 2026-12-14: «move our upgrade cell base to some newer release»
 ISO10="${ISO10:-/home/user/win-iso/Win10_22H2_EnglishInternational_x64v1.iso}"
 ISO11="${ISO11:-/home/user/win-iso/Win11_26300_English_x64.iso}"
 STICK10="${STICK10:-/home/user/win-iso/answer-pristine-win10.img}"
