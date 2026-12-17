@@ -540,6 +540,8 @@ jobs:
           }
           if ($bad.Count) { throw ($bad -join "`n") }
           foreach ($req in 'install.cmd','Install-QwtImproved.ps1','Setup-Gui.ps1','README.txt','MANIFEST.json',
+                           'Install-QwtImproved.death-reporter.xml','Install-QwtImproved.death-catchup.xml',
+                           'Install-QwtImproved.quiet-desktop-guard.xml','Install-QwtImproved.net-reapply.xml',
                            'msi\installer.msi','msi\vc_redist.x64.exe',
                            'certs\qwt-improved-testsign.cer',
                            'pvnic-selfprime.ps1','qubesdb-read.ps1','tools\qubesdb-read.exe') {
