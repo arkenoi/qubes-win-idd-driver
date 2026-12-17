@@ -3,9 +3,9 @@
 # gives its value from the AST, and that must equal - case- and byte-exact - the sibling file read back the way the new
 # line reads it (Get-Content -Raw, TrimEnd CR/LF) with each token put back as its original source text. Done on the
 # bundle as shipped (LF) and on CRLF copies of both, as the release payload is checked out.
-param([string]$Bundle = $PSScriptRoot)
+param([string]$Bundle = $PSScriptRoot, [string]$Manifest = (Join-Path $PSScriptRoot 'manifest.json'))
 $ErrorActionPreference = 'Stop'
-$sites = Get-Content -LiteralPath (Join-Path $Bundle 'manifest.json') -Raw | ConvertFrom-Json
+$sites = Get-Content -LiteralPath $Manifest -Raw | ConvertFrom-Json
 $bad = 0; $n = 0
 foreach ($eol in @("`n", "`r`n")) {
     $tag = if ($eol -eq "`n") { 'LF' } else { 'CRLF' }
