@@ -21,8 +21,8 @@
 # git repo (sm1-3.tar, commit fbee3ed, found and removed 2026-08-29).
 #
 # So this service is NOT a workaround for a proven gap in 04. It is the per-window path made
-# explicit and diagnosable: it captures ONE WINDOW AT A TIME and grabs nothing outside that
-# window's on-screen rectangle, records which rule matched each capture, and on no-match prints
+# explicit and diagnosable: it captures ONE WINDOW AT A TIME from that window's own drawable,
+# never the screen around or over it, records which rule matched each capture, and on no-match prints
 # WHICH failure mode occurred instead of returning an empty tar for the next reader to misdiagnose.
 #
 # UNVERIFIED, and deliberately marked as such: the title fallback below covers the case where a
@@ -54,15 +54,19 @@ CALLER=win-idd-mgmt
 
 [ "$(id -u)" -eq 0 ] || { echo "Run with sudo." >&2; exit 1; }
 
-# `xprop`, `xwininfo` and `scrot` are all required. The capture reads the frame's on-screen
-# rectangle with xwininfo and grabs it with `scrot -a`, because ImageMagick's `import -window <id>`
-# of a window that closed after the listing falls back to interactive selection, grabbing the
-# pointer and the whole X server until someone clicks: the dom0 desktop freezes.
+# `xprop`, `xwininfo`, `import` and `timeout` are all required. The capture reads the frame's OWN
+# drawable with ImageMagick's `import -window <id>` - no `-screen`, which read the composited screen
+# region and so any window lying over the qube's. import's one failure: an id it cannot find (a
+# window closed after the listing) sends it into interactive selection, grabbing the pointer and the
+# X server until someone clicks. Guarded alone: the frame must be viewable right before import, and
+# import runs under `timeout`, so a window closing inside that gap is killed with it and X drops the
+# grab. (16b84a7b had replaced import with a `scrot -a` grab of the frame's screen rectangle, which
+# captured the owner's terminal lying over a guest, 2026-12-06 and 2026-12-17. Reverted here.)
 missing=()
-for tool in xprop xwininfo scrot; do command -v "$tool" >/dev/null || missing+=("$tool"); done
+for tool in xprop xwininfo import timeout; do command -v "$tool" >/dev/null || missing+=("$tool"); done
 if [ ${#missing[@]} -gt 0 ]; then
     echo "Missing in dom0: ${missing[*]}" >&2
-    echo "  sudo qubes-dom0-update scrot xorg-x11-utils" >&2
+    echo "  sudo qubes-dom0-update ImageMagick xorg-x11-utils" >&2
     exit 1
 fi
 
@@ -128,35 +132,16 @@ frame_of() {
 i=0; scanned=0; : > "$TMP/manifest.txt"
 echo "# target=$VM  rule  window-id  frame-id  title" >> "$TMP/manifest.txt"
 
-# x,y,w,h of a viewable window on the screen, clipped at the origin (scrot -a's format). Fails
-# when the window is gone or unmapped, so nothing is grabbed where it no longer is.
-rect_of() {
-    "${X[@]}" xwininfo -id "$1" 2>/dev/null | awk '
-        /Absolute upper-left X:/ {x = $4}
-        /Absolute upper-left Y:/ {y = $4}
-        /^ *Width:/  {w = $2}
-        /^ *Height:/ {h = $2}
-        /Map State:/ {m = $3}
-        END {
-            if (m != "IsViewable") exit 1
-            if (x < 0) { w += x; x = 0 }
-            if (y < 0) { h += y; y = 0 }
-            if (w <= 0 || h <= 0) exit 1
-            printf "%d,%d,%d,%d\n", x, y, w, h
-        }'
-}
-
 capture() {  # capture <client-id> <rule>
-    local wid="$1" rule="$2" frame png rect
+    local wid="$1" rule="$2" frame png
     frame=$(frame_of "$wid")
     png="win-$i.png"
-    # What is COMPOSITED ON SCREEN in the frame's rectangle. A window lying over the qube's window
-    # WILL appear in the capture: it is already visible on the same physical screen, and the
-    # region never grows beyond this one window's rectangle. The rectangle is read again
-    # afterwards; if the frame left or moved, the grab is discarded.
-    rect=$(rect_of "$frame") || return 0
-    if "${X[@]}" scrot -a "$rect" -o "$TMP/$png" 2>/dev/null &&
-       [ "$(rect_of "$frame")" = "$rect" ]; then
+    # The frame's own pixels (dom0's border included, nothing lying over it). Viewable right before
+    # the read, or skipped: a frame gone or unmapped would send import into interactive selection.
+    # The timeout bounds the gap that leaves: a frame closing between the check and the read is
+    # killed with import, never left holding the X server.
+    "${X[@]}" xwininfo -id "$frame" 2>/dev/null | grep -q 'Map State: IsViewable' || return 0
+    if "${X[@]}" timeout -k 2 30 import -window "$frame" "$TMP/$png" 2>/dev/null; then
         printf '%s\t%s\t%s\t%s\t%s\n' "$png" "$rule" "$wid" "$frame" "$(title_of "$wid" | head -1)" \
             >> "$TMP/manifest.txt"
         i=$((i+1))
