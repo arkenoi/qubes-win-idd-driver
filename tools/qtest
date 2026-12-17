@@ -215,10 +215,23 @@ case "${1:-}" in
            # one named cause, never a retry in hope. No match after that, or no file at all: exit 4.
            f="$1"; shift; base="$(basename "$f")"
            case "$base" in
-               *[\'\[\]\*\?]*) echo "qtest pushrun: the name '$base' holds a character the guest's wildcard match cannot carry - refusing" >&2; exit 4 ;;
+               *[\'\[\]\*\?\|]*) echo "qtest pushrun: the name '$base' holds a character the guest's wildcard match cannot carry - refusing" >&2; exit 4 ;;
            esac
            want=$(sha256sum "$f" 2>/dev/null | cut -c1-64)
            [ "${#want}" = 64 ] || { echo "qtest pushrun: cannot read $f - refusing" >&2; exit 4; }
+           # SIBLINGS TRAVEL WITH THE SCRIPT. A script reads a body it no longer embeds - a task XML, an inner script -
+           # from its own directory, named <script-base>.<part> (GitHub issue 5). Each is copied and matched by its
+           # SHA-256 exactly as the script is: the receiver never overwrites, so a sibling left by an older push would
+           # otherwise be read in silence. A script with no sibling is copied and checked as before.
+           pairs="'$base|$want'"; files=("$f")
+           for s in "${f%.*}".*; do
+               [ -f "$s" ] && [ "$s" != "$f" ] || continue
+               sb="$(basename "$s")"
+               case "$sb" in *[\'\[\]\*\?\|]*) echo "qtest pushrun: the sibling name '$sb' holds a character the guest's match cannot carry - refusing" >&2; exit 4 ;; esac
+               sw=$(sha256sum "$s" 2>/dev/null | cut -c1-64)
+               [ "${#sw}" = 64 ] || { echo "qtest pushrun: cannot read $s - refusing" >&2; exit 4; }
+               pairs="$pairs,'$sb|$sw'"; files+=("$s")
+           done
            # Each forwarded argument stays ONE argument (a PowerShell string literal, splatted to the
            # child). A double quote cannot be carried through the child's command line and is refused.
            fwd=""
@@ -229,14 +242,18 @@ case "${1:-}" in
                fwd="$fwd,'${a//\'/\'\'}'"
            done
            stub=$(cat <<'PS'
-$m = $null; $stale = @()
-foreach ($p in @(Get-ChildItem -Path 'C:\Users\*\Documents\QubesIncoming\@HOST@\@BASE@' -File -EA SilentlyContinue)) {
-  $h = (Get-FileHash -LiteralPath $p.FullName -Algorithm SHA256 -EA SilentlyContinue).Hash
-  if (-not $m -and $h -eq '@SHA@') { $m = $p.FullName } elseif ($h -ne '@SHA@') { $stale += $p.FullName }
+$m = $null; $dir = $null; $stale = @(); $absent = @()
+foreach ($w in @(@PAIRS@)) {
+  $n, $s = $w.Split('|'); $hit = $null
+  foreach ($p in @(Get-ChildItem -Path ('C:\Users\*\Documents\QubesIncoming\@HOST@\' + $n) -File -EA SilentlyContinue)) {
+    $h = (Get-FileHash -LiteralPath $p.FullName -Algorithm SHA256 -EA SilentlyContinue).Hash
+    if (-not $hit -and $h -eq $s -and (-not $dir -or $p.DirectoryName -eq $dir)) { $hit = $p.FullName } elseif ($h -ne $s) { $stale += $p.FullName }
+  }
+  if (-not $hit) { $absent += $n } elseif (-not $m) { $m = $hit; $dir = Split-Path -LiteralPath $hit }
 }
-if (-not $m) {
+if ($absent.Count) {
   foreach ($x in $stale) { Remove-Item -LiteralPath $x -Force -EA SilentlyContinue }
-  if ($stale.Count) { 'QTPUSHRUN-STALE ' + ($stale -join ';') } else { 'QTPUSHRUN-ABSENT' }
+  if ($stale.Count) { 'QTPUSHRUN-STALE ' + ($stale -join ';') } else { 'QTPUSHRUN-ABSENT ' + ($absent -join ';') }
   exit 4
 }
 $a = @(@ARGS@)
@@ -244,11 +261,11 @@ $a = @(@ARGS@)
 exit $LASTEXITCODE
 PS
 )
-           stub=${stub//@HOST@/"$(hostname)"}; stub=${stub//@BASE@/"$base"}; stub=${stub//@SHA@/"$want"}; stub=${stub//@ARGS@/"${fwd#,}"}
+           stub=${stub//@HOST@/"$(hostname)"}; stub=${stub//@PAIRS@/"$pairs"}; stub=${stub//@ARGS@/"${fwd#,}"}
            enc=$(printf '%s' "$stub" | iconv -f UTF-8 -t UTF-16LE | base64 -w0)
            tmp=$(mktemp "${TMPDIR:-/tmp}/qtest-pushrun.XXXXXX")
            for pass in 1 2; do
-               qvm-copy-to-vm "$VM" "$f" >/dev/null 2>&1 || true
+               for x in "${files[@]}"; do qvm-copy-to-vm "$VM" "$x" >/dev/null 2>&1 || true; done
                vmshell "powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand $enc" | tee "$tmp"; rc=${PIPESTATUS[0]}
                grep -qa '^QTPUSHRUN-STALE' "$tmp" && [ "$pass" = 1 ] || break
                echo "qtest pushrun: an older $base with other content was in the way (the receiver never overwrites); the guest deleted it - copying once more" >&2
