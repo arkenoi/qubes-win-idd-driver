@@ -144,7 +144,10 @@ if ($QubesdbReadExe -and (Test-Path -LiteralPath $QubesdbReadExe)) {
 
 # --- scripts + doc ---------------------------------------------------------------------
 # Setup-Gui.ps1 is the setup window install.cmd opens for an interactive install (a front end over the installer).
-foreach ($f in 'install.cmd', 'Install-QwtImproved.ps1', 'Setup-Gui.ps1', 'README.txt') {
+# The four task-definition XMLs are read by Install-QwtImproved.ps1 from its own directory (GitHub issue 5).
+foreach ($f in 'install.cmd', 'Install-QwtImproved.ps1', 'Install-QwtImproved.death-reporter.xml',
+               'Install-QwtImproved.death-catchup.xml', 'Install-QwtImproved.quiet-desktop-guard.xml',
+               'Install-QwtImproved.net-reapply.xml', 'Setup-Gui.ps1', 'README.txt') {
     Copy-Item (Join-Path $setupSrc $f) $OutDir -Force
 }
 # App HW-accel pre-tweak, run by stage 2 unless /noapptweaks. Single source of truth is
@@ -181,6 +184,7 @@ Copy-Item (Need (Join-Path $RepoRoot 'guest\bind-dirs-status.ps1') 'bind-dirs st
 # for it) with it - so an unattended reboot cannot be told apart from a dom0-requested one after
 # the fact. Event-triggered tasks copy those records onto the private volume as they are written.
 Copy-Item (Need (Join-Path $RepoRoot 'guest\install-reboot-audit.ps1') 'reboot-cause audit installer') $OutDir -Force
+Copy-Item (Need (Join-Path $RepoRoot 'guest\install-reboot-audit.recorder.ps1') 'reboot-cause audit recorder body') $OutDir -Force
 # Clock sync: the installer registers a SYSTEM task that pulls the time from dom0 at every boot, and
 # installs the puller itself into the Qubes Tools tree first - the setup payload is gone by the time
 # the task fires. Both files are staged at the payload root; the MSI is not involved, which is why
@@ -340,7 +344,11 @@ if ($BootstrapExe -and (Test-Path -LiteralPath $BootstrapExe)) {
 # (and therefore the Qubes Update GUI) able to drive this guest: dom0 injects a Python agent and
 # runs it, which Windows cannot do, so we answer the same command shapes and run our updater.
 foreach ($u in 'install-updater-agent.ps1', 'qubes-windows-update.ps1', 'wu-update.ps1',
-               'vmupdate-shim.ps1', 'VMExec.ps1', 'ensure-autologon.ps1') {
+               'vmupdate-shim.ps1', 'VMExec.ps1', 'ensure-autologon.ps1',
+               # the five task-definition XMLs install-updater-agent.ps1 reads from its own directory (issue 5)
+               'install-updater-agent.scan-task.xml', 'install-updater-agent.hint-task.xml',
+               'install-updater-agent.run-task.xml', 'install-updater-agent.autologon-guard-task.xml',
+               'install-updater-agent.relay-task.xml') {
     Copy-Item (Need (Join-Path $RepoRoot "guest\$u") "updater agent payload ($u)") $OutDir -Force
 }
 # THE GUEST'S C# TOOLS SHIP BUILT AND SIGNED (qwt-full's updater-bins), at the root beside the two scripts that place
@@ -354,6 +362,7 @@ foreach ($u in 'qubes-updates-relay.exe', 'qubes-posix-cat.exe', 'qwtng-netsetup
 # The Start Menu app-menu entry (docs/ADR-windows.md 7.4): stage 2 runs this to write the opener and the
 # all-users 'Start Menu.lnk' that qubes.GetAppMenus reports to dom0.
 Copy-Item (Need (Join-Path $RepoRoot 'guest\install-start-shortcut.ps1') 'Start Menu app-menu entry') $OutDir -Force
+Copy-Item (Need (Join-Path $RepoRoot 'guest\install-start-shortcut.open-start-menu.vbs') 'Start Menu opener VBScript') $OutDir -Force
 
 # Netvm-free PV NIC priming: the installer (Install-QwtImproved.ps1) seeds this on TEMPLATES only
 # (default ON), reading the qube class LIVE from qubesdb. So pvnic-selfprime.ps1 must be on the

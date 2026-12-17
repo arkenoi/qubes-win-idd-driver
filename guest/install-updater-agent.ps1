@@ -902,26 +902,7 @@ $cmd  = 'powershell.exe'
 # QubesWindowsUpdateRun/Download and the rpc handlers must never carry it, or a pass dom0 asked
 # for could be silently dropped.
 $args = "-NoProfile -ExecutionPolicy Bypass -File `"$agent`" -Action scan -Scheduled -RelayExe `"$exe`""
-$xml = @"
-<?xml version="1.0" encoding="UTF-16"?>
-<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
-  <RegistrationInfo><Description>QWT-NG: scan Windows Update over the Qubes proxy and report availability to dom0</Description></RegistrationInfo>
-  <Triggers>
-    <BootTrigger><Enabled>true</Enabled><Delay>PT2M</Delay></BootTrigger>
-    <TimeTrigger><Enabled>true</Enabled><StartBoundary>$startBoundary</StartBoundary><Repetition><Interval>$Interval</Interval></Repetition></TimeTrigger>
-  </Triggers>
-  <Principals><Principal id="Author"><UserId>S-1-5-18</UserId><RunLevel>HighestAvailable</RunLevel></Principal></Principals>
-  <Settings>
-    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
-    <StartWhenAvailable>true</StartWhenAvailable>
-    <ExecutionTimeLimit>$ScanTaskLimit</ExecutionTimeLimit>
-    <AllowHardTerminate>true</AllowHardTerminate>
-    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
-    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
-  </Settings>
-  <Actions Context="Author"><Exec><Command>$cmd</Command><Arguments>$args</Arguments></Exec></Actions>
-</Task>
-"@
+$xml = (Get-Content -LiteralPath (Join-Path $PSScriptRoot 'install-updater-agent.scan-task.xml') -Raw).TrimEnd("`r","`n").Replace('@@STARTBOUNDARY@@', "$($startBoundary)").Replace('@@INTERVAL@@', "$($Interval)").Replace('@@SCANTASKLIMIT@@', "$($ScanTaskLimit)").Replace('@@CMD@@', "$($cmd)").Replace('@@ARGS@@', "$($args)")
 $f = Join-Path $env:TEMP 'qubes-wu-scan.xml'
 [IO.File]::WriteAllText($f, $xml, [Text.Encoding]::Unicode)
 $o = & schtasks /create /tn QubesWindowsUpdateScan /xml "$f" /f 2>&1
@@ -935,25 +916,7 @@ if ($LASTEXITCODE -ne 0) { throw "schtasks register failed (rc=$LASTEXITCODE)" }
 #     IgnoreNew: one read answers for every search that finished before it. PT5M: an offline search and one qrexec call.
 $hintQuery = '<QueryList><Query Id="0" Path="Microsoft-Windows-WindowsUpdateClient/Operational"><Select Path="Microsoft-Windows-WindowsUpdateClient/Operational">*[System[EventID=26]]</Select></Query></QueryList>'
 $hintArgs = "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$agent`" -Action hint"
-$hintXml = @"
-<?xml version="1.0" encoding="UTF-16"?>
-<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
-  <RegistrationInfo><Description>QWT-NG: in an AppVM or a DispVM, tell dom0 what Windows' own update scan found, for the template (does nothing in a template)</Description></RegistrationInfo>
-  <Triggers>
-    <EventTrigger><Enabled>true</Enabled><Subscription>$([Security.SecurityElement]::Escape($hintQuery))</Subscription></EventTrigger>
-  </Triggers>
-  <Principals><Principal id="Author"><UserId>S-1-5-18</UserId><RunLevel>HighestAvailable</RunLevel></Principal></Principals>
-  <Settings>
-    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
-    <StartWhenAvailable>false</StartWhenAvailable>
-    <ExecutionTimeLimit>PT5M</ExecutionTimeLimit>
-    <AllowHardTerminate>true</AllowHardTerminate>
-    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
-    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
-  </Settings>
-  <Actions Context="Author"><Exec><Command>powershell.exe</Command><Arguments>$([Security.SecurityElement]::Escape($hintArgs))</Arguments></Exec></Actions>
-</Task>
-"@
+$hintXml = (Get-Content -LiteralPath (Join-Path $PSScriptRoot 'install-updater-agent.hint-task.xml') -Raw).TrimEnd("`r","`n").Replace('@@HINTQUERY_ESCAPED@@', "$([Security.SecurityElement]::Escape($hintQuery))").Replace('@@HINTARGS_ESCAPED@@', "$([Security.SecurityElement]::Escape($hintArgs))")
 $fh = Join-Path $env:TEMP 'qubes-wu-hint.xml'
 [IO.File]::WriteAllText($fh, $hintXml, [Text.Encoding]::Unicode)
 $o = & schtasks /create /tn QubesWindowsUpdateHint /xml "$fh" /f 2>&1
@@ -969,23 +932,7 @@ if ($LASTEXITCODE -ne 0) { throw "schtasks register (hint task) failed (rc=$LAST
 #      protocol (float progress on stderr, exit 100 = no updates). dom0-initiated, no policy.
 # XML with an EMPTY Triggers block: purely on-demand, and no schtasks /st-in-the-past warning
 # (which, on stderr under ErrorActionPreference=Stop, would kill this script mid-deploy).
-$runXml = @"
-<?xml version="1.0" encoding="UTF-16"?>
-<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
-  <RegistrationInfo><Description>QWT-NG: perform a full Windows update pass (dom0-driven via qubes.WindowsUpdate; never fires on its own)</Description></RegistrationInfo>
-  <Triggers />
-  <Principals><Principal id="Author"><UserId>S-1-5-18</UserId><RunLevel>HighestAvailable</RunLevel></Principal></Principals>
-  <Settings>
-    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
-    <StartWhenAvailable>false</StartWhenAvailable>
-    <ExecutionTimeLimit>$PassTaskLimit</ExecutionTimeLimit>
-    <AllowHardTerminate>true</AllowHardTerminate>
-    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
-    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
-  </Settings>
-  <Actions Context="Author"><Exec><Command>powershell.exe</Command><Arguments>-NoProfile -ExecutionPolicy Bypass -File "$agent" -Action full -RelayExe "$exe"</Arguments></Exec></Actions>
-</Task>
-"@
+$runXml = (Get-Content -LiteralPath (Join-Path $PSScriptRoot 'install-updater-agent.run-task.xml') -Raw).TrimEnd("`r","`n").Replace('@@PASSTASKLIMIT@@', "$($PassTaskLimit)").Replace('@@AGENT@@', "$($agent)").Replace('@@EXE@@', "$($exe)")
 $fr = Join-Path $env:TEMP 'qubes-wu-run.xml'
 [IO.File]::WriteAllText($fr, $runXml, [Text.Encoding]::Unicode)
 $o = & schtasks /create /tn QubesWindowsUpdateRun /xml "$fr" /f 2>&1
@@ -1062,23 +1009,7 @@ $alPath = Join-Path $handlerDir 'ensure-autologon.ps1'
 if (-not (Test-Path $alPath)) { throw "autologon guard script missing at $alPath (qubes-rpc dirs absent or ensure-autologon.ps1 not in payload) - QubesAutologonGuard not registered" }
 # PT2H, the update tasks' bound: the guard's work takes seconds, so only a hang reaches the limit, and its stop
 # (event 329) is what the death reporter tells dom0. PT5M was reached by PowerShell's own start on a slow boot.
-$alXml = @"
-<?xml version="1.0" encoding="UTF-16"?>
-<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
-  <RegistrationInfo><Description>QWT-NG: keep Windows autologon configured, so the qube stays reachable over qrexec after updates</Description></RegistrationInfo>
-  <Triggers><BootTrigger><Enabled>true</Enabled><Delay>PT30S</Delay></BootTrigger></Triggers>
-  <Principals><Principal id="Author"><UserId>S-1-5-18</UserId><RunLevel>HighestAvailable</RunLevel></Principal></Principals>
-  <Settings>
-    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
-    <StartWhenAvailable>true</StartWhenAvailable>
-    <ExecutionTimeLimit>PT2H</ExecutionTimeLimit>
-    <AllowHardTerminate>true</AllowHardTerminate>
-    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
-    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
-  </Settings>
-  <Actions Context="Author"><Exec><Command>powershell.exe</Command><Arguments>-NoProfile -ExecutionPolicy Bypass -File "$alPath" -AtBoot</Arguments></Exec></Actions>
-</Task>
-"@
+$alXml = (Get-Content -LiteralPath (Join-Path $PSScriptRoot 'install-updater-agent.autologon-guard-task.xml') -Raw).TrimEnd("`r","`n").Replace('@@ALPATH@@', "$($alPath)")
 $fa = Join-Path $env:TEMP 'qubes-autologon-guard.xml'
 [IO.File]::WriteAllText($fa, $alXml, [Text.Encoding]::Unicode)
 $o = & schtasks /create /tn QubesAutologonGuard /xml "$fa" /f 2>&1
@@ -1128,24 +1059,7 @@ if ($LASTEXITCODE -ne 0) { throw "schtasks register (download task) failed (rc=$
 #     registered on every class; the relay reads the class itself and exits on anything but a TemplateVM (12.4 point 4), so an
 #     AppVM or StandaloneVM booting this root starts nothing that listens. Started once here, so the new exe's first launch - the
 #     one Smart App Control checks - happens during the install and not in a user's first winget call.
-$relayXml = @"
-<?xml version="1.0" encoding="UTF-16"?>
-<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
-  <RegistrationInfo><Description>QWT-NG: the template's updates relay on 127.0.0.1:8082 (exits on any class but TemplateVM)</Description></RegistrationInfo>
-  <Triggers><BootTrigger><Enabled>true</Enabled></BootTrigger></Triggers>
-  <Principals><Principal id="Author"><UserId>S-1-5-18</UserId><RunLevel>HighestAvailable</RunLevel></Principal></Principals>
-  <Settings>
-    <Enabled>true</Enabled>
-    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
-    <StartWhenAvailable>true</StartWhenAvailable>
-    <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>
-    <AllowHardTerminate>true</AllowHardTerminate>
-    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
-    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
-  </Settings>
-  <Actions Context="Author"><Exec><Command>$exe</Command><Arguments>--listen 8082 --target @default --permanent</Arguments></Exec></Actions>
-</Task>
-"@
+$relayXml = (Get-Content -LiteralPath (Join-Path $PSScriptRoot 'install-updater-agent.relay-task.xml') -Raw).TrimEnd("`r","`n").Replace('@@EXE@@', "$($exe)")
 $frl = Join-Path $env:TEMP 'qubes-wu-relay.xml'
 [IO.File]::WriteAllText($frl, $relayXml, [Text.Encoding]::Unicode)
 $o = & schtasks /create /tn QubesUpdatesRelay /xml "$frl" /f 2>&1

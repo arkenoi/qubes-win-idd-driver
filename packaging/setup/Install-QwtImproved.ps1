@@ -1917,34 +1917,7 @@ function Register-QwtDeathReporter {
             '</QueryList>'
         ) -join ''
         $arguments = '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + $reporter + '" -Channel "$(Channel)" -RecordId $(RecordId)'
-        $xml = @"
-<?xml version="1.0" encoding="UTF-16"?>
-<Task version="1.3" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
-  <RegistrationInfo><Description>QWT: report every unexpected death of a Qubes Windows Tools component to dom0 (docs/ADR-supervision.md)</Description></RegistrationInfo>
-  <Triggers>
-    <EventTrigger>
-      <Enabled>true</Enabled>
-      <Subscription>$([Security.SecurityElement]::Escape($sub))</Subscription>
-      <ValueQueries>
-        <Value name="Channel">Event/System/Channel</Value>
-        <Value name="RecordId">Event/System/EventRecordID</Value>
-      </ValueQueries>
-    </EventTrigger>
-  </Triggers>
-  <Principals><Principal id="Author"><UserId>S-1-5-18</UserId><RunLevel>HighestAvailable</RunLevel></Principal></Principals>
-  <Settings>
-    <MultipleInstancesPolicy>Queue</MultipleInstancesPolicy>
-    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
-    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
-    <AllowHardTerminate>true</AllowHardTerminate>
-    <StartWhenAvailable>false</StartWhenAvailable>
-    <ExecutionTimeLimit>PT5M</ExecutionTimeLimit>
-    <Hidden>true</Hidden>
-    <Priority>7</Priority>
-  </Settings>
-  <Actions Context="Author"><Exec><Command>powershell.exe</Command><Arguments>$([Security.SecurityElement]::Escape($arguments))</Arguments></Exec></Actions>
-</Task>
-"@
+        $xml = (Get-Content -LiteralPath (Join-Path $PSScriptRoot 'Install-QwtImproved.death-reporter.xml') -Raw).TrimEnd("`r","`n").Replace('@@SUBSCRIPTION@@', "$([Security.SecurityElement]::Escape($sub))").Replace('@@ARGUMENTS@@', "$([Security.SecurityElement]::Escape($arguments))")
         $f = Join-Path $env:TEMP 'qwt-death-reporter.xml'
         [IO.File]::WriteAllText($f, $xml, [Text.Encoding]::Unicode)
         # Cleared first: a swallowed stderr throw leaves the PREVIOUS native command's exit code in
@@ -1969,25 +1942,7 @@ function Register-QwtDeathReporter {
         # an event trigger, so a BootTrigger on that task would run its action with the literal text "$(Channel)". Still
         # ONE reporter and one route (ADR-supervision 3) - one script, one notification path, a second way in.
         $cuArgs ='-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + $reporter + '" -CatchUp'
-        $cuXml = @"
-<?xml version="1.0" encoding="UTF-16"?>
-<Task version="1.3" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
-  <RegistrationInfo><Description>QWT: at boot, report the component deaths whose notification could not be sent while the guest was going down (docs/ADR-supervision.md 5)</Description></RegistrationInfo>
-  <Triggers><BootTrigger><Enabled>true</Enabled><Delay>PT90S</Delay></BootTrigger></Triggers>
-  <Principals><Principal id="Author"><UserId>S-1-5-18</UserId><RunLevel>HighestAvailable</RunLevel></Principal></Principals>
-  <Settings>
-    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
-    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
-    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
-    <AllowHardTerminate>true</AllowHardTerminate>
-    <StartWhenAvailable>true</StartWhenAvailable>
-    <ExecutionTimeLimit>PT5M</ExecutionTimeLimit>
-    <Hidden>true</Hidden>
-    <Priority>7</Priority>
-  </Settings>
-  <Actions Context="Author"><Exec><Command>powershell.exe</Command><Arguments>$([Security.SecurityElement]::Escape($cuArgs))</Arguments></Exec></Actions>
-</Task>
-"@
+        $cuXml = (Get-Content -LiteralPath (Join-Path $PSScriptRoot 'Install-QwtImproved.death-catchup.xml') -Raw).TrimEnd("`r","`n").Replace('@@ARGUMENTS@@', "$([Security.SecurityElement]::Escape($cuArgs))")
         $cuF = Join-Path $env:TEMP 'qwt-death-catchup.xml'
         [IO.File]::WriteAllText($cuF, $cuXml, [Text.Encoding]::Unicode)
         $global:LASTEXITCODE = $null
@@ -5749,23 +5704,7 @@ function Invoke-Stage2 {
             # PT2H, the update tasks' bound: the guard's work takes seconds, so only a hang reaches the limit, and
             # its stop (event 329) is what the death reporter tells dom0. PT5M was reached by PowerShell's own start
             # on a slow boot.
-            $qXml = @"
-<?xml version="1.0" encoding="UTF-16"?>
-<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
-  <RegistrationInfo><Description>QWT-NG: re-assert the consumer-nag policies at boot (feature updates and new user profiles undo them)</Description></RegistrationInfo>
-  <Triggers><BootTrigger><Enabled>true</Enabled><Delay>PT1M</Delay></BootTrigger></Triggers>
-  <Principals><Principal id="Author"><UserId>S-1-5-18</UserId><RunLevel>HighestAvailable</RunLevel></Principal></Principals>
-  <Settings>
-    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
-    <StartWhenAvailable>true</StartWhenAvailable>
-    <ExecutionTimeLimit>PT2H</ExecutionTimeLimit>
-    <AllowHardTerminate>true</AllowHardTerminate>
-    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
-    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
-  </Settings>
-  <Actions Context="Author"><Exec><Command>powershell.exe</Command><Arguments>-NoProfile -ExecutionPolicy Bypass -File "$qBin"</Arguments></Exec></Actions>
-</Task>
-"@
+            $qXml = (Get-Content -LiteralPath (Join-Path $PSScriptRoot 'Install-QwtImproved.quiet-desktop-guard.xml') -Raw).TrimEnd("`r","`n").Replace('@@QBIN@@', "$($qBin)")
             $qf = Join-Path $env:TEMP 'qubes-quiet-desktop.xml'
             [IO.File]::WriteAllText($qf, $qXml, [Text.Encoding]::Unicode)
             $qr = & schtasks /create /tn QubesQuietDesktopGuard /xml "$qf" /f 2>&1
@@ -6015,16 +5954,7 @@ public static class QdbPrime {
         $sub = '&lt;QueryList&gt;&lt;Query Id="0" Path="Microsoft-Windows-NetworkProfile/Operational"&gt;' +
                '&lt;Select Path="Microsoft-Windows-NetworkProfile/Operational"&gt;*[System[EventID=10000]]' +
                '&lt;/Select&gt;&lt;/Query&gt;&lt;/QueryList&gt;'
-        $xml = @"
-<?xml version="1.0" encoding="UTF-16"?>
-<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
-  <RegistrationInfo><Description>Re-apply Qubes network config when an interface appears</Description></RegistrationInfo>
-  <Triggers><EventTrigger><Enabled>true</Enabled><Subscription>$sub</Subscription><Delay>PT3S</Delay></EventTrigger></Triggers>
-  <Principals><Principal id="Author"><UserId>S-1-5-18</UserId><RunLevel>HighestAvailable</RunLevel></Principal></Principals>
-  <Settings><MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy><StartWhenAvailable>true</StartWhenAvailable><ExecutionTimeLimit>PT2M</ExecutionTimeLimit><AllowHardTerminate>true</AllowHardTerminate></Settings>
-  <Actions Context="Author"><Exec><Command>"$netExe"</Command></Exec></Actions>
-</Task>
-"@
+        $xml = (Get-Content -LiteralPath (Join-Path $PSScriptRoot 'Install-QwtImproved.net-reapply.xml') -Raw).TrimEnd("`r","`n").Replace('@@SUBSCRIPTION@@', "$($sub)").Replace('@@NETEXE@@', "$($netExe)")
         [IO.File]::WriteAllText($taskXml, $xml, [Text.Encoding]::Unicode)
         # Cleared first: a swallowed stderr throw leaves the PREVIOUS native command's exit code in
         # $LASTEXITCODE, and this site judged it as its own. $null reads as failure below.
