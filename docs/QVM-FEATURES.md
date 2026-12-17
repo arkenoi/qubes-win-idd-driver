@@ -100,15 +100,8 @@ You do not set these; Qubes writes them. Listed so a failure is diagnosable.
 | `/name` | the qube name the agent reports (`agent/gui-agent/main.c:6811`) | falls back to `gethostname()` |
 | `/qubes-gui-domain-xid` | the domain the framebuffer grants are made to (`main.c:6843`) | the agent cannot grant — fatal for the GUI |
 | `/qubes-service/gui-fullscreen`, `/qubes-service/enableWinKey`, `/qubes-service/hideGuestTitleBar`, `/qubes-service/gui-agent-debug`, `/qubes-service/uac-disable` | section 1 | section 1 |
-| `/qubes-workarea` | dom0's work area and window-frame extents as `"x y w h fl fr ft fb"`, applied in the guest with `SPI_SETWORKAREA` so maximized windows fit dom0's screen rather than the guest's (`agent/gui-agent/workarea.c:333-334`). The **only key that is watched live** (`workarea.c:388`) — every other key here is read once | inferred from observed window origins; if that fails, the work area is left alone |
 
-**Note the inverted precedence.** For `gui-fullscreen` and `enableWinKey` a dom0 feature beats the
-guest registry. For `/qubes-workarea` the guest registry value (`WorkArea`) beats dom0
-(`workarea.c:59-78`). That is deliberate but it is a trap.
-
-There is also no shipped producer for `/qubes-workarea`: the only writer is a development-rig
-autostart script (`dom0/09-install-workarea-watcher.sh`) which hardcodes a qube name and is not
-part of the RPM. On a stock Qubes 4.3 the key is simply absent.
+For `gui-fullscreen` and `enableWinKey` a dom0 feature beats the guest registry.
 
 ### Networking and identity
 
@@ -140,13 +133,13 @@ RPM sets them.
 Base key: `HKLM\Software\Invisible Things Lab\Qubes Tools`, read as
 `…\Qubes Tools\<module>\<Value>` with a fallback to the root key. The GUI agent's module is
 `gui-agent`. These exist so a guest can be configured without dom0; **the dom0 feature wins
-wherever both are present**, except `WorkArea` as noted above.
+wherever both are present**.
 
 | value | type / default | feature that overrides it |
 |---|---|---|
 | `ShowFullscreenScreen` | DWORD, absent → `0` | `/qubes-service/gui-fullscreen` (`main.c:6928-6934`) |
 | `BlockMenuKey` | DWORD, absent → block | `/qubes-service/enableWinKey` (`perf.c:322-330`) |
-| `WorkArea` | REG_SZ `"x,y,w,h"`, sanity-checked ≥ 640×480 and on-screen | **overrides** `/qubes-workarea` |
+| `WorkArea` | REG_SZ `"x,y,w,h"`, sanity-checked ≥ 640×480 and on-screen | none - guest-local; without it the agent infers the work area from where dom0 places windows |
 | `SeamlessNoScreenGrant` | DWORD, absent → `1` (on) | no dom0 feature — guest-local only |
 
 `service.hideGuestTitleBar` has no registry twin — qubesdb is its only source.

@@ -77,6 +77,7 @@ flowchart TD
 | 15 | A volume extended in dom0 grows inside the guest, as on Linux | ACCEPTED (owner) | 2026-11-15 |
 | 16 | `qubes.WaitForSession` waits for the qube's own qubesdb `/default-user`, as on Linux; a different name from the caller is reported through the existing route; a signed-in account that does not match never ends the wait - one loud, precise error, and nothing else; a qubesdb failure tells dom0, then powers the qube off | ACCEPTED (owner) | 2026-11-17, rule 4 2026-11-28 |
 | 17 | Nothing opens maximized by default | ACCEPTED (owner) | 2026-11-20 |
+| 18 | A maximize made inside the guest is handed to dom0 | PROPOSED | 2026-12-17 |
 
 Status words and the section format are defined in `docs/ADR-README.md`.
 
@@ -339,7 +340,7 @@ reversed by construction. The tweaks:
 | Windows key blocked (Super presses and Mod4 chords dropped; releases pass) | on | key passes | `service.enableWinKey 1` lets it through (needed for Open-Shell) |
 | guest drop shadows off (`SPI_SETDROPSHADOW` and its Performance Options mirror, set via the SESSION token so it works before the shell exists) | off | restored: the user's own value, recorded at seamless entry | - |
 | guest-side cursor blanked (one pointer, dom0's) | on | on | - |
-| work area from dom0's `/qubes-workarea`, applied with `SPI_SETWORKAREA`; maximized windows clamped to it | on | - | guest `WorkArea` registry value wins (the inverted precedence) |
+| work area inferred from where dom0's window manager places windows, applied with `SPI_SETWORKAREA`; maximized windows clamped to it | on | - | guest `WorkArea` registry value wins |
 
 **"Restored" is the user's value** (added 2026-11-23, EFFECTSPREFOVERWRITTEN; Jev design 0.86, conf 0.83). Until
 4.3.47 the non-seamless arm wrote shadows ON whatever the user had, the helper also flipped `UserPreferencesMask`
@@ -846,3 +847,38 @@ at all»; «we may allow explicit maximize, but we do not want anything to open 
    miss just a few pixels -- we need to make sure it wont happen»; on keeping it there: «thats an ugly deisgn but
    would work if we have no better». Keeping the window maximized until the popup is clicked away is rejected:
    «ah wait. it unmaximizes only AFTER the click? then it sucks, deisgn better how to absorb the overlay properly».
+
+## 18. A maximize made inside the guest is handed to dom0
+
+**Status:** PROPOSED, 2026-12-17. Jev on the mechanism: `dom0_maximize` 1.00, over the guest fitting the window to a
+monitor layout itself.
+
+**Context.** GitHub issue 9: on a dom0 with two monitors, a window maximized with Windows' own maximize spans both,
+because the guest has one display the size of the whole dom0 screen and Windows maximizes into it. The owner,
+2026-12-17: «make a proposed fix and run acceptance afterwards»; on the new gui protocol message (`MSG_WORKAREA`)
+that was designed for this: «drop this protocol extension and never revisit it». Section 17 already holds the rule:
+«let dom0 do the maximize if needed, it is none of guest business»; «only dom0 knows how to fit it properly».
+
+**Decision.**
+1. The guest does not need to know dom0's monitor layout. When a captioned window becomes maximized inside the guest
+   (the app, a title double-click, a script), the agent asks dom0 to maximize it with the protocol's existing
+   `WINDOW_FLAG_FULLSCREEN`. gui-daemon turns that request into a window-manager maximize when fullscreen is not
+   allowed for the qube, which is the default (`xside.c` `handle_window_flags`), so dom0's window manager fits the
+   frame to the monitor the window is on, minus its panels.
+2. dom0's answering configure shows the window normal in the guest at dom0's size. The window is never left
+   maximized across the guest display, and until dom0 answers, its spanning geometry is not announced.
+3. A second maximize from inside the guest while dom0 holds it maximized asks dom0 to unmaximize it. The dom0 frame's
+   own maximize and unmaximize work as before.
+4. Unchanged: section 17 (a window that opens maximized is shown normal first, and is never handed over; a window
+   that maximizes itself later, or that the user maximizes, keeps it - now maximized by dom0 on its monitor); section 2
+   (a borderless window is not handed over; Mode 2 stays the only way to show one fullscreen); section 9's work-area
+   tweak (`SPI_SETWORKAREA`, the clamp of a window still maximized in the guest). No dom0 feature, qrexec call,
+   protocol message or dom0 script is added: `qubes.SetMonitorLayout` stays off for Windows qubes.
+6. The work-area feed of 2026-08-01 is removed with this: the `MSG_WORKAREA` receiver, the dom0 watcher script that
+   wrote qubesdb `/qubes-workarea`, the agent's watch thread on that key, and the boot-size clamp and the
+   window-size snap fed by it. No shipped component ever wrote the key. The owner, 2026-12-17: «i told you to DROP
+   THIS FUCKERY, NO FUCKING "WATCHERS"». Never rebuild it.
+5. If the qube has gui-daemon's `gui-allow-fullscreen` set, dom0 makes the window fullscreen on that monitor instead.
+   That is dom0's per-qube choice.
+
+Code: agent `gui-agent/main.c` `RequestDom0Maximize`; `vchan-handlers.c` `TakeDom0Maximize` and `HandleWindowFlags`.

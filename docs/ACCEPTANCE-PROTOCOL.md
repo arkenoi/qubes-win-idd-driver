@@ -1642,7 +1642,7 @@ One machine-greppable line per check into `verdicts.tsv` + transcript: `<campaig
 
 1. Promote `e2e-wait.sh` → `mgmt/harness/e2e-wait.sh`, re-point `matrix.sh`, commit (one commit).
 2. Align `matrix.sh reclone` to `qrexec_timeout 6000`.
-3. Promote `scratchpad/snap-regress.sh` → `tools/` (RND-8 driver).
+3. (Dropped 2026-12-17: `snap-regress.sh` measured the removed work-area feed.)
 4. Enable `.githooks/pre-commit` (`git config core.hooksPath .githooks`) — desktop-capture screening.
 5. Confirm `dom0/10-install-resize-service.sh` is installed on the current dom0 (owner) — gates RND-8.
 6. One-time audits: `qemu-extra-args`/stick assignment on parked guests (D2); R1 permission probe (D5).
@@ -1797,7 +1797,7 @@ RND-0 states the blindness table and RND-3 warns that `qtest shot` "cannot photo
 | RND-5 Start | `qtest shot` **plus** the agent deny line | acceptance is that NOTHING maps; the discriminator is the vacuity proof |
 | RND-6 occlusion | `qtest shot` per-window + `check-occlusion.py` | both windows are managed |
 | RND-7 compound chrome | `qtest shot` window COUNT + guest-side `EnumWindows` | both sides are managed windows; the count is the verdict |
-| RND-8 resolution | `qtest shot` + `snap-regress` | managed windows; pixels must change |
+| RND-8 resolution | `qtest shot` | managed windows; pixels must change |
 | RND-9 boot/LogonUI | `qtest shot` + protocol trace armed pre-reboot | sub-second flashes need the trace |
 
 **Binding rules that follow from it:**

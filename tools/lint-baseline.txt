@@ -11,7 +11,6 @@ L2-missing-vmlock|grade-twostage.sh
 L2-missing-vmlock|matrix.sh
 L2-missing-vmlock|p4-run.sh
 L2-missing-vmlock|prime-run.sh
-L2-missing-vmlock|snap-regress.sh
 L2-missing-vmlock|stability-e2e.sh
 L2-missing-vmlock|wedge-hunt.sh
 L3-nested-quote-powershell|bench-agent.sh:22

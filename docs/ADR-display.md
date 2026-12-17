@@ -162,7 +162,7 @@ forever (GWeck's ~1 cm pointer offset and dead band).
    accepts 640..16384 x 480..6144.
 2. With the Qubes IDD present, EVERY resolution-request source takes the publish-and-obtain path. Snapping is
    forbidden.
-3. The mode-set builder publishes target + work-area maximize + tile halves + a 1024x768 fallback, deduped,
+3. The mode-set builder publishes target + the recent sizes + a 1024x768 fallback, deduped,
    replace-not-append. The HOST size is added ONLY while seamless is active: without it seamless dies with
    `DISP_CHANGE_BADMODE` (5120x1440 not in the set), and with it always present a non-seamless guest could
    select its way to fullscreen (`docs/ADR-windows.md` §5).
