@@ -253,6 +253,8 @@ INFORMATIONAL = (
     'next',                      # L1149/L1942 what the next boot does
     'bin_dir', 'leftovers_targeted', 'existing_qwt', 'upgrade_mode',      # L1741/L1742/L1754-1757/L1853 records
     'pv_boot_disk',              # L1747 probe result; the installer gates on it itself (UNKNOWN = at risk)
+    'pvdisk_latch_disks',        # XEN\Unplug DISKS read back at the not-armed branch (ADR-boot 2 rule 5a): what the next boot's disk path will be; the verdict lives in pvdisk_latch
+    'qwtng_create_in_flight',    # Test-QwtNgCreateInFlight's latch: a qwt-ng create stage 2 keeps QrexecAgent held to the stick power-off (ADR-boot 2 rule 5a)
     'retry_prestop',             # what the stop before the ADDLOCAL-only retry found; a service that did not stop Fails there
     'pvdisk_driver_installed', 'pvdisk_driver_package',                    # L1828/L1829 versions
     'emulated_storage_rearmed',  # L1970 marker
