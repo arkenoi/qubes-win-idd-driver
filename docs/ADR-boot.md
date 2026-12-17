@@ -206,7 +206,10 @@ test-harness quiet window: the property is enforced in the product.
    The guest's qrexec-agent log for that boot: 11 lines, 0 incoming calls, its own NotifyTools only. The first
    incoming calls (template-postinstall's `qubes.GetAppmenus`, create's `qubes.VMShell`) came in the next boot,
    which started with `DISKS`=1 and the VBD enum key present; the boot after it logged `XENSRC PVDISK bus=SCSI`
-   (the menu boot itself wrote no per-boot disk line). n=1: it shows the path is gone, not a freeze rate. Jev on
+   (the menu boot itself wrote no per-boot disk line). Second create, Windows 10 22H2 with Office from an
+   image (win10-a1k2, same build, 26 min, `done`): the same four RESULT fields, `pvdisk_latch_disks`="1", 0
+   incoming calls in the install boot; the first, `qubes.GetAppmenus` from dom0, came 5 s into the Office
+   boot, which logged `XENSRC PVDISK bus=SCSI`. n=2: the path is gone, not a freeze rate. Jev on
    this avoidance before the run, not a verdict: "removes ngk1's path" 0.59 (floor 0.70); refusing calls in the
    agent, and arming the PV-disk latch on a clean install, were dropped at 0.99 and 1.00.
 6. Two errors of their own, both red in `mgmt/harness/result-flags.py`: a RESULT written on a non-power-off path
