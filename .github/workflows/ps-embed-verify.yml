@@ -1,0 +1,32 @@
+# ONE-SHOT, on a throwaway branch that is never merged: proves the ps-embedded move (GitHub issue 5) byte-identical
+# under the shells that run it. The old scripts come from the branch point 16b9cb2c; the siblings are this tree's.
+name: ps-embed-verify (one-shot)
+on:
+  push:
+    branches: [ps-embed-verify]
+jobs:
+  verify:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Extract the old scripts at the branch point
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          foreach ($s in (Get-Content ci-oneshot/manifest.json -Raw | ConvertFrom-Json)) {
+            $p = [IO.Path]::GetFullPath((Join-Path $PWD $s.old)).Replace('/', '\')
+            New-Item -ItemType Directory -Force -Path (Split-Path $p) | Out-Null
+            $rel = $s.old.Substring(4)
+            # cmd's redirect keeps the blob's bytes (LF, as stored); PowerShell's pipeline would re-encode them
+            cmd /c "git cat-file blob 16b9cb2cc1f0:$rel > `"$p`""
+            if ($LASTEXITCODE -or -not (Test-Path $p)) { throw "could not extract $rel" }
+            Write-Host "extracted $rel ($((Get-Item $p).Length) bytes)"
+          }
+      - name: Windows PowerShell 5.1 (the shipped runtime)
+        shell: powershell
+        run: ./ci-oneshot/verify.ps1 -Bundle .
+      - name: PowerShell 7
+        shell: pwsh
+        run: ./ci-oneshot/verify.ps1 -Bundle .

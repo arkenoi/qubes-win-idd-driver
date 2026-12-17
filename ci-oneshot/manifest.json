@@ -1,0 +1,391 @@
+[
+  {
+    "site": "packaging/setup/Install-QwtImproved.ps1:6018",
+    "old": "old/packaging/setup/Install-QwtImproved.ps1",
+    "line": 6018,
+    "sib": "packaging/setup/Install-QwtImproved.net-reapply.xml",
+    "tokens": [
+      {
+        "token": "@@SUBSCRIPTION@@",
+        "source": "$sub"
+      },
+      {
+        "token": "@@NETEXE@@",
+        "source": "$netExe"
+      }
+    ]
+  },
+  {
+    "site": "packaging/setup/Install-QwtImproved.ps1:5752",
+    "old": "old/packaging/setup/Install-QwtImproved.ps1",
+    "line": 5752,
+    "sib": "packaging/setup/Install-QwtImproved.quiet-desktop-guard.xml",
+    "tokens": [
+      {
+        "token": "@@QBIN@@",
+        "source": "$qBin"
+      }
+    ]
+  },
+  {
+    "site": "packaging/setup/Install-QwtImproved.ps1:1972",
+    "old": "old/packaging/setup/Install-QwtImproved.ps1",
+    "line": 1972,
+    "sib": "packaging/setup/Install-QwtImproved.death-catchup.xml",
+    "tokens": [
+      {
+        "token": "@@ARGUMENTS@@",
+        "source": "$([Security.SecurityElement]::Escape($cuArgs))"
+      }
+    ]
+  },
+  {
+    "site": "packaging/setup/Install-QwtImproved.ps1:1920",
+    "old": "old/packaging/setup/Install-QwtImproved.ps1",
+    "line": 1920,
+    "sib": "packaging/setup/Install-QwtImproved.death-reporter.xml",
+    "tokens": [
+      {
+        "token": "@@SUBSCRIPTION@@",
+        "source": "$([Security.SecurityElement]::Escape($sub))"
+      },
+      {
+        "token": "@@ARGUMENTS@@",
+        "source": "$([Security.SecurityElement]::Escape($arguments))"
+      }
+    ]
+  },
+  {
+    "site": "guest/install-updater-agent.ps1:1131",
+    "old": "old/guest/install-updater-agent.ps1",
+    "line": 1131,
+    "sib": "guest/install-updater-agent.relay-task.xml",
+    "tokens": [
+      {
+        "token": "@@EXE@@",
+        "source": "$exe"
+      }
+    ]
+  },
+  {
+    "site": "guest/install-updater-agent.ps1:1065",
+    "old": "old/guest/install-updater-agent.ps1",
+    "line": 1065,
+    "sib": "guest/install-updater-agent.autologon-guard-task.xml",
+    "tokens": [
+      {
+        "token": "@@ALPATH@@",
+        "source": "$alPath"
+      }
+    ]
+  },
+  {
+    "site": "guest/install-updater-agent.ps1:972",
+    "old": "old/guest/install-updater-agent.ps1",
+    "line": 972,
+    "sib": "guest/install-updater-agent.run-task.xml",
+    "tokens": [
+      {
+        "token": "@@PASSTASKLIMIT@@",
+        "source": "$PassTaskLimit"
+      },
+      {
+        "token": "@@AGENT@@",
+        "source": "$agent"
+      },
+      {
+        "token": "@@EXE@@",
+        "source": "$exe"
+      }
+    ]
+  },
+  {
+    "site": "guest/install-updater-agent.ps1:938",
+    "old": "old/guest/install-updater-agent.ps1",
+    "line": 938,
+    "sib": "guest/install-updater-agent.hint-task.xml",
+    "tokens": [
+      {
+        "token": "@@HINTQUERY_ESCAPED@@",
+        "source": "$([Security.SecurityElement]::Escape($hintQuery))"
+      },
+      {
+        "token": "@@HINTARGS_ESCAPED@@",
+        "source": "$([Security.SecurityElement]::Escape($hintArgs))"
+      }
+    ]
+  },
+  {
+    "site": "guest/install-updater-agent.ps1:905",
+    "old": "old/guest/install-updater-agent.ps1",
+    "line": 905,
+    "sib": "guest/install-updater-agent.scan-task.xml",
+    "tokens": [
+      {
+        "token": "@@STARTBOUNDARY@@",
+        "source": "$startBoundary"
+      },
+      {
+        "token": "@@INTERVAL@@",
+        "source": "$Interval"
+      },
+      {
+        "token": "@@SCANTASKLIMIT@@",
+        "source": "$ScanTaskLimit"
+      },
+      {
+        "token": "@@CMD@@",
+        "source": "$cmd"
+      },
+      {
+        "token": "@@ARGS@@",
+        "source": "$args"
+      }
+    ]
+  },
+  {
+    "site": "guest/install-reboot-audit.ps1:56",
+    "old": "old/guest/install-reboot-audit.ps1",
+    "line": 56,
+    "sib": "guest/install-reboot-audit.recorder.ps1",
+    "tokens": []
+  },
+  {
+    "site": "guest/install-start-shortcut.ps1:89",
+    "old": "old/guest/install-start-shortcut.ps1",
+    "line": 70,
+    "sib": "guest/install-start-shortcut.open-start-menu.vbs",
+    "tokens": []
+  },
+  {
+    "site": "guest/apply-quiet-desktop.ps1:21",
+    "old": "old/guest/apply-quiet-desktop.ps1",
+    "line": 21,
+    "sib": "guest/apply-quiet-desktop.boot-guard.xml",
+    "tokens": [
+      {
+        "token": "@@QBIN@@",
+        "source": "$qBin"
+      }
+    ]
+  },
+  {
+    "site": "guest/capture-start-render.ps1:38",
+    "old": "old/guest/capture-start-render.ps1",
+    "line": 36,
+    "sib": "guest/capture-start-render.render-inner.vbs",
+    "tokens": []
+  },
+  {
+    "site": "guest/capture-start-render.ps1:34",
+    "old": "old/guest/capture-start-render.ps1",
+    "line": 10,
+    "sib": "guest/capture-start-render.render-inner.ps1",
+    "tokens": []
+  },
+  {
+    "site": "guest/i3-arm-in-template.ps1:67",
+    "old": "old/guest/i3-arm-in-template.ps1",
+    "line": 67,
+    "sib": "guest/i3-arm-in-template.boot-probe-task.xml",
+    "tokens": [
+      {
+        "token": "@@DST@@",
+        "source": "$dst"
+      }
+    ]
+  },
+  {
+    "site": "guest/i3-arm-in-template.ps1:27",
+    "old": "old/guest/i3-arm-in-template.ps1",
+    "line": 27,
+    "sib": "guest/i3-arm-in-template.boot-probe.ps1",
+    "tokens": []
+  },
+  {
+    "site": "guest/install-office-eval.ps1:32",
+    "old": "old/guest/install-office-eval.ps1",
+    "line": 32,
+    "sib": "guest/install-office-eval.config.xml",
+    "tokens": []
+  },
+  {
+    "site": "guest/network-reapply-task.ps1:20",
+    "old": "old/guest/network-reapply-task.ps1",
+    "line": 20,
+    "sib": "guest/network-reapply-task.event-trigger.xml",
+    "tokens": [
+      {
+        "token": "@@EXE@@",
+        "source": "$exe"
+      }
+    ]
+  },
+  {
+    "site": "guest/office-window-check-interactive.ps1:19",
+    "old": "old/guest/office-window-check-interactive.ps1",
+    "line": 19,
+    "sib": "guest/office-window-check-interactive.inner.ps1",
+    "tokens": []
+  },
+  {
+    "site": "guest/open-start-hold.ps1:25",
+    "old": "old/guest/open-start-hold.ps1",
+    "line": 23,
+    "sib": "guest/open-start-hold.launcher.vbs",
+    "tokens": []
+  },
+  {
+    "site": "guest/open-start-hold.ps1:20",
+    "old": "old/guest/open-start-hold.ps1",
+    "line": 11,
+    "sib": "guest/open-start-hold.winkey-hold.ps1",
+    "tokens": []
+  },
+  {
+    "site": "guest/open-start.ps1:15",
+    "old": "old/guest/open-start.ps1",
+    "line": 7,
+    "sib": "guest/open-start.winkey.ps1",
+    "tokens": []
+  },
+  {
+    "site": "guest/relay-build-smoke.ps1:29",
+    "old": "old/guest/relay-build-smoke.ps1",
+    "line": 23,
+    "sib": "guest/relay-build-smoke.fake-qrexec.cmd",
+    "tokens": []
+  },
+  {
+    "site": "guest/sample-window-motion.ps1:39",
+    "old": "old/guest/sample-window-motion.ps1",
+    "line": 37,
+    "sib": "guest/sample-window-motion.launcher.vbs",
+    "tokens": []
+  },
+  {
+    "site": "guest/start-occlusion-probe.ps1:63",
+    "old": "old/guest/start-occlusion-probe.ps1",
+    "line": 11,
+    "sib": "guest/start-occlusion-probe.inner.ps1",
+    "tokens": []
+  },
+  {
+    "site": "guest/startproof.ps1:72",
+    "old": "old/guest/startproof.ps1",
+    "line": 46,
+    "sib": "guest/startproof.enum.ps1",
+    "tokens": []
+  },
+  {
+    "site": "guest/toast-probe-scan.ps1:100",
+    "old": "old/guest/toast-probe-scan.ps1",
+    "line": 9,
+    "sib": "guest/toast-probe-scan.fire.ps1",
+    "tokens": []
+  },
+  {
+    "site": "guest/toast-probe-uia.ps1:88",
+    "old": "old/guest/toast-probe-uia.ps1",
+    "line": 9,
+    "sib": "guest/toast-probe-uia.fire.ps1",
+    "tokens": []
+  },
+  {
+    "site": "guest/toast-probe.ps1:80",
+    "old": "old/guest/toast-probe.ps1",
+    "line": 25,
+    "sib": "guest/toast-probe.fire.ps1",
+    "tokens": []
+  },
+  {
+    "site": "guest/wu-catalog-rows.ps1:136",
+    "old": "old/guest/wu-catalog-rows.ps1",
+    "line": 136,
+    "sib": "guest/wu-catalog-rows.task.xml",
+    "tokens": [
+      {
+        "token": "@@WP@@",
+        "source": "$wp"
+      }
+    ]
+  },
+  {
+    "site": "guest/wu-handler-locale-e2e.ps1:33",
+    "old": "old/guest/wu-handler-locale-e2e.ps1",
+    "line": 33,
+    "sib": "guest/wu-handler-locale-e2e.dummy-task.xml",
+    "tokens": []
+  },
+  {
+    "site": "guest/wu-lcu-alone-detached.ps1:86",
+    "old": "old/guest/wu-lcu-alone-detached.ps1",
+    "line": 86,
+    "sib": "guest/wu-lcu-alone-detached.task.xml",
+    "tokens": [
+      {
+        "token": "@@WORKERPATH@@",
+        "source": "$workerPath"
+      }
+    ]
+  },
+  {
+    "site": "guest/wu-lcu-alone-detached.ps1:63",
+    "old": "old/guest/wu-lcu-alone-detached.ps1",
+    "line": 63,
+    "sib": "guest/wu-lcu-alone-detached.worker.ps1",
+    "tokens": []
+  },
+  {
+    "site": "guest/wu-locale-invariant.ps1:70",
+    "old": "old/guest/wu-locale-invariant.ps1",
+    "line": 70,
+    "sib": "guest/wu-locale-invariant.task.xml",
+    "tokens": [
+      {
+        "token": "@@WP@@",
+        "source": "$wp"
+      }
+    ]
+  },
+  {
+    "site": "guest/wu-price-kb.ps1:21",
+    "old": "old/guest/wu-price-kb.ps1",
+    "line": 21,
+    "sib": "guest/wu-price-kb.task.xml",
+    "tokens": [
+      {
+        "token": "@@WP@@",
+        "source": "$wp"
+      }
+    ]
+  },
+  {
+    "site": "guest/wu-resolve-dryrun.ps1:20",
+    "old": "old/guest/wu-resolve-dryrun.ps1",
+    "line": 20,
+    "sib": "guest/wu-resolve-dryrun.task.xml",
+    "tokens": [
+      {
+        "token": "@@WP@@",
+        "source": "$wp"
+      }
+    ]
+  },
+  {
+    "site": "guest/wu-run-kb.ps1:60",
+    "old": "old/guest/wu-run-kb.ps1",
+    "line": 60,
+    "sib": "guest/wu-run-kb.task.xml",
+    "tokens": [
+      {
+        "token": "@@KB@@",
+        "source": "$Kb"
+      },
+      {
+        "token": "@@WP@@",
+        "source": "$wp"
+      }
+    ]
+  }
+]
