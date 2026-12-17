@@ -34,11 +34,13 @@ flowchart TD
     C --> D{"How does the stage end?"}
     D -->|"normal interactive path"| E["QREXEC-RELEASE: start QrexecAgent, observe RUNNING<br/>RESULT records the site and the held seconds"]
     D -->|"Fail / main catch / refused power-off"| E
-    D -->|"-Auto -RebootAtEnd"| F["Still held at the release site<br/>RESULT = held-past-release"]
+    D -->|"-Auto -RebootAtEnd, or a qwt-ng create (rule 5a)"| F["Still held at the release site<br/>RESULT = held-past-release"]
+    D -->|"qwt-ng create: Fail / main catch"| L["Held to the answer-stick power-off, no gui=1<br/>RESULT = held-to-power-off; started in full only if the stick report cannot power off"]
+    L --> G
     E --> U["Windows Update agent deploy - not device work, so after the release<br/>(it may wait for the previous updater's running scan, with qrexec up)"]
     F --> U
     U -->|"other paths"| G["RESULT written"]
-    U -->|"-Auto -RebootAtEnd"| K["Right before the power-off: volatile marker, start QrexecAgent, observe RUNNING;<br/>advertise-tools tells dom0 gui=1 gui-emulated=0 and NOT qrexec<br/>RESULT = gui-only-before-power-off, gui_only_advertise"]
+    U -->|"-Auto -RebootAtEnd, or a create that ends OK"| K["Right before the power-off: volatile marker, start QrexecAgent, observe RUNNING;<br/>advertise-tools tells dom0 gui=1 gui-emulated=0 and NOT qrexec<br/>RESULT = gui-only-before-power-off, gui_only_advertise"]
     K --> G
     K -. "no result / rc != 0" .-> J["gui_only_advertise_failed (red)"]
     E -. "release never reaches RUNNING" .-> H["svc_qrexec_start_failed (red)"]
