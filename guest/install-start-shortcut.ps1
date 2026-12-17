@@ -67,26 +67,7 @@ $vbsPath = Join-Path $qtBin 'open-start-menu.vbs'
 # A quote inside a VBScript string is DOUBLED; a backslash escape does not compile - measured 2026-11-19 on
 # st11: "open-start-menu.vbs(12, 76) Microsoft VBScript compilation error: Expected end of statement", so
 # wscript //B exited 1 silently and the "Start Menu" entry opened nothing.
-@'
-' Open the Windows Start menu (dom0 qube-app shortcut target).
-' wscript.exe is windowless and Run(...,0) hides the powershell console, so nothing ever
-' flashes a window - a console flash steals focus and dismisses the very menu we open
-' (measured 2026-08-12). VK_LWIN is injected GUEST-side, so the agent's BlockMenuKey
-' filter (which drops the dom0-forwarded Super key) does not apply.
-Dim sh, fso, ps
-Set sh = CreateObject("WScript.Shell")
-Set fso = CreateObject("Scripting.FileSystemObject")
-ps = fso.GetSpecialFolder(2) & "\qwt-winkey.ps1"
-Dim f
-Set f = fso.CreateTextFile(ps, True)
-f.WriteLine "Add-Type -Namespace W -Name K -MemberDefinition '[DllImport(""user32.dll"")] public static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo);'"
-f.WriteLine "Start-Sleep -Milliseconds 400"
-f.WriteLine "[W.K]::keybd_event(0x5B,0,0,[UIntPtr]::Zero)"
-f.WriteLine "Start-Sleep -Milliseconds 80"
-f.WriteLine "[W.K]::keybd_event(0x5B,0,2,[UIntPtr]::Zero)"
-f.Close
-sh.Run "powershell -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File """ & ps & """", 0, False
-'@ | Set-Content -LiteralPath $vbsPath -Encoding ASCII
+(Get-Content -LiteralPath (Join-Path $PSScriptRoot 'install-start-shortcut.open-start-menu.vbs') -Raw).TrimEnd("`r","`n") | Set-Content -LiteralPath $vbsPath -Encoding ASCII
 
 $lnkDir = 'C:\ProgramData\Microsoft\Windows\Start Menu\Programs'
 $lnkPath = Join-Path $lnkDir 'Start Menu.lnk'
