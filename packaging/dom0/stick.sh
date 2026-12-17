@@ -130,21 +130,37 @@ read)
     trap 'rm -rf "$work"' EXIT
     head -c 4294967296 > "$work/stick.img"
     read -r dev mp < <(loop_mount "$work/stick.img" ro "$STICK_OFF") || die "could not mount the stick"
-    [ -f "$mp/qwt-result.txt" ] && printf 'MARK %s\n' "$(head -c 64 "$mp/qwt-result.txt" | tr -cd '0-9' | head -c 6)"
+    # Every file is copied off the stick before it is parsed, and a copy that fails fails the read. qwt-ng also reads
+    # the stick while Windows Setup runs and writes it: that copy can be torn - a directory entry already longer than
+    # its cluster chain - and the read then hits EIO. It used to leak a bare "tr: read error: Input/output error" to
+    # the user and exit 0, so a half-read setuperr.log counted as "Setup did not fail" (win11-a1k1, 2026-12-17;
+    # reproduced on a stick whose setuperr.log entry claims 1 MiB over a 4 KiB chain).
+    take_file() {   # take_file <path on the stick> -> its bytes, CRs dropped, in $work/f.txt
+        tr -d '\r' < "$mp/$1" > "$work/f.txt" 2>/dev/null && return 0
+        loop_umount "$dev" "$mp"; die "could not read $1 on the stick (I/O error: a copy taken while the guest wrote it)"
+    }
+    if [ -f "$mp/qwt-result.txt" ]; then
+        take_file qwt-result.txt; printf 'MARK %s\n' "$(head -c 64 "$work/f.txt" | tr -cd '0-9' | head -c 6)"
+    fi
     # Stage 2 finished ok and powered off (Install-QwtImproved.ps1 Send-ResultToAnswerStick): create's done exit.
     [ -f "$mp/qwt-done.txt" ] && echo 'DONE ok'
     # reg.exe's line is "    StripResult    REG_SZ    <value>": the value is the last field.
-    [ -f "$mp/strip-result.txt" ] && tr -d '\r' < "$mp/strip-result.txt" | awk '$1=="StripResult"{print "STRIP " $NF}' \
-        | tr -cd '[:print:]\n' | cut -c1-80
-    [ -f "$mp/qwt-install.log" ] && tr -d '\r' < "$mp/qwt-install.log" | grep -aE '\[(ERROR|FATAL)\]|=== RESULT ===' | tail -8 \
-        | tr -cd '[:print:]\n' | cut -c1-300 | sed 's/^/LOG /'
+    if [ -f "$mp/strip-result.txt" ]; then
+        take_file strip-result.txt
+        awk '$1=="StripResult"{print "STRIP " $NF}' "$work/f.txt" | tr -cd '[:print:]\n' | cut -c1-80
+    fi
+    if [ -f "$mp/qwt-install.log" ]; then
+        take_file qwt-install.log
+        grep -aE '\[(ERROR|FATAL)\]|=== RESULT ===' "$work/f.txt" | tail -8 | tr -cd '[:print:]\n' | cut -c1-300 | sed 's/^/LOG /'
+    fi
     # Windows Setup's own logs, copied off WinPE's ramdisk by diskprep.cmd's watcher. Setup failed only if a
     # setuperr.log holds its fatal "CSetupHost::Execute(<n>): Result = 0x..." line - code text, not localised;
     # the rest of that file is routine noise on every offline install (OneSettings, hwreqchk). Then the SP
     # error lines say why (2026-12-12: "Cannot extract file \Windows\System32\Recovery\winre.wim ...").
     for e in "$mp"/setuplogs/*/setuperr.log; do
         [ -f "$e" ] || continue
-        tr -d '\r' < "$e" | tr -cd '[:print:]\n' > "$work/err.txt"
+        take_file "${e#"$mp"/}"
+        tr -cd '[:print:]\n' < "$work/f.txt" > "$work/err.txt"
         grep -qE 'CSetupHost::Execute\([0-9]+\): Result = 0x[0-9A-Fa-f]+' "$work/err.txt" || continue
         grep -E ' Error +SP ' "$work/err.txt" | head -4 | cut -c1-300 | sed 's/^/SETUP /'
         grep -E 'CSetupHost::Execute\(' "$work/err.txt" | tail -1 | cut -c1-300 | sed 's/^/SETUP /'
