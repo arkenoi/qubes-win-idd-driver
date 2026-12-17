@@ -401,10 +401,13 @@ cmd_create() {
             say "fetching Windows 11 ($([ "$wsrc" = mct ] && echo "Microsoft's Media Creation Tool catalog" || echo "Microsoft's download page")), flavor $flavor$([ "$flavor" = core ] && echo " (NOT UPDATABLE)"), into $iso - about 5 GB, this takes a while"
             fetch_run "windows-$wsrc" "$iso" "$([ "$wsrc" = mct ] && echo "$ll" || echo "$wlang")" "$image" "$flavor"
         else say "Windows install media: $iso (fetched earlier; --refresh-media fetches it again)"; fi
-        # Microsoft's consumer media asks for a key to pick the edition. The well-known GENERIC Pro install key does
-        # that and activates nothing - the one mgmt/build-unattended-iso.sh --with-key has always used on this media.
-        [ -n "$key" ] || [ "$image" != "Windows 11 Pro" ] || key=VK7JG-NPHTM-C97JM-9MPGT-3V66T
     fi
+    # Microsoft's consumer media asks for a key to pick the edition. The well-known GENERIC Pro install key does
+    # that and activates nothing - the one mgmt/build-unattended-iso.sh --with-key has always used on this media.
+    # Whatever the media's source: until 4.3.51 it was set only for media qwt-ng fetched, so `--iso` of Microsoft's
+    # own ISO without --install-key gave an answer file with no key and create waited out its deadline
+    # (QWTNGISONOKEY, measured 2026-12-17 on 4.3.51.1855). Windows 10 Pro shares the key.
+    case "$image" in "Windows 11 Pro"|"Windows 10 Pro") [ -n "$key" ] || key=VK7JG-NPHTM-C97JM-9MPGT-3V66T ;; esac
     if [ "$getoffice" = 1 ]; then
         office=$MEDIA/office-PerpetualVL2024-$olang-x64.img
         if [ "$refresh" = 1 ] || [ ! -s "$office" ]; then
@@ -908,6 +911,7 @@ create options:
   --user NAME              the local administrator                                         [user]
   --password-file FILE     its password (first line); none by default
   --install-key KEY        a GENERIC install key, for media with several editions (activates nothing)
+                           [the generic Pro key for a Windows 10 Pro or Windows 11 Pro image, any media]
   --class StandaloneVM|TemplateVM  [TemplateVM]     --label COLOUR [black]   --memory MB [4096]   --vcpus N [2]
                            who updates Windows: a TemplateVM is updated by dom0's Qubes Update tool, no netvm
                            needed - measured on the default sc flavor: its first update installs, no restart
