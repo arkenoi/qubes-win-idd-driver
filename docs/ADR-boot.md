@@ -228,12 +228,15 @@ test-harness quiet window: the property is enforced in the product.
   5a) qrexec answers in stage 2 only for the seconds of the gui-only advertise (rule 5), and no call lands in them
   (below). For create the qube powers off right after, and two things change. The stage's own notices to dom0
   that need the running agent are not sent from that boot: "Time zone reset to match dom0" (create's answer file
-  sets no zone, so Setup's default is very likely replaced on every create) and "Windows Update agent not
+  sets no zone, so whenever Setup's default is not dom0's zone it is replaced - how often that is on create has not
+  been measured) and "Windows Update agent not
   installed" (only when that deploy failed). The log and the RESULT still carry both, and the first logs an
   ERROR line that create does not grade. And dom0 tools that start the created qube next (`qwt-ng
   office-install`) wait for its first answer instead of asking once. A create that FAILS powers off with
   QrexecAgent held and gui=1 never sent, so if the qube is started again its next boot gets the stub-domain
-  viewer and its hand-over, the state rule 5 exists to avoid (a failed create is not a usable qube anyway).
+  viewer and its hand-over, the state rule 5 exists to avoid (a failed create is not a usable qube anyway). An
+  OK create now depends on the gui-only advertise as prime-run does, but nothing on create's side reads back
+  whether dom0 applied gui=1 before the next start (prime-run does): a miss gives that boot the same hand-over.
 - dom0 calls issued meanwhile queue for `qrexec_timeout` and land together at the release ON A QUBE THAT ALREADY
   HAS `qrexec`=1 (an upgrade or reinstall). On a qube with no `qrexec` feature - a clean install until its first
   full advertise - they fail at once instead: qrexec-daemon opens its socket only at the agent's hello, and the
