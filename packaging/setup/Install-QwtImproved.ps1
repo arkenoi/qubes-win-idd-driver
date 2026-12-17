@@ -273,6 +273,8 @@ $script:GuiWatchdogHeld = $false
 $script:QrexecAgentHeld = $false
 $script:QrexecAgentHeldAt = $null
 $script:QrexecAgentReleased = $false
+# A `qwt-ng create` stage 2 (docs/ADR-boot.md 2 rule 5a): $null until Test-QwtNgCreateInFlight first decides it, then latched.
+$script:QwtNgCreateInFlight = $null
 # Set by stage 2's detection when no QWT was installed before this run (and it is not the resume after an uninstall): the only
 # case in which dom0 has never been told 'gui' and holds no 'qrexec' feature for this qube - so the case the gui-only advertise
 # before the -RebootAtEnd power-off exists for (Start-QrexecAgentForGuiOnlyAdvertise). Unknown reads as "not clean".
@@ -514,13 +516,32 @@ function Warn-DisplayBlackout {
     }
 }
 
+function Test-QwtNgCreateInFlight {
+    # A `qwt-ng create` STAGE 2 KEEPS QrexecAgent HELD TO ITS POWER-OFF (docs/ADR-boot.md 2 rule 5a). True when this run is
+    # -Auto, testsigning is active (stage 2), create's marker C:\qwt-ng-create-pending.txt exists and its QWTSETUP stick shows
+    # a volume - the facts Send-ResultToAnswerStick powers off on. Decided at the first call made while the agent is held and
+    # latched, so the release site, Fail, the main catch and the RESULT writer agree even after the report deletes the marker.
+    if ($null -ne $script:QwtNgCreateInFlight) { return $script:QwtNgCreateInFlight }
+    $v = $false
+    try {
+        if ($Auto -and (Test-Path -LiteralPath 'C:\qwt-ng-create-pending.txt') -and (Test-TestSigningActive)) {
+            $v = $null -ne (Get-Volume -FileSystemLabel 'QWTSETUP' -ErrorAction SilentlyContinue | Where-Object { $_.DriveLetter } | Select-Object -First 1)
+        }
+    } catch { $v = $false }
+    $script:QwtNgCreateInFlight = $v
+    $script:Result.detail.qwtng_create_in_flight = $v
+    if ($v -and $script:QrexecAgentHeld -and -not $script:QrexecAgentReleased) { Write-Log 'qwt-ng create stage 2: QrexecAgent stays held to the answer-stick power-off (docs/ADR-boot.md 2 rule 5a) - dom0 gets qrexec at the next start' }
+    return $v
+}
+
 # ---- EMIT-RESULT-BEGIN
 function Emit-Result {
     param([int]$ExitCode)
     # THE LAST BELT OF THE QREXEC HOLD (docs/ADR-boot.md 2). This writer ends a path that does NOT power off (the power-off path has
     # its own writer, Emit-ResultThenPowerOff), so QrexecAgent still held here means no exit path started it: said in the RESULT
-    # itself, error-class for result-flags.py, never silently - a guest with no qrexec must never be graded green.
-    if ($script:QrexecAgentHeld -and -not $script:QrexecAgentReleased) {
+    # itself, error-class for result-flags.py, never silently - a guest with no qrexec must never be graded green. A qwt-ng
+    # create stage 2 is the exception: Send-ResultToAnswerStick below powers it off, and starts the agent if it cannot (rule 5a).
+    if ($script:QrexecAgentHeld -and -not $script:QrexecAgentReleased -and -not (Test-QwtNgCreateInFlight)) {
         $script:Result.detail.svc_qrexec_start = 'NEVER-STARTED: QrexecAgent was held through the device work and no exit path started it before this RESULT'
         $script:Result.detail.svc_qrexec_never_started = $true
         Write-Log $script:Result.detail.svc_qrexec_start 'ERROR'
@@ -549,6 +570,7 @@ function Send-ResultToAnswerStick {
     param([int]$ExitCode)
     $what = if ($ExitCode -eq 0) { 'finished' } else { "failed (exit $ExitCode)" }
     $level = if ($ExitCode -eq 0) { 'INFO' } else { 'ERROR' }
+    $poweringOff = $false
     try {
         if (-not (Test-TestSigningActive)) { return }   # stage 1: payload\setup.cmd reports install.cmd's exit itself
         $vol = Get-Volume -FileSystemLabel 'QWTSETUP' -ErrorAction SilentlyContinue | Where-Object { $_.DriveLetter } | Select-Object -First 1
@@ -570,8 +592,16 @@ function Send-ResultToAnswerStick {
         $global:LASTEXITCODE = $null
         try { & shutdown.exe /s /f /t 2 /c "Qubes Windows Tools setup $what" 2>&1 | Out-Null } catch { }
         if ($LASTEXITCODE -ne 0) { Write-Log "shutdown.exe /s /f was refused (rc '$LASTEXITCODE'): dom0 sees that stage 2 $what only at its deadline" 'ERROR' }
+        else { $poweringOff = $true }
     } catch {
         try { Write-Log "could not report on the answer stick that stage 2 $($what): $($_.Exception.Message)" 'ERROR' } catch { }
+    } finally {
+        # A create stage 2 that kept QrexecAgent held for this power-off (docs/ADR-boot.md 2 rule 5a) and is NOT powering off -
+        # no volume after all, a failed write, a refused shutdown - stays up, so the agent starts now, as on any path that
+        # does not power off. After the RESULT: this log records it, the RESULT cannot.
+        if (-not $poweringOff -and $script:QrexecAgentHeld -and -not $script:QrexecAgentReleased -and $script:QwtNgCreateInFlight) {
+            try { [void](Start-HeldQrexecAgent -Site 'answer-stick-failed') } catch { try { Write-Log "the qrexec release after the failed stick report failed too: $($_.Exception.Message)" 'ERROR' } catch { } }
+        }
     }
 }
 
@@ -623,8 +653,14 @@ function Fail {
     # THE HELD QrexecAgent TOO (docs/ADR-boot.md 2): a Fail during the device work ends a stage that does not power off, so the held
     # service is started here, observed, BEFORE the RESULT - the start or its failure is in it. Nothing held = nothing done (a Fail
     # before msiexec, an agent the MSI had started, a QdbDaemon failure the serialized start already reported).
+    # A qwt-ng create stage 2 powers off through the answer stick after this RESULT instead (docs/ADR-boot.md 2 rule 5a):
+    # held, and gui=1 not sent for an install that failed; Send-ResultToAnswerStick starts it if it cannot power off.
     if (Get-Command Start-HeldQrexecAgent -ErrorAction SilentlyContinue) {
-        try { [void](Start-HeldQrexecAgent -Site 'fail-path') } catch { Write-Log "the qrexec release on the failure path failed too: $($_.Exception.Message)" 'ERROR' }
+        if ($script:QrexecAgentHeld -and -not $script:QrexecAgentReleased -and (Test-QwtNgCreateInFlight)) {
+            $script:Result.detail.svc_qrexec_start = 'held-to-power-off: qwt-ng create reports this failure on the answer stick'
+        } else {
+            try { [void](Start-HeldQrexecAgent -Site 'fail-path') } catch { Write-Log "the qrexec release on the failure path failed too: $($_.Exception.Message)" 'ERROR' }
+        }
     }
     try { Resume-QubesServiceRecovery } catch { }   # after the starts above (see the duties list)
     Emit-Result 1
@@ -1612,7 +1648,7 @@ function Skip-HeldQrexecAgentForPowerOff {
     # released, so that start - or a refused power-off, Fail, the main catch - still finds it held.
     if (-not $script:QrexecAgentHeld -or $script:QrexecAgentReleased) { return }
     $held = [math]::Round(((Get-Date) - $script:QrexecAgentHeldAt).TotalSeconds, 1)
-    Write-Log "QrexecAgent still held at the release site (-Auto -RebootAtEnd): it starts right before the power-off, for the gui-only advertise (held ${held}s)"
+    Write-Log "QrexecAgent still held at the release site (-Auto -RebootAtEnd, or a qwt-ng create): it starts right before the power-off, for the gui-only advertise (held ${held}s)"
     $script:Result.detail.svc_qrexec_start = "held-past-release: starts right before the power-off (held ${held}s)"
     $script:Result.detail.svc_qrexec_held_secs = $held
 }
@@ -5897,7 +5933,14 @@ public static class QdbPrime {
             # A clean install starts on the emulated disk: not arming is the design there, INFO. A guest
             # that WAS on the PV path and fails a later gate is an anomaly, ERROR; an unreadable probe, WARN.
             $lvl = if ($script:Result.detail.pv_boot_disk -eq $false) { 'INFO' } elseif ($script:Result.detail.pv_boot_disk -eq $true) { 'ERROR' } else { 'WARN' }
-            Write-Log "PV disk unplug latch NOT armed: $diskWhy - the next boot runs on the EMULATED disk" $lvl
+            # WHAT THE LATCH ACTUALLY HOLDS, read back rather than assumed (docs/ADR-boot.md 2 rule 5a): xenvbd, live in this
+            # stage when a PV disk is attached (qwt-ng's answer stick), may have armed it itself, and the stage's msiexec may
+            # have written the INF's 0 after that. Non-zero = xen.sys unplugs the emulated disk at the next boot start (if an
+            # Enum\XENBUS VBD key exists by then); 0 or absent = the next boot keeps the emulated disk.
+            $disksNow = $null
+            try { $disksNow = (Get-ItemProperty -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Services\XEN\Unplug' -Name DISKS -ErrorAction Stop).DISKS } catch { }
+            $script:Result.detail.pvdisk_latch_disks = if ($null -eq $disksNow) { 'absent' } else { "$disksNow" }
+            Write-Log "PV disk unplug latch NOT armed by this installer: $diskWhy - XEN\Unplug DISKS reads '$($script:Result.detail.pvdisk_latch_disks)' now (0 or absent: the next boot runs on the EMULATED disk)" $lvl
             $script:Result.detail.pvdisk_latch = "not-armed: $diskWhy"
             # NEVER New-Item -Force on an existing key: it recreates the key EMPTY (values and subkeys gone). This is
             # winutils' REG_CONFIG_KEY - InstallDir and every module's config - and the unguarded form left a clean
@@ -6017,12 +6060,14 @@ public static class QdbPrime {
     # the shipping state, the UAC policy - ran with QrexecAgent HELD, so no call from dom0 could land
     # in it (each would map and unmap the caller's vchan ring in the guest: two synchronous round trips to QEMU, the
     # recorded freeze shape). From here the stage deploys the Windows Update agent (no device work - UPDATER-DEPLOY just
-    # below), grades itself, writes its RESULT and, on the interactive path,
-    # restores the GUI watchdog - which declares QrexecAgent as its dependency, so this start MUST precede that restore
-    # or the SCM would start QrexecAgent itself, unobserved. On -Auto -RebootAtEnd the service stays held here and starts
-    # right before the power-off, for the gui-only advertise (Start-QrexecAgentForGuiOnlyAdvertise); Fail, the main catch and
-    # a refused power-off start it on their paths. Nothing here is a pause: the start is observed, like every start of this stage.
-    if ($Auto -and $RebootAtEnd) {
+    # below), grades itself and writes its RESULT. (The GUI watchdog, which declares QrexecAgent as its dependency, is no
+    # longer restarted in this stage - "NO RESTART OF THE GUI AGENT, EVER" below, 2026-12-15 - so nothing starts
+    # QrexecAgent behind this site.)
+    # On -Auto -RebootAtEnd, and in a qwt-ng create stage 2 (docs/ADR-boot.md 2 rule 5a: create powers off through the
+    # answer stick right after the RESULT), the service stays held here and starts right before the power-off, for the
+    # gui-only advertise (Start-QrexecAgentForGuiOnlyAdvertise); Fail, the main catch and a refused power-off start it on
+    # their paths. Nothing here is a pause: the start is observed, like every start of this stage.
+    if (($Auto -and $RebootAtEnd) -or (Test-QwtNgCreateInFlight)) {
         Skip-HeldQrexecAgentForPowerOff
     } else {
         [void](Start-HeldQrexecAgent -Site 'after-device-work')
@@ -6248,7 +6293,7 @@ public static class QdbPrime {
             Write-Log "  dom0 notification installer.updater-not-installed: $sent"
             if ("$sent" -ne 'send') { Write-Log "  dom0 was NOT notified ($sent) - the RESULT (ok:false, updater_agent_failed) and this log carry it" 'ERROR' }
         } else {
-            Write-Log '  dom0 was NOT notified from this boot: QrexecAgent is not running (on -Auto -RebootAtEnd it is held until the power-off) - the RESULT (ok:false, updater_agent_failed) and this log carry it' 'ERROR'
+            Write-Log '  dom0 was NOT notified from this boot: QrexecAgent is not running (on -Auto -RebootAtEnd and in a qwt-ng create it is held until the power-off) - the RESULT (ok:false, updater_agent_failed) and this log carry it' 'ERROR'
         }
     }
     # ---- UPDATER-DEPLOY-VERDICT-END
@@ -6332,6 +6377,13 @@ public static class QdbPrime {
         Start-QrexecAgentForGuiOnlyAdvertise
         Write-Log 'powering off in 2 s (-RebootAtEnd); start the qube again for the finished, PV-bound state'
         Emit-ResultThenPowerOff 0
+    }
+    if (Test-QwtNgCreateInFlight) {
+        # docs/ADR-boot.md 2 rule 5a: gui=1 / gui-emulated=0 and no qrexec, then Emit-Result reports on the answer stick
+        # and powers off. qrexec answers from the qube's next start.
+        Start-QrexecAgentForGuiOnlyAdvertise
+        Write-Log 'qwt-ng create: reporting on the answer stick and powering off; qrexec answers from the next start'
+        Emit-Result 0
     }
     Write-Log 'No reboot from here. qrexec answers in this boot (QrexecAgent started after the device work); PV drivers and their'
     Write-Log 'emulated-device handover complete the next time the qube starts.'
@@ -7461,7 +7513,12 @@ try {
     try { Restore-SweptBinaries } catch { }
     # ...nor the held QrexecAgent stopped (docs/ADR-boot.md 2): an exception during the device work ends a
     # stage that does not power off, so it is started here, observed, before the RESULT it is recorded in.
-    try { [void](Start-HeldQrexecAgent -Site 'main-catch') } catch { Write-Log "the qrexec release in the main catch failed too: $($_.Exception.Message)" 'ERROR' }
+    # ...except in a qwt-ng create stage 2, which powers off through the answer stick after the RESULT (rule 5a, as in Fail).
+    if ($script:QrexecAgentHeld -and -not $script:QrexecAgentReleased -and (Test-QwtNgCreateInFlight)) {
+        $script:Result.detail.svc_qrexec_start = 'held-to-power-off: qwt-ng create reports this failure on the answer stick'
+    } else {
+        try { [void](Start-HeldQrexecAgent -Site 'main-catch') } catch { Write-Log "the qrexec release in the main catch failed too: $($_.Exception.Message)" 'ERROR' }
+    }
     try { Resume-QubesServiceRecovery } catch { }   # last, after the start above, as in Fail
     Emit-Result 1
     # ---- MAIN-CATCH-END

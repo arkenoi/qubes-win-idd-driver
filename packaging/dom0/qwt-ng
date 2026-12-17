@@ -589,6 +589,9 @@ cmd_office_install() {
     [[ "$prod" =~ ^[A-Za-z0-9]+$ && "$lang" =~ ^[a-z]{2}-[a-z]{2}$ ]] || die "bad --product or --language"
     need_tools iconv=glibc-common
     [ "$(state "$vm")" = Running ] || { say "starting $vm"; qvm-start "$vm" || die "qvm-start $vm"; }
+    # A qube create just made has no qrexec feature yet (its install withholds qrexec to the power-off, docs/ADR-boot.md 2
+    # rule 5a), so qvm-start returns before its agent is up: wait for the agent and the sign-in, bounded, before asking once.
+    need_session "$vm"
     guest_alive "$vm" || die "$vm does not answer (is Qubes Windows Tools installed?)"
     spec=$(holder_loop "$img" ro) || exit 1
     # Read-only: a writable attach lets Windows write System Volume Information onto the image.

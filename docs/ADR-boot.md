@@ -156,7 +156,9 @@ test-harness quiet window: the property is enforced in the product.
    (`Start-HeldQrexecAgent`). The RESULT records the site and the hold's length (`svc_qrexec_start`,
    `svc_qrexec_held_secs`).
 4. Every exit path after msiexec that does not power off starts it before writing its RESULT: Fail, the main
-   catch, a refused power-off.
+   catch, a refused power-off. In a `qwt-ng create` stage 2 Fail and the main catch DO power off (through the
+   answer stick), so they leave it held (rule 5a); a stick that cannot be written or a refused power-off still
+   starts it in full.
 5. On the `-Auto -RebootAtEnd` path it stays held at the release site (`held-past-release`) and is started right
    before the power-off, only so that dom0 holds `gui`=1 and `gui-emulated`=0 before the next boot. The installer
    creates a VOLATILE marker key (`AdvertiseGuiOnly`, gone at shutdown), starts the service observed RUNNING, and
@@ -174,6 +176,32 @@ test-harness quiet window: the property is enforced in the product.
    next start: prime-run hard-fails when the first boot with a registered agent did not start with `gui`=1,
    `gui-emulated` off and no `qrexec`. Not a Jev verdict: "reliable with the dom0-side assert" share 0.74,
    confidence 0.65 (floor 0.70); "nothing blocking" 0.79.
+5a. A `qwt-ng create` stage 2 takes rule 5's path too (amended 2026-12-17, owner: «go on implement it», after «we
+   want to AVOID them from being triggered»). Create runs the installer with `/auto` and no `/reboot`, so it took
+   rule 3: QrexecAgent started in full, advertise-tools wrote `qrexec`=1, dom0 fired template-postinstall, and its
+   `qubes.GetAppmenus` landed seconds before the stage's own power-off through the answer stick, in a boot whose
+   system disk is QEMU's emulated IDE. That call made our qrexec-wrapper the vchan client of dom0's ring, and the
+   ring map froze vCPU0 in Xen (findings/issues.md VCPU0HELDINXEN4340, the win11-ngk1 specimen 2026-12-17:
+   released at `after-device-work`, GetAppmenus 1.4 s later). Now: when the run is `-Auto`, stage 2 (testsigning
+   active), `C:\qwt-ng-create-pending.txt` exists and a `QWTSETUP` volume is visible - the stick
+   `Send-ResultToAnswerStick` powers off through - the decision is latched once (`qwtng_create_in_flight` in the
+   RESULT) and the release site leaves the hold in place. A stage that ends OK starts it for the gui-only
+   advertise right before reporting on the stick, as rule 5 does, so dom0 never holds `qrexec` in that boot and no
+   call lands. A stage that FAILS (Fail, the main catch) leaves it held to the power-off: the stick carries the
+   failure to create, which stops on it, and dom0 is not told gui=1 for an install that did not finish. Neither
+   writes `svc_qrexec_never_started`: the stage powers off. If the stick cannot be written or the power-off is
+   refused, the guest stays up, so the agent is started in full there - after the RESULT, so the log records it,
+   not the RESULT; once the gui-only start already ran, that is rule 5's refused power-off: dom0 holds no `qrexec`
+   until the next start. A create whose stick shows no volume does not latch and takes rule 3, ngk1's path, and
+   `Send-ResultToAnswerStick` already says so at ERROR. The first `qrexec`=1, and template-postinstall with it,
+   comes at create's next start (office-install or the application-menu step). WHETHER THAT BOOT IS ON THE PV
+   DISK IS NOT KNOWN: on a clean install the latch is not armed here (section 6 rules 3 and 4: the first boot is
+   emulated, `PvDiskEmulatedBootExpected`), yet xenvbd is live in stage 2 and may arm the unplug itself; no
+   guest log has shown either. The not-armed branch therefore reads the latch back and logs `DISKS`
+   (`pvdisk_latch_disks`). If it reads 0, this rule moves the first call to another emulated boot instead of
+   removing it, and that next boot needs the same treatment. Jev on this avoidance, not a verdict: "removes
+   ngk1's path" 0.59 (floor 0.70); refusing calls in the agent, and arming the PV-disk latch on a clean install,
+   were dropped at 0.99 and 1.00.
 6. Two errors of their own, both red in `mgmt/harness/result-flags.py`: a RESULT written on a non-power-off path
    with the service still held (`svc_qrexec_never_started`), and a release that does not reach RUNNING
    (`svc_qrexec_start_failed`).
@@ -194,8 +222,16 @@ test-harness quiet window: the property is enforced in the product.
 - On the interactive path (install.cmd, or /auto without /reboot) the no-qrexec phase of stage 2 grows by the
   device work: measured 33-60 s from msiexec's return to INSTALL COMPLETE over 25 archived runs (2026-09-05 to
   2026-10-03), on top of the ~60 s the MSI already takes.
-- On the `-Auto -RebootAtEnd` path (the clean install through prime-run) qrexec answers in stage 2 only for the
-  seconds of the gui-only advertise (rule 5), and no call lands in them (below).
+- On the `-Auto -RebootAtEnd` path (the clean install through prime-run) and in a `qwt-ng create` stage 2 (rule
+  5a) qrexec answers in stage 2 only for the seconds of the gui-only advertise (rule 5), and no call lands in them
+  (below). For create the qube powers off right after, and two things change. The stage's own notices to dom0
+  that need the running agent are not sent from that boot: "Time zone reset to match dom0" (create's answer file
+  sets no zone, so Setup's default is very likely replaced on every create) and "Windows Update agent not
+  installed" (only when that deploy failed). The log and the RESULT still carry both, and the first logs an
+  ERROR line that create does not grade. And dom0 tools that start the created qube next (`qwt-ng
+  office-install`) wait for its first answer instead of asking once. A create that FAILS powers off with
+  QrexecAgent held and gui=1 never sent, so if the qube is started again its next boot gets the stub-domain
+  viewer and its hand-over, the state rule 5 exists to avoid (a failed create is not a usable qube anyway).
 - dom0 calls issued meanwhile queue for `qrexec_timeout` and land together at the release ON A QUBE THAT ALREADY
   HAS `qrexec`=1 (an upgrade or reinstall). On a qube with no `qrexec` feature - a clean install until its first
   full advertise - they fail at once instead: qrexec-daemon opens its socket only at the agent's hello, and the
