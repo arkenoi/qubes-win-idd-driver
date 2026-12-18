@@ -306,10 +306,19 @@ def owner_launch_ruling(text, key, fname, base, build):
             # ONLY the record the owner typed: a queued_command attachment of origin human. A "user" record with string
             # content is also the compaction summary (isCompactSummary), which is my text quoting the owner - measured
             # 2026-12-16, the summary carries this very ruling - so no other shape counts.
+            # A PROMPT THE OWNER TYPED AT THE START OF A TURN is a "user" record with string content, and it counts too:
+            # measured 2026-12-18, the owner's «... implement the cheap fix and run acceptance.» was such a record and this
+            # matched nothing. The compaction summary carries isCompactSummary, so it is still excluded by that flag.
             a = r.get("attachment") or {}
-            if r.get("type") != "attachment" or a.get("type") != "queued_command" or (a.get("origin") or {}).get("kind") != "human":
+            m = r.get("message") or {}
+            if r.get("type") == "attachment" and a.get("type") == "queued_command" and (a.get("origin") or {}).get("kind") == "human":
+                said = json.dumps(a.get("prompt") or a.get("content") or a, ensure_ascii=False)
+            elif r.get("type") == "user" and not r.get("isCompactSummary") and not r.get("isMeta") \
+                    and isinstance(m.get("content"), str):
+                said = json.dumps(m["content"], ensure_ascii=False)
+            else:
                 continue
-            said, ts = json.dumps(a.get("prompt") or a.get("content") or a, ensure_ascii=False), r.get("timestamp")
+            ts = r.get("timestamp")
             if quote not in said.replace("\\n", "\n"):
                 continue
             try:
