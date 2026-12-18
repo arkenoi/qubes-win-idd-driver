@@ -40,6 +40,18 @@ static const GUID GUID_DEVINTERFACE_QIDD =
 // -> IOCTL code value 0x00222000. No input or output buffer.
 #define IOCTL_QIDD_RELOAD_MODES CTL_CODE(FILE_DEVICE_UNKNOWN, 0x800, METHOD_BUFFERED, FILE_ANY_ACCESS)
 
+// Qubes (owner 2026-12-18, «honor dom0 display configuration»): one IddCx monitor per dom0 monitor,
+// up to this many. Their count and physical sizes come from the registry 'Monitors' list (Driver.cpp).
+static constexpr DWORD QUBES_IDD_MAX_MONITORS = 8;
+
+// One dom0 monitor's physical size as qubes.SetMonitorLayout gives it (dom0 rounds it to a 96/150/200/300 DPI
+// bucket for privacy). 0x0 = undefined, which leaves the EDID size undefined and Windows at 96 DPI.
+struct QubesMonitorSpec
+{
+    DWORD WidthMm;
+    DWORD HeightMm;
+};
+
 namespace Microsoft
 {
     namespace WRL
@@ -121,7 +133,7 @@ namespace Microsoft
             virtual ~IndirectDeviceContext();
 
             void InitAdapter();
-            NTSTATUS FinishInit(UINT ConnectorIndex);
+            NTSTATUS FinishInit(UINT ConnectorIndex, const QubesMonitorSpec& Spec);
 
             // Qubes D4v3: control-interface plumbing. InitDeviceControl registers the
             // device interface and creates the reload work item; QueueReloadModes is
@@ -136,7 +148,9 @@ namespace Microsoft
             IDDCX_ADAPTER m_Adapter;
 
             // Qubes D4v3 state
-            IDDCX_MONITOR m_Monitor = nullptr;          // current monitor (nullptr after departure)
+            // current monitor per connector (nullptr after departure), and the EDID each was created with
+            IDDCX_MONITOR m_Monitors[QUBES_IDD_MAX_MONITORS] = {};
+            BYTE m_Edids[QUBES_IDD_MAX_MONITORS][IndirectSampleMonitor::szEdidBlock] = {};
             WDFWORKITEM m_ReloadWorkItem = nullptr;
             WDFREQUEST m_PendingReloadRequest = nullptr; // owned by the in-flight work item
             volatile LONG m_ReloadPending = 0;

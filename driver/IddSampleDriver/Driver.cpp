@@ -24,8 +24,7 @@ using namespace Microsoft::WRL;
 
 #pragma region SampleMonitors
 
-static constexpr DWORD IDD_SAMPLE_MONITOR_COUNT = 1;
-// Qubes M1: IDD_SAMPLE_EDID_MONITOR_COUNT (0 = all EDID-less) is gone — the single
+// Qubes M1: IDD_SAMPLE_EDID_MONITOR_COUNT (0 = all EDID-less) is gone — every
 // monitor now always carries the stable Qubes EDID (s_QubesMonitorEdid below), so
 // monitor modes route through EvtIddCxParseMonitorDescription instead of
 // EvtIddCxMonitorGetDefaultDescriptionModes. Both callbacks return the SAME list
@@ -94,6 +93,13 @@ static constexpr DWORD QUBES_IDD_MAX_WIDTH = 16384;
 static constexpr DWORD QUBES_IDD_MIN_HEIGHT = 480;
 static constexpr DWORD QUBES_IDD_MAX_HEIGHT = 6144;
 
+// Qubes (owner 2026-12-18, «honor dom0 display configuration»): REG_MULTI_SZ 'Monitors' in the same key,
+// one entry per dom0 monitor in dom0's order, each that monitor's physical size 'WIDTH_MMxHEIGHT_MM' as
+// qubes.SetMonitorLayout delivered it ('0x0' = undefined). The agent is its sole writer, as for 'Modes'.
+// Absent, empty or all malformed -> ONE monitor of undefined size: exactly the driver before this value.
+static constexpr WCHAR QUBES_IDD_MONITORS_VALUE[] = L"Monitors";
+static constexpr DWORD QUBES_IDD_MAX_EDID_MM = 4095; // the detailed timing's image size field is 12 bits
+
 struct QubesRegistryMode
 {
     DWORD Width;
@@ -128,51 +134,73 @@ static DWORD QubesReadModeVSync()
     return min(max(Value, QUBES_IDD_MIN_VSYNC), QUBES_IDD_MAX_VSYNC);
 }
 
-static vector<QubesRegistryMode> QubesReadRegistryModes()
+// Reads a REG_MULTI_SZ of 'AxB' entries from HKLM\SOFTWARE\QubesIDD (64-bit view), in order, unclamped.
+// Malformed entries are skipped; at most MaxEntries well-formed ones are returned. Shared by the 'Modes'
+// list (pixels) and the 'Monitors' list (millimetres); each caller clamps for its own meaning.
+static vector<QubesRegistryMode> QubesReadRegistryPairs(const WCHAR* ValueName, size_t MaxEntries)
 {
-    vector<QubesRegistryMode> Modes;
+    vector<QubesRegistryMode> Pairs;
 
     DWORD cbData = 0;
-    LSTATUS Err = RegGetValueW(HKEY_LOCAL_MACHINE, QUBES_IDD_MODES_KEY, QUBES_IDD_MODES_VALUE,
+    LSTATUS Err = RegGetValueW(HKEY_LOCAL_MACHINE, QUBES_IDD_MODES_KEY, ValueName,
         RRF_RT_REG_MULTI_SZ | RRF_SUBKEY_WOW6464KEY, nullptr, nullptr, &cbData);
     if (Err != ERROR_SUCCESS || cbData < sizeof(WCHAR))
     {
-        return Modes; // no key/value -> behave exactly like D0
+        return Pairs; // no key/value
     }
 
     vector<WCHAR> Data(cbData / sizeof(WCHAR) + 2, L'\0');
-    Err = RegGetValueW(HKEY_LOCAL_MACHINE, QUBES_IDD_MODES_KEY, QUBES_IDD_MODES_VALUE,
+    Err = RegGetValueW(HKEY_LOCAL_MACHINE, QUBES_IDD_MODES_KEY, ValueName,
         RRF_RT_REG_MULTI_SZ | RRF_SUBKEY_WOW6464KEY, nullptr, Data.data(), &cbData);
     if (Err != ERROR_SUCCESS)
     {
-        return Modes;
+        return Pairs;
     }
 
     // Walk the MULTI_SZ: entries are NUL-separated, list ends at an empty string.
     for (const WCHAR* pEntry = Data.data(); *pEntry != L'\0'; pEntry += wcslen(pEntry) + 1)
+    {
+        if (Pairs.size() >= MaxEntries)
+        {
+            break;
+        }
+
+        WCHAR* pEnd = nullptr;
+        unsigned long First = wcstoul(pEntry, &pEnd, 10);
+        if (pEnd == pEntry || *pEnd != L'x')
+        {
+            continue; // malformed: no leading number or no 'x' separator
+        }
+
+        const WCHAR* pSecond = pEnd + 1;
+        unsigned long Second = wcstoul(pSecond, &pEnd, 10);
+        if (pEnd == pSecond || *pEnd != L'\0')
+        {
+            continue; // malformed: no second number or trailing garbage
+        }
+
+        Pairs.push_back({ (DWORD) First, (DWORD) Second });
+    }
+
+    return Pairs;
+}
+
+static vector<QubesRegistryMode> QubesReadRegistryModes()
+{
+    vector<QubesRegistryMode> Modes;
+
+    // no key/value -> no extra modes, behave exactly like D0. The cap counts KEPT modes (after the
+    // dedup below), as it always has, so the pair reader is not capped.
+    for (const auto& Pair : QubesReadRegistryPairs(QUBES_IDD_MODES_VALUE, SIZE_MAX))
     {
         if (Modes.size() >= QUBES_IDD_MAX_REG_MODES)
         {
             break;
         }
 
-        WCHAR* pEnd = nullptr;
-        unsigned long Width = wcstoul(pEntry, &pEnd, 10);
-        if (pEnd == pEntry || *pEnd != L'x')
-        {
-            continue; // malformed: no leading number or no 'x' separator
-        }
-
-        const WCHAR* pHeight = pEnd + 1;
-        unsigned long Height = wcstoul(pHeight, &pEnd, 10);
-        if (pEnd == pHeight || *pEnd != L'\0')
-        {
-            continue; // malformed: no height number or trailing garbage
-        }
-
         QubesRegistryMode Mode;
-        Mode.Width  = min(max((DWORD) Width,  QUBES_IDD_MIN_WIDTH),  QUBES_IDD_MAX_WIDTH);
-        Mode.Height = min(max((DWORD) Height, QUBES_IDD_MIN_HEIGHT), QUBES_IDD_MAX_HEIGHT);
+        Mode.Width  = min(max(Pair.Width,  QUBES_IDD_MIN_WIDTH),  QUBES_IDD_MAX_WIDTH);
+        Mode.Height = min(max(Pair.Height, QUBES_IDD_MIN_HEIGHT), QUBES_IDD_MAX_HEIGHT);
 
         // Dedup within the registry list itself (post-clamp).
         bool bDuplicate = false;
@@ -193,7 +221,63 @@ static vector<QubesRegistryMode> QubesReadRegistryModes()
     return Modes;
 }
 
+// The dom0 monitors, in dom0's order: always at least one (absent list = one monitor of undefined size).
+// A size is clamped to what the EDID can carry; a monitor with either side 0 gets an undefined size.
+static vector<QubesMonitorSpec> QubesReadRegistryMonitors()
+{
+    vector<QubesMonitorSpec> Monitors;
+    for (const auto& Pair : QubesReadRegistryPairs(QUBES_IDD_MONITORS_VALUE, QUBES_IDD_MAX_MONITORS))
+    {
+        QubesMonitorSpec Spec = { min(Pair.Width, QUBES_IDD_MAX_EDID_MM), min(Pair.Height, QUBES_IDD_MAX_EDID_MM) };
+        if (Spec.WidthMm == 0 || Spec.HeightMm == 0)
+        {
+            Spec = { 0, 0 };
+        }
+        Monitors.push_back(Spec);
+    }
+    if (Monitors.empty())
+    {
+        Monitors.push_back({ 0, 0 });
+    }
+    return Monitors;
+}
 
+// The EDID of the monitor on ConnectorIndex: the stable Qubes EDID with serial ConnectorIndex+1 (number and
+// string) and, when Spec defines it, the physical size (cm in the base block, mm in the detailed timing).
+// Connector 0 with an undefined size is byte-for-byte s_QubesMonitorEdid, so the identity every existing
+// install has (Enum\DISPLAY instance, GraphicsDrivers\Configuration, PerMonitorSettings) is kept.
+static void QubesBuildMonitorEdid(UINT ConnectorIndex, const QubesMonitorSpec& Spec,
+    BYTE (&Edid)[IndirectSampleMonitor::szEdidBlock])
+{
+    memcpy(Edid, s_QubesMonitorEdid, sizeof(Edid));
+
+    const DWORD Serial = ConnectorIndex + 1;
+    Edid[12] = (BYTE) (Serial & 0xFF);          // serial number, little-endian, bytes 12-15
+    Edid[13] = (BYTE) ((Serial >> 8) & 0xFF);
+    Edid[14] = 0;
+    Edid[15] = 0;
+    // Serial string descriptor (tag 0xFF at byte 108): text "QBS0001" at bytes 113-119; the digits are 116-119.
+    Edid[116] = (BYTE) ('0' + (Serial / 1000) % 10);
+    Edid[117] = (BYTE) ('0' + (Serial / 100) % 10);
+    Edid[118] = (BYTE) ('0' + (Serial / 10) % 10);
+    Edid[119] = (BYTE) ('0' + Serial % 10);
+
+    if (Spec.WidthMm != 0 && Spec.HeightMm != 0)
+    {
+        Edid[21] = (BYTE) min(max((Spec.WidthMm + 5) / 10, 1UL), 255UL);  // horizontal size, cm
+        Edid[22] = (BYTE) min(max((Spec.HeightMm + 5) / 10, 1UL), 255UL); // vertical size, cm
+        Edid[66] = (BYTE) (Spec.WidthMm & 0xFF);                          // detailed timing image size, mm
+        Edid[67] = (BYTE) (Spec.HeightMm & 0xFF);
+        Edid[68] = (BYTE) ((((Spec.WidthMm >> 8) & 0xF) << 4) | ((Spec.HeightMm >> 8) & 0xF));
+    }
+
+    BYTE Sum = 0;
+    for (size_t i = 0; i < IndirectSampleMonitor::szEdidBlock - 1; i++)
+    {
+        Sum = (BYTE) (Sum + Edid[i]);
+    }
+    Edid[IndirectSampleMonitor::szEdidBlock - 1] = (BYTE) (0x100 - Sum);
+}
 
 #pragma endregion
 
@@ -737,7 +821,7 @@ void IndirectDeviceContext::InitAdapter()
     AdapterCaps.Size = sizeof(AdapterCaps);
 
     // Declare basic feature support for the adapter (required)
-    AdapterCaps.MaxMonitorsSupported = IDD_SAMPLE_MONITOR_COUNT;
+    AdapterCaps.MaxMonitorsSupported = QUBES_IDD_MAX_MONITORS;
     AdapterCaps.EndPointDiagnostics.Size = sizeof(AdapterCaps.EndPointDiagnostics);
     AdapterCaps.EndPointDiagnostics.GammaSupport = IDDCX_FEATURE_IMPLEMENTATION_NONE;
     AdapterCaps.EndPointDiagnostics.TransmissionType = IDDCX_TRANSMISSION_TYPE_WIRED_OTHER;
@@ -778,8 +862,13 @@ void IndirectDeviceContext::InitAdapter()
     }
 }
 
-NTSTATUS IndirectDeviceContext::FinishInit(UINT ConnectorIndex)
+NTSTATUS IndirectDeviceContext::FinishInit(UINT ConnectorIndex, const QubesMonitorSpec& Spec)
 {
+    if (ConnectorIndex >= QUBES_IDD_MAX_MONITORS)
+    {
+        return STATUS_INVALID_PARAMETER;
+    }
+
     // ==============================
     // TODO: In a real driver, the EDID should be retrieved dynamically from a connected physical monitor. The EDIDs
     // provided here are purely for demonstration.
@@ -815,8 +904,13 @@ NTSTATUS IndirectDeviceContext::FinishInit(UINT ConnectorIndex)
     // IDDCX_MONITOR_DESCRIPTION_TYPE_EDID; DataSize is the full 128-byte base block.
     // With DataSize != 0 the OS takes monitor modes from
     // EvtIddCxParseMonitorDescription, not GetDefaultDescriptionModes.
-    MonitorInfo.MonitorDescription.DataSize = (UINT) sizeof(s_QubesMonitorEdid);
-    MonitorInfo.MonitorDescription.pData = const_cast<BYTE*>(s_QubesMonitorEdid);
+    // Per connector (owner 2026-12-18): its own serial and dom0's physical size; kept in the
+    // device context so the buffer outlives this call.
+    QubesBuildMonitorEdid(ConnectorIndex, Spec, m_Edids[ConnectorIndex]);
+    QubesDiag(L"DiagMonitor", L"t=%I64u connector=%u size_mm=%ux%u", GetTickCount64(),
+        ConnectorIndex, (UINT)Spec.WidthMm, (UINT)Spec.HeightMm);
+    MonitorInfo.MonitorDescription.DataSize = (UINT) sizeof(m_Edids[ConnectorIndex]);
+    MonitorInfo.MonitorDescription.pData = m_Edids[ConnectorIndex];
 
     // ==============================
     // TODO: The monitor's container ID should be distinct from "this" device's container ID if the monitor is not
@@ -849,7 +943,7 @@ NTSTATUS IndirectDeviceContext::FinishInit(UINT ConnectorIndex)
         {
             // Qubes D4v3: remember the live monitor so IOCTL_QIDD_RELOAD_MODES can
             // depart and re-arrive it without a PnP device restart.
-            m_Monitor = MonitorCreateOut.MonitorObject;
+            m_Monitors[ConnectorIndex] = MonitorCreateOut.MonitorObject;
         }
     }
 
@@ -858,9 +952,10 @@ NTSTATUS IndirectDeviceContext::FinishInit(UINT ConnectorIndex)
 
 // ==============================
 // Qubes D4v3: monitor-level mode reload (IOCTL_QIDD_RELOAD_MODES).
-// Departure destroys the current monitor object; FinishInit(0) then re-creates the same
-// EDID-less monitor 0, and the arrival-path callbacks re-read the registry mode list
-// (QubesReadRegistryModes). No PnP activity is involved — full device restarts
+// Departure destroys every current monitor object; FinishInit then re-creates one monitor per
+// entry of the registry 'Monitors' list (QubesReadRegistryMonitors, re-read here, so a new dom0
+// layout takes effect on the same reload), and the arrival-path callbacks re-read the registry
+// mode list (QubesReadRegistryModes). No PnP activity is involved — full device restarts
 // (devcon/DICS_PROPCHANGE) were observed to disturb the Xen platform device (grant-revoke
 // spins, lost event-channel delivery) and remain only as the fallback reload path.
 // ==============================
@@ -925,25 +1020,44 @@ void IndirectDeviceContext::QueueReloadModes(WDFREQUEST Request)
 
 NTSTATUS IndirectDeviceContext::ReloadModes()
 {
-    QubesDiag(L"DiagReload", L"t=%I64u enter monitor=%s", GetTickCount64(),
-        m_Monitor ? L"present" : L"NULL");
-    if (m_Monitor != nullptr)
+    UINT Present = 0;
+    for (UINT i = 0; i < QUBES_IDD_MAX_MONITORS; i++)
     {
-        NTSTATUS Status = IddCxMonitorDeparture(m_Monitor);
+        Present += (m_Monitors[i] != nullptr) ? 1 : 0;
+    }
+    QubesDiag(L"DiagReload", L"t=%I64u enter monitors=%u", GetTickCount64(), Present);
+    for (UINT i = 0; i < QUBES_IDD_MAX_MONITORS; i++)
+    {
+        if (m_Monitors[i] == nullptr)
+        {
+            continue;
+        }
+        NTSTATUS Status = IddCxMonitorDeparture(m_Monitors[i]);
         if (!NT_SUCCESS(Status))
         {
-            QubesDiag(L"DiagReload", L"t=%I64u departure FAILED 0x%08X", GetTickCount64(), (UINT)Status);
+            QubesDiag(L"DiagReload", L"t=%I64u departure of connector %u FAILED 0x%08X", GetTickCount64(),
+                i, (UINT)Status);
             return Status;
         }
         // The departure destroyed the monitor object (its cleanup callback freed the
         // monitor context).
-        m_Monitor = nullptr;
+        m_Monitors[i] = nullptr;
     }
 
-    // Re-create and re-arrive monitor 0 with the same identity; the arrival-path
-    // callbacks re-read the registry mode list.
-    NTSTATUS FiStatus = FinishInit(0);
-    QubesDiag(L"DiagReload", L"t=%I64u exit finishinit=0x%08X", GetTickCount64(), (UINT)FiStatus);
+    // Re-create and re-arrive one monitor per dom0 monitor; connector i keeps serial i+1, so
+    // each keeps its identity across reloads. The arrival-path callbacks re-read the mode list.
+    const auto Monitors = QubesReadRegistryMonitors();
+    NTSTATUS FiStatus = STATUS_SUCCESS;
+    for (UINT i = 0; i < (UINT)Monitors.size(); i++)
+    {
+        NTSTATUS Status = FinishInit(i, Monitors[i]);
+        if (!NT_SUCCESS(Status) && NT_SUCCESS(FiStatus))
+        {
+            FiStatus = Status;
+        }
+    }
+    QubesDiag(L"DiagReload", L"t=%I64u exit monitors=%u finishinit=0x%08X", GetTickCount64(),
+        (UINT)Monitors.size(), (UINT)FiStatus);
     return FiStatus;
 }
 
@@ -996,9 +1110,11 @@ NTSTATUS IddSampleAdapterInitFinished(IDDCX_ADAPTER AdapterObject, const IDARG_I
         (UINT)pInArgs->AdapterInitStatus);
     if (NT_SUCCESS(pInArgs->AdapterInitStatus))
     {
-        for (DWORD i = 0; i < IDD_SAMPLE_MONITOR_COUNT; i++)
+        // One monitor per dom0 monitor (the registry 'Monitors' list; one when it is absent).
+        const auto Monitors = QubesReadRegistryMonitors();
+        for (UINT i = 0; i < (UINT)Monitors.size(); i++)
         {
-            pDeviceContextWrapper->pContext->FinishInit(i);
+            pDeviceContextWrapper->pContext->FinishInit(i, Monitors[i]);
         }
     }
 
