@@ -279,6 +279,7 @@ qvm-create --class "$PRIME_CLASS" --label red --property virt_mode=hvm --propert
 qvm-tags "$CHURN" add win-idd-testbed || { log "[ERROR] TERMINAL: could not tag $CHURN"; exit 1; }
 qvm-features "$CHURN" os Windows
 qvm-features "$CHURN" gui-allow-fullscreen ''   # no fullscreen on a test qube: dom0's setting is the only one (2026-12-18)
+qvm-features "$CHURN" no-monitor-layout ''      # dom0 sends its monitor layout, as qwt-ng sets for users (ADR-display point 6)
 # timezone: without it the RTC holds TRUE UTC while Windows reads it as LOCAL, so a
 # non-UTC guest computes a UTC behind real UTC by its own offset and CI-minted driver
 # catalogs come out not-yet-valid (0x800B0101, a 25-minute silent drvinst hang,

@@ -502,6 +502,9 @@ for f in ('gui', 'qrexec', 'stubdom-qrexec', 'vmexec', 'audio-model', 'no-monito
 # asks dom0, and the owner's GuiVM default allows it. '' reads as False per qube (qvm_start_daemon bool()), so dom0
 # turns the request into a maximize and the owner's screen is never taken over by a subject.
 dst.features['gui-allow-fullscreen'] = ''
+# DOM0'S MONITOR LAYOUT ON A TEST SUBJECT, as qwt-ng sets for users (ADR-display point 6): the golden carries Qubes'
+# default True (no layout sent), copied above; '' is false and makes dom0 send qubes.SetMonitorLayout at GUI connect.
+dst.features['no-monitor-layout'] = ''
 PY
 for p in memory:8192 maxmem:8192 vcpus:4 qrexec_timeout:600; do qvm-prefs "$SUBJECT" "${p%%:*}" "${p##*:}"; done
 # default_user always has a value (Qubes defaults it to 'user'), so an EMPTY read is a failed call, not "no user" - missing data fails.
