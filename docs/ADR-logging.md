@@ -56,6 +56,7 @@ outside"*. The bullet that sat under "Not done" since 2026-10-07 is this decisio
    | PV NIC per-boot payload (`bin\pvnic-boot.ps1`, written by `pvnic-selfprime.ps1`) | `C:\ProgramData\QubesPvNic.log` | `pvnic-boot.ps1-<d>.log` |
    | netsetup service | `C:\ProgramData\QubesNetSetup.log`, `Q:\qwtng-netsetup.log` | `qwtng-netsetup-<d>.log` |
    | `activate-idd.ps1`, `deactivate-idd.ps1` | `C:\qwt-idd-activate.log`, `C:\qwt-idd-deactivate.log` | `activate-idd.ps1-<d>.log`, `deactivate-idd.ps1-<d>.log` |
+   | display driver (UMDF, `Driver.cpp` QubesDiag) - owner 2026-12-18 «every component should write logs using standard framework» | `C:\ProgramData\QubesIDD-diag.log`, a hand-written append | `qubes-idd-<d>.log`: windows-utils.dll loaded at run time, `LogInit(NULL, "qubes-idd")` + `_LogFormat` |
    | reboot-cause recorder | `reboot-audit.log` (second fallback `C:\Users\Public\Documents\Qubes Logs`) | `record-reboot-cause.ps1-<d>.log` |
    | `ensure-autologon.ps1`, `quiet-desktop.ps1` (SYSTEM tasks) | nowhere: console output only | `ensure-autologon.ps1-<d>.log`, `quiet-desktop.ps1-<d>.log` |
 
@@ -68,8 +69,8 @@ outside"*. The bullet that sat under "Not done" since 2026-10-07 is this decisio
 6. **Declared exceptions.** (a) The installer: `C:\qwt-improved-install.log` stays the primary, because
    a clean install's first lines precede the directory, and is mirrored into it from the line it
    exists (b47325e5); msiexec's verbose logs stay `C:\qwt-install.log` / `C:\qwt-uninstall.log`
-   (Jev `msi_to_logdir` **0.30**). (b) `C:\ProgramData\QubesIDD-diag.log`, written by the UMDF
-   display driver as LocalService: a driver-track item, queued (Jev **0.88**). (c) State and
+   (Jev `msi_to_logdir` **0.30**). (b) RETIRED 2026-12-18: the display driver's
+   `C:\ProgramData\QubesIDD-diag.log` moved into the directory (item 4). (c) State and
    instrument records are not logs: `update-status.json`, `update-refusal.json`, `notify-errors\`,
    the PV NIC marker files, the installer's stage flag `C:\qwt-improved-stage1.json`,
    `reboot-dialog-watch.jsonl`.
@@ -390,8 +391,8 @@ which is not a contradiction of `LOGVOL_BIND=0` above: the bind is its subject, 
 * Nothing has run on a guest: every file-count claim is a prediction until then.
 * No concurrent-append test on local NTFS — atomicity rests on the documented `FILE_APPEND_DATA`
   contract, not on a measurement of ours.
-* `QubesIDD-diag.log` still writes outside the common directory: the declared driver-track exception of
-  the 2026-11-01 decision. The other writers this bullet named moved with that decision.
+* The display driver's move (item 4, 2026-12-18) is unmeasured until a guest shows `qubes-idd-<d>.log` in
+  the directory and no new line in the old C: file.
 * Within one day a module's file has no size bound, only the age-based purge. Total bytes logged are
   unchanged; the maximum size of one file is what grew.
 

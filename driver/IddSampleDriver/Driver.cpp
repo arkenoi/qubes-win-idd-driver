@@ -339,6 +339,27 @@ static IDDCX_TARGET_MODE CreateIddCxTargetMode(DWORD Width, DWORD Height, DWORD 
 static WDFDEVICE g_QubesDiagDevice = nullptr;
 static volatile LONG g_QubesDiagSeq = 0;
 
+// windows-utils.dll's log (winutils/include/log.h): LogInit and _LogFormat, resolved once.
+#define QUBES_LOG_LEVEL_INFO 3   // log.h LOG_LEVEL_INFO
+typedef void (*QubesLogInitFn)(const WCHAR* logDir, const WCHAR* logName);
+typedef void (*QubesLogFormatFn)(int level, BOOL raw, const char* functionName, const WCHAR* format, ...);
+static INIT_ONCE g_QubesDiagLogOnce = INIT_ONCE_STATIC_INIT;
+static QubesLogFormatFn g_QubesDiagLogFormat = nullptr;
+
+static BOOL CALLBACK QubesDiagLogInitOnce(PINIT_ONCE, PVOID, PVOID*)
+{
+    HMODULE lib = LoadLibraryExW(L"windows-utils.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    if (lib == nullptr)
+        return TRUE;
+    QubesLogInitFn init = (QubesLogInitFn)(void*)GetProcAddress(lib, "LogInit");
+    QubesLogFormatFn format = (QubesLogFormatFn)(void*)GetProcAddress(lib, "_LogFormat");
+    if (init == nullptr || format == nullptr)
+        return TRUE;
+    init(nullptr, L"qubes-idd");    // NULL: the registry LogDir for this module, by the one rule
+    g_QubesDiagLogFormat = format;
+    return TRUE;
+}
+
 static void QubesDiag(PCWSTR Name, PCWSTR Format, ...)
 {
     if (g_QubesDiagDevice == nullptr)
@@ -351,26 +372,18 @@ static void QubesDiag(PCWSTR Name, PCWSTR Format, ...)
     va_end(ap);
 
     // Registry channels failed silently twice (device key, then driver key - the UMDF host
-    // account gets neither with KEY_SET_VALUE on this OS). Plain file append instead: the
-    // UMDF host can always create/write its own file under ProgramData.
+    // account gets neither with KEY_SET_VALUE on this OS). The lines go through the log every
+    // Qubes Tools component writes through: windows-utils.dll (System32, installed by the MSI;
+    // our winutils/src/log.c), which picks the ONE log directory (docs/ADR-logging.md 1) and
+    // writes `<module>-<yyyyMMdd>.log` in the shared line shape. Loaded at run time, as
+    // tools/qubesdb-read loads qubesdb-client.dll, because the driver package does not link it;
+    // when the library is absent the line is dropped - there is no second sink.
+    // It replaced a hand-written append to C:\ProgramData\QubesIDD-diag.log (findings/issues.md
+    // IDDDIAGLOGONC; owner 2026-11-28 «we never log to system volume»).
     LONG seq = InterlockedIncrement(&g_QubesDiagSeq);
-    HANDLE f = CreateFileW(L"C:\\ProgramData\\QubesIDD-diag.log", FILE_APPEND_DATA,
-        FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (f == INVALID_HANDLE_VALUE)
-        return;
-    WCHAR line[600];
-    int n = _snwprintf_s(line, ARRAYSIZE(line), _TRUNCATE, L"%ld %s %s\r\n", seq, Name, buf);
-    if (n > 0)
-    {
-        char utf8[1400];
-        int cb = WideCharToMultiByte(CP_UTF8, 0, line, n, utf8, sizeof(utf8), nullptr, nullptr);
-        if (cb > 0)
-        {
-            DWORD written = 0;
-            WriteFile(f, utf8, (DWORD)cb, &written, nullptr);
-        }
-    }
-    CloseHandle(f);
+    InitOnceExecuteOnce(&g_QubesDiagLogOnce, QubesDiagLogInitOnce, nullptr, nullptr);
+    if (g_QubesDiagLogFormat != nullptr)
+        g_QubesDiagLogFormat(QUBES_LOG_LEVEL_INFO, FALSE, "QubesDiag", L"%ld %s %s", seq, Name, buf);
 }
 
 static std::vector<IDDCX_MONITOR_MODE> BuildQubesMonitorModes(IDDCX_MONITOR_MODE_ORIGIN Origin)

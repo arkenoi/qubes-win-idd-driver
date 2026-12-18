@@ -83,7 +83,7 @@ $InstallerLogs = @('C:\qwt-improved-install.log', 'C:\qwt-install.log', 'C:\qwt-
 #       own impact text tells the user "its log (C:\ProgramData\QubesPvNic.log) names the step",
 #       pointing at a file the gate did not read
 #   C:\ProgramData\QubesNetSetup.log
-#   C:\ProgramData\QubesIDD-diag.log                            the display driver
+#   C:\ProgramData\QubesIDD-diag.log                            the display driver's OLD path (now qubes-idd-<d>.log in LogDir)
 #   C:\qubes-win-idd-setup.log, C:\qubes-de-firstlogon.log, C:\relocate-dir-*.log
 # A clean error log is the gate condition, and a gate that reads some of the logs is not a gate.
 # THE REAL FIX IS ONE LOCATION - the writers belong under LogDir and are being moved there (BLog
@@ -468,6 +468,7 @@ $verdictFirst = { param($f)
         # collector's default cap: the updater, pvnic-boot and etw-proxy logs ranked 9 and were the
         # files the cap dropped.
         '^qubes-windows-update\.ps1-\d{8}\.log$'              { 5 }
+        '^qubes-idd-\d{8}\.log$'                            { 5 }
         '^vmupdate-shim\.ps1-\d{8}\.log$'                     { 5 }
         '^(qubes-updates-relay|relay-handler)-\d{8}\.log$'     { 5 }
         '^dism-\d{8}\.log$'                                    { 5 }

@@ -44,7 +44,7 @@ POWER_EVENTS = {"6005": "eventlog-started (boot)", "6006": "eventlog-stopped (sh
 FAMILY_HINTS = [("gui-agent", "agent"), ("gui-watchdog", "watchdog"), ("qrexec-wrapper", "qrexec-wrapper"),
                 ("qrexec-agent", "qrexec-agent"), ("qubesdb-daemon", "qubesdb"), ("bridge", "bridge"), ("etw-proxy", "etwproxy"),
                 ("qwt-improved-install", "installer"), ("qwt-install", "msi"), ("qwt-uninstall", "msi"),
-                ("QubesPvNic", "pvnic"), ("QubesNetSetup", "netsetup"), ("QubesIDD-diag", "idd"), ("bind-dirs", "binddirs"),
+                ("QubesPvNic", "pvnic"), ("QubesNetSetup", "netsetup"), ("QubesIDD-diag", "idd"), ("qubes-idd", "idd"), ("bind-dirs", "binddirs"),
                 ("file-receiver", "file-receiver"), ("wu-", "updater"), ("relay", "updater")]
 
 

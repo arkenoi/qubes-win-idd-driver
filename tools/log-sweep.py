@@ -289,11 +289,12 @@ QREXEC_DOM0_RE = re.compile(r"^(\d{4})-(\d\d)-(\d\d) (\d\d):(\d\d):(\d\d)\.(\d+)
 # xenbus_monitor, which are the PV drivers' own); gui-agent, gui-watchdog, the qrexec trio and
 # qubesdb-daemon have families of their own below. Ours: the updates relay and its handlers
 # (LogStart/LogInit in guest/qubes-updates-relay.cs), the netsetup service and PowerShell, both named
-# after the process that loaded the library (docs/ADR-logging.md item 4).
+# after the process that loaded the library (docs/ADR-logging.md item 4); the display driver, which loads
+# the library at run time as module qubes-idd (driver/IddSampleDriver/Driver.cpp QubesDiag).
 WINUTILS_MODULES = ("advertise-tools", "autologon", "clipboard-copy", "clipboard-paste", "file-receiver",
                     "file-sender", "get-image-rgba", "network-setup", "open-in-vm", "open-url", "qubesdb-cmd",
                     "set-gui-mode", "vm-file-editor", "wait-for-logon",
-                    "qubes-updates-relay", "relay-handler", "qwtng-netsetup", "powershell")
+                    "qubes-updates-relay", "relay-handler", "qwtng-netsetup", "powershell", "qubes-idd")
 _WU_MOD_RX = "|".join(re.escape(m) for m in WINUTILS_MODULES)
 
 FAMILY_BY_NAME = [
@@ -402,7 +403,6 @@ ACCT_LOGDIR_RULES = [
 ACCT_FIXED_RULES = [
     ("exception", "installer", r"c:\\qwt-improved-install\.log"),
     ("exception", "msi", r"c:\\qwt-(?:un)?install\.log"),
-    ("exception", "plain", r"c:\\programdata\\qubesidd-diag\.log"),
     # stays an "exception" (it writes at C:\, ADR item 6d) but in bind-dirs' family: same NtLog writer
     ("exception", "binddirs", r"c:\\relocate-dir-\d{8}-\d{6}\.log"),
     ("exception", "plain", r"c:\\qubes-win-idd-setup\.log"),
@@ -416,6 +416,8 @@ ACCT_FIXED_RULES = [
     ("oldpath", "blog", r"c:\\programdata\\qubes(?:pvnic|netsetup)\.log"),
     ("oldpath", "blog", r"q:\\qwtng-netsetup\.log"),
     ("oldpath", "blog", r"c:\\qwt-idd-(?:de)?activate\.log"),
+    # the display driver's hand-written append until it logged through windows-utils (qubes-idd-<d>.log)
+    ("oldpath", "plain", r"c:\\programdata\\qubesidd-diag\.log"),
     ("oldpath", "plain", r"c:\\users\\public\\documents\\qubes logs\\reboot-audit\.log"),
 ]
 _ACCT_LOGDIR = [(k, f, re.compile(rx, re.I)) for k, f, rx in ACCT_LOGDIR_RULES]
