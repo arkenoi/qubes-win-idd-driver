@@ -80,6 +80,18 @@ need_tools() {   # need_tools <cmd>=<package> ...
 # Guest text, made safe for a terminal: printable characters only, bounded lines.
 clean() { tr -cd '[:print:]\n' | cut -c1-300; }
 state() { qvm-ls --raw-data --fields state "$1" 2>/dev/null; }
+# The qube follows dom0's monitors (owner 2026-12-18 «honor dom0 display configuration», ADR-display 4.6): dom0 sends
+# its layout over qubes.SetMonitorLayout unless no-monitor-layout is true, and Qubes' Windows extension sets it true on
+# a Windows qube whose chain has no value. '' is false and is a value, so the extension leaves it alone. Set on the
+# template; its AppVMs read it through the template - a value of their own (set before this) is dropped so they do.
+layout_from_dom0() {   # layout_from_dom0 <template>
+    local tpl=$1 a
+    qvm-features "$tpl" no-monitor-layout '' || { say "WARNING: could not set no-monitor-layout on $tpl - it keeps one monitor"; return 0; }
+    for a in $(qvm-ls --raw-data --fields name,template 2>/dev/null | awk -F'|' -v t="$tpl" '$2 == t { print $1 }'); do
+        [ -n "$(qvm-features "$a" no-monitor-layout 2>/dev/null)" ] || continue
+        qvm-features --unset "$a" no-monitor-layout || say "WARNING: $a keeps its own no-monitor-layout - it keeps one monitor"
+    done
+}
 # The qube's os feature, read through its template as Qubes itself does: an AppVM carries none of its own (create sets
 # it on the qube it makes - the template), and a disposable's chain is two templates deep.
 qube_os() {
@@ -461,6 +473,7 @@ cmd_create() {
     # os=Windows: dom0 treats it as Windows. timezone=localtime: the clock holds dom0's local time from the FIRST boot.
     # vmexec=1: dom0's qvm-run commands go over qubes.VMExec, not a POSIX shell line cmd.exe cannot read.
     qvm-features "$vm" os Windows && qvm-features "$vm" timezone localtime && qvm-features "$vm" vmexec 1 || die "qvm-features"
+    layout_from_dom0 "$vm"
     if [ "$flavor" = core ]; then
         # Owner 2026-12-12: «regular tinycore is non-updateable and should be marked as such». skip-update=1: dom0's
         # qubes-vm-update and the updater GUI leave it out and it raises no "outdated" notice (qvm-features(1)).
@@ -877,6 +890,7 @@ cmd_upgrade() {   # the tools ISO as the qube's CD, install.cmd /auto started on
     holder_unloop "$cd"
     [ "$(state "$vm")" = Halted ] || die "the upgrade finished, but $vm did not shut down within 5 min - shut it down before using it"
     say "Qubes Windows Tools $want is installed in $vm ($(( (now - t0) / 60 )) min); $vm is shut down, and a template's AppVMs get it at their next start"
+    layout_from_dom0 "$vm"
     menu_defaults "$vm"
 }
 cmd_office_status() {
