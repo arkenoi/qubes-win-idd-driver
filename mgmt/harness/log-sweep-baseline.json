@@ -2334,6 +2334,17 @@
    "reason": "Jev: expected 0.83 on the corpus",
    "status": "expected"
   },
+  "agent|W|ObserveInputDesktop: QGADESKSTUCK on the secure desktop 'Winlogon' for N s, nothing shown until it goes away, PATH: LogonUI is up before this agent saw a shell (consent-window=N logonui-window=N PromptOnSecureDesktop=N autologon=armed for 'u": {
+   "family": "agent",
+   "jev": {
+    "choice": "expected",
+    "confidence": 0.65
+   },
+   "level": "W",
+   "max_per_boot": 1,
+   "reason": "the ProcessNewFrame entry below, re-homed by agent 52b9275 (2026-11-15) and never re-declared; first reached 2026-12-18 by supervision-gate on win11r-sup (build 4.3.52.1871): autologon armed, the input desktop went Winlogon -> Default 0.6 s after the 30 s mark",
+   "status": "expected"
+  },
   "agent|W|ProcessNewFrame: QGADESKSTUCK on the secure desktop 'Winlogon' for N s, nothing shown until it goes away, PATH: LogonUI is up before this agent saw a shell (consent.exe=N LogonUI.exe=N PromptOnSecureDesktop=N autologon=armed for 'user' c": {
    "family": "agent",
    "jev": {
