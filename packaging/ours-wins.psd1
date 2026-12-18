@@ -116,6 +116,16 @@
             Package = 'rpc/qubes-rpc/qubes.ResizeDisk'
         }
         @{
+            # qubes.SetMonitorLayout: dom0 sends its monitor layout; the handler stores it for the gui
+            # agent. Overlay channel only - not in the MSI's wxs (same as qubes.ResizeDisk).
+            Source  = 'guest/set-monitor-layout.ps1'
+            Package = 'rpc/qubes-rpc-services/set-monitor-layout.ps1'
+        }
+        @{
+            Source  = 'guest/qubes.SetMonitorLayout'
+            Package = 'rpc/qubes-rpc/qubes.SetMonitorLayout'
+        }
+        @{
             # ETW-proxy account provisioning (DESIGN-p3-classifier-impl.md sec 10.14):
             # Install-QwtImproved.ps1 stage 2 runs it from the payload root. Listed so CI
             # FAILS the moment make-setup.ps1 stops staging it - a provisioning script that

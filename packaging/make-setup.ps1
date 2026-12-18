@@ -228,6 +228,11 @@ $rpcScripts += 'VMExec.ps1'
 Copy-Item (Need (Join-Path $RepoRoot 'guest\resize-disk.ps1') 'qubes.ResizeDisk handler') $rpcSvcOut -Force
 Copy-Item (Need (Join-Path $RepoRoot 'guest\qubes.ResizeDisk') 'qubes.ResizeDisk service definition') $rpcDefOut -Force
 $rpcScripts += 'resize-disk.ps1'; $rpcDefs += 'qubes.ResizeDisk'
+# qubes.SetMonitorLayout (dom0's monitor layout, stored for the gui agent - owner 2026-12-18 "honor dom0
+# display configuration"): a NEW service, so it takes the same guest\ + overlay channel as qubes.ResizeDisk.
+Copy-Item (Need (Join-Path $RepoRoot 'guest\set-monitor-layout.ps1') 'qubes.SetMonitorLayout handler') $rpcSvcOut -Force
+Copy-Item (Need (Join-Path $RepoRoot 'guest\qubes.SetMonitorLayout') 'qubes.SetMonitorLayout service definition') $rpcDefOut -Force
+$rpcScripts += 'set-monitor-layout.ps1'; $rpcDefs += 'qubes.SetMonitorLayout'
 # Tripwires: "the sweep swept nothing" must fail HERE, not silently ship a stock guest. The
 # two actively maintained scripts must be in the take, and the counts must be plausible.
 # (>= 13 definitions, not 14: qubes.GetAppMenus / qubes.GetAppmenus differ only by letter case

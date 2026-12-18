@@ -875,6 +875,11 @@ that was designed for this: «drop this protocol extension and never revisit it�
    (a borderless window is not handed over; Mode 2 stays the only way to show one fullscreen); section 9's work-area
    tweak (`SPI_SETWORKAREA`, the clamp of a window still maximized in the guest). No dom0 feature, qrexec call,
    protocol message or dom0 script is added: `qubes.SetMonitorLayout` stays off for Windows qubes.
+   SUPERSEDED by the owner 2026-12-18 («also this fix makes zero sense», then «you should a) merge two settings b)
+   honor dom0 display configuration»): Windows qubes take dom0's layout through the STOCK `qubes.SetMonitorLayout`
+   (guest handler `set-monitor-layout.ps1`, the qube's `no-monitor-layout` feature false - upstream sets it True only
+   when unset), one IDD monitor per dom0 monitor (`docs/ADR-display.md` 4.6). No protocol message is added. Once
+   Windows maximizes on its own monitor, the hand-off in points 1-3 is removed.
 6. The work-area feed of 2026-08-01 is removed with this: the `MSG_WORKAREA` receiver, the dom0 watcher script that
    wrote qubesdb `/qubes-workarea`, the agent's watch thread on that key, and the boot-size clamp and the
    window-size snap fed by it. No shipped component ever wrote the key. The owner, 2026-12-17: «i told you to DROP
