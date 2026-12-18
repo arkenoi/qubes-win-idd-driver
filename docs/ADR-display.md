@@ -176,9 +176,13 @@ forever (GWeck's ~1 cm pointer offset and dead band).
    honor dom0 display configuration»: the driver arrives ONE MONITOR PER DOM0 MONITOR, as many as
    `REG_MULTI_SZ` `HKLM\SOFTWARE\QubesIDD\Monitors` lists (one entry each, in dom0's order, `WIDTH_MMxHEIGHT_MM`
    from `qubes.SetMonitorLayout`, `0x0` = undefined; at most 8; the agent its sole writer, as for `Modes`).
-   Connector i has serial i+1 (number and "QBS000n" string) and dom0's physical size, which dom0 already rounds
-   to a 96/150/200/300 DPI bucket for privacy - so Windows' scale follows dom0's real monitor, where the old
-   fixed 60x34 cm flipped a 5120x1440 guest to 150 % on 2026-08-07 because that size was invented. With the
+   Connector i has serial i+1 (number and "QBS000n" string). Its physical size is WITHHELD (`0x0`): dom0
+   rounds its DPI to a 96/150/200/300 bucket and sends the size computed from that, so the millimetres encode a
+   DPI, and Windows reads any size as a panel and picks its own scale from the diagonal - measured 2026-12-18 on
+   win11-mx: dom0's own 5120x1440 line (1354x381 mm, 96 DPI) ran the guest at 200 %, 3840x1440 at 1016 mm at
+   200 %, 2560x1440 at 677 mm at 100 %; the old fixed 60x34 cm flipped a 5120x1440 guest to 150 % on
+   2026-08-07 the same way. Following a HiDPI dom0's bucket needs Windows' scale set directly, not a size
+   (open, findings/issues.md 23). With the
    value absent the driver is exactly what it was: one monitor, serial "QBS0001", size undefined, 96 DPI - the
    identity every install already has. The monitors share one mode list (point 1); their positions are the
    session side's (`SetDisplayConfig`), since IddCx gives a driver none.
