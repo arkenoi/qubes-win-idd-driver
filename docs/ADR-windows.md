@@ -865,8 +865,9 @@ that was designed for this: «drop this protocol extension and never revisit it�
    `WINDOW_FLAG_FULLSCREEN`. gui-daemon turns that request into a window-manager maximize when fullscreen is not
    allowed for the qube, which is the default (`xside.c` `handle_window_flags`), so dom0's window manager fits the
    frame to the monitor the window is on, minus its panels.
-2. dom0's answering configure shows the window normal in the guest at dom0's size. The window is never left
-   maximized across the guest display, and until dom0 answers, its spanning geometry is not announced.
+2. dom0's answering configure shows the window normal in the guest and applies dom0's geometry, even when that
+   geometry equals the one the guest already holds (a fullscreen answer). Until dom0 answers, its spanning geometry
+   is not announced.
 3. A second maximize from inside the guest while dom0 holds it maximized asks dom0 to unmaximize it. The dom0 frame's
    own maximize and unmaximize work as before.
 4. Unchanged: section 17 (a window that opens maximized is shown normal first, and is never handed over; a window
@@ -878,7 +879,17 @@ that was designed for this: «drop this protocol extension and never revisit it�
    wrote qubesdb `/qubes-workarea`, the agent's watch thread on that key, and the boot-size clamp and the
    window-size snap fed by it. No shipped component ever wrote the key. The owner, 2026-12-17: «i told you to DROP
    THIS FUCKERY, NO FUCKING "WATCHERS"». Never rebuild it.
-5. If the qube has gui-daemon's `gui-allow-fullscreen` set, dom0 makes the window fullscreen on that monitor instead.
-   That is dom0's per-qube choice.
+5. If gui-daemon allows fullscreen for the qube - its `gui-allow-fullscreen` feature, or when the qube has none the
+   GuiVM's `gui-default-allow-fullscreen` - dom0 makes the window fullscreen on that monitor instead, with no title
+   bar - which a Windows maximize never is (title bar and taskbar stay). A qube with `service.gui-fullscreen` set
+   (Mode 2) needs fullscreen allowed, so the agent does not hand its maximizes over: they stay as before this section.
+   Owner 2026-12-18, after the fullscreen case was explained: «okay, implement the cheap fix and run acceptance» -
+   this section is kept, read as: dom0's answer is always applied, Mode 2 qubes are not handed over, and a Windows
+   qube that should maximize normally gets `gui-allow-fullscreen ''`. Rollback: revert the hand-off hunks of agent 78fca2f, keeping the
+   work-area removal. Per-monitor awareness is the full fix. Measured 2026-12-17 on one
+   5120x1440 monitor: allowed by the GuiVM default, (0,0) 5120x1440; the qube's feature set to '', (0,25) 5120x1415
+   under dom0's title bar.
+   Known limit: gui-daemon reports a maximize to the guest only when the guest asked for it, so after a maximize with
+   dom0's own title-bar button a maximize inside the guest asks again rather than toggling it off.
 
 Code: agent `gui-agent/main.c` `RequestDom0Maximize`; `vchan-handlers.c` `TakeDom0Maximize` and `HandleWindowFlags`.

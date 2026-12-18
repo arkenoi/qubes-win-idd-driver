@@ -170,11 +170,22 @@ except Exception:
 OWN = re.compile(r"\b(not (yet )?done|still owed|i still owe|owed, not|left to do|still to do|waits? behind|"
                  r"mine,? not|next,? i('ll| will)|i('ll| will) (do|start|run|build|fix|finish)\b[^.\n]{0,30}"
                  r"\b(next|later|after|tomorrow|in the morning))\b|\bnext\W{0,3}:", re.I)
+# A `!` COMMAND HANDED TO THE OWNER IS MY WORK unless it is a dom0/sudo/qrexec-policy act. Owner 2026-12-18, after a
+# night of `! curl` and `! sed` lines I labelled as the owner's to run while the permission rules allowed a plain curl:
+# «so, if i wasnt around you'd been stuck as you are stuck every fucking night?». The label was taken on my word; this
+# reads the command itself.
+for l in last.splitlines():
+    if re.match(r'\s*!\s+\S', l) and not re.search(r'\bsudo\b|\bqvm-|qubes-policy|qrexec-policy|/etc/qubes|\bdom0\b', l):
+        print('BANG ' + l.strip()[:160]); sys.exit(0)
 for l in last.splitlines():
     if OWN.search(l) and not re.search(r'OWNER-ONLY|WAITING-ON:', l):
         print(l.strip()[:160]); break
 PYOWN
 )
+        case "$_ownwork" in BANG\ *)
+            echo "BLOCKED by tools/hooks/ask-operator-gate.sh: this turn hands the owner a command to run: \"${_ownwork#BANG }\". It is not a dom0/sudo/qrexec-policy act, so it is yours: run it, or the form the permission rules allow (a night refusal names them), or another tool. Owner 2026-12-18: «if i wasnt around you'd been stuck»." >&2
+            exit 2 ;;
+        esac
         if [ -n "$_ownwork" ]; then
             echo "BLOCKED by tools/hooks/ask-operator-gate.sh: this turn ends on work you own, listed as not done: \"$_ownwork\". Owner 2026-12-15: a blocker I own is never an external blocker - do it now. If that line truly cannot be done by you now, mark it on that line: OWNER-ONLY (a dom0/sudo/policy act or a secret only the owner holds - never a decision) or WAITING-ON:<task id> (a running job you then wait on with Monitor)." >&2
             exit 2
