@@ -58,7 +58,7 @@ Latched once at Init. A working component that stops is a failure, not a capabil
 
 ## Fullscreen modes (never conflate)
 - Mode 1 (boot/logon/shutdown): unconditionally off.
-- Mode 2 (borderless app): only with service.gui-fullscreen 1.
+- Mode 2 (borderless app): dom0's gui-allow-fullscreen decides (fullscreen, else a dom0 maximize). service.gui-fullscreen is retired (owner 2026-12-18 «merge two settings»). Test subjects carry gui-allow-fullscreen ''.
 
 ## Toasts
 - **Stacked toasts are NORMAL and REQUIRED.** Owner 2026-11-24: «stacking toasts is NORMAL and REQUIRED and should not

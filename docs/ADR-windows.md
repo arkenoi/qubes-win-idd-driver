@@ -62,7 +62,7 @@ flowchart TD
 |---|---|---|---|
 | 1 | The boot, logon and shutdown screen is never shown to dom0 (Mode 1) | ACCEPTED (owner), unconditional | 2026-08-28 |
 | 2 | A borderless true-fullscreen app window is shown only when dom0 opts in (Mode 2) | ACCEPTED (owner) | 2026-08-28 |
-| 3 | ONE control: `service.gui-fullscreen`, and the README table is its specification | ACCEPTED (owner) | 2026-09-01 |
+| 3 | ONE control: `service.gui-fullscreen`, and the README table is its specification - AMENDED: the one control is dom0's `gui-allow-fullscreen` | ACCEPTED (owner), amended 2026-12-18 | 2026-09-01 |
 | 4 | The secure desktop is handled by mode; the safety criterion is geometry, not desktop identity | ACCEPTED (owner) | 2026-08-28 |
 | 5 | The non-seamless desktop is one bounded window the guest can never grow to the host | ACCEPTED (owner) | 2026-08-27 |
 | 6 | Chrome fragments are not windows; dom0's bordering is never weakened | ACCEPTED (owner) | 2026-08-26 |
@@ -140,6 +140,14 @@ own display; whether a qube may paint that is dom0's choice, per qube, never the
 discriminators and SG3 maps a windowed fullscreen 6/6. The feature-ON arms are owner-attended and still owed
 (PASS-UNPROVEN per SG11, `docs/ACCEPTANCE-4.3.16.md`).
 
+**AMENDED by the owner 2026-12-18** («you should a) merge two settings»; on the two switches: «THE USER DOES
+NOT GIVE A FUCK»). The guest-side switch is retired (agent 3ee5698): the borderless screen-sized window maps
+like any window, its map carries `WINDOW_FLAG_FULLSCREEN`, and dom0's own per-qube `gui-allow-fullscreen`
+decides - fullscreen where it allows, otherwise gui-daemon's window-manager maximize on the window's monitor. The
+"Why" holds unchanged: the choice is dom0's, per qube - now through the one setting dom0 already has. §1 is
+unaffected. The SG2 cell is removed with the gate it measured; test subjects carry `gui-allow-fullscreen ''`
+(quick-upgrade.sh, clone-guest.sh), which reads False per qube, so a subject's window is maximized, never fullscreen.
+
 ## 3. ONE control: `service.gui-fullscreen`, and the README table is its specification
 
 **Status:** ACCEPTED (owner: "do not complicate the controls").
@@ -148,6 +156,10 @@ discriminators and SG3 maps a windowed fullscreen 6/6. The feature-ON arms are o
 README's feature table is its specification: when behaviour and README disagree, the README wins and the code
 changes. No knobs, modes or behaviours are invented around it. Since 4.3.33 the feature governs ONLY Mode 2:
 dom0's `qubes.SetGuiMode` (the whole desktop in one window, §5) is honoured on any guest, feature or not.
+
+**AMENDED by the owner 2026-12-18** («you should a) merge two settings»): the ONE control is dom0's own
+`gui-allow-fullscreen` (the qube's, else the GuiVM's `gui-default-allow-fullscreen`), not `service.gui-fullscreen`,
+which is retired and ignored (§2's amendment). The README table remains the specification.
 
 **History.** A split flag `service.gui-windowed-desktop` was written (agent 0fc00ca) and reverted in full
 15 minutes later (6e6329a); it never shipped. The harness never sets `service.gui-fullscreen` on any guest and

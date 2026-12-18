@@ -497,6 +497,11 @@ app = qubesadmin.Qubes(); src = app.domains[sys.argv[1]]; dst = app.domains[sys.
 for f in ('gui', 'qrexec', 'stubdom-qrexec', 'vmexec', 'audio-model', 'no-monitor-layout', 'rpc-clipboard', 'gui-emulated'):
     if f in src.features:
         dst.features[f] = src.features[f]
+# NO FULLSCREEN ON A TEST SUBJECT. dom0's gui-allow-fullscreen is the one fullscreen setting since the guest's
+# service.gui-fullscreen was retired (owner 2026-12-18 "merge two settings"): a borderless screen-sized window now
+# asks dom0, and the owner's GuiVM default allows it. '' reads as False per qube (qvm_start_daemon bool()), so dom0
+# turns the request into a maximize and the owner's screen is never taken over by a subject.
+dst.features['gui-allow-fullscreen'] = ''
 PY
 for p in memory:8192 maxmem:8192 vcpus:4 qrexec_timeout:600; do qvm-prefs "$SUBJECT" "${p%%:*}" "${p##*:}"; done
 # default_user always has a value (Qubes defaults it to 'user'), so an EMPTY read is a failed call, not "no user" - missing data fails.

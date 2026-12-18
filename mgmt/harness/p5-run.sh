@@ -468,7 +468,9 @@ run_cell(){
 
 # ---------------------------------------------------------------- P5-4: must NOT map
 run_cell SG4 overrideredirect nomap 'unconditionally denied, feature or not'
-run_cell SG2 borderless       nomap 'hidden (set service.gui-fullscreen to allow)'
+# SG2 (borderless fullscreen hidden) is gone with the guest gate it measured: service.gui-fullscreen was retired
+# 2026-12-18 (owner: "merge two settings") and a borderless screen-sized window now maps and asks dom0, whose
+# gui-allow-fullscreen decides. Subjects carry it '' (quick-upgrade.sh), so dom0 maximizes instead.
 
 # ---------------------------------------------------------------- P5-5: must map
 run_cell SG3 captioned        map   'not-used'

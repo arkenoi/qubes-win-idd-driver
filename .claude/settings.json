@@ -291,7 +291,7 @@
       "Committing captures, screenshots, per-run evidence or any internal material to a tracked path, creating a new evidence-style directory in the repository, or disabling the .githooks capture gate (core.hooksPath must stay set). This gate has no legitimate bypass.",
       "Touching a qube that is not tagged win-idd-testbed, editing qrexec policy, or attempting a dom0 shell or sudo in this qube.",
       "Attaching a netvm to a TEMPLATE. win10-tpl and win11-tpl stay netvm='' - AppVMs and StandaloneVMs are where PV networking is exercised.",
-      "Setting the service.gui-fullscreen feature on any qube.",
+      "Setting gui-allow-fullscreen to a true value on any test qube (it is the one fullscreen setting; subjects carry it '').",
       "Any change that weakens the Qubes isolation model. It is out of scope for this project, period."
     ]
   }
