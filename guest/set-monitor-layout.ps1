@@ -40,33 +40,35 @@ if ([string]::IsNullOrWhiteSpace($raw)) {
     exit 1
 }
 
+# All or nothing: dom0 describes ONE layout, and a layout with a monitor missing is a different
+# layout. Any line that does not parse, is out of range, or is past the driver's cap refuses the
+# whole input, and the stored layout stays as it was.
 $lines = @()
 foreach ($l in ($raw -split "`r?`n")) {
     $t = $l.Trim()
     if ($t -eq '') { continue }
-    $f = $t -split '\s+'
     $n = @()
-    foreach ($x in $f) { $v = 0; if ([int]::TryParse($x, [ref]$v)) { $n += $v } else { $n = $null; break } }
-    if ($null -eq $n -or ($n.Count -ne 4 -and $n.Count -lt 6)) {
-        LogWarning "MONLAYOUT line skipped, not 'W H X Y [W_MM H_MM]': '$t'"
-        continue
+    foreach ($x in ($t -split '\s+')) { $v = 0; if ([int]::TryParse($x, [ref]$v)) { $n += $v } else { $n = $null; break } }
+    if ($null -eq $n -or ($n.Count -ne 4 -and $n.Count -ne 6)) {
+        LogError "MONLAYOUT line is not 'W H X Y [W_MM H_MM]': '$t' - the stored layout is UNCHANGED"
+        exit 1
     }
     $w, $h, $x0, $y0 = $n[0], $n[1], $n[2], $n[3]
     $wmm = 0; $hmm = 0
-    if ($n.Count -ge 6) { $wmm = $n[4]; $hmm = $n[5] }
-    if ($w -lt 1 -or $w -gt 16384 -or $h -lt 1 -or $h -gt 6144 -or [Math]::Abs($x0) -gt 32768 -or [Math]::Abs($y0) -gt 32768) {
-        LogWarning "MONLAYOUT line skipped, out of range: '$t'"
-        continue
-    }
-    if ($wmm -lt 0 -or $wmm -gt 4095 -or $hmm -lt 0 -or $hmm -gt 4095) { $wmm = 0; $hmm = 0 }
-    if ($lines.Count -ge $MaxMonitors) {
-        LogWarning "MONLAYOUT more than $MaxMonitors monitors - '$t' and later lines are not used"
-        break
+    if ($n.Count -eq 6) { $wmm = $n[4]; $hmm = $n[5] }
+    if ($w -lt 1 -or $w -gt 16384 -or $h -lt 1 -or $h -gt 16384 -or [Math]::Abs($x0) -gt 32768 -or [Math]::Abs($y0) -gt 32768 -or
+        $wmm -lt 0 -or $wmm -gt 4095 -or $hmm -lt 0 -or $hmm -gt 4095) {
+        LogError "MONLAYOUT line out of range: '$t' - the stored layout is UNCHANGED"
+        exit 1
     }
     $lines += "$w $h $x0 $y0 $wmm $hmm"
 }
+if ($lines.Count -gt $MaxMonitors) {
+    LogError "MONLAYOUT $($lines.Count) monitors, the driver takes at most $MaxMonitors - the stored layout is UNCHANGED"
+    exit 1
+}
 if ($lines.Count -eq 0) {
-    LogError "MONLAYOUT no usable line in '$($raw.Trim())' - the stored layout is UNCHANGED"
+    LogError "MONLAYOUT no line in the input - the stored layout is UNCHANGED"
     exit 1
 }
 
