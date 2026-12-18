@@ -339,25 +339,73 @@ static IDDCX_TARGET_MODE CreateIddCxTargetMode(DWORD Width, DWORD Height, DWORD 
 static WDFDEVICE g_QubesDiagDevice = nullptr;
 static volatile LONG g_QubesDiagSeq = 0;
 
-// windows-utils.dll's log (winutils/include/log.h): LogInit and _LogFormat, resolved once.
-#define QUBES_LOG_LEVEL_INFO 3   // log.h LOG_LEVEL_INFO
-typedef void (*QubesLogInitFn)(const WCHAR* logDir, const WCHAR* logName);
-typedef void (*QubesLogFormatFn)(int level, BOOL raw, const char* functionName, const WCHAR* format, ...);
+// THE DRIVER'S LOG: the framework's ONE directory, the framework's line. This runs inside WUDFHost.exe,
+// a Windows process we are a guest in, so the library may not STAY there - measured 2026-12-18 on
+// build 4.3.52.1894 (cef8b7df, which logged through LogInit/_LogFormat and kept windows-utils.dll
+// loaded): win10-reinstall's MSI logged "RESTART MANAGER: Failed to shut down all applications in the
+// service's session. Error: 351", Restart Manager event 10010 named WUDFHost.exe, and the DLL was left
+// for the next reboot to replace; and every _LogFormat call runs ErrRegisterUEF, which replaces the
+// WHOLE host's top-level exception filter with ours (winutils/src/error.c). So the driver is a writer
+// that does not log through LogInit, which log.h documents LogGetDirectory for and core-agent's
+// log.ps1 already is: it asks windows-utils.dll for the directory ONCE, frees the library at once,
+// and appends `[yyyyMMdd.HHmmss.fff-PID:TID-L] QubesDiag: ...` lines (log.c's PREFIX_FORMAT, UTF-8,
+// LF, BOM from whoever creates the file, one WriteFile per line) to <dir>\qubes-idd-<yyyyMMdd>.log,
+// the date taken once as LogInit does. The directory note, when a step fell through, goes first as
+// log.c's QWTLOGDIRFALLBACK line. No library, no directory: the line is dropped - no second sink.
+typedef DWORD (*QubesLogGetDirectoryFn)(const WCHAR* logName, WCHAR* dir, DWORD cchDir, WCHAR* note, DWORD cchNote);
 static INIT_ONCE g_QubesDiagLogOnce = INIT_ONCE_STATIC_INIT;
-static QubesLogFormatFn g_QubesDiagLogFormat = nullptr;
+static WCHAR g_QubesDiagLogPath[1024];          // empty: there is no log
+static WCHAR g_QubesDiagLogNote[1024];          // log.h LOG_DIR_NOTE_MAX
+static volatile LONG g_QubesDiagNoteDone = 0;
 
 static BOOL CALLBACK QubesDiagLogInitOnce(PINIT_ONCE, PVOID, PVOID*)
 {
+    g_QubesDiagLogPath[0] = L'\0';
+    g_QubesDiagLogNote[0] = L'\0';
     HMODULE lib = LoadLibraryExW(L"windows-utils.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
     if (lib == nullptr)
         return TRUE;
-    QubesLogInitFn init = (QubesLogInitFn)(void*)GetProcAddress(lib, "LogInit");
-    QubesLogFormatFn format = (QubesLogFormatFn)(void*)GetProcAddress(lib, "_LogFormat");
-    if (init == nullptr || format == nullptr)
+    QubesLogGetDirectoryFn getDir = (QubesLogGetDirectoryFn)(void*)GetProcAddress(lib, "LogGetDirectory");
+    WCHAR dir[ARRAYSIZE(g_QubesDiagLogPath)];
+    DWORD rc = getDir ? getDir(L"qubes-idd", dir, ARRAYSIZE(dir), g_QubesDiagLogNote, ARRAYSIZE(g_QubesDiagLogNote))
+                      : ERROR_PROC_NOT_FOUND;
+    FreeLibrary(lib);                           // never kept loaded - see above
+    if (rc != ERROR_SUCCESS)
         return TRUE;
-    init(nullptr, L"qubes-idd");    // NULL: the registry LogDir for this module, by the one rule
-    g_QubesDiagLogFormat = format;
+    SYSTEMTIME st;
+    GetLocalTime(&st);
+    if (_snwprintf_s(g_QubesDiagLogPath, ARRAYSIZE(g_QubesDiagLogPath), _TRUNCATE, L"%s\\qubes-idd-%04u%02u%02u.log",
+            dir, st.wYear, st.wMonth, st.wDay) < 0)
+        g_QubesDiagLogPath[0] = L'\0';          // a truncated path names some other file
     return TRUE;
+}
+
+static void QubesDiagWriteLine(WCHAR level, PCWSTR text)
+{
+    if (g_QubesDiagLogPath[0] == L'\0')
+        return;
+    SYSTEMTIME st;
+    GetLocalTime(&st);
+    WCHAR line[700];
+    int n = _snwprintf_s(line, ARRAYSIZE(line), _TRUNCATE, L"[%04u%02u%02u.%02u%02u%02u.%03u-%lu:%lu-%c] QubesDiag: %s",
+        st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond, st.wMilliseconds,
+        GetCurrentProcessId(), GetCurrentThreadId(), level, text);
+    if (n < 0)
+        n = (int)wcsnlen_s(line, ARRAYSIZE(line));  // truncated: still one whole line
+    char utf8[2200];
+    int cb = WideCharToMultiByte(CP_UTF8, 0, line, n, utf8, (int)sizeof(utf8) - 1, nullptr, nullptr);
+    if (cb <= 0)
+        return;
+    utf8[cb++] = '\n';
+    HANDLE f = CreateFileW(g_QubesDiagLogPath, FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
+        OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (f == INVALID_HANDLE_VALUE)
+        return;
+    DWORD written = 0;
+    if (GetLastError() != ERROR_ALREADY_EXISTS)  // we created it: the BOM is ours to write
+        WriteFile(f, "\xEF\xBB\xBF", 3, &written, nullptr);
+    WriteFile(f, utf8, (DWORD)cb, &written, nullptr);
+    CloseHandle(f);
 }
 
 static void QubesDiag(PCWSTR Name, PCWSTR Format, ...)
@@ -372,18 +420,21 @@ static void QubesDiag(PCWSTR Name, PCWSTR Format, ...)
     va_end(ap);
 
     // Registry channels failed silently twice (device key, then driver key - the UMDF host
-    // account gets neither with KEY_SET_VALUE on this OS). The lines go through the log every
-    // Qubes Tools component writes through: windows-utils.dll (System32, installed by the MSI;
-    // our winutils/src/log.c), which picks the ONE log directory (docs/ADR-logging.md 1) and
-    // writes `<module>-<yyyyMMdd>.log` in the shared line shape. Loaded at run time, as
-    // tools/qubesdb-read loads qubesdb-client.dll, because the driver package does not link it;
-    // when the library is absent the line is dropped - there is no second sink.
-    // It replaced a hand-written append to C:\ProgramData\QubesIDD-diag.log (findings/issues.md
-    // IDDDIAGLOGONC; owner 2026-11-28 «we never log to system volume»).
+    // account gets neither with KEY_SET_VALUE on this OS). The lines go to the ONE log directory,
+    // asked of windows-utils.dll (QubesDiagLogInitOnce above). They replaced a hand-written append
+    // to C:\ProgramData\QubesIDD-diag.log (owner 2026-11-28 «we never log to system volume»;
+    // 2026-12-18 «every component should write logs using standard framework»).
     LONG seq = InterlockedIncrement(&g_QubesDiagSeq);
     InitOnceExecuteOnce(&g_QubesDiagLogOnce, QubesDiagLogInitOnce, nullptr, nullptr);
-    if (g_QubesDiagLogFormat != nullptr)
-        g_QubesDiagLogFormat(QUBES_LOG_LEVEL_INFO, FALSE, "QubesDiag", L"%ld %s %s", seq, Name, buf);
+    if (g_QubesDiagLogNote[0] != L'\0' && InterlockedExchange(&g_QubesDiagNoteDone, 1) == 0)
+    {
+        WCHAR note[ARRAYSIZE(g_QubesDiagLogNote) + 32];
+        _snwprintf_s(note, ARRAYSIZE(note), _TRUNCATE, L"QWTLOGDIRFALLBACK %s", g_QubesDiagLogNote);
+        QubesDiagWriteLine(L'W', note);
+    }
+    WCHAR text[600];
+    _snwprintf_s(text, ARRAYSIZE(text), _TRUNCATE, L"%ld %s %s", seq, Name, buf);
+    QubesDiagWriteLine(L'I', text);
 }
 
 static std::vector<IDDCX_MONITOR_MODE> BuildQubesMonitorModes(IDDCX_MONITOR_MODE_ORIGIN Origin)
