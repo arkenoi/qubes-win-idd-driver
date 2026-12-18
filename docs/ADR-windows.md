@@ -890,7 +890,7 @@ that was designed for this: «drop this protocol extension and never revisit it�
    SUPERSEDED by the owner 2026-12-18 («also this fix makes zero sense», then «you should a) merge two settings b)
    honor dom0 display configuration»): Windows qubes take dom0's layout through the STOCK `qubes.SetMonitorLayout`
    (guest handler `set-monitor-layout.ps1`, the qube's `no-monitor-layout` feature false - upstream sets it True only
-   when unset), one IDD monitor per dom0 monitor (`docs/ADR-display.md` 4.6). No protocol message is added. Once
+   when unset), one IDD monitor per dom0 monitor (`docs/ADR-display.md` point 6). No protocol message is added. Once
    Windows maximizes on its own monitor, the hand-off in points 1-3 is removed.
 6. The work-area feed of 2026-08-01 is removed with this: the `MSG_WORKAREA` receiver, the dom0 watcher script that
    wrote qubesdb `/qubes-workarea`, the agent's watch thread on that key, and the boot-size clamp and the

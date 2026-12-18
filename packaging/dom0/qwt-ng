@@ -80,7 +80,7 @@ need_tools() {   # need_tools <cmd>=<package> ...
 # Guest text, made safe for a terminal: printable characters only, bounded lines.
 clean() { tr -cd '[:print:]\n' | cut -c1-300; }
 state() { qvm-ls --raw-data --fields state "$1" 2>/dev/null; }
-# The qube follows dom0's monitors (owner 2026-12-18 «honor dom0 display configuration», ADR-display 4.6): dom0 sends
+# The qube follows dom0's monitors (owner 2026-12-18 «honor dom0 display configuration», ADR-display point 6): dom0 sends
 # its layout over qubes.SetMonitorLayout unless no-monitor-layout is true, and Qubes' Windows extension sets it true on
 # a Windows qube whose chain has no value. '' is false and is a value, so the extension leaves it alone. Set on the
 # template; its AppVMs read it through the template - a value of their own (set before this) is dropped so they do.
