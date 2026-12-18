@@ -72,7 +72,12 @@ if ($lines.Count -eq 0) {
     exit 1
 }
 
-New-Item -Path 'HKLM:\SOFTWARE\QubesIDD' -Force -ErrorAction SilentlyContinue | Out-Null
+# Create the key only when it is missing: New-Item -Force on an EXISTING key recreates it empty, which deleted the
+# driver's Modes and the agent's Monitors on every call - measured 2026-12-18 on win11-mx (the agent's read of
+# Monitors returned ERROR_FILE_NOT_FOUND after each layout event, and it reloaded the driver for an unchanged list).
+if (-not (Test-Path -LiteralPath 'HKLM:\SOFTWARE\QubesIDD')) {
+    New-Item -Path 'HKLM:\SOFTWARE\QubesIDD' -ErrorAction SilentlyContinue | Out-Null
+}
 New-ItemProperty -Path 'HKLM:\SOFTWARE\QubesIDD' -Name 'Layout' -PropertyType MultiString -Value $lines -Force | Out-Null
 LogInfo "MONLAYOUT stored $($lines.Count) monitor(s): $($lines -join '; ')"
 
