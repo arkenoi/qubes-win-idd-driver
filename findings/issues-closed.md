@@ -764,3 +764,4 @@ Both retired with the post-mortem axis itself (closed earlier today). The decode
   killed, log drains D 9 ms, F (+6 s) 0 ms, G (+21 s) 0 ms - on 4.3.49.1717 F and G timed out at 10060 and 10085 ms - and
   20/20 raw pipe opens ok from +21 s to +59 s; the SCM restarted QdbDaemon (pid 3768 -> 5304). Probes and outputs:
   /home/user/qwt-accept/monitor-1207.
+- IDDDIAGLOGONC: (P3) CLOSED 2026-12-18, fixed in cef8b7df (owner «every component should write logs using standard framework»): the display driver logs through windows-utils.dll as `qubes-idd-<d>.log`. Measured on win11-mx, package run 50381670666 (4.3.52.1894), quick-upgrade 12/12 rc=0: `qubes-idd-20261218.log` in the log volume, 26 lines from `QubesDiag: 1 DiagDeviceAdd` (session 0, no line lost before the volume came up); `C:\ProgramData\QubesIDD-diag.log` last written 20:38:55Z, before that boot (20:46:17Z) - the predecessor's.

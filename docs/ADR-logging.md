@@ -70,7 +70,7 @@ outside"*. The bullet that sat under "Not done" since 2026-10-07 is this decisio
    a clean install's first lines precede the directory, and is mirrored into it from the line it
    exists (b47325e5); msiexec's verbose logs stay `C:\qwt-install.log` / `C:\qwt-uninstall.log`
    (Jev `msi_to_logdir` **0.30**). (b) RETIRED 2026-12-18: the display driver's
-   `C:\ProgramData\QubesIDD-diag.log` moved into the directory (item 4). (c) State and
+   `C:\ProgramData\QubesIDD-diag.log` moved into the directory (item 4; measured 2026-12-18, findings/issues-closed.md IDDDIAGLOGONC). (c) State and
    instrument records are not logs: `update-status.json`, `update-refusal.json`, `notify-errors\`,
    the PV NIC marker files, the installer's stage flag `C:\qwt-improved-stage1.json`,
    `reboot-dialog-watch.jsonl`.
@@ -391,8 +391,6 @@ which is not a contradiction of `LOGVOL_BIND=0` above: the bind is its subject, 
 * Nothing has run on a guest: every file-count claim is a prediction until then.
 * No concurrent-append test on local NTFS — atomicity rests on the documented `FILE_APPEND_DATA`
   contract, not on a measurement of ours.
-* The display driver's move (item 4, 2026-12-18) is unmeasured until a guest shows `qubes-idd-<d>.log` in
-  the directory and no new line in the old C: file.
 * Within one day a module's file has no size bound, only the age-based purge. Total bytes logged are
   unchanged; the maximum size of one file is what grew.
 
