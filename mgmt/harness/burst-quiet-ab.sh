@@ -109,7 +109,7 @@ QTO=6000   # the rig's standard; a park carries 60, and dom0 may kill a guest wh
 # came back with netvm=fw-net (the first soak run) and maxmem=4000 instead of 8192 (both runs). Everything that
 # decides how dom0 starts and treats the guest is pinned here instead.
 PINNED_PREFS='memory maxmem vcpus netvm'
-PINNED_FEATURES='os gui qrexec stubdom-qrexec audio-model timezone no-monitor-layout rpc-clipboard gui-emulated'
+PINNED_FEATURES='os gui qrexec stubdom-qrexec audio-model timezone no-monitor-layout rpc-clipboard gui-emulated gui-allow-fullscreen'
 snapshot_subject(){ # $1=vm $2=snapshot file
   local p f
   : > "$2"

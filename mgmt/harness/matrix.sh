@@ -1537,6 +1537,7 @@ ensure_churn_target(){ # $1=vm [$2=source golden] - create the disposable churn 
     || { no "could not create churn target $vm"; return 1; }
   qvm-tags "$vm" add win-idd-testbed || { no "could not tag churn target $vm"; return 1; }
   qvm-features "$vm" os Windows
+  qvm-features "$vm" gui-allow-fullscreen ''   # no fullscreen on a test qube: dom0's setting is the only one (2026-12-18)
   # timezone: without it the RTC holds TRUE UTC while Windows reads it as LOCAL, so a
   # non-UTC guest computes a UTC behind real UTC by its own offset and CI-minted driver
   # catalogs come out not-yet-valid (0x800B0101, a 25-minute silent drvinst hang,
@@ -2981,6 +2982,7 @@ cell_appvm(){ # $1=unused $2=tpl $3=tag $4=appvm $5=churn-subject (source of the
   qvm-tags "$app" add win-idd-testbed \
     || { no "$3-appvm: could not TAG $app win-idd-testbed - dom0 policy will refuse every call to it; not proceeding"; return; }
   qvm-features "$app" os Windows >/dev/null 2>&1
+  qvm-features "$app" gui-allow-fullscreen '' >/dev/null 2>&1   # no fullscreen on a test qube (2026-12-18)
   qvm-features "$app" timezone localtime >/dev/null 2>&1 || true   # same reason as the create path above
   # THE TEMPLATE'S qemu-extra-args REACH THIS AppVM, ITS DEVICES DO NOT: a template carrying the log stick's arguments
   # (/dev/xvdj) makes every AppVM made from it fail at domain creation ("libxenlight failed to create new domain") -

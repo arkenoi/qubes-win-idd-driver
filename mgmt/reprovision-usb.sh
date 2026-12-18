@@ -79,6 +79,7 @@ qvm-volume extend "$VM:root" "${ROOT_GIB:-80}GiB"
 # typically enough").
 qvm-volume extend "$VM:private" 20GiB || { log "FAIL: could not extend $VM:private"; exit 1; }
 qvm-features "$VM" os Windows
+qvm-features "$VM" gui-allow-fullscreen ''   # no fullscreen on a test qube: dom0's setting is the only one (2026-12-18)
 # AND `timezone=localtime` BEFORE THE GUEST EVER BOOTS. Xen reads this at DOMAIN CREATION and puts
 # dom0's LOCAL time on the emulated clock; absent, it defaults to true UTC. dom0 sets it by itself
 # for any Windows qube, but only once the GUEST has reported os+qrexec - which cannot happen before
