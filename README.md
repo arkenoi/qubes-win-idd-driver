@@ -160,8 +160,9 @@ plus the first download. `--office` adds Office LTSC 2024, `--nodefender` (only 
 Defender off, and `qwt-ng --help` lists every option. dom0's Qubes Update tool updates the template like any other;
 it needs no netvm. dom0 needs about 8 GiB free for the downloaded serviceable core. A serviceable-core
 template has been made from dom0 end to end by hand on an earlier 4.3.50 candidate (1838). On 4.3.51, create
-finished from Microsoft's Windows 10 and Windows 11 ISOs given with `--iso`; this default download path was not
-run on 4.3.51.
+finished from Microsoft's Windows 10 and Windows 11 ISOs given with `--iso`. On 4.3.52, create's install-boot hold
+was measured on development builds 1861 and 1867; create itself was not run on the release build (1901), and this
+default download path has not been run since 1838.
 
 **2. Put a browser into the template.** The template needs no netvm: like a Linux template, it downloads through
 the updates proxy, and Qubes Windows Tools lets winget through it.
@@ -600,8 +601,9 @@ Stock Windows Tools ships **no display driver**. The guest runs on the emulated 
 Adapter, whose mode list is fixed — so an arbitrary size like 2566x1022 is simply never
 offered, and matching the guest resolution to a dom0 window is unreachable by construction.
 
-This package installs and **activates the Qubes IddCx display driver by default** — an IddCx
-monitor becomes the guest's **sole active output** and the emulated VGA is disabled, so the
+This package installs and **activates the Qubes IddCx display driver by default** — its IddCx
+monitors become the guest's **only active outputs**, one per dom0 monitor in dom0's layout (from
+4.3.52), and the emulated VGA is disabled, so the
 guest resolution follows the dom0 window with no fixed-mode snapping. (If activation ever
 fails the install still completes so the guest is usable, and the failure is flagged loudly in
 the install log for retry.)
@@ -625,9 +627,10 @@ Two things are worth knowing about how it behaves, because they are not obvious:
   happens to perform an apply on its own; Windows 10 does not. The driver itself has no
   OS-build branch. An earlier build of this package shipped without that apply, so `/idd`
   worked on 11 and silently did nothing on 10.)
-- Every other display is **detached**, not merely deprioritised. An additional active display
-  enlarges the desktop bounding box the agent maps as the screen, which lets Windows place
-  windows in a region dom0 never sees and breaks seamless coordinates.
+- Every display that is not a Qubes IDD monitor is **detached**, not merely deprioritised. An
+  additional active display enlarges the desktop bounding box the agent maps as the screen, which
+  lets Windows place windows in a region dom0 never sees and breaks seamless coordinates. The IDD
+  monitors themselves sit exactly where dom0's monitors are, so that box is dom0's screen.
 
 ---
 
