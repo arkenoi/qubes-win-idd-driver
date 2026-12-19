@@ -1776,12 +1776,6 @@
    "reason": "L9 :252 the watch thread could not start. NEVER OBSERVED, AND DELIBERATELY NOT SILENCED. agent gui-agent/kbdlayout.c (40d5e74, 0fddba5; dom0 keyboard-layout following, new in 4.3.50.1767): pre-accounted after the census refused cell 2 of run 49189255667 at minute 0. Jev per line: unsettled led 0.64-0.67 at confidence 0.52-0.56, UNDER THE FLOOR - not a Jev verdict; unsettled chosen because it silences nothing."
   },
   {
-   "regex": "^agent\\|W\\|[^|]*IDD solo: no Qubes IDD source has display modes yet \\(monitor not arrived\\)",
-   "status": "unsettled",
-   "max_per_boot": null,
-   "reason": "L01 :334 WARNING, agent gui-agent/resolution.c (7716c6ba..47c7777; one IDD monitor per dom0 monitor from qubes.SetMonitorLayout, new in 4.3.52.1892): NEVER OBSERVED (0 of the 26 agent logs of the 2026-12-18 layout runs), AND DELIBERATELY NOT SILENCED. Pre-accounted after the census refused cell 2 of run 50381670666 at minute 0; Jev per line unsettled 0.72-0.76 (confidence 0.58-0.64)."
-  },
-  {
    "regex": "^agent\\|W\\|[^|]*MONLAYOUT stored line '.*' unusable",
    "status": "unsettled",
    "max_per_boot": null,
