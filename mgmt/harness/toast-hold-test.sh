@@ -167,9 +167,13 @@ b64(){ printf '%s' "$1" | base64 -w0; }
 
 # ---- 0. the package: a green release-package run -> ISO (installed) + setup tree (MANIFEST, reference hash) ------
 log "=== toast-hold acceptance: run=$RID os=$OS subject=$VM out=$OUT runid=$RUNID ==="
-WF=$(gh run view "$RID" --json workflowName --jq .workflowName 2>/dev/null)
-CONCL=$(gh run view "$RID" --json conclusion --jq .conclusion 2>/dev/null)
-HEAD=$(gh run view "$RID" --json headSha --jq .headSha 2>/dev/null)
+# ONE call, its error KEPT: three calls with stderr dropped read an empty workflow name on 2026-12-19 (run 50436862808,
+# build 4.3.52.1901) and the suite REFUSED the package as "workflow 'unreadable'" - a gh failure is this suite not
+# measuring, never a statement about the package.
+RUNINFO=$(gh run view "$RID" --json workflowName,conclusion,headSha \
+  --jq '.workflowName + "\t" + .conclusion + "\t" + .headSha' 2>"$OUT/gh-run-view.err") \
+  || finish 1 "INSTRUMENT: gh run view $RID failed: $(tr '\n' ' ' < "$OUT/gh-run-view.err" | cut -c1-200)"
+IFS=$'\t' read -r WF CONCL HEAD <<< "$RUNINFO"
 log "run $RID: workflow='$WF' conclusion='$CONCL' head=${HEAD:0:12}"
 case "$WF" in *release-package*) ;; *) finish 1 "REFUSED: run $RID is workflow '${WF:-unreadable}', not release-package (only that workflow builds the installable ISO)";; esac
 [ "$CONCL" = success ] || finish 1 "REFUSED: run $RID concluded '${CONCL:-unknown}' - a package from a non-green run is not under test"
