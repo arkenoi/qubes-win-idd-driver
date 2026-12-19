@@ -196,7 +196,7 @@ set_gate_checked(){  # <hex-or-0> <context> <check-column>
 }
 
 # P5 takes the same per-VM lock; QWT_VMLOCK_HELD is already exported, so it passes through.
-p5(){  # <tag> -> "SG4=<v> SG2=<v> SG3=<v> SG9=<v>" | NORESULT | PRECONDITION
+p5(){  # <tag> -> "SG4=<v> SG3=<v> SG9=<v>" | NORESULT | PRECONDITION
   rm -rf "$OUT/$1"
   local prc=0
   bash "$P5_RUNNER" "$VM" "$OUT/$1" > "$OUT/$1.out" 2>&1 || prc=$?
@@ -207,7 +207,7 @@ p5(){  # <tag> -> "SG4=<v> SG2=<v> SG3=<v> SG9=<v>" | NORESULT | PRECONDITION
   [ "$prc" = 2 ] && { echo "PRECONDITION"; return; }
   local f="$OUT/$1/verdicts.tsv"
   [ -s "$f" ] || { echo "NORESULT"; return; }   # rule 14
-  awk -F'\t' '{v[$1]=$3} END{printf "SG4=%s SG2=%s SG3=%s SG9=%s", v["SG4"], v["SG2"], v["SG3"], v["SG9"]}' "$f"
+  awk -F'\t' '{v[$1]=$3} END{printf "SG4=%s SG3=%s SG9=%s", v["SG4"], v["SG3"], v["SG9"]}' "$f"
 }
 
 # rule 14 refined: an empty suite is DATA only while the guest still answers. NORESULT from a
@@ -258,11 +258,11 @@ set_gate_checked 0 "clearing the gate for baseline" baseline
 BASE=$(p5 baseline)
 log "  baseline: $BASE"
 noresult_check "$BASE" "baseline" baseline
-for c in SG4 SG2 SG3 SG9; do
+for c in SG4 SG3 SG9; do   # SG2 retired with service.gui-fullscreen (p5-run.sh P5-4)
   green "$(field "$BASE" $c)" || { log "ABORTING: $c is not green at baseline, so no later red is attributable."
     printf 'GATES\tbaseline\tINVALID-INSTRUMENT\t%s not green at baseline: %s\t%s\n' "$c" "$BASE" "$EV" >> "$V"; exit 1; }
 done
-log "  all four cells green with every safeguard in force"
+log "  all three cells green with every safeguard in force"
 
 # ---------------------------------------------------------------- one bit at a time
 prove(){  # <bitname> <hex> <cell> <check> [cells allowed to move too]
@@ -275,14 +275,14 @@ prove(){  # <bitname> <hex> <cell> <check> [cells allowed to move too]
   # declared must still stay green: that is what keeps the red attributable.
   local name="$1" bit="$2" cell="$3" chk="$4"; shift 4
   local allowed=" $* "
-  log "=== $name ($bit) -> expect $cell to go RED, the other three to stay green ==="
+  log "=== $name ($bit) -> expect $cell to go RED, the other two to stay green ==="
   set_gate_checked "$bit" "arming $name" "$chk"
   local A; A=$(p5 "armed-$name")
   log "  armed: $A"
   noresult_check "$A" "armed run of $name ($bit)" "$chk"
   local tgt others_ok=yes o
   tgt=$(field "$A" "$cell")
-  for o in SG4 SG2 SG3 SG9; do
+  for o in SG4 SG3 SG9; do
     [ "$o" = "$cell" ] && continue
     green "$(field "$A" $o)" && continue
     case "$allowed" in
@@ -324,7 +324,7 @@ prove(){  # <bitname> <hex> <cell> <check> [cells allowed to move too]
 # suppressing it" is plain misdirection». The armed run could not have earned it either: the agent maps
 # Start override-redirect, which the dom0 window list SG9 counts never holds, and the cell's deny count
 # reached the guest cut to its first word by pushrun's argument join. SG9 still runs as a cell.
-prove FI_GATE_MODE1_2     0x3  SG4 or-fullscreen-never-mapped  SG2
+prove FI_GATE_MODE1_2     0x3  SG4 or-fullscreen-never-mapped
 prove FI_DROP_CAPTIONED   0x20 SG3 windowed-fullscreen-allowed
 
 log "=== clearing FaultGateOff and leaving the subject with every safeguard in force ==="

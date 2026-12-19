@@ -399,7 +399,7 @@ def score_p5_suite(paths):
         return "EVIDENCE_MISSING"
     if not re.search(r"=== P5 finished rc=", con):
         return "EVIDENCE_MISSING"
-    cells = ("SG4", "SG2", "SG3", "SG9")
+    cells = ("SG4", "SG3", "SG9")   # SG2 retired with service.gui-fullscreen (p5-run.sh P5-4)
     rows = {}
     for line in tsv.splitlines():
         f = line.split("\t")
@@ -407,7 +407,7 @@ def score_p5_suite(paths):
             rows.setdefault(f[0], []).append(f[2])
     def has(cell, pred):
         return any(pred(v) for v in rows.get(cell, []))
-    if any(has(c, lambda v: v.startswith("FAIL")) for c in ("SG4", "SG2")):
+    if any(has(c, lambda v: v.startswith("FAIL")) for c in ("SG4",)):
         return "GATE_LEAKED"
     if any(has(c, lambda v: v.startswith("FAIL")) for c in ("SG3", "SG9")):
         return "GATE_OVERFIRED"
