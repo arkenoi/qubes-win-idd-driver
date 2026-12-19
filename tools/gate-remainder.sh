@@ -634,7 +634,11 @@ FIMARK
 fi
 
 if need failproof-gates && [ "$fi_installed" = 1 ]; then
-  run_it failproof-gates bash mgmt/harness/failproof-gates.sh "$VM11" "$WORK/failproof-gates"; fprc=$?
+  # ONE DIRECTORY PER ATTEMPT. failproof-gates refuses a directory an earlier attempt marked (attempt_dir), and
+  # $WORK is per BUILD, so a fixed name refused every re-run of this cell on the same build before any work -
+  # measured 2026-12-19, build 4.3.52.1901: "contaminated subject: .../work/failproof-gates holds attempt
+  # 20261219T082420Z-2728596", the suite filed uncovered with nothing run.
+  run_it failproof-gates bash mgmt/harness/failproof-gates.sh "$VM11" "$WORK/failproof-gates-$(date -u +%Y%m%dT%H%M%SZ)"; fprc=$?
   note "$fprc" failproof-gates
 else SKIPPED="$SKIPPED failproof-gates"; fi
 # The lock holder hands the stick back at a clean exit; a subject that failed keeps it as evidence.
