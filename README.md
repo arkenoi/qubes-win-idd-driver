@@ -21,15 +21,35 @@ Anywhere this README says "stock", it means unmodified upstream QWT 4.2.2 as shi
 
 ## Download
 
-Release **[v4.3.51-agent3006273](https://github.com/arkenoi/qubes-win-idd-driver/releases/tag/v4.3.51-agent3006273)** — agent `3006273`, package `4.3.51`, built from commit `931623fb`. A
-**hotfix** of 4.3.50: `qwt-ng create` finishes again (the answer stick now has a partition table). See
-[`docs/RELEASE-NOTES-4.3.51.md`](docs/RELEASE-NOTES-4.3.51.md).
+Release **[v4.3.52-agent799784f](https://github.com/arkenoi/qubes-win-idd-driver/releases/tag/v4.3.52-agent799784f)** — agent `799784f`, package `4.3.52`, built from commit `d4427c87` (build 4.3.52.1901). See
+[`docs/RELEASE-NOTES-4.3.52.md`](docs/RELEASE-NOTES-4.3.52.md).
 
-> **Published as a HOTFIX, without an acceptance campaign, on the owner's order.** What ran on these exact bytes:
-> `qwt-ng create` of a Windows 10 22H2 template and of a Windows 11 26300 template from Microsoft's ISOs, both
-> finished through the answer stick (16 and 24 min). Everything else is 4.3.50's, whose acceptance follows.
+> **Published with no override, on a CLEAN acceptance record and a met change-scoped gate.** On these exact bytes:
+> package verification; the eight-cell install matrix (clean install, reinstall, upgrade and AppVM, on Windows 10
+> and Windows 11), 89 checks, no failure; all six feature tests and all remainder suites. The coverage receipt
+> covers 20 suites; this change required 18.
 
-4.3.50 ([notes](docs/RELEASE-NOTES-4.3.50.md)):
+**New in 4.3.52**
+* **Windows follows dom0's monitor layout:** one display per dom0 monitor, at dom0's positions and sizes, from the
+  stock `qubes.SetMonitorLayout`; back to one display when a monitor goes; Windows at 100 %, not 200 %. `qwt-ng
+  create` and `upgrade` set `no-monitor-layout ''` so dom0 sends the layout.
+* **Maximize is Windows' own** and fills only the monitor the window is on.
+* **One fullscreen setting:** dom0's `gui-allow-fullscreen` for the qube (else the GuiVM's default) decides whether a
+  borderless app goes fullscreen. `service.gui-fullscreen` is retired.
+* `qwt-ng create --iso` puts in the generic key for Windows 10/11 Pro, so Setup no longer stops at its key page.
+* `qwt-ng create` keeps dom0's calls out of the boot where QWT is installed; in 4.3.51 a create froze right after
+  dom0's application-menu call landed there. This avoids the trigger; the freeze itself is not explained.
+* The display driver logs to `qubes-idd-<date>.log` in the Qubes log directory like every other component, and a
+  reinstall no longer meets the installer's Restart Manager error 351.
+* Window shadows apply right after logon.
+
+**Measured where:** the acceptance campaign has no second monitor. Monitor layout and maximize were measured on
+earlier 4.3.52 development builds, on a one-monitor test dom0 with its layout split in two; **a real two-monitor
+dom0 was not available**, and the work area of a second monitor is still open. The create hold was measured on
+builds 1861 and 1867.
+
+4.3.51 ([notes](docs/RELEASE-NOTES-4.3.51.md)) was a hotfix of 4.3.50: `qwt-ng create` finishes again (the answer
+stick has a partition table). 4.3.50 ([notes](docs/RELEASE-NOTES-4.3.50.md)):
 
 > **Published with no override, on a CLEAN acceptance record and a met change-scoped gate.**
 > - On these exact bytes the full eight-cell matrix ran: clean install, same-version reinstall, in-place
@@ -42,7 +62,7 @@ Release **[v4.3.51-agent3006273](https://github.com/arkenoi/qubes-win-idd-driver
 >
 > **Known defects:** `qwt-ng create --iso <your ISO>` of media with several editions needs `--install-key` with
 > the generic key of the edition you name: without it Setup asks for a key and create waits out its `--timeout`
-> (qwt-ng adds the key itself only when it downloads Windows). A dom0-driven update pass can lose its channel to the guest (cause not measured). winget's
+> (qwt-ng adds the key itself only when it downloads Windows; fixed in 4.3.52). A dom0-driven update pass can lose its channel to the guest (cause not measured). winget's
 > `msstore` source fails on a template (a certificate mismatch through the updates relay); `--source winget` works.
 > A notification's banner can reach dom0 late (about 11 s, seen once on a test build; cause not yet known).
 > A notification queued behind a banner shown in the guest, for which Windows then never shows a banner, still
@@ -98,16 +118,16 @@ is told; they are still offered, installed and recorded.
 
 | file | use it for |
 |---|---|
-| [`qubes-windows-tools-ng-4.3.51-1855.agent3006273648db.noarch.rpm`](https://github.com/arkenoi/qubes-win-idd-driver/releases/download/v4.3.51-agent3006273/qubes-windows-tools-ng-4.3.51-1855.agent3006273648db.noarch.rpm) | **dom0** — installs the ISO at `/usr/lib/qubes/qubes-windows-tools.iso`, auto-patches `qvm-create-windows-qube` to use it, and runs nothing in dom0 |
-| [`qwt-improved-setup.iso`](https://github.com/arkenoi/qubes-win-idd-driver/releases/download/v4.3.51-agent3006273/qwt-improved-setup.iso) | attach to a running Windows qube as a CD and run `install.cmd` elevated |
-| [`qubes-tools-4.3.51.exe`](https://github.com/arkenoi/qubes-win-idd-driver/releases/download/v4.3.51-agent3006273/qubes-tools-4.3.51.exe) | the installer on its own, if you already have a way to get a file into the guest |
-| [`qubes-updates-relay.exe`](https://github.com/arkenoi/qubes-win-idd-driver/releases/download/v4.3.51-agent3006273/qubes-updates-relay.exe), [`qubes-posix-cat.exe`](https://github.com/arkenoi/qubes-win-idd-driver/releases/download/v4.3.51-agent3006273/qubes-posix-cat.exe), [`qwtng-netsetup.exe`](https://github.com/arkenoi/qubes-win-idd-driver/releases/download/v4.3.51-agent3006273/qwtng-netsetup.exe) | the signed guest tools the ISO already carries, published on their own |
-| [`SHA256SUMS.txt`](https://github.com/arkenoi/qubes-win-idd-driver/releases/download/v4.3.51-agent3006273/SHA256SUMS.txt) | checksums for all of them |
+| [`qubes-windows-tools-ng-4.3.52-1901.agent799784fb0046.noarch.rpm`](https://github.com/arkenoi/qubes-win-idd-driver/releases/download/v4.3.52-agent799784f/qubes-windows-tools-ng-4.3.52-1901.agent799784fb0046.noarch.rpm) | **dom0** — installs the ISO at `/usr/lib/qubes/qubes-windows-tools.iso`, auto-patches `qvm-create-windows-qube` to use it, and runs nothing in dom0 |
+| [`qwt-improved-setup.iso`](https://github.com/arkenoi/qubes-win-idd-driver/releases/download/v4.3.52-agent799784f/qwt-improved-setup.iso) | attach to a running Windows qube as a CD and run `install.cmd` elevated |
+| [`qubes-tools-4.3.52.exe`](https://github.com/arkenoi/qubes-win-idd-driver/releases/download/v4.3.52-agent799784f/qubes-tools-4.3.52.exe) | the installer on its own, if you already have a way to get a file into the guest |
+| [`qubes-updates-relay.exe`](https://github.com/arkenoi/qubes-win-idd-driver/releases/download/v4.3.52-agent799784f/qubes-updates-relay.exe), [`qubes-posix-cat.exe`](https://github.com/arkenoi/qubes-win-idd-driver/releases/download/v4.3.52-agent799784f/qubes-posix-cat.exe), [`qwtng-netsetup.exe`](https://github.com/arkenoi/qubes-win-idd-driver/releases/download/v4.3.52-agent799784f/qwtng-netsetup.exe) | the signed guest tools the ISO already carries, published on their own |
+| [`SHA256SUMS.txt`](https://github.com/arkenoi/qubes-win-idd-driver/releases/download/v4.3.52-agent799784f/SHA256SUMS.txt) | checksums for all of them |
 
 The dom0 RPM is unsigned, so `qubes-dom0-update` will refuse it; install it directly:
 
 ```
-sudo rpm -Uvh qubes-windows-tools-ng-4.3.51-1855.agent3006273648db.noarch.rpm
+sudo rpm -Uvh qubes-windows-tools-ng-4.3.52-1901.agent799784fb0046.noarch.rpm
 ```
 
 It supersedes the legacy `qubes-windows-tools` package in place: if that is installed, the same command removes it
