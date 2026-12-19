@@ -16,8 +16,9 @@
    the generic install key goes into the answer file whatever the media source. It picks the edition and activates
    nothing. An explicit `--install-key` still wins.
 5. **`qwt-ng create` keeps dom0's calls out of the install boot.** Stage 2 keeps the qrexec agent held until the
-   answer stick reports and the guest powers off, on the success path and on the failure path alike. A
-   `qubes.GetAppmenus` call into that boot was what froze the guest at the end of a create in 4.3.51. `qwt-ng` also
+   answer stick reports and the guest powers off, on the success path and on the failure path alike. In 4.3.51 a
+   create froze at its end right after dom0's `qubes.GetAppmenus` call landed in that boot. This avoids that trigger;
+   the freeze itself is not explained or fixed (see Known). `qwt-ng` also
    copies each file off the answer stick before reading it, and skips a torn Setup log instead of failing the read.
 6. **The display driver logs like every other component.** Its diagnostic log is `qubes-idd-<date>.log` in the
    Qubes log directory, in the standard line format, never on C:. A reinstall no longer meets the installer's Restart
@@ -36,17 +37,24 @@ The full acceptance campaign, on this exact package (release-package build 4.3.5
   dom0, the supervision gate, UAC on) and the remaining gate suites (preflight, the ETW gate, toast stacking, the log
   sweep, the fault-injection proofs): all passed. The coverage receipt covers 20 suites; this change required 18.
 
-Monitor layout and maximize were measured on a single-monitor test dom0, with dom0's layout lines fed to the
-installed handler to split it in two: both monitors placed exactly, a window on monitor 2 painted at its size, a
-maximize filling only its own monitor, back to one monitor, and a boot with the layout stored. The real dom0 path
-(dom0 itself sending its one line at GUI connect) was measured too. **A real two-monitor dom0 was not available.**
-`qwt-ng create` setting `no-monitor-layout` was not run on a dom0.
+The acceptance campaign does not exercise a second monitor. Monitor layout and maximize were measured on earlier
+4.3.52 development builds, on a single-monitor test dom0 with dom0's layout lines fed to the installed handler to
+split it in two: both monitors placed exactly, a window on monitor 2 painted at its size, a maximize filling only
+its own monitor, back to one monitor, and a boot with the layout stored. The real dom0 path (dom0 itself sending its
+one line at GUI connect) was measured on agent 47c7777, which 4.3.52 contains. **A real two-monitor dom0 was not
+available.** `qwt-ng create` setting `no-monitor-layout` was not run on a dom0.
+
+The create hold (item 5) was measured on builds 4.3.52.1861 and 4.3.52.1867: no qrexec call in the install boot,
+on Windows 10 and Windows 11, on the success path and on injected stick failures. The driver log (item 6) and the
+absence of error 351 were checked on this build's own install and reinstall logs.
 
 ## Known, not changed here
 
 - With two monitors, the work area of monitor 2 (the space a maximized window takes there) is still open.
+- A guest can still freeze when dom0 asks it for its application menu in the boot where QWT was just installed.
+  `qwt-ng create` no longer lets that call reach that boot (item 5); the cause is not known.
 - The notification timing gate's ETW path was once slower than its fallback on this build (median 46 ms against
-  16 ms, slowest 141 ms), then equal on a re-run of the same build. It is being watched.
+  15 ms, slowest 141 ms), then equal on a re-run of the same build (16 ms against 16 ms). It is being watched.
 
 ## Upgrading
 
