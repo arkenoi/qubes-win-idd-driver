@@ -27,8 +27,6 @@
 # mgmt/harness/matrix.sh:53 already sanctions `qvm-remove ckpt-<vm>-installed` while its clean cell
 # PARKS A FRESH ONE for the package under test. A checkpoint from an older package is not an asset;
 # it is a stale snapshot that an unpark would silently grade.
-#
-# Self-test: tools/tests/rig-cleanup-selftest.sh (every refusal driven; nothing touches a real qube).
 set -uo pipefail
 cd "$(git rev-parse --show-toplevel 2>/dev/null || echo .)" || exit 2
 
@@ -127,6 +125,16 @@ for n in $ordered; do
   if $QVM_REMOVE -f "$n" >/dev/null 2>&1; then
     say "  removed $n"
     removed=$((removed+1))
+    # WHAT THE QUBE LEAVES BEHIND IN THIS QUBE GOES WITH IT. Its log volume's loop (the image itself stays: it is under
+    # ~/win-iso) and its vmlock file. Measured 2026-12-20: after 24 subjects were removed, 50 loops still backed the images
+    # of qubes that no longer existed and 182 lock files named them, both released by hand. No claim can name the loop
+    # once the qube is gone; a lock file someone holds is left alone.
+    lvimg="${LOGVOL_DIR:-$HOME/win-iso/logvol}/logs-$n.img"
+    for lp in $(losetup -j "$lvimg" -n -O NAME 2>/dev/null); do
+      udisksctl loop-delete -b "$lp" >/dev/null 2>&1 && say "    released $lp ($lvimg)" || say "  [WARN] could not release $lp"
+    done
+    lk="/tmp/qwt-vmlock-$n"
+    [ -e "$lk" ] && flock -n "$lk" true 2>/dev/null && rm -f -- "$lk" && say "    dropped $lk"
   else
     say "  [WARN] could not remove $n - left in place"
   fi
