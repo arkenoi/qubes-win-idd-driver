@@ -131,11 +131,14 @@ Unmeasured: nothing below was run on an activated qube.
   - So per-AppVM `DPAPI_SYSTEM` would remove nothing an AppVM keeps today (INFERRED).
 - **The test that would settle it, not run:** on an offline clone of an activated template:
   1. read `LicenseStatus`;
-  2. replace `DPAPI_SYSTEM` and the other secrets;
+  2. replace `DPAPI_SYSTEM` and the other secrets. No method is known yet: Microsoft documents no way to change
+     `DPAPI_SYSTEM`, which is made at install and kept until a reinstall (3P, SharpDPAPI docs, search summary).
+     Sysprep cannot stand in, because it resets activation as a step of its own;
   3. reboot and read `LicenseStatus` again.
 
   Offline, a lost activation cannot draw on the key's count. Subjects:
-  - for Microsoft 365, the rig's Office template;
+  - for Microsoft 365, a clone of the Microsoft 365 template (never `win11de-off1` itself, which carries the
+    owner's sign-in);
   - for LTSC, a clone of the owner's MAK-activated template, which lives outside the rig. The owner will provide
     the clone (2026-12-22).
 
