@@ -94,8 +94,8 @@ qube. What Entra and Microsoft-account sessions report as the user name is not d
 | A14 | A work account added in an AppVM (R4): the profile half persists on Q:, but the device certificate is "stored in the Personal (MY) certificate store of the current user and on the local machine", and Microsoft says the token folders must never leave the device. The machine half reverts. | NEEDS-MEASUREMENT (probe needs a tenant), expected to fail | documented reason |
 | A15 | The product has been exercised with an administrator session with UAC off, and with an administrator with UAC on (the uac-on acceptance test). A STANDARD user, the managed-device norm, never has. | WORKS for autologon and the agent's start, measured (P1, 2026-12-08, German template subject): a Users-only account `mgauser` with `default_user mgauser` signed in by autologon, the agent logged no error or warning, and the WGC broker and notification host started in the user's session. `qubes.VMShell` still ran as SYSTEM. Not exercised: an app started from dom0's menu, a UAC prompt, and the name mapping (the account and `default_user` were changed together, so a mismatch was never tried) | measured (P1); `uac-on-probe.ps1:7-13` | documented (read in the harness source, `uac-on-probe.ps1:7-13`) |
 
-**A11 and GitHub issue #6 (per-AppVM LSA secrets): does activation depend on them? Research 2026-12-22.**
-Unmeasured: nothing below was run on an activated qube.
+**A11 and GitHub issue #6 (per-AppVM LSA secrets): does activation depend on them? Research and one proxy measurement 2026-12-22.**
+Nothing below was run on an ACTIVATED qube; the one measurement is on an unactivated one.
 - **What the LSA secrets are on a workgroup guest (3P, Synacktiv):**
   - `DPAPI_SYSTEM`, the machine and SYSTEM DPAPI key;
   - `NL$KM`, the cached-domain-logon key;
@@ -130,16 +130,57 @@ Unmeasured: nothing below was run on an activated qube.
     DPAPI key, so by `DPAPI_SYSTEM` (INFERRED: the SYSTEM vault is machine-scope DPAPI; no page read says so). That piece is already lost at every AppVM boot: a new one is
     registered each boot (Ours, 2026-12-09, section 3.1).
   - So per-AppVM `DPAPI_SYSTEM` would remove nothing an AppVM keeps today (INFERRED).
-- **The test that would settle it, not run:** on an offline clone of an activated template:
+- **Measured 2026-12-22 (Ours), on an UNACTIVATED subject, so a proxy for activation:**
+  - Subject: an offline TemplateVM clone of `win11dn-qwt` (German 26200, retail generic key, Windows licence
+    status 5, reason `0xC004F034`), removed after the run by `rig-cleanup.sh`.
+  - Probe: run as SYSTEM over qrexec, reading names, lengths, 4-byte hash prefixes and numbers only. Its script
+    stayed in the session scratchpad.
+  - Boots, in order:
+    1. baseline;
+    2. a control reboot with no change;
+    3. the treatment, then a read in the same boot;
+    4. a reboot and a read.
+  - **The secrets on a golden-made guest** are four:
+    - `CachedDefaultPassword`, 0 bytes;
+    - `DefaultPassword`, 22 bytes;
+    - `DPAPI_SYSTEM`, 44 bytes;
+    - `NL$KM`, which refuses retrieval with error 5. Learn: an `NL$` name is a machine object that "you can set,
+      but you cannot retrieve" (private data object page).
+  - **`DPAPI_SYSTEM` CAN be replaced by a documented call:** `LsaStorePrivateData` as SYSTEM returned 0. The
+    new value read back, and its hash prefix changed from `62940416` to `7a80b9a8`. This is the method step 2
+    lacked.
+  - **The change takes effect at the next boot:**
+    - Same boot: the blobs planted at baseline still decrypted, so LSA keeps the old key in memory.
+    - Next boot: both failed. The machine-scope blob gave `0x8009000B`; SYSTEM's user-scope blob gave
+      `0x80070003`.
+    - New data encrypts and decrypts in both scopes, and DPAPI made a new SYSTEM master key at that boot.
+    - The control reboot changed none of this.
+  - **The licence did not react:**
+    - status 5, the reason, and the rearm counts (1001 and 1001) are identical before and after;
+    - `data.dat` was rewritten as on the control boot;
+    - Security-SPP logged the same event IDs in the same counts;
+    - no new warning or error appeared in the Application or System log.
+  - **What did break:** the DPAPI log recorded 10 decrypt failures (event 8198, status `0x8009000B` or `0x3`)
+    in the treatment boot and none on the control boot. Two are the probe's own blobs. The other eight came
+    during boot through LSA (pid 940), so the caller is not named.
+  - Machine-key data present on that guest:
+    - 2 SYSTEM-profile vault files;
+    - 2 CNG `SystemKeys`;
+    - no machine RSA keys;
+    - no Wi-Fi profiles.
+
+    Which of them failed is not attributed.
+  - **Not shown:**
+    - whether an ACTIVATED licence survives the change;
+    - whether Microsoft 365's state does;
+    - what the eight boot-time failures cost.
+- **The test that settles activation, on an offline clone of an activated template:**
   1. read `LicenseStatus`;
-  2. replace `DPAPI_SYSTEM` and the other secrets. No method is known yet. One search found no Microsoft way to
-     change `DPAPI_SYSTEM`; that it is made at install and kept until a reinstall is a search summary of a
-     third-party page, not read (3P, SharpDPAPI docs). What the machine key protects: "system keys such as IPsec
-     keys, computer keys, and SSL keys" (Learn, system key utility overview); nothing more specific was read.
-     Sysprep cannot stand in, because it resets activation as a step of its own;
+  2. replace `DPAPI_SYSTEM` with `LsaStorePrivateData` as SYSTEM, as measured above;
   3. reboot and read `LicenseStatus` again.
 
-  Offline, a lost activation cannot draw on the key's count. Subjects:
+  Sysprep cannot stand in, because it resets activation as a step of its own. Offline, a lost activation cannot
+  draw on the key's count. Subjects:
   - for Microsoft 365, a clone of the Microsoft 365 template (never `win11de-off1` itself, which carries the
     owner's sign-in);
   - for LTSC, a clone of the owner's MAK-activated template, which lives outside the rig. The owner will provide
