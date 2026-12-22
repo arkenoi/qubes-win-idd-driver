@@ -45,6 +45,9 @@ function Set-Reg {
         $cur = (Get-ItemProperty -Path $Path -Name $Name -ErrorAction SilentlyContinue).$Name
         if ($null -ne $cur -and "$cur" -eq "$Value") { Write-Output "ok     $What (already set)"; return }
         New-ItemProperty -Path $Path -Name $Name -Value $Value -PropertyType $Type -Force | Out-Null
+        # READ IT BACK (PLAN-privacy step 2): a write that returned is not a value that is there.
+        $back = (Get-ItemProperty -Path $Path -Name $Name -ErrorAction SilentlyContinue).$Name
+        if ($null -eq $back -or "$back" -ne "$Value") { throw "reads back '$back' after writing '$Value'" }
         $script:changed++
         Write-Output "SET    $What"
     } catch {
@@ -106,7 +109,7 @@ Set-Reg "$POL\Windows\Windows Chat"  'ChatIcon'        3 'DWord' 'Chat/Meet Now 
 # Local search keeps working; only the assistant and the internet round-trips go.
 Set-Reg "$POL\Windows\Windows Search" 'AllowCortana'             0 'DWord' 'Cortana off'
 Set-Reg "$POL\Windows\Windows Search" 'DisableWebSearch'         1 'DWord' 'no web results in Start search'
-Set-Reg "$POL\Windows\Windows Search" 'ConnectedSearchUseWeb'    0 'DWord' 'no connected web search'
+Set-Reg "$POL\Windows\Windows Search" 'ConnectedSearchUseWeb'    0 'DWord' 'no connected web search (inert: documented, and measured with Start still showing Bing)'
 Set-Reg "$POL\Windows\Windows Search" 'AllowSearchToUseLocation' 0 'DWord' 'search does not use location'
 Set-Reg "$POL\Windows\Windows Search" 'EnableDynamicContentInWSB' 0 'DWord' 'no search highlights'
 # Measured on win11r-sct2d (2026-12-13): with the values above in force, typing in Start still showed "Search the web"
@@ -122,15 +125,15 @@ $startMenuWeb = (Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Invisible Things 
 # TurnOffWindowsCopilot here and DisableWindowsSpotlightFeatures below are USER-scope policies (Learn), so written to HKLM
 # they do nothing; and moving them would not help - the Copilot policy is deprecated for the current Copilot app, and
 # Spotlight's is not honoured on Pro. Kept only because removing them is a change nobody ordered.
-Set-Reg "$POL\Windows\WindowsCopilot" 'TurnOffWindowsCopilot'  1 'DWord' 'Windows Copilot off'
+Set-Reg "$POL\Windows\WindowsCopilot" 'TurnOffWindowsCopilot'  1 'DWord' 'Windows Copilot off (inert on the current Copilot app: deprecated, user-scope policy)'
 Set-Reg "$POL\Windows\WindowsAI"      'DisableAIDataAnalysis'  1 'DWord' 'Recall (AI screen analysis) off'
 
 # --- suggestions, spotlight, tips, auto-installed apps ---------------------------------------
 $cc = "$POL\Windows\CloudContent"
-Set-Reg $cc 'DisableWindowsConsumerFeatures'    1 'DWord' 'no auto-installed consumer apps/suggestions'
-Set-Reg $cc 'DisableSoftLanding'                1 'DWord' 'no "tips about Windows" popups'
-Set-Reg $cc 'DisableWindowsSpotlightFeatures'   1 'DWord' 'no Windows Spotlight content'
-Set-Reg $cc 'DisableConsumerAccountStateContent' 1 'DWord' 'no account-state advertising content'
+Set-Reg $cc 'DisableWindowsConsumerFeatures'    1 'DWord' 'no auto-installed consumer apps/suggestions (Microsoft: not on Pro)'
+Set-Reg $cc 'DisableSoftLanding'                1 'DWord' 'no "tips about Windows" popups (Microsoft: not on Pro)'
+Set-Reg $cc 'DisableWindowsSpotlightFeatures'   1 'DWord' 'no Windows Spotlight content (Microsoft: not on Pro)'
+Set-Reg $cc 'DisableConsumerAccountStateContent' 1 'DWord' 'no account-state advertising content (Microsoft: not on Pro)'
 Set-Reg 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\UserProfileEngagement' `
         'ScoobeSystemSettingEnabled' 0 'DWord' 'no "finish setting up your device" nag'
 
@@ -138,7 +141,7 @@ Set-Reg 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\UserProfileEngagement' 
 # AllowTelemetry=0 is "Security" only on Enterprise/Education/Server; on Pro (and Home) Windows treats
 # it as 1, Required (Learn, Policy CSP System/AllowTelemetry). What actually stops the upload on Pro
 # is DiagTrack held off, below.
-Set-Reg "$POL\Windows\DataCollection" 'AllowTelemetry'                0 'DWord' 'telemetry at the minimum the SKU allows'
+Set-Reg "$POL\Windows\DataCollection" 'AllowTelemetry'                0 'DWord' 'telemetry at the minimum the SKU allows (Pro reads 0 as 1, Required)'
 Set-Reg "$POL\Windows\DataCollection" 'DoNotShowFeedbackNotifications' 1 'DWord' 'no feedback prompts'
 Set-Reg "$POL\Windows\AdvertisingInfo" 'DisabledByGroupPolicy'         1 'DWord' 'advertising ID off'
 # Other uploaders the policies above do not reach (owner 2026-12-13 «apply privacy fixes»):
@@ -155,6 +158,22 @@ Set-Reg "$POL\Edge"                   'DiagnosticData'                0 'DWord' 
 Set-Reg "$POL\Windows\AppCompat"      'DisableInventory'              1 'DWord' 'compatibility inventory off'
 Set-Reg "$POL\Windows\AppCompat"      'DisableInstallTracing'         1 'DWord' 'compatibility install tracing off'
 Set-Reg "$POL\Windows\AppCompat"      'DisableApplicationFootprint'   1 'DWord' 'compatibility application footprint off'
+
+# PLAN-privacy step 3: the switches Policy CSP documents for Pro that were not set yet (Learn read 2026-12-22).
+# Each stops little on today's defaults; they hold if DiagTrack is ever turned back on (/telemetry).
+# TextInput's policy key is the CurrentVersion\Policies one, not Policies\Microsoft (Policy CSP TextInput).
+Set-Reg 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\TextInput' 'AllowLinguisticDataCollection' 0 'DWord' 'no inking and typing samples sent to Microsoft'
+Set-Reg "$POL\Windows\System" 'EnableActivityFeed'    0 'DWord' 'activity history: no activity feed or cloud sync'
+Set-Reg "$POL\Windows\System" 'PublishUserActivities' 0 'DWord' 'activity history: user activities not published'
+Set-Reg "$POL\Windows\System" 'UploadUserActivities'  0 'DWord' 'activity history: user activities not uploaded'
+# Policy CSP System lists these two for Windows 11 21H2 [10.0.22000] and later only: on Windows 10 they would be inert.
+$build = [int](Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion' -ErrorAction SilentlyContinue).CurrentBuild
+if ($build -ge 22000) {
+    Set-Reg "$POL\Windows\DataCollection" 'LimitDiagnosticLogCollection' 1 'DWord' 'no additional diagnostic logs (sent only at Optional)'
+    Set-Reg "$POL\Windows\DataCollection" 'LimitDumpCollection'          1 'DWord' 'WER dumps limited to mini/triage (full dumps go only at Optional)'
+} else {
+    Write-Output "ok     diagnostic log and dump limits: not written on build $build (Windows 11 21H2 and later only)"
+}
 
 # --- DiagTrack, held off at every run ---------------------------------------------------------
 # The installer disables it once (Set-QwtPrivacyDefaults); a feature update can set it back to automatic, and this script is
@@ -222,7 +241,11 @@ $perUser = @(
     # Office (we install ProPlus 2024 volume): 3 = Neither - "no diagnostic data about Office client software ... is
     # sent to Microsoft"; unconfigured sends required and optional (Learn, Office privacy controls). A user policy.
     @{ sub = 'Software\Policies\Microsoft\office\common\clienttelemetry'
-       name = 'sendtelemetry';                   val = 3; why = 'Office sends no diagnostic data' }
+       name = 'sendtelemetry';                   val = 3; why = 'Office sends no diagnostic data' },
+    # User-scope policy (Policy CSP Experience/AllowTailoredExperiencesWithDiagnosticData, Pro): diagnostic data already
+    # collected is not used for tips and offers. It stops nothing from leaving (PLAN-privacy step 3).
+    @{ sub = 'Software\Policies\Microsoft\Windows\CloudContent'
+       name = 'DisableTailoredExperiencesWithDiagnosticData'; val = 1; why = 'no tips or offers tailored from diagnostic data' }
 )
 # Written either way: 0 under /startmenuweb, so a guest first installed with the default gets its web results back.
 $perUser += @{ sub = 'Software\Policies\Microsoft\Windows\Explorer'; name = 'DisableSearchBoxSuggestions'

@@ -67,11 +67,12 @@ Exposure is therefore an AppVM or StandaloneVM with a netvm.
      current Copilot app.
    - `AllowTelemetry=0`: Pro treats it as 1, Required.
 
-   The install log prints "SET" for each, which implies an effect. `guest/quiet-desktop.ps1` comments on
-   only three of them: `AllowTelemetry`, `TurnOffWindowsCopilot` and `DisableWindowsSpotlightFeatures`.
+   The install log printed a bare "SET" for each, which implied an effect. Since 2026-12-22 (after v4.3.52,
+   unreleased) each line says so: "(Microsoft: not on Pro)", "(inert: ...)" or "(Pro reads 0 as 1, Required)".
    The values themselves stay until someone decides to remove them.
-2. **Only part of the result is checked.** quiet-desktop counts its writes. It never reads the result
-   back, and it has never been checked in `edge://policy` or `Get-MpPreference`.
+2. **Only part of the result is checked.** Since 2026-12-22 quiet-desktop reads each value back after writing
+   it and counts a mismatch as a failure. It has still never been checked in `edge://policy` or
+   `Get-MpPreference`.
 
 ## 4. What still leaves a guest with the defaults
 
@@ -140,10 +141,15 @@ Ordered. Every item says who decides; "owner" means it has a user-visible cost o
 
 **Step 2: make the shipped code true (owner: removing values).** Remove or relabel the seven inert
 values in section 3 item 1, so the install log stops claiming effects that do not happen. Have
-quiet-desktop read each value back after writing it.
+quiet-desktop read each value back after writing it. Relabel and read-back done 2026-12-22 (unreleased), tested
+in place on Windows 11 25H2 with 4.3.52: changed=11 failed=0 on the first run, a deliberately deleted sound value
+rewritten and read back, changed=0 failed=0 at the next two boots. Removing the values is still the owner's.
 
 **Step 3: the remaining no-cost, Pro-documented switches (no owner decision).** These are one line each
-in `guest/quiet-desktop.ps1`, so they are re-applied at every boot:
+in `guest/quiet-desktop.ps1`, so they are re-applied at every boot. Written since 2026-12-22 (unreleased);
+read back on Windows 11 25H2, effect D. Learn (Policy CSP TextInput, Experience, Privacy, System) corrected
+two entries below: the TextInput value lives under `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\TextInput`,
+and the two Limit values apply to Windows 11 21H2 and later only, so Windows 10 does not get them:
 
 None of the four stops much on today's defaults. They are cheap insurance, and they matter most if DiagTrack is
 ever turned back on (`/telemetry`).
