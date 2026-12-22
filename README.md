@@ -350,9 +350,10 @@ qwt-ng purge-rollback win11               # after Windows moved to its next rele
   guest still contacts Microsoft for configuration, updates, Store and push services. If a qube is to stay private:
   - **The route is the only complete control.** Give the qube no netvm, or a `qvm-firewall` allowlist that drops
     everything else.
-  - **AppVMs of one template present as one machine.** They boot the template's system disk, so they share its
-    MachineGuid, machine SID, computer name and Defender ID (measured, Windows 11 25H2), and a
-    `qvm-clone` copies them too. Install a separate template for each identity you want kept apart.
+  - **AppVMs of one template carry one machine's identity.** They boot the template's system disk, so they share
+    its MachineGuid, machine SID, computer name and Defender ID (measured on disk, Windows 11 25H2; what each
+    service sends is not measured), and a `qvm-clone` copies them too. Install a separate template for each
+    identity you want kept apart.
   - **Keep the template's profile clean.** AppVMs start from it: do not sign in, open Edge or open the Store there.
   - **No Microsoft account** in an AppVM of a shared template, in a qube meant to stay private (a managed-account
     setup is a different configuration).

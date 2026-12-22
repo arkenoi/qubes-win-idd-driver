@@ -96,8 +96,9 @@ Ranked by what leaves.
      Windows Update ran in that hour. Every other ID above was unchanged, Defender's `ComputerID` included,
      although `MsMpEng` connected. The MAC was present once the qube had a netvm. Because `C:` reverts, the
      next boot starts from the template's `SusClientId` again (I). The second AppVM, after its own networked
-     hour, had a third value, different from the template's and the first AppVM's: Windows Update gives each
-     networked boot its own ID, while the IDs above it stay the template's.
+     hour, had a third value, different from the template's and the first AppVM's. So after Windows Update ran,
+     each of the two AppVMs (one networked boot each) held its own `SusClientId`, while the other IDs stayed
+     the template's.
    - Not shown: anything per-user beyond the advertising ID.
    - If anyone signs in to a Microsoft account in one AppVM, that person's name lands on the ID all the
      siblings present.
@@ -127,24 +128,26 @@ lookup and connection at the start (the control) appeared in both logs. What it 
   entries), from `taskhostw` and the update orchestrator: not a small beacon.
 - **The compatibility runner** (`CompatTelRunner`) ran and fetched from `adl.windows.com` with
   `DisableInventory` set.
-- **`self.events.data.microsoft.com`**, a diagnostic-data host, was contacted twice with DiagTrack disabled
-  and stopped; the sending process is not named.
+- **`self.events.data.microsoft.com`** (a diagnostic-data host, I) was contacted twice with DiagTrack disabled
+  and stopped; the sending process is not named, so this does not show the DiagTrack switch failing.
 - **Delivery Optimization** contacted its geo and registration hosts and carried the most sampled connections,
   to Office, Teams and OneDrive CDN names; the OneDrive updater ran (`ecs.office.com`, `oneclient.sfx.ms`)
   although the OneDrive client policies are set.
 - **Not in the list above:** the push notification service (one standing connection all hour), the
-  Microsoft-account service (`login.live.com`) with no account signed in, Store and Xbox services, Spotlight
-  content hosts (`arc.msn.com`, `fd.api.iris.microsoft.com`), and Defender's cloud host (`wdcp`).
-- **The computer name** was looked up 244 times and announced over mDNS (UDP 5353), so every AppVM of a
-  template announces the same name on its network.
-- **Activation (step 6):** no `*.sls.microsoft.com` activation or validation host was contacted;
-  `licensing.mp.microsoft.com` (Store licensing) was, twice.
+  Microsoft-account service (`login.live.com`) with no account signed in, Store and Xbox services, content
+  hosts (`arc.msn.com`, `fd.api.iris.microsoft.com`; Spotlight's by recall, I), and Defender's cloud host (`wdcp`).
+- **The computer name** was sent over mDNS (UDP 5353). The netvm drops inter-VM traffic, so it reaches only the
+  netvm. The guest's 244 lookups of its own name per hour are the sampler's (two per 30 s sample, both hours).
+- **Activation (step 6):** of the hosts the activation research lists, the digital-licence path was reached:
+  `licensing.mp.microsoft.com` (the LicenseManager service, twice) and `login.live.com` (wlidsvc, its device
+  ticket). Key activation and validation (`*.sls.microsoft.com`) were not.
 - Screenshots: every per-window capture of both hours was empty (one returned exit 1); `w_screen` after the
   second hour said NOWINDOW, an idle AppVM with no window open. Liveness is the guest's qrexec answers.
 
 **A second idle hour with the step 3 switches (2026-12-22),** same instrument and offsets, on the template's
-other AppVM after the edited quiet-desktop ran in the template (its boot guard there wrote the per-user value,
-changed=3 failed=0). It resolved no name the first hour had not, and the hosts named above recur: OneSettings
+other AppVM after the edited quiet-desktop ran in the template; in this AppVM its boot guard reported changed=3
+failed=0 (which three values was not read). It resolved no name the first hour had not, and its sampled
+connections added only two unnamed Delivery Optimization addresses on port 80. The hosts named above recur: OneSettings
 (92 firewall entries), `CompatTelRunner` to `adl.windows.com`, `self.events.data.microsoft.com` twice, the
 Microsoft-account service. Fourteen names of the first hour did not recur (Delivery Optimization's geo hosts,
 the connectivity probe, Office, Teams and Outlook names). One hour each cannot attribute that to the switches:
