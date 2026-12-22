@@ -104,18 +104,19 @@ Unmeasured: nothing below was run on an activated qube.
   - `_SC_<service>`, service account passwords.
 
   All of them are encrypted under the boot key in the SYSTEM hive. A local user's DPAPI master key is protected by
-  that user's password, not by `DPAPI_SYSTEM` (3P, Synacktiv and SharpDPAPI; INFERRED from their wording). The
+  that user's password, not by `DPAPI_SYSTEM` (3P, Synacktiv; INFERRED from its wording). The
   machine SID and the SAM are not LSA secrets, and #6 does not ask for them.
 - **Volume Office (LTSC/MAK) and Windows:**
   - Licensing service: they share the Windows one. The Office row is read from `SoftwareLicensingProduct` (Ours,
     2026-12-10), and changes need a `sppsvc` restart (Learn, tools to manage volume activation of Office).
-  - Store: `C:\Windows\System32\spp\store\2.0\{data,tokens}.dat` plus `HKLM\SYSTEM\WPA`. It is encrypted with an
-    AES key wrapped by one RSA key pair, "the complete production key for all of SPP, from Windows Vista to
+  - Store: `C:\Windows\System32\spp\store\2.0\{data,tokens}.dat` plus `HKLM\SYSTEM\WPA`, whose values are only
+    "seemingly encrypted", by what is not said (3P, TSforge). The two files are encrypted with an AES key wrapped by one RSA key pair, "the complete production key for all of SPP, from Windows Vista to
     Windows 11" (3P, TSforge blog). The decryptor needs only the store file and that embedded key: no registry
     value, SID, LSA secret or DPAPI input (3P, spp-stuff `tsdecrypt.py`, read).
   - Copying the WPA keys and the store files "from one installation to another" passed sppsvc's tamper check
     (3P, TSforge). Two installations have different LSA secrets and boot keys, so the check does not use them
-    (INFERRED).
+    (INFERRED). For the WPA values this copy is the only evidence, and it shows no tamper complaint, not that
+    activation held.
   - What binds a licence to the machine is the hardware ID written into the store (3P, TSforge README), and
     reactivation follows a significant hardware change (Learn, MAK page).
   - Sysprep resets "the product activation clock" as a step of its own, separate from making the SID (Learn
@@ -125,7 +126,7 @@ Unmeasured: nothing below was run on an activated qube.
   - The licence, the token cache and the user's DPAPI keys live in the profile on Q: (section 3.1 rows 1-4),
     under the user's own DPAPI keys.
   - The one machine-side piece, the device identity with its SYSTEM-vault credentials, is protected by the machine
-    DPAPI key, so by `DPAPI_SYSTEM` (3P, SharpDPAPI). That piece is already lost at every AppVM boot: a new one is
+    DPAPI key, so by `DPAPI_SYSTEM` (INFERRED: the SYSTEM vault is machine-scope DPAPI; no page read says so). That piece is already lost at every AppVM boot: a new one is
     registered each boot (Ours, 2026-12-09, section 3.1).
   - So per-AppVM `DPAPI_SYSTEM` would remove nothing an AppVM keeps today (INFERRED).
 - **The test that would settle it, not run:** on an offline clone of an activated template:
