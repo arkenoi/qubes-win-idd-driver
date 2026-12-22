@@ -10,7 +10,9 @@ How sure each statement is:
 - **D**: documented on Microsoft Learn, but not measured by us.
 - **I**: inferred.
 
-Most of this page is D. The first item of the plan turns it into M.
+Most of this page is D. The first item of the plan turns it into M. Updated 2026-12-22 (main after v4.3.52,
+unreleased 4.3.53): the shared identifiers and two guest-side idle hours are M (section 4), steps 2 and 3 are
+written and read back on Windows 11 and Windows 10, step 5 is in the README.
 
 ## 1. The finding that shapes everything
 
@@ -171,7 +173,9 @@ Ordered. Every item says who decides; "owner" means it has a user-visible cost o
 **Step 1: measure (no decision needed, first).** Each step below is graded against these measurements:
 - An idle AppVM with the defaults, its egress counted by destination name for one hour at a proxy qube.
   Then the same with the step 3 set applied. This is the measured counterpart of Microsoft's Pro endpoint
-  table, and it settles four open questions:
+  table, and it settles four open questions. A guest-side hour each way was measured on 2026-12-22
+  (section 4: the inventory runner is not quiet with DiagTrack off); the proxy-qube count stays this step's
+  instrument, since the guest-side one sees only names the guest itself resolved:
   - Do the inventory and Edge's diagnostics already go quiet with DiagTrack off?
   - What does Defender's cloud path send?
   - What do Delivery Optimization and the connectivity probe send at rest?
@@ -239,4 +243,6 @@ Say so in the README:
 
 **Step 6: activation.** Keep the relay update-only. AppVM-side activation switches (`NoGenTicket`,
 `AllowWindowsEntitlementReactivation=0`) wait for the measurement of whether an AppVM contacts the
-activation hosts on its own.
+activation hosts on its own. The guest-side hours (section 4) show an unactivated AppVM with no account reaching
+the digital-licence hosts by itself (`licensing.mp.microsoft.com`, `login.live.com`) and not the key-activation
+hosts; whether those switches would stop it, and at what cost to activation, is not measured.
