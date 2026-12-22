@@ -94,6 +94,47 @@ qube. What Entra and Microsoft-account sessions report as the user name is not d
 | A14 | A work account added in an AppVM (R4): the profile half persists on Q:, but the device certificate is "stored in the Personal (MY) certificate store of the current user and on the local machine", and Microsoft says the token folders must never leave the device. The machine half reverts. | NEEDS-MEASUREMENT (probe needs a tenant), expected to fail | documented reason |
 | A15 | The product has been exercised with an administrator session with UAC off, and with an administrator with UAC on (the uac-on acceptance test). A STANDARD user, the managed-device norm, never has. | WORKS for autologon and the agent's start, measured (P1, 2026-12-08, German template subject): a Users-only account `mgauser` with `default_user mgauser` signed in by autologon, the agent logged no error or warning, and the WGC broker and notification host started in the user's session. `qubes.VMShell` still ran as SYSTEM. Not exercised: an app started from dom0's menu, a UAC prompt, and the name mapping (the account and `default_user` were changed together, so a mismatch was never tried) | measured (P1); `uac-on-probe.ps1:7-13` | documented (read in the harness source, `uac-on-probe.ps1:7-13`) |
 
+**A11 and GitHub issue #6 (per-AppVM LSA secrets): does activation depend on them? Research 2026-12-22.**
+Unmeasured: nothing below was run on an activated qube.
+- **What the LSA secrets are on a workgroup guest (3P, Synacktiv):**
+  - `DPAPI_SYSTEM`, the machine and SYSTEM DPAPI key;
+  - `NL$KM`, the cached-domain-logon key;
+  - `$MACHINE.ACC`, on a domain member only;
+  - `DefaultPassword`, the autologon password;
+  - `_SC_<service>`, service account passwords.
+
+  All of them are encrypted under the boot key in the SYSTEM hive. A local user's DPAPI master key is protected by
+  that user's password, not by `DPAPI_SYSTEM` (3P, Synacktiv and SharpDPAPI; INFERRED from their wording). The
+  machine SID and the SAM are not LSA secrets, and #6 does not ask for them.
+- **Volume Office (LTSC/MAK) and Windows:**
+  - Licensing service: they share the Windows one. The Office row is read from `SoftwareLicensingProduct` (Ours,
+    2026-12-10), and changes need a `sppsvc` restart (Learn, tools to manage volume activation of Office).
+  - Store: `C:\Windows\System32\spp\store\2.0\{data,tokens}.dat` plus `HKLM\SYSTEM\WPA`. It is encrypted with an
+    AES key wrapped by one RSA key pair, "the complete production key for all of SPP, from Windows Vista to
+    Windows 11" (3P, TSforge blog). The decryptor needs only the store file and that embedded key: no registry
+    value, SID, LSA secret or DPAPI input (3P, spp-stuff `tsdecrypt.py`, read).
+  - Copying the WPA keys and the store files "from one installation to another" passed sppsvc's tamper check
+    (3P, TSforge). Two installations have different LSA secrets and boot keys, so the check does not use them
+    (INFERRED).
+  - What binds a licence to the machine is the hardware ID written into the store (3P, TSforge README), and
+    reactivation follows a significant hardware change (Learn, MAK page).
+  - Sysprep resets "the product activation clock" as a step of its own, separate from making the SID (Learn
+    archive, Russinovich).
+  - **So nothing found ties this activation to the LSA secrets (INFERRED, unmeasured).**
+- **Microsoft 365 (subscription):**
+  - The licence, the token cache and the user's DPAPI keys live in the profile on Q: (section 3.1 rows 1-4),
+    under the user's own DPAPI keys.
+  - The one machine-side piece, the device identity with its SYSTEM-vault credentials, is protected by the machine
+    DPAPI key, so by `DPAPI_SYSTEM` (3P, SharpDPAPI). That piece is already lost at every AppVM boot: a new one is
+    registered each boot (Ours, 2026-12-09, section 3.1).
+  - So per-AppVM `DPAPI_SYSTEM` would remove nothing an AppVM keeps today (INFERRED).
+- **The test that would settle it, not run:** on an offline clone of an activated template:
+  1. read `LicenseStatus`;
+  2. replace `DPAPI_SYSTEM` and the other secrets;
+  3. reboot and read `LicenseStatus` again.
+
+  Offline, a lost activation cannot draw on the key's count.
+
 ### 2.3 The deployment shape expected to work (R1) - inferred, tested by rung 3
 
 0. First, the owner decides A11 (a stored directory password in every AppVM) and A10. Nothing below is done
