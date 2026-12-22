@@ -346,6 +346,16 @@ qwt-ng purge-rollback win11               # after Windows moved to its next rele
   through Windows Update or the Languages and Optional Features ISO. A choice is recorded in the
   guest and holds across upgrades that do not repeat it; `install.cmd /defaultprivacy` forgets it, and the setup
   window starts its boxes from it, so unticking a box there undoes that choice.
+* **What only your Qubes settings can do.** On Windows Pro no policy turns diagnostic data off, and a networked
+  guest still contacts Microsoft for configuration, updates, Store and push services. If a qube is to stay private:
+  - **The route is the only complete control.** Give the qube no netvm, or a `qvm-firewall` allowlist that drops
+    everything else.
+  - **AppVMs of one template present as one machine.** They boot the template's system disk, so they share its
+    MachineGuid, machine SID, computer name and Defender ID (measured, Windows 11 25H2), and a
+    `qvm-clone` copies them too. Install a separate template for each identity you want kept apart.
+  - **Keep the template's profile clean.** AppVMs start from it: do not sign in, open Edge or open the Store there.
+  - **No Microsoft account** in an AppVM of a shared template, in a qube meant to stay private (a managed-account
+    setup is a different configuration).
 
 **The installer has a window.** Run `install.cmd` by hand and a setup window explains each step and shows its
 progress. Its first page offers Default, which installs the recommended options and keeps a choice made at an
