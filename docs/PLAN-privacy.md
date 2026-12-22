@@ -92,8 +92,11 @@ Ranked by what leaves.
      `InstallDate`, the computer name, the machine SID, Defender's `ComputerID`, and the SID of the autologon user.
    - **Different per qube:** only the SMBIOS UUID, which dom0 supplies.
    - **Absent:** the MAC addresses (the AppVMs had no netvm) and the advertising ID (quiet-desktop sets `DisabledByGroupPolicy`; that it is the cause was not read).
-   - Not shown: whether a value changes once its service has run with a network (an AppVM whose first
-     networked hour is read below re-reads them), and anything per-user beyond the advertising ID.
+   - **After one networked hour in one AppVM (re-read in the same boot):** `SusClientId` had a new value;
+     Windows Update ran in that hour. Every other ID above was unchanged, Defender's `ComputerID` included,
+     although `MsMpEng` connected. The MAC was present once the qube had a netvm. Because `C:` reverts, the
+     next boot starts from the template's `SusClientId` again (I).
+   - Not shown: anything per-user beyond the advertising ID.
    - If anyone signs in to a Microsoft account in one AppVM, that person's name lands on the ID all the
      siblings present.
    - Whatever the template's own profile holds is copied into every new AppVM.
@@ -109,6 +112,33 @@ Ranked by what leaves.
    does. Switching it off entirely collides with `docs/ADR-supervision.md`: the death reporter reads the
    local WER record.
 6. **The Copilot app (24H2/25H2).** On Pro, no policy route exists.
+
+**One idle hour, measured guest-side (2026-12-22).** An AppVM of the 4.3.52 template above (Windows 11 25H2 Pro,
+German, unactivated, no account), netvm `fw-net`, logged on and idle; the window opened 2.5 min after the guest
+first answered and ran 60 min. This is NOT step 1's proxy-qube count: the instrument is the guest's DNS client
+log (event 3006), Windows Firewall's allowed-connection log, and a 30 s sample of TCP connections with their
+owning process. Its limits: a name on a connection is the last name that resolved to that address, so shared CDN
+addresses can be mislabelled; processes are taken from the TCP samples only (a DNS event's pid is looked up an
+hour later); counts are events, not distinct contacts; boot-time traffic is outside the window. A deliberate
+lookup and connection at the start (the control) appeared in both logs. What it shows against the list above:
+- **OneSettings** (`settings-win.data.microsoft.com`) was the most-contacted name of the hour (90 firewall
+  entries), from `taskhostw` and the update orchestrator: not a small beacon.
+- **The compatibility runner** (`CompatTelRunner`) ran and fetched from `adl.windows.com` with
+  `DisableInventory` set.
+- **`self.events.data.microsoft.com`**, a diagnostic-data host, was contacted twice with DiagTrack disabled
+  and stopped; the sending process is not named.
+- **Delivery Optimization** contacted its geo and registration hosts and carried the most sampled connections,
+  to Office, Teams and OneDrive CDN names; the OneDrive updater ran (`ecs.office.com`, `oneclient.sfx.ms`)
+  although the OneDrive client policies are set.
+- **Not in the list above:** the push notification service (one standing connection all hour), the
+  Microsoft-account service (`login.live.com`) with no account signed in, Store and Xbox services, Spotlight
+  content hosts (`arc.msn.com`, `fd.api.iris.microsoft.com`), and Defender's cloud host (`wdcp`).
+- **The computer name** was looked up 244 times and announced over mDNS (UDP 5353), so every AppVM of a
+  template announces the same name on its network.
+- **Activation (step 6):** no `*.sls.microsoft.com` activation or validation host was contacted;
+  `licensing.mp.microsoft.com` (Store licensing) was, twice.
+- Screenshots: four captures in the hour and one after it returned exit 1 and no bytes; the cause was not
+  established. Liveness is the guest's qrexec answers and the report itself.
 
 ## 5. Cannot be done from here
 
