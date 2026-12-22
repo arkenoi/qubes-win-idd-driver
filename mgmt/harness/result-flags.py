@@ -193,6 +193,7 @@ ERROR_FLAGS = [
     ('session_lock',            helper_failed,                            'L3067 failed>0 / L3068 no trailer / L3071 threw'),
     ('reboot_audit',            helper_failed,                            'L3342 failed>0 / L3343 no trailer / L3346 threw'),
     ('quiet_desktop',           helper_failed,                            'L3428 failed>0 / L3429 no trailer / L3432 threw'),
+    ('appvm_identity',          lambda v: _s(v) != 'rc=0',                'the AppVM identity boot task: schtasks rc != 0 or threw'),
     ('quiet_desktop_guard',     lambda v: _s(v) != 'rc=0',                'L3472 schtasks rc != 0 / L3475 threw'),
     # -- the Windows Update agent deploy (2026-10-04): ERROR, never a WARN - a refused deploy leaves the PREVIOUS updater in place
     #    (measured on the reporter's environment: ok:true with updater_agent='error: QWTUPDMUTEXHELD...' = dom0 shows no updates)
