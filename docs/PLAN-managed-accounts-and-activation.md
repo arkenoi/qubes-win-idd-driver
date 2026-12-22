@@ -134,7 +134,10 @@ Unmeasured: nothing below was run on an activated qube.
   2. replace `DPAPI_SYSTEM` and the other secrets;
   3. reboot and read `LicenseStatus` again.
 
-  Offline, a lost activation cannot draw on the key's count.
+  Offline, a lost activation cannot draw on the key's count. Subjects:
+  - for Microsoft 365, the rig's Office template;
+  - for LTSC, a clone of the owner's MAK-activated template, which lives outside the rig. The owner will provide
+    the clone (2026-12-22).
 
 ### 2.3 The deployment shape expected to work (R1) - inferred, tested by rung 3
 
