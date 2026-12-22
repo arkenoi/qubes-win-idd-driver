@@ -95,7 +95,9 @@ Ranked by what leaves.
    - **After one networked hour in one AppVM (re-read in the same boot):** `SusClientId` had a new value;
      Windows Update ran in that hour. Every other ID above was unchanged, Defender's `ComputerID` included,
      although `MsMpEng` connected. The MAC was present once the qube had a netvm. Because `C:` reverts, the
-     next boot starts from the template's `SusClientId` again (I).
+     next boot starts from the template's `SusClientId` again (I). The second AppVM, after its own networked
+     hour, had a third value, different from the template's and the first AppVM's: Windows Update gives each
+     networked boot its own ID, while the IDs above it stay the template's.
    - Not shown: anything per-user beyond the advertising ID.
    - If anyone signs in to a Microsoft account in one AppVM, that person's name lands on the ID all the
      siblings present.
@@ -137,8 +139,16 @@ lookup and connection at the start (the control) appeared in both logs. What it 
   template announces the same name on its network.
 - **Activation (step 6):** no `*.sls.microsoft.com` activation or validation host was contacted;
   `licensing.mp.microsoft.com` (Store licensing) was, twice.
-- Screenshots: four captures in the hour and one after it returned exit 1 and no bytes; the cause was not
-  established. Liveness is the guest's qrexec answers and the report itself.
+- Screenshots: every per-window capture of both hours was empty (one returned exit 1); `w_screen` after the
+  second hour said NOWINDOW, an idle AppVM with no window open. Liveness is the guest's qrexec answers.
+
+**A second idle hour with the step 3 switches (2026-12-22),** same instrument and offsets, on the template's
+other AppVM after the edited quiet-desktop ran in the template (its boot guard there wrote the per-user value,
+changed=3 failed=0). It resolved no name the first hour had not, and the hosts named above recur: OneSettings
+(92 firewall entries), `CompatTelRunner` to `adl.windows.com`, `self.events.data.microsoft.com` twice, the
+Microsoft-account service. Fourteen names of the first hour did not recur (Delivery Optimization's geo hosts,
+the connectivity probe, Office, Teams and Outlook names). One hour each cannot attribute that to the switches:
+none of them governs those services.
 
 ## 5. Cannot be done from here
 
