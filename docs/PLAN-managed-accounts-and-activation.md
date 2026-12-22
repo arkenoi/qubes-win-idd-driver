@@ -180,6 +180,10 @@ Nothing below was run on an ACTIVATED qube; the one measurement is on an unactiv
     - whether an ACTIVATED licence survives the change;
     - whether Microsoft 365's state does;
     - what the eight boot-time failures cost.
+- **The premise of issue #6, measured 2026-12-22:** a machine-scope DPAPI blob (`ProtectedData`, LocalMachine)
+  written in a template (a clone of the German 25H2 golden, upgraded to 4.3.52) opened, with the same
+  plaintext, in each of two AppVMs created from it. Both AppVMs were offline, and a boot marker the template
+  wrote proved each read the template's last root. So machine-scope secrets are shared by a template's AppVMs.
 - **The test that settles activation, on an offline clone of an activated template:**
   1. read `LicenseStatus`;
   2. replace `DPAPI_SYSTEM` with `LsaStorePrivateData` as SYSTEM, as measured above;
