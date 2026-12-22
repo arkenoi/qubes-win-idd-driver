@@ -83,14 +83,14 @@ Ranked by what leaves.
    off (M). Tamper protection pins cloud protection on. Turning either off weakens protection (block at
    first sight is lost), so it is the owner's decision.
 2. **Identifiers shared between AppVMs of one template.** Every AppVM of one template boots the same `C:`,
-   so its identifiers are the template's. That links qubes of different purposes as one device (M, 2026-12-22).
+   so its identifiers are the template's. The values on disk are equal (M, 2026-12-22); that services send them, and so link qubes of different purposes as one device, is I.
    Measured on one template (a clone of the German 25H2 golden upgraded to 4.3.52) and two AppVMs created from
    it, offline, read as SYSTEM about 100 s after boot; each AppVM boot proved by a marker the template wrote
    in its last boot:
    - **Equal in the template and both AppVMs:** `MachineGuid`, the SQM machine ID, `SusClientId`, `ProductId`,
      `InstallDate`, the computer name, the machine SID, Defender's `ComputerID`, and the SID of the autologon user.
    - **Different per qube:** only the SMBIOS UUID, which dom0 supplies.
-   - **Absent:** the MAC addresses (the AppVMs had no netvm) and the advertising ID (`DisabledByGroupPolicy`).
+   - **Absent:** the MAC addresses (the AppVMs had no netvm) and the advertising ID (quiet-desktop sets `DisabledByGroupPolicy`; that it is the cause was not read).
    - Not shown: whether a value changes once its service has run with a network (an AppVM whose first
      networked hour is read below re-reads them), and anything per-user beyond the advertising ID.
    - If anyone signs in to a Microsoft account in one AppVM, that person's name lands on the ID all the
