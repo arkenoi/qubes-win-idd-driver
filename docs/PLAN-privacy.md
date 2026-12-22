@@ -82,9 +82,17 @@ Ranked by what leaves.
    binaries. We saw `MpDefenderCoreService` holding a :443 connection two minutes after boot with DiagTrack
    off (M). Tamper protection pins cloud protection on. Turning either off weakens protection (block at
    first sight is lost), so it is the owner's decision.
-2. **Identifiers shared between AppVMs of one template.** Every AppVM of one template boots the same `C:`.
-   So `MachineGuid`, the SQM machine ID, `SUSclientID`, the machine SID and the computer name are probably
-   identical across siblings. That links qubes of different purposes as one device (I; probe owed).
+2. **Identifiers shared between AppVMs of one template.** Every AppVM of one template boots the same `C:`,
+   so its identifiers are the template's. That links qubes of different purposes as one device (M, 2026-12-22).
+   Measured on one template (a clone of the German 25H2 golden upgraded to 4.3.52) and two AppVMs created from
+   it, offline, read as SYSTEM about 100 s after boot; each AppVM boot proved by a marker the template wrote
+   in its last boot:
+   - **Equal in the template and both AppVMs:** `MachineGuid`, the SQM machine ID, `SusClientId`, `ProductId`,
+     `InstallDate`, the computer name, the machine SID, Defender's `ComputerID`, and the SID of the autologon user.
+   - **Different per qube:** only the SMBIOS UUID, which dom0 supplies.
+   - **Absent:** the MAC addresses (the AppVMs had no netvm) and the advertising ID (`DisabledByGroupPolicy`).
+   - Not shown: whether a value changes once its service has run with a network (an AppVM whose first
+     networked hour is read below re-reads them), and anything per-user beyond the advertising ID.
    - If anyone signs in to a Microsoft account in one AppVM, that person's name lands on the ID all the
      siblings present.
    - Whatever the template's own profile holds is copied into every new AppVM.
@@ -127,7 +135,8 @@ Ordered. Every item says who decides; "owner" means it has a user-visible cost o
   - `edge://policy` shows `DiagnosticData` as applied.
   - `Get-MpPreference` on the `/nodefender` path shows `MAPSReporting` 0 and `SubmitSamplesConsent` 2.
   - DiagTrack is still disabled after a feature update.
-- The identifier probe: read the IDs listed in section 4 item 2 in a template and two of its AppVMs.
+- The identifier probe: read the IDs listed in section 4 item 2 in a template and two of its AppVMs. Done
+  2026-12-22 offline; the result is in section 4 item 2.
 
 **Step 2: make the shipped code true (owner: removing values).** Remove or relabel the seven inert
 values in section 3 item 1, so the install log stops claiming effects that do not happen. Have
@@ -163,7 +172,7 @@ waits for step 1 to show whether it matters.
 | Copilot app removed or firewalled like Search | no Copilot traffic | user loses Copilot |
 | Edge sign-in, sync, address-bar suggestions off | typed text stops going to Bing | user loses sync and suggestions |
 | Office connected experiences off | no online templates, translation, Copilot traffic | those features go |
-| Per-AppVM identifiers regenerated at boot | AppVMs no longer present as one device | depends on the step 1 identifier probe; a race with DiagTrack's start |
+| Per-AppVM identifiers regenerated at boot | AppVMs no longer present as one device | the probe shows all of them shared (section 4 item 2). The machine SID and computer name need a restart, which reverts `C:` (section 5); the registry IDs could only be rewritten before their readers start (DiagTrack, Windows Update, Defender), a race (I) |
 
 **Step 5: user guidance (no code; README).** The strongest controls are the user's own Qubes settings.
 Say so in the README:
