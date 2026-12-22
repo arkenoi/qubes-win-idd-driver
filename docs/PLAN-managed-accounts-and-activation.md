@@ -110,7 +110,8 @@ Unmeasured: nothing below was run on an activated qube.
   - Licensing service: they share the Windows one. The Office row is read from `SoftwareLicensingProduct` (Ours,
     2026-12-10), and changes need a `sppsvc` restart (Learn, tools to manage volume activation of Office).
   - Store: `C:\Windows\System32\spp\store\2.0\{data,tokens}.dat` plus `HKLM\SYSTEM\WPA`, whose values are only
-    "seemingly encrypted", by what is not said (3P, TSforge). The two files are encrypted with an AES key wrapped by one RSA key pair, "the complete production key for all of SPP, from Windows Vista to
+    "seemingly encrypted", by what is not said (3P, TSforge). The physical store, `data.dat`, is encrypted with an AES key wrapped by one RSA key pair (how `tokens.dat` is
+    protected is not described), "the complete production key for all of SPP, from Windows Vista to
     Windows 11" (3P, TSforge blog). The decryptor needs only the store file and that embedded key: no registry
     value, SID, LSA secret or DPAPI input (3P, spp-stuff `tsdecrypt.py`, read).
   - Copying the WPA keys and the store files "from one installation to another" passed sppsvc's tamper check
@@ -131,8 +132,10 @@ Unmeasured: nothing below was run on an activated qube.
   - So per-AppVM `DPAPI_SYSTEM` would remove nothing an AppVM keeps today (INFERRED).
 - **The test that would settle it, not run:** on an offline clone of an activated template:
   1. read `LicenseStatus`;
-  2. replace `DPAPI_SYSTEM` and the other secrets. No method is known yet: Microsoft documents no way to change
-     `DPAPI_SYSTEM`, which is made at install and kept until a reinstall (3P, SharpDPAPI docs, search summary).
+  2. replace `DPAPI_SYSTEM` and the other secrets. No method is known yet. One search found no Microsoft way to
+     change `DPAPI_SYSTEM`; that it is made at install and kept until a reinstall is a search summary of a
+     third-party page, not read (3P, SharpDPAPI docs). What the machine key protects: "system keys such as IPsec
+     keys, computer keys, and SSL keys" (Learn, system key utility overview); nothing more specific was read.
      Sysprep cannot stand in, because it resets activation as a step of its own;
   3. reboot and read `LicenseStatus` again.
 
@@ -279,7 +282,9 @@ Items 3 and 4 apply only once a route through the relay is shown to reach it (it
 **The periodic recheck through the template**, per licence kind (does it speak HTTPS; is its state on C:; does
 its validity outlast the gap between template boots):
 - Retail, MAK, keyed ESU: HTTPS, on C:, perpetual once activated. One activation in the template; nothing
-  periodic to carry. **Whether AppVMs inherit it is the open risk (P5).**
+  periodic to carry. **Whether AppVMs inherit it was the open risk (P5).** For MAK Office LTSC it holds: the
+  owner checked by hand that Office activated in the template is activated in its AppVM, whose UUID and serial
+  differ (2026-12-16). Windows itself is not measured.
   - Xen gives each qube its own SMBIOS UUID and serial: measured (P2), both equal the qube's `qvm-prefs uuid`.
   - Five first-hand reports on other hypervisors (none on Xen or Windows 11) show that changing a VM's UUID
     deactivates a retail key and restoring it reactivates.
@@ -775,8 +780,8 @@ the template relay, and can its periodic recheck go the same way.
     shared with unknown buyers, so what is left cannot be known from the key.
   - **MAK: none.** Activation is one-time and perpetual. It is redone only after a "significant" hardware change
     (Learn). The open risk is P5's: an AppVM differs from its template in SMBIOS UUID and serial, so it may count
-    as changed hardware. Then every AppVM boot would need activation again, because `C:` reverts. Not measured
-    for Office or Windows.
+    as changed hardware. Then every AppVM boot would need activation again, because `C:` reverts. For MAK Office LTSC
+    the owner's hand check (2026-12-16) shows it does not; Windows itself is not measured.
   - **KMS: every 7 days, valid 180, then 30 days out of tolerance, then unlicensed (Learn).**
     - It is RPC on TCP 1688, so the HTTP relay cannot carry it. The qrexec TCP-forward route of section 3's KMS
       bullet applies (a security-model change, owner decision).
