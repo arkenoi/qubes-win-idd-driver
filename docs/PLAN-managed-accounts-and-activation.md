@@ -146,23 +146,29 @@ Nothing below was run on an ACTIVATED qube; the one measurement is on an unactiv
     - `DPAPI_SYSTEM`, 44 bytes;
     - `NL$KM`, which refuses retrieval with error 5. Learn: an `NL$` name is a machine object that "you can set,
       but you cannot retrieve" (private data object page).
-  - **`DPAPI_SYSTEM` CAN be replaced by a documented call:** `LsaStorePrivateData` as SYSTEM returned 0. The
-    new value read back, and its hash prefix changed from `62940416` to `7a80b9a8`. This is the method step 2
-    lacked.
+  - **`DPAPI_SYSTEM` CAN be replaced by a documented call, in an undocumented use:** `LsaStorePrivateData` as
+    SYSTEM returned 0, and a different value read back. Only this one of the four secrets was replaced. Because
+    the change applies at the next boot and an AppVM's `C:` reverts at shutdown, a write made inside an AppVM
+    would be discarded before it took effect (INFERRED).
   - **The change takes effect at the next boot:**
     - Same boot: the blobs planted at baseline still decrypted, so LSA keeps the old key in memory.
     - Next boot: both failed. The machine-scope blob gave `0x8009000B`; SYSTEM's user-scope blob gave
       `0x80070003`.
     - New data encrypts and decrypts in both scopes, and DPAPI made a new SYSTEM master key at that boot.
     - The control reboot changed none of this.
-  - **The licence did not react:**
-    - status 5, the reason, and the rearm counts (1001 and 1001) are identical before and after;
-    - `data.dat` was rewritten as on the control boot;
+  - **No tamper signal from the licensing service, within the window read:** the licence and event reads ran
+    about 20 s after boot on both the control and the treatment boot, and only the DPAPI log was read later
+    (about 80 s in). The status was already 5, the bottom state, so it could not fall. In that window:
+    - the reason code and both rearm counts (1001) were identical;
     - Security-SPP logged the same event IDs in the same counts;
     - no new warning or error appeared in the Application or System log.
+    - `data.dat` was rewritten at each boot and grew from 5904 to 5968 bytes, control to treatment. There is no
+      baseline length, because the first listing missed the hidden file.
+    - `HKLM\SYSTEM\WPA` gained one subkey per boot, control included (17, 18, 19).
   - **What did break:** the DPAPI log recorded 10 decrypt failures (event 8198, status `0x8009000B` or `0x3`)
-    in the treatment boot and none on the control boot. Two are the probe's own blobs. The other eight came
-    during boot through LSA (pid 940), so the caller is not named.
+    in the treatment boot and none on the control boot. At least two match the probe's own blobs by code and
+    time. The rest were logged during boot through LSA (pid 940), so their caller is not named. qrexec answered
+    on the treatment boot, and the per-window shots of all three boots were empty (taken seconds after boot).
   - Machine-key data present on that guest:
     - 2 SYSTEM-profile vault files;
     - 2 CNG `SystemKeys`;
