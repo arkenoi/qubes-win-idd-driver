@@ -334,12 +334,15 @@ qwt-ng purge-rollback win11               # after Windows moved to its next rele
 * **Privacy, by default.** Every install switches DiagTrack (Windows telemetry) off and keeps it off at every boot,
   blocks the Start menu's and Search's network with two Windows Firewall rules, and removes Bing's web results and
   Start's Recommended section. Office, Edge and the compatibility inventory are told to send no diagnostic data,
-  and Windows Error Reporting declines Microsoft's requests for crash dumps and files. With `--nodefender`,
+  and Windows Error Reporting declines Microsoft's requests for crash dumps and files. The programs that upload the
+  compatibility inventory, device census, feedback and crash reports get no network, nor does the fetcher of Spotlight
+  and suggestion content; Windows' usage-reporting and OneDrive's reporting and update tasks are disabled, and updates
+  download without Delivery Optimization's peers or cloud. Sign-in, licensing, Windows Update and the Store keep working. With `--nodefender`,
   Defender's cloud reporting and sample upload go off too. It also switches the touch keyboard, handwriting and voice typing off and removes
   the speech and handwriting recognition features: keys come from dom0, in dom0's layout, which the guest follows.
   On a networked qube Start search showed Bing results and an IP-located weather card although Windows' "no web
   search" policies were set; with the firewall rules neither process connected (measured, Windows 11 25H2).
-  `--telemetry` keeps DiagTrack, `--startmenuweb` gives Start and Search their network and web results back, and
+  `--telemetry` keeps DiagTrack and those uploaders, `--startmenuweb` gives Start and Search their network and web results back, and
   `--disablestartmenu` switches the Start menu off and publishes no Start entry to dom0, and `--inputpanel` keeps the
   touch keyboard, handwriting and voice typing (`install.cmd /telemetry`, `/startmenuweb`, `/disablestartmenu`,
   `/inputpanel` by hand; four boxes in the setup window). A feature removed by an earlier install comes back only
@@ -350,10 +353,12 @@ qwt-ng purge-rollback win11               # after Windows moved to its next rele
   guest still contacts Microsoft for configuration, updates, Store and push services. If a qube is to stay private:
   - **The route is the only complete control.** Give the qube no netvm, or a `qvm-firewall` allowlist that drops
     everything else.
-  - **AppVMs of one template carry one machine's identity.** They boot the template's system disk, so they share
-    its MachineGuid, machine SID, computer name and Defender ID (measured on disk, Windows 11 25H2; what each
-    service sends is not measured), and a `qvm-clone` copies them too. Install a separate template for each
-    identity you want kept apart.
+  - **AppVMs of one template are separate devices only in part.** At every boot an AppVM replaces the template's
+    MachineGuid, diagnostic data device ID, hardware profile GUID, Edge updater ID and Windows Update ID with its own, the
+    same at each boot except the last. The machine SID, computer name, product ID, activation and Defender ID stay the
+    template's, and all your qubes may share one public address. Install a separate template for each identity that must
+    not be linked. Software licensed in the template by machine ID may ask for activation in the AppVMs: set the DWORD
+    `KeepTemplateIdentity` to 1 under `HKLM\SOFTWARE\Invisible Things Lab\Qubes Tools` in the template to turn this off.
   - **Keep the template's profile clean.** AppVMs start from it: do not sign in, open Edge or open the Store there.
   - **No Microsoft account** in an AppVM of a shared template, in a qube meant to stay private (a managed-account
     setup is a different configuration).

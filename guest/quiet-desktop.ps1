@@ -7,7 +7,7 @@
 #
 # WHAT THIS IS NOT. Nothing is uninstalled. One service is held off: DiagTrack, re-asserted here at
 # every run unless /telemetry was recorded (the installer disables it once; a feature update can
-# turn it back on). Everything else is a policy - MACHINE policy under HKLM\SOFTWARE\Policies, plus
+# turn it back on). A few usage-reporting tasks, and OneDrive's, are disabled. Everything else is a policy - MACHINE policy under HKLM\SOFTWARE\Policies, plus
 # per-user values written to every profile below - and two HKLM feature switches. Policies are read
 # at runtime, so software installed LATER still honours them, and an admin can change or delete
 # any value afterwards. Windows Search itself stays on - only Cortana and its web results go, so
@@ -199,6 +199,48 @@ if ($keepTelemetry) {
             $script:failed++
             Write-Output "FAIL   DiagTrack could not be disabled: $($_.Exception.Message)"
         }
+    }
+}
+
+# --- the uploaders that carry a device identifier ---------------------------------------------
+# Owner 2026-12-22: "disable all telemetry that could be used for fingerprinting without losing main functionality, ability
+# to log in if necessary and manage licenses". Each value is documented by Microsoft, the first three for Pro (Policy CSP
+# System, DeliveryOptimization, ADMX_ICM). Left alone on purpose: sign-in (wlidsvc), licensing (LicenseManager, sppsvc),
+# Windows Update, Store downloads, push notifications, SmartScreen and Defender. The uploading programs themselves are cut
+# off by the installer's firewall rules (Set-QwtPrivacyDefaults).
+# OneSettings: remote configuration, the most-contacted host of an idle hour here (2026-12-22). Written either way, so
+# /telemetry gives DiagTrack its configuration back.
+if ($build -ge 22000) {
+    Set-Reg "$POL\Windows\DataCollection" 'DisableOneSettingsDownloads' $(if ($keepTelemetry) { 0 } else { 1 }) 'DWord' $(if ($keepTelemetry) { 'OneSettings configuration downloads (/telemetry)' } else { 'no OneSettings configuration downloads' })
+} else {
+    Write-Output "ok     OneSettings downloads policy: not written on build $build (Windows 11 21H2 and later only)"
+}
+# 99 = plain HTTP from the source: no peers and no Delivery Optimization cloud, where a device registers itself, its private
+# address and that it is a VM. The updater already runs its passes in this mode and puts back what it found.
+Set-Reg "$POL\Windows\DeliveryOptimization" 'DODownloadMode' 99 'DWord' 'Delivery Optimization: plain downloads, no peers, no cloud registration'
+Set-Reg "$POL\SQMClient\Windows" 'CEIPEnable' 0 'DWord' 'Customer Experience Improvement Program off'
+Set-Reg "$POL\MRT" 'DontReportInfectionInformation' 1 'DWord' 'Malicious Software Removal Tool sends no report'
+Set-Reg "$POL\Edge" 'PersonalizationReportingEnabled' 0 'DWord' 'Edge sends no browsing data for ad and news personalisation'
+# THE TASKS BEHIND THEM, by path (measured 2026-12-23 on an AppVM: with the policy above set, RefreshCache ran on and made nearly
+# all of taskhostw's OneSettings connections; the OneDrive tasks ran with the OneDrive policies set). A task that is not on
+# this Windows is skipped. /telemetry enables the Windows ones again; the OneDrive ones follow the OneDrive policy above.
+$teleTasks = @('\Microsoft\Windows\Flighting\OneSettings\RefreshCache', '\Microsoft\Windows\Flighting\FeatureConfig\UsageDataReporting',
+               '\Microsoft\Windows\UsageAndQualityInsights\UsageAndQualityInsights-MaintenanceTask',
+               '\Microsoft\Windows\Customer Experience Improvement Program\Consolidator', '\Microsoft\Windows\Customer Experience Improvement Program\UsbCeip',
+               '\Microsoft\Windows\Feedback\Siuf\DmClient', '\Microsoft\Windows\Feedback\Siuf\DmClientOnScenarioDownload')
+$tasks = @(Get-ScheduledTask -ErrorAction SilentlyContinue)
+foreach ($tk in $tasks) {
+    $full = $tk.TaskPath + $tk.TaskName
+    $want = if ($full -in $teleTasks) { [bool]$keepTelemetry } elseif ($full -match '^\\OneDrive (Reporting|Standalone Update) Task-S-1-') { $false } else { continue }
+    $label = $full -replace 'S-1-[0-9-]+$', '<user>'
+    if ([bool]$tk.Settings.Enabled -eq $want) { Write-Output "ok     task $label enabled=$want (already)"; continue }
+    try {
+        if ($want) { $null = $tk | Enable-ScheduledTask -ErrorAction Stop } else { $null = $tk | Disable-ScheduledTask -ErrorAction Stop }
+        $script:changed++
+        Write-Output "SET    task $label enabled=$want"
+    } catch {
+        $script:failed++
+        Write-Output "FAIL   task $label : $($_.Exception.Message)"
     }
 }
 

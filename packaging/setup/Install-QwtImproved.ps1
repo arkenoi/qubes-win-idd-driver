@@ -1913,7 +1913,8 @@ function Register-QwtDeathReporter {
         $ourServices = @('QubesDB daemon', 'Qubes RPC agent', 'Qubes GUI agent watchdog', 'Qubes PV NIC address applier')
         $ourTasks = @('\Qubes-WgcBroker', '\Qubes-NotifBridge', '\QubesPvNic', '\QubesPvNicRearm', '\QubesNetworkReapply',
                       '\QubesQuietDesktopGuard', '\QubesAutologonGuard', '\QubesWindowsUpdateScan', '\QubesWindowsUpdateRun',
-                      '\QubesWindowsUpdateDownload', '\QwtImprovedSetup', '\QubesUpdatesRelay', '\QubesWindowsUpdateHint')
+                      '\QubesWindowsUpdateDownload', '\QwtImprovedSetup', '\QubesUpdatesRelay', '\QubesWindowsUpdateHint',
+                      '\QubesAppVmIdentity')
         # Neither the reporter NOR its catch-up is in that list: a reporter that fails must not trigger itself, and the
         # catch-up's own 201/203 would do exactly that through the other task (2026-10-07).
         # TASK SCHEDULER REJECTS A SELECT WHOSE OR-LIST IS TOO LONG: "ERROR: The specified query is invalid." Measured 2026-10-04 on
@@ -5755,6 +5756,28 @@ function Invoke-Stage2 {
         }
     }
 
+    # --- AN APPVM'S OWN MACHINE IDENTIFIERS (owner 2026-12-22; docs/PLAN-privacy.md 4 item 2) ------------------------------
+    # Registered on every install, as the AppVMs boot this root; the script itself leaves a template or a standalone alone.
+    # NO DELAY on its boot trigger, unlike the guard above: it has to be done before the programs that read the values.
+    $idSrc = Join-Path $Root 'appvm-identity.ps1'
+    if (Test-Path -LiteralPath $idSrc) {
+        try {
+            $idBin = Join-Path $script:DefaultBinDir 'appvm-identity.ps1'
+            New-Item -ItemType Directory -Force (Split-Path $idBin) | Out-Null
+            Copy-Item -LiteralPath (Join-Path $Root 'log.ps1') -Destination (Join-Path (Split-Path $idBin) 'log.ps1') -Force
+            Copy-Item -LiteralPath $idSrc -Destination $idBin -Force
+            $idXml = (Get-Content -LiteralPath (Join-Path $PSScriptRoot 'Install-QwtImproved.appvm-identity.xml') -Raw).TrimEnd("`r","`n").Replace('@@IBIN@@', "$($idBin)")
+            $idf = Join-Path $env:TEMP 'qubes-appvm-identity.xml'
+            [IO.File]::WriteAllText($idf, $idXml, [Text.Encoding]::Unicode)
+            $idr = & schtasks /create /tn QubesAppVmIdentity /xml "$idf" /f 2>&1
+            Write-Log ("AppVM identity boot task rc=$LASTEXITCODE : " + ($idr -join ' '))
+            $script:Result.detail.appvm_identity = "rc=$LASTEXITCODE"
+        } catch {
+            Write-Log "AppVM identity boot task failed: $($_.Exception.Message) - AppVMs of this template will show its identifiers (non-fatal)" 'WARN'
+            $script:Result.detail.appvm_identity = "error: $($_.Exception.Message)"
+        }
+    }
+
     # --- PV NIC priming latch: UNCONDITIONAL, every qube class (owner, 2026-08-29) -------
     # Was TEMPLATES-only. The stated reason was that "a StandaloneVM has a persistent root that
     # completes the vif install on its own first netvm boot". MEASURED 2026-08-29 and that is
@@ -6966,15 +6989,8 @@ function Set-QwtPrivacyDefaults {
     # (touch keyboard), WebExperienceHost (Widgets), WindowsBackupClient, CrossDeviceResume, DiscoveryHub, AppActions,
     # VisualAssist, SoftLandingTask and Global.Account* entries; only SearchHost and its WebView2 were seen running in it.
     $pkgOf = @{ 'Search (Windows 11)' = 'MicrosoftWindows.Client.CBS_cw5n1h2txyewy'; 'Search (Windows 10)' = 'Microsoft.Windows.Search_cw5n1h2txyewy' }
-    if ($StartMenuWeb) {
-        $d.start_network = 'allowed (/startmenuweb)'
-    } elseif (-not $fwUp) {
-        $d.start_network = "NOT ENFORCED: no rules written - Windows Firewall service $(if ($fw) { $fw.Status } else { 'absent' })" +
-                           $(if (-not (Get-Command New-NetFirewallRule -ErrorAction SilentlyContinue)) { ', no New-NetFirewallRule' } else { '' })
-        Write-Log "Start/Search network block: $($d.start_network)" 'WARN'
-    } else {
-        if (-not ('QwtAppContainer' -as [type])) {
-            Add-Type @'
+    if (-not ('QwtAppContainer' -as [type])) {
+        Add-Type @'
 using System; using System.Runtime.InteropServices;
 public static class QwtAppContainer {
     [DllImport("userenv.dll", CharSet = CharSet.Unicode)] static extern int DeriveAppContainerSidFromAppContainerName(string name, out IntPtr sid);
@@ -6989,7 +7005,14 @@ public static class QwtAppContainer {
     }
 }
 '@
-        }
+    }
+    if ($StartMenuWeb) {
+        $d.start_network = 'allowed (/startmenuweb)'
+    } elseif (-not $fwUp) {
+        $d.start_network = "NOT ENFORCED: no rules written - Windows Firewall service $(if ($fw) { $fw.Status } else { 'absent' })" +
+                           $(if (-not (Get-Command New-NetFirewallRule -ErrorAction SilentlyContinue)) { ', no New-NetFirewallRule' } else { '' })
+        Write-Log "Start/Search network block: $($d.start_network)" 'WARN'
+    } else {
         $blocked = @(); $rules = 0
         foreach ($name in $apps.Keys) {
             $exe = Join-Path $env:SystemRoot ('SystemApps\' + $apps[$name])
@@ -7016,6 +7039,42 @@ public static class QwtAppContainer {
             $d.start_network += " - NOT ENFORCED: Windows Firewall profiles off: $($off -join ',')"
             Write-Log "Start/Search network block written but not enforced: $($d.start_network)" 'WARN'
         }
+    }
+    # THE PROGRAMS THAT UPLOAD A DEVICE'S INVENTORY OR CRASHES (owner 2026-12-22: "disable all telemetry that could be used for
+    # fingerprinting without losing main functionality"). No policy stops them on Pro: DisableInventory is set and the
+    # compatibility runner still ran and downloaded its configuration in an idle hour (2026-12-22, docs/PLAN-privacy.md 4).
+    # Cut off, not disabled: they keep their LOCAL work, which the death reporter reads (WER reports and Application 1001,
+    # docs/ADR-supervision.md 2). Own group, so this and the Start block above are counted and removed apart. /telemetry
+    # leaves them their network.
+    $upGroup = 'Qubes Tools telemetry'
+    if ($fwUp) { Get-NetFirewallRule -Group $upGroup -ErrorAction SilentlyContinue | Remove-NetFirewallRule -ErrorAction Stop }
+    if ($KeepTelemetry) {
+        $d.uploaders_network = 'allowed (/telemetry)'
+    } elseif (-not $fwUp) {
+        $d.uploaders_network = 'NOT ENFORCED: no rules written - see start_network'
+    } else {
+        $upRules = 0
+        foreach ($rel in 'System32\CompatTelRunner.exe', 'System32\DeviceCensus.exe', 'System32\dmclient.exe', 'System32\wermgr.exe', 'System32\WerFault.exe',
+                         'System32\WerFaultSecure.exe', 'SysWOW64\wermgr.exe', 'SysWOW64\WerFault.exe', 'SysWOW64\WerFaultSecure.exe') {
+            $exe = Join-Path $env:SystemRoot $rel
+            if (-not (Test-Path -LiteralPath $exe)) { continue }
+            New-NetFirewallRule -DisplayName "Qubes Tools: no network for $rel" -Group $upGroup -Direction Outbound -Action Block `
+                                -Program $exe -Profile Any -ErrorAction Stop | Out-Null
+            $upRules++
+        }
+        # Spotlight's and the suggestions' content fetcher runs in backgroundTaskHost, so only its package names it: with this rule
+        # the connection it was allowed to fd.api.iris.microsoft.com became a refused one (measured 2026-12-23). Its features are
+        # off by policy already (quiet-desktop.ps1).
+        $cdm = [QwtAppContainer]::Derive('Microsoft.Windows.ContentDeliveryManager_cw5n1h2txyewy')
+        if (-not $cdm) { Fail 'telemetry upload block: no AppContainer SID for the content delivery package. Not continuing. (Run with /telemetry to leave it.)' }
+        New-NetFirewallRule -DisplayName 'Qubes Tools: no network for the content delivery package' -Group $upGroup -Direction Outbound -Action Block `
+                            -Package $cdm -Profile Any -ErrorAction Stop | Out-Null
+        $upRules++
+        $upLive = @(Get-NetFirewallRule -Group $upGroup -ErrorAction SilentlyContinue | Where-Object { "$($_.Enabled)" -eq 'True' })
+        if ($upLive.Count -ne $upRules) {
+            Fail "telemetry upload block: $upRules rule(s) written, $($upLive.Count) read back enabled. Not continuing. (Run with /telemetry to leave it.)"
+        }
+        $d.uploaders_network = "blocked: $upRules rule(s)"
     }
     # /disablestartmenu (owner 2026-12-13: "disablestartmenu as an option (should also disable start menu desktop entry)"):
     # a deny-execute entry for Everyone on StartMenuExperienceHost.exe, the owner put back to TrustedInstaller after. Measured

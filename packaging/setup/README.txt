@@ -209,9 +209,10 @@ Options:
               desktop, a background repaint, or something that cannot work on
               a qube with no networking.
 
-              Nothing is uninstalled and no service is disabled: every entry
-              is a plain policy value an admin can change or delete later, and
-              nothing is enforced beyond standard policy precedence.
+              It also disables Windows' usage-reporting tasks and OneDrive's
+              reporting and update tasks, and keeps DiagTrack off (/telemetry
+              keeps DiagTrack and the Windows tasks). Nothing is uninstalled;
+              the rest are plain policy values an admin can change or delete.
      /noupdates
               skip the Windows Update agent. By default stage 2 deploys it, and
               from then on the qube behaves like any other Qubes qube: it reports

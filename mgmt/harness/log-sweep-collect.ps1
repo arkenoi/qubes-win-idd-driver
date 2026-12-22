@@ -476,7 +476,7 @@ $verdictFirst = { param($f)
         '^qwtng-netsetup-\d{8}\.log$'                          { 5 }
         '^record-reboot-cause\.ps1-\d{8}\.log$'               { 5 }
         '^(activate|deactivate)-idd\.ps1-\d{8}\.log$'         { 5 }
-        '^(ensure-autologon|quiet-desktop)\.ps1-\d{8}\.log$'  { 5 }
+        '^(ensure-autologon|quiet-desktop|appvm-identity)\.ps1-\d{8}\.log$'  { 5 }
         '^qubes-de-firstlogon\.log$'  { 5 }
         '^relocate-dir-'               { 5 }
         default          { 9 }

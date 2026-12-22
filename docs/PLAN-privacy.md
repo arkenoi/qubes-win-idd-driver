@@ -12,7 +12,10 @@ How sure each statement is:
 
 Most of this page is D. The first item of the plan turns it into M. Updated 2026-12-22 (main after v4.3.52,
 unreleased 4.3.53): the shared identifiers and two guest-side idle hours are M (section 4), steps 2 and 3 are
-written and read back on Windows 11 and Windows 10, step 5 is in the README.
+written and read back on Windows 11 and Windows 10, step 5 is in the README. Updated 2026-12-23: AppVMs get their own
+identifiers and the uploaders are cut off (owner 2026-12-22: "implement best effort on randomizing/de-coupling AppVMs
+and disable all telemetry that could be used for fingerprinting without losing main functionality, ability to log in if
+necessary and manage licenses"); section 2a.
 
 ## 1. The finding that shapes everything
 
@@ -59,6 +62,46 @@ repeat them.
 every other process. The relay is what closes that path in a template; the firewall block is not.
 Exposure is therefore an AppVM or StandaloneVM with a netvm.
 
+## 2a. Decoupled AppVMs and cut-off uploaders (2026-12-23, unreleased)
+
+**Own identifiers** (`guest/appvm-identity.ps1`, SYSTEM task `QubesAppVmIdentity` at every boot, no delay). In an
+AppVM or a disposable it replaces `MachineGuid`, the SQM machine ID (diagnostic data's "Device ID"), the hardware
+profile GUID and the Edge updater's ID with values derived one-way from the qube's UUID, and deletes `SusClientId` so
+Windows Update makes its own. A qube keeps its values over reboots. Templates, standalones and machines managed by a domain,
+Entra or MDM are left alone. `KeepTemplateIdentity`=1 (DWORD, `HKLM\SOFTWARE\Invisible Things Lab\Qubes Tools`, set in
+the template) switches it off, for software licensed in the template by machine ID.
+
+Measured on a Windows 11 25H2 template and two AppVMs with a netvm (M):
+- Every replaced ID differs between the two AppVMs and from the template; the derived ones were equal over a reboot.
+  The template's were untouched. The task ran from 11 s to about 13-16 s after boot, before the desktop.
+- Crypto keys (CAPI and CNG; SYSTEM's, the machine's, the user's) made before the change open after it. Without the script's
+  hard links they fail with 0x80090016, as key files are named after `MachineGuid`.
+- Windows' licence state did not change. Store licences: 47 of 47 granted per boot with and without it, all 43 Store apps
+  report Ok.
+- Not measurable here: a signed-in Microsoft account, and Office or other software activated in the template.
+
+**Left shared, and why:** product ID and activation record (the licence), machine SID (the profile is bound to it),
+Defender's ID (tamper protection), computer name. The name was changed live in an experiment: new processes work,
+programs already running no longer resolve `name\user`, and the automatic logon follows within seconds, so it is not shipped.
+**The sign-in service's device ID:** each AppVM starts with the template's and registers its own when it has a network, by
+Windows itself (two AppVMs, two IDs; a new one each boot). Whether it shows the template's while registering is not known. Deleting
+the template's first was tried and dropped: stopping the service in the first seconds took 44 s in one boot and made 32
+Store licence operations fail; in another, 47 failed with a logon error.
+
+**Uploaders cut off** (all but the two marked are given back by `/telemetry`):
+
+| What | How | Measured |
+|---|---|---|
+| Compatibility inventory, device census, feedback client, error-report upload | outbound firewall block on `CompatTelRunner`, `DeviceCensus`, `dmclient`, `wermgr`, `WerFault`, `WerFaultSecure` | `CompatTelRunner` and `wermgr` (`watson.events.data.microsoft.com`) refused; a deliberate crash still wrote its local records, which the death reporter reads |
+| Spotlight and suggestion content | firewall block on the ContentDeliveryManager package | its allowed connection to `fd.api.iris.microsoft.com` is gone |
+| OneSettings | `DisableOneSettingsDownloads=1` (Windows 11), and its `RefreshCache` task disabled | the policy alone did not stop the task; with it disabled `taskhostw`'s connections went from 80 (longer window) to 0. Services still fetch: 11 in 8 min |
+| Customer Experience, usage insights and feedback tasks | disabled, `CEIPEnable=0` | read back |
+| OneDrive reporting and updater tasks (not `/telemetry`: they follow the OneDrive policy) | disabled | `ecs.office.com` and `self.events.data.microsoft.com` gone; the sender of the latter was OneDrive's `Microsoft.SharePoint.exe` |
+| Delivery Optimization (not `/telemetry`) | `DODownloadMode=99`: plain downloads, no peers, no cloud registration | updates and Store still download |
+| Malicious Software Removal Tool report, Edge personalisation reporting | policy | D |
+
+**Still allowed on purpose:** sign-in (`login.live.com`), Store licensing, Windows Update, push, Defender, SmartScreen, time.
+
 ## 3. Where our own code is still wrong
 
 1. **Seven values are written that have no effect on Pro, by Microsoft's documentation.**
@@ -85,7 +128,7 @@ Ranked by what leaves.
    binaries. We saw `MpDefenderCoreService` holding a :443 connection two minutes after boot with DiagTrack
    off (M). Tamper protection pins cloud protection on. Turning either off weakens protection (block at
    first sight is lost), so it is the owner's decision.
-2. **Identifiers shared between AppVMs of one template.** Every AppVM of one template boots the same `C:`,
+2. **Identifiers shared between AppVMs of one template** (before the identity task of section 2a). Every AppVM of one template boots the same `C:`,
    so its identifiers are the template's. The values on disk are equal (M, 2026-12-22); that services send them, and so link qubes of different purposes as one device, is I.
    Measured on one template (a clone of the German 25H2 golden upgraded to 4.3.52) and two AppVMs created from
    it, offline, read as SYSTEM about 100 s after boot; each AppVM boot proved by a marker the template wrote
@@ -106,8 +149,7 @@ Ranked by what leaves.
      siblings present.
    - Whatever the template's own profile holds is copied into every new AppVM.
 3. **Delivery Optimization.** It groups devices behind one public IP. It also registers a GUID, the
-   private address and subnet, and "whether the device is a VM" (D). The updater sets its mode only for
-   the length of an update pass.
+   private address and subnet, and "whether the device is a VM" (D). Off since 2026-12-23 (section 2a).
 4. **Smaller beacons that carry no identifier:**
    - the connectivity probe (`msftconnecttest.com`),
    - Windows time sync,
@@ -159,7 +201,8 @@ none of them governs those services.
 
 - **Diagnostic data "off" on Pro or Home.** Microsoft supports it on no edition we ship.
 - **Hiding that the guest is a Xen HVM.** The SMBIOS strings and MAC come from dom0.
-- **A per-AppVM computer name, SID or activation state.** Each needs a restart, and the restart reverts `C:`.
+- **A per-AppVM computer name, SID or activation state.** Each needs a restart, and the restart reverts `C:`. (The name
+  can be changed live, at a cost that rules it out: section 2a.)
 - **Reading or filtering diagnostic data in transit.** It is TLS with certificate pinning.
 - **A firewall rule that follows a Microsoft service by name.** Names resolve once, when the rule loads.
 - **A hosts-file block while Defender runs.** Defender flags and resets the file (press reports only,
@@ -212,24 +255,21 @@ ever turned back on (`/telemetry`).
 | `DataCollection\LimitDiagnosticLogCollection=1`, `LimitDumpCollection=1` | diagnostic logs and full dumps; these are sent only at the Optional level, so they matter with `/telemetry` only |
 | `System\EnableActivityFeed`, `PublishUserActivities`, `UploadUserActivities` = 0 | activity history; the feature is discontinued in new versions and uploads only with an account, so the gain is low and Windows 10 mainly |
 
-The MRT infection report switch (`DontReportInfectionInformation`) is documented only for Enterprise. It
-waits for step 1 to show whether it matters.
+The MRT infection report switch (`DontReportInfectionInformation`) is written since 2026-12-23 (section 2a).
 
-**Step 4: owner decisions.** Each item is a tradeoff the user would notice.
+**Step 4: owner decisions.** Each item is a tradeoff the user would notice. Per-AppVM identifiers, Delivery Optimization mode
+99 and the OneSettings policy were in this table; done 2026-12-23 on the owner's order (section 2a).
 
 | Item | Gains | Costs |
 |---|---|---|
 | Defender cloud and samples off with Defender kept | no file samples or detection metadata leave | weaker detection; tamper protection must be off first, by hand |
-| Delivery Optimization mode 99 standing in AppVMs | no peer grouping, no DO cloud registration | an updater-plane decision (`findings/updates.md`) |
 | `NoActiveProbe=1` | no "Windows came up at this address" beacon | Outlook and Windows Update can believe they are offline |
 | SmartScreen off | no URL or file reputation lookups | no download warnings |
 | WER `Disabled=1` | no crash reports at all | collides with ADR-supervision's death reporter |
 | Windows time client off | no NTP to Microsoft | needs the dom0 clock path to cover drift (`docs/ADR-clock.md`) |
-| `DisableOneSettingsDownloads=1` | no remote configuration fetch | Microsoft: "Don't block"; some apps may stop working |
 | Copilot app removed or firewalled like Search | no Copilot traffic | user loses Copilot |
 | Edge sign-in, sync, address-bar suggestions off | typed text stops going to Bing | user loses sync and suggestions |
 | Office connected experiences off | no online templates, translation, Copilot traffic | those features go |
-| Per-AppVM identifiers regenerated at boot | AppVMs no longer present as one device | the probe shows all of them shared (section 4 item 2). The machine SID and computer name need a restart, which reverts `C:` (section 5); the registry IDs could only be rewritten before their readers start (DiagTrack, Windows Update, Defender), a race (I) |
 
 **Step 5: user guidance (no code; README).** The strongest controls are the user's own Qubes settings.
 Say so in the README:

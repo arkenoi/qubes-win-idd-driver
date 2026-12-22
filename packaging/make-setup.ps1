@@ -144,9 +144,10 @@ if ($QubesdbReadExe -and (Test-Path -LiteralPath $QubesdbReadExe)) {
 
 # --- scripts + doc ---------------------------------------------------------------------
 # Setup-Gui.ps1 is the setup window install.cmd opens for an interactive install (a front end over the installer).
-# The four task-definition XMLs are read by Install-QwtImproved.ps1 from its own directory (GitHub issue 5).
+# The five task-definition XMLs are read by Install-QwtImproved.ps1 from its own directory (GitHub issue 5).
 foreach ($f in 'install.cmd', 'Install-QwtImproved.ps1', 'Install-QwtImproved.death-reporter.xml',
                'Install-QwtImproved.death-catchup.xml', 'Install-QwtImproved.quiet-desktop-guard.xml',
+               'Install-QwtImproved.appvm-identity.xml',
                'Install-QwtImproved.net-reapply.xml', 'Setup-Gui.ps1', 'README.txt') {
     Copy-Item (Join-Path $setupSrc $f) $OutDir -Force
 }
@@ -156,6 +157,8 @@ Copy-Item (Need (Join-Path $RepoRoot 'guest\disable-hw-accel.ps1') 'app hw-accel
 # Consumer-nag silencer: OneDrive's "set up OneDrive" reminder pops over the seamless desktop
 # and on an offline qube can never succeed at anything. Same switch as the hw-accel tweak.
 Copy-Item (Need (Join-Path $RepoRoot 'guest\quiet-desktop.ps1') 'consumer-nag silencer') $OutDir -Force
+# An AppVM's own machine identifiers, set at its every boot (docs/PLAN-privacy.md 4 item 2).
+Copy-Item (Need (Join-Path $RepoRoot 'guest\appvm-identity.ps1') 'AppVM identity script') $OutDir -Force
 # The guest must never take the input desktop away from dom0: a Windows lock screen is a
 # secure-desktop surface the agent (correctly) refuses to map, so an idle lock makes the qube
 # look frozen - and dom0's own screen lock is what actually protects the machine. This script

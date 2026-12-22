@@ -244,7 +244,8 @@ $script:QwtDeathHelperTasks = @{ '\Qubes-WgcBroker' = 'wgcbroker.exe'; '\Qubes-N
 # tasks whose action is a script of ours (a non-zero 201 or a 203 is a death of its own)
 $script:QwtDeathScriptTasks = @('\QubesPvNic', '\QubesPvNicRearm', '\QubesNetworkReapply', '\QubesQuietDesktopGuard',
                                 '\QubesAutologonGuard', '\QubesWindowsUpdateScan', '\QubesWindowsUpdateRun',
-                                '\QubesWindowsUpdateDownload', '\QwtImprovedSetup', '\QubesUpdatesRelay', '\QubesWindowsUpdateHint')
+                                '\QubesWindowsUpdateDownload', '\QwtImprovedSetup', '\QubesUpdatesRelay', '\QubesWindowsUpdateHint',
+                                '\QubesAppVmIdentity')
 # each script task's MACHINE ID (the route component, in the same style as the executables'), its HUMAN NAME, and what its
 # failure means (line 1) - from the tasks' own registrations (their <Description>), cut to the consequence (owner
 # 2026-10-10). What the lines used to carry: QubesPvNic's log is <LogDir>\pvnic-boot.ps1-<yyyyMMdd>.log and names the step, and a
@@ -257,6 +258,7 @@ $script:QwtDeathTaskNames = @{
     '\QubesPvNicRearm'            = @{ id = 'pvnic-rearm';     human = 'PV NIC re-arm task';            impact = 'The next boot''s PV NIC binding is at risk.' }
     '\QubesNetworkReapply'        = @{ id = 'network-reapply'; human = 'network re-apply task';         impact = 'The new interface has no network configuration.' }
     '\QubesQuietDesktopGuard'     = @{ id = 'quiet-desktop';   human = 'quiet-desktop guard task';      impact = 'Windows may show its consumer nags this boot.' }
+    '\QubesAppVmIdentity'         = @{ id = 'appvm-identity';  human = 'AppVM identity task';           impact = 'This AppVM may show its template''s machine identifiers.' }
     '\QubesAutologonGuard'        = @{ id = 'autologon-guard'; human = 'autologon guard task';          impact = 'After a sign-out the qube may stop at the sign-in screen.' }
     '\QubesWindowsUpdateScan'     = @{ id = 'update-scan';     human = 'Windows Update scan task';      impact = 'dom0 gets no fresh update count.'; action = 'scan'; scheduled = $true }
     '\QubesWindowsUpdateRun'      = @{ id = 'update-run';      human = 'Windows Update install task';   impact = 'The dom0 update run fails.'; action = 'full' }
