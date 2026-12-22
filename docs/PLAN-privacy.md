@@ -141,7 +141,7 @@ lookup and connection at the start (the control) appeared in both logs. What it 
 - **Activation (step 6):** of the hosts the activation research lists, the digital-licence path was reached:
   `licensing.mp.microsoft.com` (the LicenseManager service, twice) and `login.live.com` (wlidsvc, its device
   ticket). Key activation and validation (`*.sls.microsoft.com`) were not.
-- Screenshots: every per-window capture of both hours was empty (one returned exit 1); `w_screen` after the
+- Screenshots: every per-window capture of both hours was empty (only one capture's exit code was kept: 1); `w_screen` after the
   second hour said NOWINDOW, an idle AppVM with no window open. Liveness is the guest's qrexec answers.
 
 **A second idle hour with the step 3 switches (2026-12-22),** same instrument and offsets, on the template's
@@ -186,7 +186,11 @@ Ordered. Every item says who decides; "owner" means it has a user-visible cost o
 values in section 3 item 1, so the install log stops claiming effects that do not happen. Have
 quiet-desktop read each value back after writing it. Relabel and read-back done 2026-12-22 (unreleased), tested
 in place on Windows 11 25H2 with 4.3.52: changed=11 failed=0 on the first run, a deliberately deleted sound value
-rewritten and read back, changed=0 failed=0 at the next two boots. Removing the values is still the owner's.
+rewritten and read back, changed=0 failed=0 at the next two boots. Packaged (CI build 4.3.53.1904) and installed
+by the short cycle over the German Windows 11 golden and over the Windows 10 golden (both 12/12 checks; exit 4 only
+for IDDLOGHASNOBIRTH): the installer's result says changed=24 failed=0 and changed=19 failed=0; a second run
+changed=0 failed=0 on both; the step 3 machine values read back on both, and Windows 10 printed "not written on
+build 19045" with both Limit values absent. Removing the values is still the owner's.
 
 **Step 3: the remaining no-cost, Pro-documented switches (no owner decision).** These are one line each
 in `guest/quiet-desktop.ps1`, so they are re-applied at every boot. Written since 2026-12-22 (unreleased);
