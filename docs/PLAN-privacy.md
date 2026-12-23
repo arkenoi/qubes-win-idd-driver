@@ -74,6 +74,11 @@ the template) switches it off, for software licensed in the template by machine 
 Measured on a Windows 11 25H2 template and two AppVMs with a netvm (M):
 - Every replaced ID differs between the two AppVMs and from the template; the derived ones were equal over a reboot.
   The template's were untouched. The task ran from 11 s to about 13-16 s after boot, before the desktop.
+- The same with the packaged build (CI package of 0bafebb7, installed by the short cycle over the Windows 11 and Windows 10
+  goldens, 12/12 checks each, exit 4 only for the known unjudged log sweep): two boots of one AppVM kept all four values, the
+  other AppVM and the template had others. On Windows 10 one AppVM of one boot was read: all four differ from the template's,
+  39 of 39 Store licences granted; there the desktop started at 14 s and the task ended at 20 s, so a program started with
+  the desktop can still read an old value.
 - Crypto keys (CAPI and CNG; SYSTEM's, the machine's, the user's) made before the change open after it. Without the script's
   hard links they fail with 0x80090016, as key files are named after `MachineGuid`.
 - Windows' licence state did not change. Store licences: 47 of 47 granted per boot with and without it, all 43 Store apps

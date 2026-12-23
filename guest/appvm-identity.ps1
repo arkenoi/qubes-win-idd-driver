@@ -90,8 +90,8 @@ function New-DerivedGuid([string]$Uuid, [string]$Label) {
 }
 
 # Every key file of $From gets a link named for $To and the reverse. Two different files under both names (one written since the
-# last run): the newer one wins, as the last writer would have. Only names of the key-file shape, and never through a junction
-# inside a profile: this runs as SYSTEM over directories their users can write.
+# last run): the newer one wins, as the last writer would have. This runs as SYSTEM over directories their users can write, so it
+# acts only on files of the key-file name shape, only within the directory they are in, and does not descend into a junction.
 function Sync-KeyFileNames([string]$From, [string]$To) {
     $linked = 0
     $roots = @("$env:ProgramData\Microsoft\Crypto", "$env:SystemRoot\System32\config\systemprofile\AppData\Roaming\Microsoft\Crypto",
