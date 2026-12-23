@@ -93,7 +93,7 @@ Windows itself (two AppVMs, two IDs; a new one each boot). Whether it shows the 
 the template's first was tried and dropped: stopping the service in the first seconds took 44 s in one boot and made 32
 Store licence operations fail; in another, 47 failed with a logon error.
 
-**Uploaders cut off** (all but the two marked are given back by `/telemetry`):
+**Uploaders cut off** (`/telemetry` gives back the firewall blocks, OneSettings and the Windows tasks; the rest stays off):
 
 | What | How | Measured |
 |---|---|---|
@@ -101,8 +101,8 @@ Store licence operations fail; in another, 47 failed with a logon error.
 | Spotlight and suggestion content | firewall block on the ContentDeliveryManager package | its allowed connection to `fd.api.iris.microsoft.com` is gone |
 | OneSettings | `DisableOneSettingsDownloads=1` (Windows 11), and its `RefreshCache` task disabled | the policy alone did not stop the task; with it disabled `taskhostw`'s connections went from 80 (longer window) to 0. Services still fetch: 11 in 8 min |
 | Customer Experience, usage insights and feedback tasks | disabled, `CEIPEnable=0` | read back |
-| OneDrive reporting and updater tasks (not `/telemetry`: they follow the OneDrive policy) | disabled | `ecs.office.com` and `self.events.data.microsoft.com` gone; the sender of the latter was OneDrive's `Microsoft.SharePoint.exe` |
-| Delivery Optimization (not `/telemetry`) | `DODownloadMode=99`: plain downloads, no peers, no cloud registration | updates and Store still download |
+| OneDrive reporting and updater tasks (they follow the OneDrive policy) | disabled | `ecs.office.com` and `self.events.data.microsoft.com` gone; the sender of the latter was OneDrive's `Microsoft.SharePoint.exe` |
+| Delivery Optimization | `DODownloadMode=99`: plain downloads, no peers, no cloud registration | updates and Store still download |
 | Malicious Software Removal Tool report, Edge personalisation reporting | policy | D |
 
 **Still allowed on purpose:** sign-in (`login.live.com`), Store licensing, Windows Update, push, Defender, SmartScreen, time.

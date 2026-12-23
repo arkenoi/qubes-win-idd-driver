@@ -14,7 +14,7 @@ REM                              Refused (before anything changes) while Tamper 
 REM                              ignores the change then. Nothing to do where Defender is not running (tiny11sc).
 REM     Every install switches DiagTrack (telemetry) off, blocks the Start menu's and Search's network,
 REM     and switches the touch keyboard, handwriting and voice typing off.
-REM     install.cmd /telemetry   keep DiagTrack as Windows has it.
+REM     install.cmd /telemetry   keep DiagTrack, the uploaders and the usage-reporting tasks as Windows has them.
 REM     install.cmd /startmenuweb  leave Start and Search their network and their web (Bing) results.
 REM     install.cmd /disablestartmenu  switch the Start menu off and publish no Start entry to dom0.
 REM     install.cmd /inputpanel  keep the touch keyboard, handwriting and voice typing.
