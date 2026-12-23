@@ -17,8 +17,9 @@
 # WHAT IT LEAVES, and why: the product ID, the activation record and the client machine ID are the Windows licence; the machine
 # SID and the DPAPI keys are what the profile and stored passwords are bound to; Defender's ID is behind tamper protection.
 # The sign-in service's device identity (IdentityCRL) too: Windows registers a new one by itself in each networked AppVM boot, but
-# signs in with the template's first, which links the AppVMs at Microsoft (docs/PLAN-privacy.md 2a). Deleting it here means stopping the service while the desktop starts to use it - measured 2026-12-23: once the
-# stop took 44 s and 32 Store licence operations failed, once 47 failed with a logon error. The computer name needs a restart:
+# signs in with the template's first, which links the AppVMs at Microsoft (docs/PLAN-privacy.md 2a). Deleting it here means
+# stopping the service while the desktop starts to use it - measured 2026-12-23: once the stop took 44 s and 32 Store licence
+# operations failed, once 47 failed with a logon error. The computer name needs a restart:
 # changed live, programs already running no longer resolve <name>\<user>, and this runs seconds before the automatic logon.
 #
 # KEYS FOLLOW THE MACHINE GUID. Crypto key files are named <container hash>_<MachineGuid>, so changing the GUID alone makes every
