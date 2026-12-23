@@ -81,6 +81,10 @@ for line in open(sys.argv[1], encoding="utf-8", errors="replace"):
     elif r.get("type") == "user" and not r.get("isMeta") and isinstance((r.get("message") or {}).get("content"), str) \
             and not r["message"]["content"].startswith(SKIP):
         ts = r.get("timestamp", "")
+    # The same prompt stored as a list of text blocks (2026-12-23: two owner messages missed, the night ran past 15:00).
+    elif r.get("type") == "user" and not r.get("isMeta") and (r.get("origin") or {}).get("kind") == "human" \
+            and isinstance((r.get("message") or {}).get("content"), list):
+        ts = r.get("timestamp", "")
     else:
         continue
     try:
