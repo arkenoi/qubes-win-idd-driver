@@ -2,6 +2,7 @@
 
 ## CURRENT STATE
 - [verified 2026-12-15] **AUTOMATION GAPS - OPEN, mine to fix, one line each (owner 2026-12-15: note every step that turned out not automated, a missing mutex, or a lock that does not name its holder; delete the line when fixed):**
+  - [verified 2026-12-23] The golden win11dn-qwt has the Store install service (`InstallService`) disabled, by a user account on 2026-09-16: no Store app installs on its clones (0x80070422) until it is set back to Manual.
   - [verified 2026-12-15] quick-upgrade re-clones the subject from its golden without saying so first: Office and any open app on it are lost.
   - [verified 2026-12-15] The Office click scripts read `Q:\Qubes Logs` while quick-upgrade's log volume moves LogDir to `Z:\qwt-logs\<vm>`; nothing says which one is live.
   - [verified 2026-12-15] clone-to-template does not tag its TemplateVM win-idd-subject, so rig-cleanup protects it as a template: win11r-rtpl needed the tag by hand before `--go` took it; and the script fails on its own without PRIME_NETVM, after creating both qubes.

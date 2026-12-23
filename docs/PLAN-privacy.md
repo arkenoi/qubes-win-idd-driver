@@ -84,6 +84,9 @@ Measured on a Windows 11 25H2 template and two AppVMs with a netvm (M):
   hard links they fail with 0x80090016, as key files are named after `MachineGuid`.
 - Windows' licence state did not change. Store licences: 47 of 47 granted per boot with and without it, all 43 Store apps
   report Ok.
+- Updates and installs still work with the whole set applied (Windows 11 German): two update passes on a template, driven the
+  way dom0 does it, both passed; in an AppVM a winget package and a new Store app installed with exit code 0 (the test
+  image had the Store install service disabled before our package; it was set back to Manual for this).
 - Not measurable here: a signed-in Microsoft account, and Office or other software activated in the template.
 
 **Left shared, and why:** product ID and activation record (the licence), machine SID (the profile is bound to it),
