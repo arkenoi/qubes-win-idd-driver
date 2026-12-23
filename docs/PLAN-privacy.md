@@ -72,6 +72,7 @@ Entra or MDM are left alone. `KeepTemplateIdentity`=1 (DWORD, `HKLM\SOFTWARE\Inv
 the template) switches it off, for software licensed in the template by machine ID.
 
 Measured on a Windows 11 25H2 template and two AppVMs with a netvm (M):
+- A named disposable of an AppVM had its own values, different from that AppVM's and the template's.
 - Every replaced ID differs between the two AppVMs and from the template; the derived ones were equal over a reboot.
   The template's were untouched. The task ran from 11 s to about 13-16 s after boot, before the desktop.
 - The same with the packaged build (CI package of 0bafebb7, installed by the short cycle over the Windows 11 and Windows 10
@@ -88,10 +89,17 @@ Measured on a Windows 11 25H2 template and two AppVMs with a netvm (M):
 **Left shared, and why:** product ID and activation record (the licence), machine SID (the profile is bound to it),
 Defender's ID (tamper protection), computer name. The name was changed live in an experiment: new processes work,
 programs already running no longer resolve `name\user`, and the automatic logon follows within seconds, so it is not shipped.
-**The sign-in service's device ID:** each AppVM starts with the template's and registers its own when it has a network, by
-Windows itself (two AppVMs, two IDs; a new one each boot). Whether it shows the template's while registering is not known. Deleting
-the template's first was tried and dropped: stopping the service in the first seconds took 44 s in one boot and made 32
-Store licence operations fail; in another, 47 failed with a logon error.
+**The sign-in service's device ID links the AppVMs at Microsoft** (M, 2026-12-23, the service's own LiveId log in an AppVM
+and in a disposable): with a network the service first signs in to `login.live.com` with the template's device credentials,
+then registers a new device in a request that carries an `OldMembername` field (its value is masked in the log). Each boot
+gets a new device ID, but the sign-in before it is the template's. No fix was found that keeps licensing:
+- Deleting the credentials in the AppVM races with the desktop: stopping the service took 44 s in one boot and made 32 Store
+  licence operations fail; in another, 47 failed with a logon error.
+- Deleting them in the template does not last: Windows makes new ones at the template's next boot. An AppVM started from those
+  had all 47 Store licence requests fail in both boots read (first a logon error, then network unreachable, whose cause was
+  not looked into), and its registration still carried `OldMembername` in the first.
+- What does stop it is keeping the qube from `login.live.com` (no netvm, or `qvm-firewall`), at the cost of Microsoft
+  sign-in and Store licences there.
 
 **Uploaders cut off** (`/telemetry` gives back the firewall blocks, OneSettings and the Windows tasks; the rest stays off):
 
@@ -267,6 +275,7 @@ The MRT infection report switch (`DontReportInfectionInformation`) is written si
 
 | Item | Gains | Costs |
 |---|---|---|
+| Microsoft sign-in service (`wlidsvc`) off in the template | AppVMs stop presenting the template's device at `login.live.com` (section 2a) | no Microsoft account sign-in and no Store licences in any AppVM of it (I) |
 | Defender cloud and samples off with Defender kept | no file samples or detection metadata leave | weaker detection; tamper protection must be off first, by hand |
 | `NoActiveProbe=1` | no "Windows came up at this address" beacon | Outlook and Windows Update can believe they are offline |
 | SmartScreen off | no URL or file reputation lookups | no download warnings |

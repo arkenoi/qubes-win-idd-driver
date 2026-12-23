@@ -356,7 +356,8 @@ qwt-ng purge-rollback win11               # after Windows moved to its next rele
   - **AppVMs of one template are separate devices only in part.** At every boot an AppVM replaces the template's
     MachineGuid, diagnostic data device ID, hardware profile GUID, Edge updater ID and Windows Update ID with its own, the
     same at each boot except the last. The machine SID, computer name, product ID, activation and Defender ID stay the
-    template's, and all your qubes may share one public address. Install a separate template for each identity that must
+    template's; Windows' sign-in service shows Microsoft the template's device before it registers the AppVM's own, even
+    with no account; and all your qubes may share one public address. Install a separate template for each identity that must
     not be linked. Software licensed in the template by machine ID may ask for activation in the AppVMs: set the DWORD
     `KeepTemplateIdentity` to 1 under `HKLM\SOFTWARE\Invisible Things Lab\Qubes Tools` in the template to turn this off.
   - **Keep the template's profile clean.** AppVMs start from it: do not sign in, open Edge or open the Store there.
