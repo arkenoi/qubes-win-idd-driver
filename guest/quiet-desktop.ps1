@@ -39,7 +39,7 @@ $script:changed = 0
 $script:failed = 0
 
 function Set-Reg {
-    param([string]$Path, [string]$Name, $Value, [string]$Type = 'DWord', [string]$What)
+    param([string]$Path, [string]$Name, $Value, [string]$Type = 'DWord', [string]$What, [switch]$UcpdGuarded)
     try {
         if (-not (Test-Path $Path)) { New-Item -Path $Path -Force | Out-Null }
         $cur = (Get-ItemProperty -Path $Path -Name $Name -ErrorAction SilentlyContinue).$Name
@@ -47,6 +47,9 @@ function Set-Reg {
         New-ItemProperty -Path $Path -Name $Name -Value $Value -PropertyType $Type -Force | Out-Null
         # READ IT BACK (PLAN-privacy step 2): a write that returned is not a value that is there.
         $back = (Get-ItemProperty -Path $Path -Name $Name -ErrorAction SilentlyContinue).$Name
+        if ($null -eq $back -and $UcpdGuarded -and (Get-Service UCPD -ErrorAction SilentlyContinue).Status -eq 'Running') {
+            Write-Output "WARN   $What : not applied, Windows protects this value (UCPD driver)"; return
+        }
         if ($null -eq $back -or "$back" -ne "$Value") { throw "reads back '$back' after writing '$Value'" }
         $script:changed++
         Write-Output "SET    $What"
@@ -101,8 +104,10 @@ if ($run.Count) {
 # --- news, weather, widgets ------------------------------------------------------------------
 # Win11 calls it Widgets (Dsh), Win10 called it News and Interests (Windows Feeds). Both are a
 # live-updating panel on the taskbar: constant repaints of content that cannot load offline.
-Set-Reg "$POL\Dsh"             'AllowNewsAndInterests' 0 'DWord' 'Widgets (news/weather panel) off'
-Set-Reg "$POL\Windows\Windows Feeds" 'EnableFeeds'     0 'DWord' 'News and Interests (Win10 taskbar) off'
+# Where Windows' UCPD driver runs it can drop writes to both, reg.exe as SYSTEM included (measured 2026-12-28, build
+# 26300.9457): that is a warning, not a failure, and the driver is not worked around.
+Set-Reg "$POL\Dsh"             'AllowNewsAndInterests' 0 'DWord' 'Widgets (news/weather panel) off' -UcpdGuarded
+Set-Reg "$POL\Windows\Windows Feeds" 'EnableFeeds'     0 'DWord' 'News and Interests (Win10 taskbar) off' -UcpdGuarded
 Set-Reg "$POL\Windows\Windows Chat"  'ChatIcon'        3 'DWord' 'Chat/Meet Now taskbar icon hidden'
 
 # --- Cortana and web results in Start --------------------------------------------------------
