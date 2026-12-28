@@ -139,20 +139,14 @@ wu_family(){
     relay-handler-*.log|relay-handler.log)                  echo relay-handler.log ;;
     vmupdate-shim.ps1-*.log|vmupdate-shim.log)              echo vmupdate-shim.log ;;
   esac; }
-# THE ONE LOG DIRECTORY, by log.c's rule: the registry LogDir, else <SystemDrive>\Qubes Logs - read through
-# guest_file's own transport. QWTSYSDRIVE proves the guest answered: without it an absent LogDir value and a guest
-# that said nothing would read the same, and the default would stand in for an answer.
-guest_logdir(){ local i out sd ld
-  for i in 1 2 3 4 5 6; do
-    out=$(timeout -k 5 180 tools/qtest run 'cmd /c reg query "HKLM\SOFTWARE\Invisible Things Lab\Qubes Tools" /v LogDir & echo QWTSYSDRIVE=%SystemDrive%' 2>/dev/null | tr -d '\r')
-    sd=$(printf '%s\n' "$out" | sed -n 's/^QWTSYSDRIVE=\([A-Za-z]:\)[[:space:]]*$/\1/p' | tail -1)
-    if [ -n "$sd" ]; then
-      ld=$(printf '%s\n' "$out" | sed -n 's/^[[:space:]]*LogDir[[:space:]][[:space:]]*REG_[A-Z_]*SZ[[:space:]][[:space:]]*\(.*[^[:space:]]\)[[:space:]]*$/\1/p' | tail -1)
-      printf '%s\n' "${ld:-$sd\\Qubes Logs}"; return 0
-    fi
-    sleep 5
-  done
-  return 1; }
+# THE ONE LOG DIRECTORY (docs/ADR-logging.md 1), asked of the installed log.ps1 over the same VMShell transport as
+# guest_file. QWTLOGDIR=<drive path> proves the guest answered: a guest that said nothing never reads as a directory.
+# Asked ONCE: a guest that does not answer is a failure the caller reports, never retried in hope.
+guest_logdir(){ local out ld
+  out=$(timeout -k 5 180 tools/qtest ps "\$d = & { . 'C:\\Program Files\\Qubes Tools\\bin\\log.ps1'; Get-QwtLogDir }; 'QWTLOGDIR=' + \$d" 2>/dev/null | tr -d '\r')
+  ld=$(printf '%s\n' "$out" | sed -n 's/^QWTLOGDIR=\([A-Za-z]:\\.*[^[:space:]]\)[[:space:]]*$/\1/p' | tail -1)
+  [ -n "$ld" ] || return 1
+  printf '%s\n' "$ld"; }
 # Every file of every family on the guest now, one path per line, the same transport again. A wildcard item yields
 # only the files that exist; an old path is checked with `if exist`. QWTLISTEND proves the listing RAN: an empty
 # answer is a guest that did not answer, never "no files" - a before-snapshot taken from nothing would hand the judge
@@ -268,6 +262,9 @@ reboots_requested=0
 reboots_performed=0
 note_request(){ reboots_requested=$((reboots_requested+1)); log "REBOOT REQUESTED (#$reboots_requested): $*"; }
 note_performed(){ reboots_performed=$((reboots_performed+1)); log "reboot performed (#$reboots_performed)"; }
+# The round directory whose after-pass OFFERS read is still owed - set by a round whose pass scheduled its own restart (see the
+# after-pass facts below), taken at the next round's start, or after the loop for the last round.
+offers_owed=""
 
 for r in $(seq 1 "$ROUNDS"); do
   RD="$OUT/round$r"; mkdir -p "$RD"
@@ -295,6 +292,15 @@ for r in $(seq 1 "$ROUNDS"); do
   # refused by tools/wu-exclusion-evidence.py when an excluded round needs it (missing data fails).
   mgmt/harness/wu-evidence-facts.sh "$VM" "$RD/facts-before.txt" > "$RD/facts-before.out" 2>&1 \
     || log "round $r: facts before the pass INCOMPLETE - $(tail -1 "$RD/facts-before.out" | cut -c1-160)"
+  # THE OFFERS READ THE PREVIOUS ROUND OWES (it scheduled a restart - see the after-pass facts below), taken HERE: after the
+  # settle, the qrexec wait and the self-power-off handling above, where build 4.3.41.1272's template-update round 3 then ran
+  # undisturbed - not straight after the cycle, where that run's guest powered itself off once more for servicing completion.
+  # Appended to THAT round's facts, the round the exclusion audit judges it for.
+  if [ -n "$offers_owed" ]; then
+    mgmt/harness/wu-evidence-facts.sh "$VM" "$offers_owed/facts-after.txt" offers-only >> "$offers_owed/facts-after.out" 2>&1
+    log "round $r: the offers read ${offers_owed##*/} owed: $(tail -1 "$offers_owed/facts-after.out" | cut -c1-160)"
+    offers_owed=""
+  fi
 
   # The old agent.log was CUMULATIVE - it carries every pass this image has ever run, including the
   # golden's history - and a per-day file carries every pass of its day. Judging whole files each
@@ -313,7 +319,7 @@ for r in $(seq 1 "$ROUNDS"); do
   # feeding it the accumulator reports every identity the golden ever resolved as an oscillation.
   guest_file 'C:\ProgramData\Qubes\update-status.json' > "$RD/update-status-before.json"
 
-  log "round $r: driving a pass the Qube Manager way (replay-dom0-update.py --with-entrypoint)"
+  log "round $r: driving a pass the Qube Manager way (replay-dom0-update.py --with-entrypoint --entrypoint-as-system)"
   # A FIRST PASS ON AN UN-UPDATED TEMPLATE IS NOT AN HOUR'S WORK. Measured 2026-09-21 on
   # win11de-ctld: this returned rc=124 - killed, not finished - while the guest was still
   # installing a 4.4 GB cumulative it had already downloaded. The guest-side task survives the
@@ -327,7 +333,9 @@ for r in $(seq 1 "$ROUNDS"); do
   # product fail - so while the replay runs, the guest's update task and status file are probed, and a pass that is not Running
   # while its status has stood still, unfinished, for WU_LIVE_HOLD_S ends the round as DEAD. The guest is left exactly as it
   # is, to be interrogated, like a stall.
-  timeout -k 20 "${WU_REPLAY_TIMEOUT:-10800}" python3 -u tools/replay-dom0-update.py "$VM" --with-entrypoint \
+  # --entrypoint-as-system: dom0 runs the entrypoint as root = LocalSystem on Windows; as this qube's default user the
+  # step cannot start the updater task on a UAC-on guest (findings/issues.md REPLAYRUNSASDEFAULTUSER).
+  timeout -k 20 "${WU_REPLAY_TIMEOUT:-10800}" python3 -u tools/replay-dom0-update.py "$VM" --with-entrypoint --entrypoint-as-system \
       > "$RD/replay.out" 2>&1 &
   rpid=$!
   # A probe that gets NO answer is missing data, never a verdict - but three in a row while the replay still runs is how the P1
@@ -419,13 +427,34 @@ for r in $(seq 1 "$ROUNDS"); do
   esac
   log "round $r: agent.log grew by $(wc -l < "$RD/agent.log") line(s) ($(grep -ac '^agent\.log' "$RD/guestlogs.tsv" 2>/dev/null) file(s) read)"
   guest_file 'C:\ProgramData\Qubes\update-status.json'  > "$RD/update-status.json"
+  # Read here, from the status just fetched, because the after-pass facts below already depend on it; logged and acted on at the
+  # pending-reboot block further down.
+  reboot_needed=$(python3 - "$RD/update-status.json" <<'PY' 2>/dev/null
+import json,sys
+# The guest writes update-status.json with a UTF-8 BOM; plain utf-8 raises and reboot_needed
+# then read 'unknown' every round (measured 2026-09-20).
+try: print(str(json.load(open(sys.argv[1], encoding='utf-8-sig')).get('reboot_needed', False)).lower())
+except Exception: print('unknown')
+PY
+)
   log "round $r: relay log $(wc -l < "$RD/relay.log" 2>/dev/null || echo 0) line(s), handler log $(wc -l < "$RD/relay-handler.log" 2>/dev/null || echo 0) line(s), shim log $(wc -l < "$RD/vmupdate-shim.log" 2>/dev/null || echo 0) line(s)"
   # `offers` (2026-11-10): after the pass the harness also records what the Windows Update agent itself holds for every pending
   # offer - the independent read of "is this offer's content self-contained" that tools/wu-exclusion-evidence.py holds an
   # unroutable claim against. After the pass only: that is the state the round's claim is about, and before round 1 the
   # agent's store is whatever the golden last saw.
-  mgmt/harness/wu-evidence-facts.sh "$VM" "$RD/facts-after.txt" offers > "$RD/facts-after.out" 2>&1 \
-    || log "round $r: facts after the pass INCOMPLETE - $(tail -1 "$RD/facts-after.out" | cut -c1-160)"
+  # ...EXCEPT WHEN THE PASS SCHEDULED ITS OWN RESTART. guest/wu-update.ps1 runs `shutdown /r /t 60` when a reboot is needed, and an
+  # offers read in that minute races it. MEASURED on build 4.3.41.1272's template-update round 2: the read returned at the restart,
+  # ~60 s after the pass ended, with only "#< CLIXML" - no offer, no count, no error line - so the exclusion evidence for the one item
+  # excluded in all three rounds could not be built and the cell ended INSTRUMENT. Round 1, same notice, finished its read in 2 s.
+  # Such a round takes its first read now and OWES the offers read to the next round's start (offers_owed, taken there).
+  if [ "$reboot_needed" = true ]; then
+    mgmt/harness/wu-evidence-facts.sh "$VM" "$RD/facts-after.txt" > "$RD/facts-after.out" 2>&1 \
+      || log "round $r: facts after the pass INCOMPLETE - $(tail -1 "$RD/facts-after.out" | cut -c1-160)"
+    offers_owed=$RD
+  else
+    mgmt/harness/wu-evidence-facts.sh "$VM" "$RD/facts-after.txt" offers > "$RD/facts-after.out" 2>&1 \
+      || log "round $r: facts after the pass INCOMPLETE - $(tail -1 "$RD/facts-after.out" | cut -c1-160)"
+  fi
 
   after=$(dom0_avail); log "round $r: dom0 updates-available AFTER='${after:-<empty>}'"
   echo "${after:-}" > "$RD/dom0-updates-available.txt"
@@ -457,14 +486,7 @@ for r in $(seq 1 "$ROUNDS"); do
   # record. Rounds 1 and 3 passed only because their restart fell outside the window: the cell
   # was a race. Nothing is excused by the reorder - the scan still has to run and the stamp
   # still has to move - it is just asked for at a moment the guest is up to answer it.
-  reboot_needed=$(python3 - "$RD/update-status.json" <<'PY' 2>/dev/null
-import json,sys
-# The guest writes update-status.json with a UTF-8 BOM; plain utf-8 raises and reboot_needed
-# then read 'unknown' every round (measured 2026-09-20).
-try: print(str(json.load(open(sys.argv[1], encoding='utf-8-sig')).get('reboot_needed', False)).lower())
-except Exception: print('unknown')
-PY
-)
+  # (reboot_needed was read from this round's update-status.json right after it was fetched, above.)
   log "round $r: reboot_needed=$reboot_needed"
   if [ "$reboot_needed" = true ]; then
     note_request "update-status.json says reboot_needed=true after round $r"
@@ -801,53 +823,51 @@ print('count=%s offered=%s actionable=%s remaining=%s available=%d not_actionabl
     len(d.get('available') or []), len(d.get('not_actionable') or []), len(d.get('satisfied') or [])))
 PY
       )
-      # AND NOW IT JUDGES ON AGREEMENT, NOT ON THE FLAG MOVING. The bar this check exists for is in
-      # its own words above: "the admin was told there was work when there was none". A flag that
-      # CHANGED is not that bar - dom0 reporting work the guest also reports is dom0 being right.
-      # DIAGNOSED 2026-10-16 on win11de-tup. The leg failed '<empty>' -> '1' and the scan's own
-      # status, read off the preserved specimen, said count=1 offered=1 actionable=1 remaining=1
-      # with one item: KB2267602, Microsoft Defender Security Intelligence v1.461.56.0, actionable,
-      # with a download URL. Microsoft republishes Defender definitions several times a day, so an
-      # update really did become available in the minute between the pass and the scan - dom0 was
-      # told the truth and this leg failed it anyway. On any guest that receives definitions the old
-      # comparison fails intermittently for ever, and it is what failed template-update, one of the
-      # six suites missing from the 4.3.36 gate.
-      # SO: the guest's own count decides. Nonzero and dom0 says available -> they AGREE, no defect.
-      # Zero while dom0 says available -> the admin was told work exists that the guest does not
-      # have, which IS the bar, and it fails. Unreadable -> missing data fails, as everywhere here.
-      _cnt=$(python3 - "$RD/update-status-after-scan.json" <<'PY' 2>/dev/null
+      # IT JUDGES ON AGREEMENT, NOT ON THE FLAG MOVING. A flag that changed is not the defect: dom0
+      # reporting work the guest also has is dom0 being right, and an update published between the
+      # pass and the scan moves it.
+      # THE GUEST'S SIDE IS THE OFFERS dom0 IS TOLD ABOUT, derived from the rows the scan wrote and
+      # not from the `count` it published, which is the number under test. ADR-updater section 2
+      # leaves three kinds of offer out of that number, and so does this: a Defender definition
+      # (point 6, the row's is_definition), an offer this scan verified has no route (point 5,
+      # `unroutable`, keyed by the KB or by the exact title of an offer without one), and an
+      # identity already proved installed (point 3, `satisfied`, uid:rev).
+      # Offers left and dom0 says available -> they AGREE. None left and dom0 says available -> the
+      # admin was told of work the guest does not have; a flag raised by a definition alone ends
+      # here. Offers left and dom0 empty -> work the user cannot see. Unreadable -> missing data fails.
+      _told=$(python3 - "$RD/update-status-after-scan.json" <<'PY' 2>/dev/null
 import json, sys
 try:
     d = json.load(open(sys.argv[1], encoding='utf-8-sig'))
+    rows = d['available']
+    if not isinstance(rows, list):
+        raise ValueError
+    noroute = [str(k).lower() for k in d.get('unroutable') or []]
+    sat = [str(k).lower() for k in d.get('satisfied') or []]
+    left = []
+    for u in rows:
+        kb = str(u.get('kb') or '')
+        route = kb if kb[:2].upper() == 'KB' and kb[2:].isdigit() else str(u.get('title') or '').strip()
+        if (u.get('is_definition') is not True and route.lower() not in noroute
+                and ('%s:%s' % (u.get('uid'), u.get('rev'))).lower() not in sat):
+            left.append(route or str(u.get('uid') or '?'))
 except Exception:
     print('unreadable'); raise SystemExit
-# the guest's own answer to "is there work": the count it published, backed by the item list
-n = d.get('count')
-if not isinstance(n, int):
-    n = len(d.get('available') or [])
-print(max(int(n), len(d.get('available') or [])))
+print('%d\t%s' % (len(left), '; '.join(left) or '(none)'))
 PY
       )
-      _items=$(python3 - "$RD/update-status-after-scan.json" <<'PY' 2>/dev/null
-import json, sys
-try:
-    d = json.load(open(sys.argv[1], encoding='utf-8-sig'))
-except Exception:
-    raise SystemExit
-print('; '.join((u.get('kb') or u.get('uid') or '?') for u in (d.get('available') or [])) or '(none listed)')
-PY
-      )
+      _cnt=${_told%%$'\t'*}; _items=${_told#*$'\t'}
       if [ "${_cnt:-unreadable}" = unreadable ]; then
         log "[ERROR] round $r: FAIL - dom0 went '${dom0_before_scan:-<empty>}' -> '${dom0_after_scan:-<empty>}' across the scan and the guest's own status is UNREADABLE, so agreement cannot be judged (missing data fails)"
         fails=1
       elif [ -n "$dom0_after_scan" ] && [ "${_cnt:-0}" -gt 0 ]; then
-        log "round $r: oscillation OK - dom0 went '${dom0_before_scan:-<empty>}' -> '${dom0_after_scan:-<empty>}' and the guest AGREES: its own scan published ${_cnt} actionable item(s) [${_items:-?}]. dom0 was told what the guest found, which is not the defect this leg looks for"
+        log "round $r: oscillation OK - dom0 went '${dom0_before_scan:-<empty>}' -> '${dom0_after_scan:-<empty>}' and the guest AGREES: its own scan lists ${_cnt} offer(s) dom0 is told about [${_items:-?}]. dom0 was told what the guest found, which is not the defect this leg looks for"
       elif [ -z "$dom0_after_scan" ] && [ "${_cnt:-0}" -gt 0 ]; then
-        log "[ERROR] round $r: FAIL - the guest's scan published ${_cnt} actionable item(s) [${_items:-?}] and dom0's updates-available is EMPTY: work the user cannot see"
+        log "[ERROR] round $r: FAIL - the guest's scan lists ${_cnt} offer(s) dom0 is told about [${_items:-?}] and dom0's updates-available is EMPTY: work the user cannot see"
         log "  the guest's OWN status from that scan: ${_osc:-unreadable}  (kept at $RD/update-status-after-scan.json)"
         fails=1
       else
-        log "[ERROR] round $r: FAIL - dom0's updates-available is '${dom0_after_scan:-<empty>}' while the guest's own scan published ${_cnt:-0} actionable item(s): the admin was told there was work when there was none"
+        log "[ERROR] round $r: FAIL - dom0's updates-available is '${dom0_after_scan:-<empty>}' while the guest's own scan lists no offer dom0 is told about (Defender definitions, verified no-route offers and installed identities are left out): the admin was told there was work when there was none"
         log "  the guest's OWN status from that scan: ${_osc:-unreadable}  (kept at $RD/update-status-after-scan.json)"
         fails=1
       fi
@@ -857,6 +877,33 @@ PY
   fi
 
 done
+
+# A LAST ROUND THAT SCHEDULED A RESTART OWES ITS OFFERS READ TOO, with no next round to take it at, so this is that round's top:
+# the settle, the qrexec wait, a self-power-off counted as the guest's own request, then the read. Only after a run that went
+# through every round - every break out of the loop above sets fails=1 - because a stopped run's guest is left as it is, to be
+# interrogated. A read that is not taken is logged as the gap it is, and the evidence builder refuses on it (missing data fails).
+if [ -n "$offers_owed" ] && [ "$fails" = 0 ]; then
+  log "settling ${SETTLE:-60}s before the offers read ${offers_owed##*/} owes"; sleep "${SETTLE:-60}"
+  owed_up=1
+  if ! wait_qrexec 900; then
+    owed_up=0
+    if stalled; then log "after round $ROUNDS: STALLED (Running, qrexec dead) - stopping, the guest must be interrogated"; fails=1
+    else
+      note_request "the guest powered itself off after round $ROUNDS"
+      timeout 240 qvm-start "$VM" >/dev/null 2>&1
+      note_performed
+      if wait_qrexec 900; then owed_up=1; else log "after round $ROUNDS: guest never came up"; fails=1; fi
+    fi
+  fi
+  if [ "$owed_up" = 1 ]; then
+    mgmt/harness/wu-evidence-facts.sh "$VM" "$offers_owed/facts-after.txt" offers-only >> "$offers_owed/facts-after.out" 2>&1
+    log "after round $ROUNDS: the offers read ${offers_owed##*/} owed: $(tail -1 "$offers_owed/facts-after.out" | cut -c1-160)"
+  else
+    log "after round $ROUNDS: the offers read ${offers_owed##*/} owed was NOT taken - the guest did not answer"
+  fi
+elif [ -n "$offers_owed" ]; then
+  log "the offers read ${offers_owed##*/} owed was NOT taken - the run stopped early and its guest is left as it is"
+fi
 
 if [ "$reboots_performed" != "$reboots_requested" ]; then
   log "[ERROR] FAIL REBOOT ACCOUNTING: $reboots_performed performed vs $reboots_requested requested - a power cycle happened that nobody asked for (or a requested one was skipped)"

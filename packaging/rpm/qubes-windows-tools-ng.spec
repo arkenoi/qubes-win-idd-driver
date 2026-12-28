@@ -27,20 +27,39 @@ License:        GPL-2.0-or-later
 URL:            https://github.com/arkenoi/qubes-win-idd-driver
 BuildArch:      noarch
 
-# THE ONE PATH THIS PACKAGE OWNS IS ALSO THE PATH THE OFFICIAL PACKAGE OWNS. Without this,
-# installing this RPM replaces a SIGNED vendor ISO at /usr/lib/qubes/qubes-windows-tools.iso with a
-# TEST-SIGNED one, in dom0, with nothing said - so rpm must refuse instead of resolving it quietly.
-# release-package.yml asserts it with `rpm -qp --conflicts`, which is how its absence was caught.
-Conflicts:      qubes-windows-tools
+# THE ONE PATH THIS PACKAGE OWNS IS ALSO THE PATH THE LEGACY PACKAGE OWNS, and this package SUPERSEDES
+# it in place (owner 2026-12-12: «it should supercede legacy qwt in place»): `rpm -U` / `dnf install`
+# remove qubes-windows-tools in the same transaction and say so ("Obsoleting"/"Replacing"), and %%post
+# states the ISO is test-signed. It was a Conflicts until then (58bbfd82), which made the user remove
+# the legacy package by hand first. release-package.yml asserts it with `rpm -qp --obsoletes`.
+Obsoletes:      qubes-windows-tools
 
 Source0:        qwt-improved-setup.iso
 Source1:        install-qwt.bat
 Source2:        README-qvm-create-windows-qube.md
 Source3:        MANIFEST.json
+Source4:        qwt-ng
+Source5:        autounattend.xml.in
+Source6:        diskprep.cmd
+Source7:        office-install.ps1
+Source8:        office-activate.ps1
+Source9:        office-stage.sh
+Source10:       stick.sh
+Source11:       fetch.sh
+Source12:       get-win-iso.sh
+# The tiny11sc builder for qwt-ng's sc/core flavors: build-tiny11sc.sh, reg/, guest/ (mgmt/tiny11sc).
+Source13:       tiny11sc.tar
+Source14:       purge-rollback.ps1
+Source15:       repair-aliases.ps1
 
-# THIS PACKAGE SHIPS NO dom0 SCRIPTS AND RUNS NOTHING IN dom0 beyond printing the notice below.
-# It places the ISO, the auto-qwt stub and the manifest, and nothing else; the per-qube settings it
-# used to apply are printed for the administrator to apply, which is why %%post is only a banner.
+# qwt-ng (owner 2026-12-11: «all packaged into our rpm») builds a Windows qube from an install ISO and
+# installs and activates Office, from dom0 commands. It needs NO extra package in dom0: dom0 builds and parses
+# nothing (owner 2026-12-12) - the answer stick is built, and read back after the guest wrote to it, by stick.sh
+# in a fresh disposable qube. Until then it was built in dom0 and Recommended xorriso, dosfstools and mtools here.
+
+# THE PACKAGE RUNS NOTHING IN dom0 beyond printing the notice below. It places the ISO, the auto-qwt
+# stub, the manifest and the qwt-ng tool with its data; qwt-ng runs only when the administrator types it.
+# The per-qube settings it used to apply are printed for the administrator, which is why %%post is a banner.
 
 %description
 Qubes Windows Tools, next generation, for Qubes OS 4.3.
@@ -73,6 +92,20 @@ install -d -m 0755 %{buildroot}%{qwtng_share}/auto-qwt
 install -m 0644 %{SOURCE1} %{buildroot}%{qwtng_share}/auto-qwt/install-qwt.bat
 install -m 0644 %{SOURCE3} %{buildroot}%{qwtng_share}/MANIFEST.json
 
+install -d -m 0755 %{buildroot}%{_bindir} %{buildroot}%{qwtng_share}/guest
+install -m 0755 %{SOURCE4} %{buildroot}%{_bindir}/qwt-ng
+install -m 0644 %{SOURCE5} %{buildroot}%{qwtng_share}/autounattend.xml.in
+install -m 0644 %{SOURCE6} %{buildroot}%{qwtng_share}/diskprep.cmd
+install -m 0644 %{SOURCE7} %{buildroot}%{qwtng_share}/guest/office-install.ps1
+install -m 0644 %{SOURCE8} %{buildroot}%{qwtng_share}/guest/office-activate.ps1
+install -m 0644 %{SOURCE14} %{buildroot}%{qwtng_share}/guest/purge-rollback.ps1
+install -m 0644 %{SOURCE15} %{buildroot}%{qwtng_share}/guest/repair-aliases.ps1
+install -m 0755 %{SOURCE9} %{buildroot}%{qwtng_share}/office-stage.sh
+install -m 0644 %{SOURCE10} %{buildroot}%{qwtng_share}/stick.sh
+install -m 0644 %{SOURCE11} %{buildroot}%{qwtng_share}/fetch.sh
+install -m 0644 %{SOURCE12} %{buildroot}%{qwtng_share}/get-win-iso.sh
+tar -C %{buildroot}%{qwtng_share} --no-same-owner -xf %{SOURCE13}
+
 install -d -m 0755 %{buildroot}%{_docdir}/%{name}
 install -m 0644 %{SOURCE2} %{buildroot}%{_docdir}/%{name}/README-qvm-create-windows-qube.md
 
@@ -82,6 +115,19 @@ install -m 0644 %{SOURCE2} %{buildroot}%{_docdir}/%{name}/README-qvm-create-wind
 %dir %{qwtng_share}/auto-qwt
 %{qwtng_share}/auto-qwt/install-qwt.bat
 %{qwtng_share}/MANIFEST.json
+%{_bindir}/qwt-ng
+%{qwtng_share}/autounattend.xml.in
+%{qwtng_share}/diskprep.cmd
+%dir %{qwtng_share}/guest
+%{qwtng_share}/guest/office-install.ps1
+%{qwtng_share}/guest/office-activate.ps1
+%{qwtng_share}/guest/purge-rollback.ps1
+%{qwtng_share}/guest/repair-aliases.ps1
+%{qwtng_share}/office-stage.sh
+%{qwtng_share}/stick.sh
+%{qwtng_share}/fetch.sh
+%{qwtng_share}/get-win-iso.sh
+%{qwtng_share}/tiny11sc
 %doc %{_docdir}/%{name}/README-qvm-create-windows-qube.md
 
 %post
@@ -94,6 +140,12 @@ qubes-windows-tools-ng installed.
 The Windows binaries in this ISO are TEST-SIGNED: the in-guest installer enables testsigning
 and trusts an unofficial certificate INSIDE THE WINDOWS GUEST. dom0 is unaffected.
 
+A NEW WINDOWS QUBE from dom0, unattended - Windows, then these tools (qwt-ng --help):
+
+  qwt-ng create <qube> --iso <[qube:]/path/to/windows.iso> [--nodefender] [--office-image ...]
+  qwt-ng office-install | office-activate | office-confirm <qube> ...   Office LTSC, offline MAK
+
+BEYOND REPLACING THE LEGACY qubes-windows-tools PACKAGE (if it was installed - same ISO path),
 THIS PACKAGE CHANGED NOTHING IN dom0 AND TOUCHED NO QUBE. Two per-qube settings cannot be set
 from inside a guest, so apply them yourself to each Windows qube:
 
@@ -105,19 +157,24 @@ from inside a guest, so apply them yourself to each Windows qube:
                                         qrexec (measured 259 s); the 60 s default aborts the run
                                         at exactly that moment
 
-Optional, for a usable application menu. A Windows guest reports every Start Menu shortcut it can
-find, and dom0 ENABLES all of them until somebody makes a selection. MEASURED on a stock German
-Windows 11 25H2 with no third-party software: 37 entries, of which 20 are the single folder
-"Administrative Tools" - Registry Editor, services, Event Viewer, iSCSI Initiator, ODBC, Print
-Management and the rest of the MMC consoles. All 37 stay AVAILABLE in Settings -> Applications
-whatever you do here; this only picks what is enabled to begin with:
+The application menu. A Windows guest reports every Start Menu shortcut it can find - 46 on a
+fresh template - and dom0 ENABLES all of them until somebody makes a selection. qwt-ng create and
+qwt-ng upgrade set a short default, as on Linux: the browser, Open File Manager, Command Prompt and
+Windows PowerShell (each also as Administrator), Notepad, and the Office programs when Office is
+in the qube. It is menu-items on the qube and, on a template, default-menu-items, which new
+AppVMs take. A selection already there is kept (qvm-features --unset <qube> menu-items, and
+default-menu-items on a template, to take the default). The default comes from the guest's own
+Tools, so upgrade a template first (qwt-ng upgrade sets its menu); for an AppVM made before that,
+restart it, then:
 
-  qvm-features <qube> menu-items "<the .desktop names you want enabled>"
-  qvm-features <template> default-menu-items "<the same>"   new AppVMs inherit this one
+  qwt-ng menu <appvm>
 
-You do not have to compose that list by hand. Every run of the guest's own appmenu service writes
-the suggested value to the guest log (Q:\Qubes Logs), on one line beginning MENU-RECOMMENDATION,
-with the administration consoles left out and the applications kept.
+Everything stays AVAILABLE in Settings -> Applications; this only picks what is enabled.
+
+'winget' not recognized in an AppVM made before its template was upgraded to 4.3.50.1820: the
+upgrade repairs the template and the AppVMs made after it; for one made before, once:
+
+  qwt-ng repair-aliases <appvm>
 
 UPDATES: with vmexec set, a Windows qube reports available updates to dom0 and is updated from
 the Qubes Update tool like any other qube - no separate command and no script from this package.

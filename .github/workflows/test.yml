@@ -37,7 +37,7 @@ on:
       - 'rpc/**'
       - 'core-agent/**'
       # mgmt/ WAS MISSING, and 85 of the 196 suites run by tools/tests/run-offline-suites.sh assert
-      # against mgmt/ - campaign-preflight-selftest, matrix-runinstall-grade-selftest and the rest
+      # against mgmt/ - matrix-runinstall-grade-selftest and the rest
       # of the harness suites among them. So a commit touching only mgmt/harness ran NONE of the
       # tests that cover it. MEASURED 2026-10-25: commit 669576d6 changed mgmt/harness/matrix.sh,
       # test.yml did not fire at all, ci-state INHERITED the previous sha's pass and reported "CI
@@ -162,7 +162,10 @@ jobs:
 
           # -Scheduled marks the AUTOMATIC pass, the only one the debounce may skip. If it ever
           # appears on the Run or Download task, a pass dom0 asked for could be silently dropped.
-          $agent = Get-Content guest\install-updater-agent.ps1 -Raw
+          # The tasks' definitions live beside the script (install-updater-agent.*.xml, GitHub issue 5): read them too,
+          # or the second check below stops seeing the Run task's command line.
+          $agent = (@('guest\install-updater-agent.ps1') + @(Get-ChildItem guest\install-updater-agent.*.xml | ForEach-Object FullName) |
+                    ForEach-Object { Get-Content $_ -Raw }) -join "`n"
           Check 'scan task carries -Scheduled' ($agent -match '-Action scan -Scheduled') `
                 'the scheduled scan must be marked -Scheduled or the debounce is inert'
           Check 'Run/Download tasks do NOT carry -Scheduled' `

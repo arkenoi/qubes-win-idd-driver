@@ -4,15 +4,7 @@ $ErrorActionPreference = 'Continue'
 $work = 'C:\toastprobe'
 New-Item -ItemType Directory -Force $work | Out-Null
 
-@'
-Add-Type -Namespace W -Name K -MemberDefinition @"
-[DllImport("user32.dll")] public static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo);
-"@
-[W.K]::keybd_event(0x5B, 0, 0, [UIntPtr]::Zero)
-Start-Sleep -Milliseconds 80
-[W.K]::keybd_event(0x5B, 0, 2, [UIntPtr]::Zero)
-Set-Content 'C:\toastprobe\startkey.txt' 'sent'
-'@ | Set-Content "$work\winkey.ps1" -Encoding ASCII
+(Get-Content -LiteralPath (Join-Path $PSScriptRoot 'open-start.winkey.ps1') -Raw).TrimEnd("`r","`n") | Set-Content "$work\winkey.ps1" -Encoding ASCII
 
 Remove-Item "$work\startkey.txt" -ErrorAction SilentlyContinue
 & schtasks /create /tn QwtWinKey /tr "powershell -NoProfile -ExecutionPolicy Bypass -File $work\winkey.ps1" /sc once /st 00:00 /ru user /it /f *>&1 | Out-Null

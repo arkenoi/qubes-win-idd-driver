@@ -1,6 +1,7 @@
 ---
 name: jev-classifier
-description: How to build a classifier that judges many items with Jev - split, template, call, merge, re-ask, report - entirely in code, and the standing prohibition on using a language model as a feeder for Jev. Load this BEFORE classifying, auditing, triaging, diffing or scoring more than a handful of items, and before spawning any agent for an analysis. Reference implementation: tools/prose-audit.py.
+description: >-
+  How to build a classifier that judges many items with Jev - split, template, call, merge, re-ask, report - entirely in code, and the standing prohibition on using a language model as a feeder for Jev. Load this BEFORE classifying, auditing, triaging, diffing or scoring more than a handful of items, and before spawning any agent for an analysis. Reference implementation: tools/prose-audit.py.
 ---
 
 # Jev classifiers — the judgment is Jev's, the pipeline is code

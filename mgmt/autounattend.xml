@@ -238,6 +238,15 @@
           <Description>UAC off (test rig only - the dev qube must be able to run elevated work over qrexec)</Description>
           <Order>11</Order>
         </SynchronousCommand>
+        <!-- The test account's password must never expire: a base is sealed once and cloned long
+             after, every clone inherits the password's set date, and an expired password stops
+             autologon exactly as a wrong one does. An unlimited maximum age is the machine
+             policy, so it covers every local account. -->
+        <SynchronousCommand wcm:action="add">
+          <CommandLine>cmd /c net accounts /maxpwage:unlimited</CommandLine>
+          <Description>local passwords never expire (a sealed base is cloned long after it is built)</Description>
+          <Order>12</Order>
+        </SynchronousCommand>
       </FirstLogonCommands>
       <OOBE>
         <HideEULAPage>true</HideEULAPage>

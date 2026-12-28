@@ -23,7 +23,7 @@
 #     C:\qwt-uninstall.log (msiexec /l*v, UTF-16 - re-encoded as UTF-8 here);
 #   * Windows event records since -SinceUtc, pre-filtered to what the sweep reads (docs/ADR-supervision.md):
 #     Application: our source 'Qubes Windows Tools' (4001-4004), 1000/1001/1026 naming our executables;
-#     System: 7000/7009/7011/7023/7024/7031/7034/7036/7040/7043/7045 naming our services, the boot and shutdown markers
+#     System: 7000/7009/7011/7022/7023/7024/7031/7034/7036/7040/7043/7045 naming our services, the boot and shutdown markers
 #     (1074/1076, 13, 12 Kernel-General, 6005/6006/6008/6009/6013, Kernel-Power 41/109, BugCheck 1001);
 #     TerminalServices-LocalSessionManager/Operational 21-25/54 (logon, logoff, "received system shutdown message");
 #     TaskScheduler/Operational 201/203/329 naming our tasks (the channel is optional: client Windows ships it disabled).
@@ -83,7 +83,7 @@ $InstallerLogs = @('C:\qwt-improved-install.log', 'C:\qwt-install.log', 'C:\qwt-
 #       own impact text tells the user "its log (C:\ProgramData\QubesPvNic.log) names the step",
 #       pointing at a file the gate did not read
 #   C:\ProgramData\QubesNetSetup.log
-#   C:\ProgramData\QubesIDD-diag.log                            the display driver
+#   C:\ProgramData\QubesIDD-diag.log                            the display driver's OLD path (now qubes-idd-<d>.log in LogDir)
 #   C:\qubes-win-idd-setup.log, C:\qubes-de-firstlogon.log, C:\relocate-dir-*.log
 # A clean error log is the gate condition, and a gate that reads some of the logs is not a gate.
 # THE REAL FIX IS ONE LOCATION - the writers belong under LogDir and are being moved there (BLog
@@ -108,7 +108,7 @@ $StrayLogRootFiles = @('C:\qubes-win-idd-setup.log', 'C:\qubes-de-firstlogon.log
 $StrayLogRootGlobs = @('relocate-dir-*.log', 'qubes-*.log', 'qwt-*.log')
 $StrayLogRx = '(?i)^(Qubes[A-Za-z]*(-[A-Za-z]+)?|qubes-[a-z-]+|qwt-[a-z-]+|agent|relay-handler|dism[a-z-]*|vmexec|vmupdate-shim)\.log$'
 $OurExeRx = '(?i)\b(gui-agent|gui-watchdog|wgcbroker|notifhost|etwproxy|qrexec-agent|qrexec-wrapper|qrexec-client-vm|qubesdb-daemon|qwtng-netsetup|network-setup|relocate-dir|set-gui-mode|file-receiver|qubes-updates-relay|disable-autosleep|toastfire|winid|bind-dirs)(\.exe)?\b'
-$OurSvcRx = '(?i)(QdbDaemon|QrexecAgent|QubesGuiWatchdog|QgaWatchdog|QwtngNetSetup|Qubes [A-Za-z ]*(DB|qrexec|GUI|PV NIC)|Qubes Windows Tools)'
+$OurSvcRx = '(?i)(QdbDaemon|QrexecAgent|QubesDB daemon|Qubes RPC agent|QubesGuiWatchdog|QgaWatchdog|QwtngNetSetup|Qubes [A-Za-z ]*(DB|qrexec|GUI|PV NIC)|Qubes Windows Tools)'
 $OurTaskRx = '(?i)\\?(Qwt[A-Za-z]+|Qubes[A-Za-z]+)'
 # the lines a PARTIAL pull keeps besides head and tail (mirrors the analyzer's selection)
 $KeepRx = '-[WE]\] |(?i)\b(died|death|relaunch|restart|crash|fallback|falls back|timed out|timeout|refus|stuck|hung|LOST|ANOMALY|A6LEAK|QGAHANDSHAKE|vchan client|disconnect|not running|going down|exited with code|is gone|to exit|preshutdown|terminat|backing off|exiting)\b|\[(WARN|ERROR|FATAL)\]|=== RESULT ===|FAIL|CRASH|WARN'
@@ -136,11 +136,12 @@ function Get-LswLogDir {
     # one is fixed by making the LogDir valid before the agent starts, not here.
     $r = Get-ItemProperty 'HKLM:\SOFTWARE\Invisible Things Lab\Qubes Tools' -ErrorAction SilentlyContinue
     if ($r -and $r.LogDir) { return [string]$r.LogDir }
-    # Join-Path turns 'C:' into 'C:\Qubes Logs', which is exactly what log.c builds from
-    # GetSystemDirectory truncated at index 3 plus LOG_DEFAULT_DIR.
+    # THE PRODUCT'S ORDER (docs/ADR-logging.md 1): the private volume, then the system drive. A reader
+    # of its own, not a call into the product's log.ps1: this collector must work on a guest whose
+    # product is broken. Join-Path turns 'C:' into 'C:\Qubes Logs', log.c's last step.
+    if (Test-Path -LiteralPath 'Q:\Qubes Logs') { return 'Q:\Qubes Logs' }
     $productDefault = Join-Path $env:SystemDrive 'Qubes Logs'
     if (Test-Path -LiteralPath $productDefault) { return $productDefault }
-    if (Test-Path -LiteralPath 'Q:\Qubes Logs') { return 'Q:\Qubes Logs' }
     return 'C:\Program Files\Qubes Tools\log'
 }
 
@@ -148,8 +149,8 @@ function Get-LswLogDirCandidates {
     # EVERY DIRECTORY A windows-utils MODULE COULD HAVE RESOLVED - not only the one the registry
     # names at COLLECTION TIME. Get-LswLogDir returns the FIRST hit, and that single `return` is
     # the whole blindness: a module resolves its LogDir ONCE, at its own LogInit, and the harness
-    # moves that value underneath it (logvol_bind_guest sets it, logvol_clear_guest removes it,
-    # logvol_restore_now puts it back) - so by the time this collector runs, the registry can name
+    # moves that value underneath it (logvol_bind_guest sets it, logvol_restore_now and the park
+    # put it back) - so by the time this collector runs, the registry can name
     # a directory that no module in the capture ever wrote to, and the ones they DID write to are
     # invisible. MEASURED twice on run 39880114972:
     #   * win11-upgrade: the restore reverted LogDir to Q:\Qubes Logs 18 s before collection, the
@@ -169,7 +170,7 @@ function Get-LswLogDirCandidates {
         # restore, which makes it a first-class witness of a capture's earlier boots.
         $raw.Add([string]$r.LogDirPreLogvol)
     }
-    # a bind may set LogDir PER MODULE (and -Clear removes those too), so each module key is a
+    # a bind may set LogDir PER MODULE (and -Restore removes those too), so each module key is a
     # directory some module resolved.
     foreach ($k in (Get-ChildItem $root -ErrorAction SilentlyContinue)) {
         $raw.Add([string](Get-ItemProperty -Path $k.PSPath -Name LogDir -ErrorAction SilentlyContinue).LogDir)
@@ -189,8 +190,7 @@ function Get-LswLogDirCandidates {
     # .ToArray(), NOT `return ,$out`: the comma idiom used elsewhere in this file wraps a List so the
     # pipeline does NOT enumerate it, which is right for Read-LswLines and wrong here - the caller
     # does `foreach ($d in (Get-LswLogDirCandidates))`, so a non-enumerating return binds $d to the
-    # List itself and Test-Path is handed an object instead of a path. Caught by the functional leg
-    # in tools/tests/collector-logdir-default-selftest.sh, which read Count=1 for three candidates.
+    # List itself and Test-Path is handed an object instead of a path.
     return $out.ToArray()
 }
 
@@ -408,6 +408,10 @@ foreach ($g in $AcctExceptionRootGlobs) {
 foreach ($p in $AcctOldPaths) { $acctFixed += ,@($p, 'oldpath') }
 $candSeen = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
 foreach ($c in $cands) { [void]$candSeen.Add($c.FullName) }
+# A LogDir log created after the pull list was read is in this listing only; it is pulled, or the ledger has its lines unpulled.
+foreach ($a in $acct) {
+    if ($a.f.Extension -match '^\.(log|txt|json|old)$' -and $a.f.LastWriteTimeUtc -ge $sinceU -and $candSeen.Add($a.f.FullName)) { $cands.Add($a.f) }
+}
 foreach ($pe in $acctFixed) {
     if (-not (Test-Path -LiteralPath $pe[0] -PathType Leaf)) { continue }
     $f = Get-Item -LiteralPath $pe[0] -Force -ErrorAction SilentlyContinue
@@ -464,6 +468,7 @@ $verdictFirst = { param($f)
         # collector's default cap: the updater, pvnic-boot and etw-proxy logs ranked 9 and were the
         # files the cap dropped.
         '^qubes-windows-update\.ps1-\d{8}\.log$'              { 5 }
+        '^qubes-idd-\d{8}\.log$'                            { 5 }
         '^vmupdate-shim\.ps1-\d{8}\.log$'                     { 5 }
         '^(qubes-updates-relay|relay-handler)-\d{8}\.log$'     { 5 }
         '^dism-\d{8}\.log$'                                    { 5 }
@@ -471,7 +476,7 @@ $verdictFirst = { param($f)
         '^qwtng-netsetup-\d{8}\.log$'                          { 5 }
         '^record-reboot-cause\.ps1-\d{8}\.log$'               { 5 }
         '^(activate|deactivate)-idd\.ps1-\d{8}\.log$'         { 5 }
-        '^(ensure-autologon|quiet-desktop)\.ps1-\d{8}\.log$'  { 5 }
+        '^(ensure-autologon|quiet-desktop|appvm-identity)\.ps1-\d{8}\.log$'  { 5 }
         '^qubes-de-firstlogon\.log$'  { 5 }
         '^relocate-dir-'               { 5 }
         default          { 9 }
@@ -588,7 +593,7 @@ foreach ($mod in ($invByModule.Keys | Sort-Object { -$invByModule[$_].files })) 
 if ($skipped -gt 0) {
     # base64 per name: a log name is data from the guest and must not break the stream's line format.
     $enc = @($skippedNames | ForEach-Object { [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($_)) }) -join ','
-    Write-Output ("${Mark}FILESKIPPED n=$skipped namesb64=$enc")   # GUARD:skipnames
+    Write-Output ("${Mark}FILESKIPPED n=$skipped namesb64=$enc")
 }
 
 # ---- the event records -------------------------------------------------------------------------------------------
@@ -598,7 +603,7 @@ if (-not $NoEvents) {
     $requiredMissing = New-Object 'System.Collections.Generic.List[string]'
     # channel -> ids queried; the message filters below narrow 1000/1001/1026 and the 7xxx records to ours
     $channels = @(
-        @{ Log = 'System'; Ids = @(12, 13, 41, 104, 1001, 1074, 1076, 6005, 6006, 6008, 6009, 6013, 109, 7000, 7009, 7011, 7023, 7024, 7031, 7034, 7036, 7040, 7043, 7045); Required = $true },
+        @{ Log = 'System'; Ids = @(12, 13, 41, 104, 1001, 1074, 1076, 6005, 6006, 6008, 6009, 6013, 109, 7000, 7009, 7011, 7022, 7023, 7024, 7031, 7034, 7036, 7040, 7043, 7045); Required = $true },
         @{ Log = 'Application'; Ids = @(1000, 1001, 1026, 4001, 4002, 4003, 4004); Required = $true; MustOccur = $false },
         @{ Log = 'Microsoft-Windows-TerminalServices-LocalSessionManager/Operational'; Ids = @(21, 22, 23, 24, 25, 54); Required = $false },
         @{ Log = 'Microsoft-Windows-TaskScheduler/Operational'; Ids = @(201, 203, 329); Required = $false }
@@ -622,12 +627,28 @@ if (-not $NoEvents) {
         for ($qi = 0; $qi -lt $ids.Count; $qi += 22) {   # 22 ids + StartTime = 23, the maximum
             $grp = @($ids[$qi..([Math]::Min($qi + 21, $ids.Count - 1))])
             $nchunks++
+            # A RECORD WINDOWS CANNOT FORMAT IS STILL A RECORD. On Win10 the SCM's 7024 after our own
+            # service-specific stop carries an insert Windows cannot resolve: Get-WinEvent returns the record
+            # with a placeholder message and writes a bare EventLogException beside it, and under Stop that
+            # one record made the whole channel "unreadable" (WIN10EVTPARAMINSERT). By the exception's type,
+            # never its text; any other error still fails the channel.
+            $cerr = $null
             try {
-                foreach ($rr in @(Get-WinEvent -FilterHashtable @{ LogName = $log; Id = $grp; StartTime = $sinceL } -ErrorAction Stop)) { $recs.Add($rr) }
+                $got = @(Get-WinEvent -FilterHashtable @{ LogName = $log; Id = $grp; StartTime = $sinceL } -ErrorAction SilentlyContinue -ErrorVariable cerr)
+                foreach ($rr in $got) { $recs.Add($rr) }
+                foreach ($x in @($cerr)) {
+                    if ($x.FullyQualifiedErrorId -like 'NoMatchingEventsFound*') { continue }
+                    if ($got.Count -gt 0 -and $x.Exception.GetType() -eq [System.Diagnostics.Eventing.Reader.EventLogException]) { continue }
+                    throw $x.Exception
+                }
             } catch {
                 # "No events were found" is how this channel says zero for THIS chunk; any other failure
                 # is the channel being unreadable and must not be rounded down to zero.
-                if ($_.Exception.Message -notmatch 'No events were found') { $qerr = $_.Exception.Message; break }
+                # BY ITS ERROR ID, NEVER ITS TEXT. The message is localized: on the reporter's German
+                # image it reads "Es wurden keine Ereignisse gefunden, ..." and every empty chunk made
+                # System and Application "unreadable", grading the sweep DATA (measured 2026-11-12 on
+                # win11de-os20, 4.3.41). The id there: NoMatchingEventsFound,...GetWinEventCommand.
+                if ($_.FullyQualifiedErrorId -notlike 'NoMatchingEventsFound*') { $qerr = $_.Exception.Message; break }
             }
         }
         if ($qerr) {
@@ -648,14 +669,34 @@ if (-not $NoEvents) {
                 $prov = [string]$r.ProviderName
                 $keep = $true
                 if ($log -eq 'Application' -and $r.Id -in @(1000, 1001, 1026)) { $keep = ($msg -match $OurExeRx) }
-                elseif ($log -eq 'System' -and $r.Id -ge 7000 -and $r.Id -lt 8000) { $keep = ($msg -match $OurSvcRx) }
+                elseif ($log -eq 'System' -and $r.Id -ge 7000 -and $r.Id -lt 8000) {
+                    $keep = ($msg -match $OurSvcRx)
+                    if (-not $keep) {
+                        # an unformattable SCM record's message is a placeholder; its first two fields are the service and the code
+                        $fields = try { (@($r.Properties) | Select-Object -First 2 | ForEach-Object { [string]$_.Value }) -join ' | ' } catch { '' }
+                        if ($fields -match $OurSvcRx) { $keep = $true; $msg = $fields }
+                    }
+                }
                 elseif ($log -like 'Microsoft-Windows-TaskScheduler*') { $keep = ($msg -match $OurTaskRx) }
                 elseif ($log -eq 'System' -and $r.Id -eq 12) { $keep = ($prov -eq 'Microsoft-Windows-Kernel-General') }
                 elseif ($log -eq 'System' -and $r.Id -eq 1001) { $keep = ($prov -like '*BugCheck*') }
                 elseif ($log -eq 'System' -and $r.Id -in @(41, 109)) { $keep = ($prov -like '*Kernel-Power*') }
                 if (-not $keep) { continue }
                 $kept++
-                $ev.Add("EV $($r.TimeCreated.ToString('yyyy-MM-dd HH:mm:ss.fff')) [$log] id=$($r.Id) level=$($r.Level) ${prov}: $msg")
+                # A TASK'S RESULT CODE BY FIELD, NOT BY WORDS. A 201's message is rendered in the guest's language, and
+                # tools/log-sweep.py read the code out of the English "with return code N": on the reporter's German 25H2
+                # (win11de-os20, 2026-11-12) the one 201 in the window was a success with code 0, matched nothing, and was
+                # counted - task_failures 1. ResultCode is the record's own EventData field; the line carries it as rc=N.
+                # Owner, 2026-11-12: "extending locale-specific dictionary is not the way to handle german locale".
+                $rcTok = ''
+                if ($log -like 'Microsoft-Windows-TaskScheduler*' -and $r.Id -eq 201) {
+                    # read by name the way guest/qwt-report-death.ps1 reads its records (GetAttribute, not the XML adapter)
+                    try {
+                        $rcVal = @(foreach ($d in ([xml]$r.ToXml()).GetElementsByTagName('Data')) { if ("$($d.GetAttribute('Name'))" -eq 'ResultCode') { "$($d.InnerText)" } })
+                        if ($rcVal.Count -eq 1 -and $rcVal[0] -match '^-?\d+$') { $rcTok = " rc=$($rcVal[0])" }
+                    } catch { }
+                }
+                $ev.Add("EV $($r.TimeCreated.ToString('yyyy-MM-dd HH:mm:ss.fff')) [$log] id=$($r.Id) level=$($r.Level)$rcTok ${prov}: $msg")
             }
         } catch {
             $evErrors++
@@ -670,7 +711,6 @@ if (-not $NoEvents) {
         # data and must fail; one that returned records this filter then dropped is an answer, and says
         # so. The chunked query above removes the CAUSE those two guards were detecting, so "no records
         # at all" now means the channel really was asked and really answered nothing.
-        # (# GUARD:channelraw, # GUARD:channelrawthrown - one accounting, both doors)
         # THE VALUE CARRIES NO SPACES. tools/log-sweep.py kv_parse splits this line on whitespace, so
         # `System (no records at all),Application (no records at all)` reached the report as bare
         # `System`: the second blind channel vanished and the norecords/unreadable distinction - the
@@ -686,8 +726,11 @@ if (-not $NoEvents) {
             # window with NO id filter, and the channel's own listing. Both are RECORDED, and neither
             # is a wipe detector - see the note on event 104 below the predicate.
             $anyid = -1; $lgEn = '?'; $lgRec = -1
-            try { $anyid = @(Get-WinEvent -FilterHashtable @{ LogName = $log; StartTime = $sinceL } -MaxEvents 2000 -ErrorAction Stop).Count }
-            catch { if ($_.Exception.Message -match 'No events were found') { $anyid = 0 } }
+            $aerr = $null
+            try {
+                $anyid = @(Get-WinEvent -FilterHashtable @{ LogName = $log; StartTime = $sinceL } -MaxEvents 2000 -ErrorAction SilentlyContinue -ErrorVariable aerr).Count
+                if ($anyid -eq 0 -and @($aerr | Where-Object { $_.FullyQualifiedErrorId -notlike 'NoMatchingEventsFound*' }).Count -gt 0) { $anyid = -1 }   # the id, not the localized text
+            } catch { $anyid = -1 }
             try { $l0 = Get-WinEvent -ListLog $log -ErrorAction Stop; $lgEn = [string]$l0.IsEnabled; $lgRec = [long]$l0.RecordCount } catch { }
             $ev.Add("EV NONE [$log] raw=$raw kept=0 chunks=$nchunks anyid=$anyid enabled=$lgEn records=$lgRec")
             # MUSTOCCUR, NOT Required. `Required` says three different things in this one file:

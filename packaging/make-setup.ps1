@@ -51,6 +51,9 @@ param(
     # only because the release workflow does not build core-agent yet; absence WARNS loudly.
     [string]$CoreAgentBins,
     [Parameter(Mandatory = $true)][string]$VcRedist,
+    # The `kbdlayouts` artifact (.github/workflows/kbdlayouts.yml): the generated keyboard layout DLLs, each built and
+    # checked against XKB there, and their layouts.tsv. Staged into kbdlayouts\, where the installer registers them.
+    [Parameter(Mandatory = $true)][string]$KbdArtifact,
     [string]$RepoRoot = '.',
     [string]$OutDir = 'qwt-improved-setup'
 )
@@ -140,7 +143,12 @@ if ($QubesdbReadExe -and (Test-Path -LiteralPath $QubesdbReadExe)) {
 }
 
 # --- scripts + doc ---------------------------------------------------------------------
-foreach ($f in 'install.cmd', 'Install-QwtImproved.ps1', 'README.txt') {
+# Setup-Gui.ps1 is the setup window install.cmd opens for an interactive install (a front end over the installer).
+# The five task-definition XMLs are read by Install-QwtImproved.ps1 from its own directory (GitHub issue 5).
+foreach ($f in 'install.cmd', 'Install-QwtImproved.ps1', 'Install-QwtImproved.death-reporter.xml',
+               'Install-QwtImproved.death-catchup.xml', 'Install-QwtImproved.quiet-desktop-guard.xml',
+               'Install-QwtImproved.appvm-identity.xml',
+               'Install-QwtImproved.net-reapply.xml', 'Setup-Gui.ps1', 'README.txt') {
     Copy-Item (Join-Path $setupSrc $f) $OutDir -Force
 }
 # App HW-accel pre-tweak, run by stage 2 unless /noapptweaks. Single source of truth is
@@ -149,6 +157,8 @@ Copy-Item (Need (Join-Path $RepoRoot 'guest\disable-hw-accel.ps1') 'app hw-accel
 # Consumer-nag silencer: OneDrive's "set up OneDrive" reminder pops over the seamless desktop
 # and on an offline qube can never succeed at anything. Same switch as the hw-accel tweak.
 Copy-Item (Need (Join-Path $RepoRoot 'guest\quiet-desktop.ps1') 'consumer-nag silencer') $OutDir -Force
+# An AppVM's own machine identifiers, set at its every boot (docs/PLAN-privacy.md 4 item 2).
+Copy-Item (Need (Join-Path $RepoRoot 'guest\appvm-identity.ps1') 'AppVM identity script') $OutDir -Force
 # The guest must never take the input desktop away from dom0: a Windows lock screen is a
 # secure-desktop surface the agent (correctly) refuses to map, so an idle lock makes the qube
 # look frozen - and dom0's own screen lock is what actually protects the machine. This script
@@ -177,6 +187,7 @@ Copy-Item (Need (Join-Path $RepoRoot 'guest\bind-dirs-status.ps1') 'bind-dirs st
 # for it) with it - so an unattended reboot cannot be told apart from a dom0-requested one after
 # the fact. Event-triggered tasks copy those records onto the private volume as they are written.
 Copy-Item (Need (Join-Path $RepoRoot 'guest\install-reboot-audit.ps1') 'reboot-cause audit installer') $OutDir -Force
+Copy-Item (Need (Join-Path $RepoRoot 'guest\install-reboot-audit.recorder.ps1') 'reboot-cause audit recorder body') $OutDir -Force
 # Clock sync: the installer registers a SYSTEM task that pulls the time from dom0 at every boot, and
 # installs the puller itself into the Qubes Tools tree first - the setup payload is gone by the time
 # the task fires. Both files are staged at the payload root; the MSI is not involved, which is why
@@ -214,6 +225,17 @@ foreach ($f in @(Get-ChildItem -LiteralPath $rpcSrcDir -File)) {
 }
 Copy-Item (Need (Join-Path $RepoRoot 'guest\VMExec.ps1') 'maintained VMExec.ps1 (guest copy is the single source of truth)') $rpcSvcOut -Force
 $rpcScripts += 'VMExec.ps1'
+# qubes.ResizeDisk (grow Q:/C: after dom0 extends a volume; the boot guard runs the same handler) lives in
+# guest\, not in the core-agent sweep: that sweep is mirrored into the MSI, where a file with no wxs component
+# fails the ours-wins guard. The overlay channel is how it reaches a guest; ours-wins lists both files.
+Copy-Item (Need (Join-Path $RepoRoot 'guest\resize-disk.ps1') 'qubes.ResizeDisk handler') $rpcSvcOut -Force
+Copy-Item (Need (Join-Path $RepoRoot 'guest\qubes.ResizeDisk') 'qubes.ResizeDisk service definition') $rpcDefOut -Force
+$rpcScripts += 'resize-disk.ps1'; $rpcDefs += 'qubes.ResizeDisk'
+# qubes.SetMonitorLayout (dom0's monitor layout, stored for the gui agent - owner 2026-12-18 "honor dom0
+# display configuration"): a NEW service, so it takes the same guest\ + overlay channel as qubes.ResizeDisk.
+Copy-Item (Need (Join-Path $RepoRoot 'guest\set-monitor-layout.ps1') 'qubes.SetMonitorLayout handler') $rpcSvcOut -Force
+Copy-Item (Need (Join-Path $RepoRoot 'guest\qubes.SetMonitorLayout') 'qubes.SetMonitorLayout service definition') $rpcDefOut -Force
+$rpcScripts += 'set-monitor-layout.ps1'; $rpcDefs += 'qubes.SetMonitorLayout'
 # Tripwires: "the sweep swept nothing" must fail HERE, not silently ship a stock guest. The
 # two actively maintained scripts must be in the take, and the counts must be plausible.
 # (>= 13 definitions, not 14: qubes.GetAppMenus / qubes.GetAppmenus differ only by letter case
@@ -323,16 +345,32 @@ if ($BootstrapExe -and (Test-Path -LiteralPath $BootstrapExe)) {
     Write-Warning 'no qwt-bootstrap.exe supplied: this package will NOT be found by qvm-create-windows-qube (its glob wants qubes-tools-*.exe at the root)'
 }
 
-# Windows Update agent, deployed by `install.cmd /updatesonly`: the deploy script compiles the
-# relay (in-box csc, like winenum.cs), places the agent, and registers the scheduled scan that
-# reports update availability to dom0. All three staged from guest/ (single source of truth).
-# vmupdate-shim.ps1 + VMExec.ps1 + qubes-posix-cat.cs are what make dom0's STOCK qubes-vm-update
+# Windows Update agent, deployed by `install.cmd /updatesonly`: the deploy script places the
+# relay, places the agent, and registers the scheduled scan that reports update availability to
+# dom0. The scripts are staged from guest/ (single source of truth).
+# vmupdate-shim.ps1 + VMExec.ps1 + qubes-posix-cat.exe are what make dom0's STOCK qubes-vm-update
 # (and therefore the Qubes Update GUI) able to drive this guest: dom0 injects a Python agent and
 # runs it, which Windows cannot do, so we answer the same command shapes and run our updater.
-foreach ($u in 'install-updater-agent.ps1', 'qubes-windows-update.ps1', 'qubes-updates-relay.cs', 'wu-update.ps1',
-               'vmupdate-shim.ps1', 'VMExec.ps1', 'qubes-posix-cat.cs', 'ensure-autologon.ps1') {
+foreach ($u in 'install-updater-agent.ps1', 'qubes-windows-update.ps1', 'wu-update.ps1',
+               'vmupdate-shim.ps1', 'VMExec.ps1', 'ensure-autologon.ps1',
+               # the five task-definition XMLs install-updater-agent.ps1 reads from its own directory (issue 5)
+               'install-updater-agent.scan-task.xml', 'install-updater-agent.hint-task.xml',
+               'install-updater-agent.run-task.xml', 'install-updater-agent.autologon-guard-task.xml',
+               'install-updater-agent.relay-task.xml') {
     Copy-Item (Need (Join-Path $RepoRoot "guest\$u") "updater agent payload ($u)") $OutDir -Force
 }
+# THE GUEST'S C# TOOLS SHIP BUILT AND SIGNED (qwt-full's updater-bins), at the root beside the two scripts that place
+# them: install-updater-agent.ps1 (the relay, cat) and pvnic-selfprime.ps1 (the PV NIC applier). The guest compiled
+# them with its in-box csc until 2026-12-07, unsigned and so uncacheable (findings/issues.md UNSIGNEDNOCACHEWIN10).
+$updaterBins = Join-Path $MsiArtifact 'updater-bins'
+foreach ($u in 'qubes-updates-relay.exe', 'qubes-posix-cat.exe', 'qwtng-netsetup.exe') {
+    Copy-Item (Need (Join-Path $updaterBins $u) "signed guest tool from the qwt-full artifact ($u)") $OutDir -Force
+}
+
+# The Start Menu app-menu entry (docs/ADR-windows.md 7.4): stage 2 runs this to write the opener and the
+# all-users 'Start Menu.lnk' that qubes.GetAppMenus reports to dom0.
+Copy-Item (Need (Join-Path $RepoRoot 'guest\install-start-shortcut.ps1') 'Start Menu app-menu entry') $OutDir -Force
+Copy-Item (Need (Join-Path $RepoRoot 'guest\install-start-shortcut.open-start-menu.vbs') 'Start Menu opener VBScript') $OutDir -Force
 
 # Netvm-free PV NIC priming: the installer (Install-QwtImproved.ps1) seeds this on TEMPLATES only
 # (default ON), reading the qube class LIVE from qubesdb. So pvnic-selfprime.ps1 must be on the
@@ -350,6 +388,11 @@ foreach ($g in 'pvnic-selfprime.ps1', 'qubesdb-read.ps1', 'health-check.ps1',
                'reboot-dialog-watch.ps1', 'qwt-state.ps1',
                'qwt-notify-error.ps1',     # secondary error route helper (docs/DESIGN-error-notify.md);
                                            # dot-sourced by activate-idd.ps1 / deactivate-idd.ps1 from $PSScriptRoot
+               'wininet-machine-proxy.ps1', # a template's machine WinINet proxy: dot-sourced by install-updater-agent.ps1
+                                           # (step 9b) from here, and copied beside qubes-windows-update.ps1 in bin
+               'purge-rollback.ps1',       # the end of every dom0-started update pass (ADR-updater 20): copied beside
+                                           # qubes-windows-update.ps1 in bin by install-updater-agent.ps1
+               'repair-aliases.ps1',       # app execution aliases MoveUsers made directories: run at the finish step
                'qwt-report-death.ps1') {   # the ONE death reporter (docs/ADR-supervision.md 3): the installer
                                            # copies it and qwt-notify-error.ps1 into bin and registers the
                                            # event-triggered QwtDeathReporter task on it (Register-QwtDeathReporter)
@@ -361,6 +404,17 @@ foreach ($g in 'pvnic-selfprime.ps1', 'qubesdb-read.ps1', 'health-check.ps1',
 # and the installers copy it from here next to every script they place in bin or the rpc directory -
 # a script without it exits 1. The same file the rpc sweep above stages into rpc\qubes-rpc-services.
 Copy-Item (Need (Join-Path $rpcSrcDir 'log.ps1') 'PowerShell log sink (core-agent log.ps1)') $OutDir -Force
+
+# --- the generated keyboard layouts (Install-QwtImproved.ps1 step 'kbdlayouts') ----------
+# Every DLL layouts.tsv lists must be there: the gui-agent's map names each KLID, and a missing one would leave that
+# dom0 layout unswitched on the guest with nothing failing at build time.
+$kbdOut = New-Item -ItemType Directory -Force (Join-Path $OutDir 'kbdlayouts')
+$kbdTsv = Need (Join-Path $KbdArtifact 'layouts.tsv') 'generated keyboard layouts list (kbdlayouts artifact layouts.tsv)'
+Copy-Item $kbdTsv $kbdOut -Force
+$kbdFiles = @(Get-Content -LiteralPath $kbdTsv -Encoding UTF8 | Where-Object { $_ -and -not $_.StartsWith('#') } | ForEach-Object { ($_ -split "`t")[4] })
+if (-not $kbdFiles.Count) { throw "the kbdlayouts artifact lists no layouts ($kbdTsv)" }
+foreach ($f in $kbdFiles) { Copy-Item (Need (Join-Path $KbdArtifact $f) "generated keyboard layout $f") $kbdOut -Force }
+Write-Host "staged $($kbdFiles.Count) generated keyboard layouts"
 
 # --- the MSI ---------------------------------------------------------------------------
 $msiSrc = Join-Path $MsiArtifact 'installer.msi'
@@ -483,7 +537,7 @@ if ($PvArtifact -and (Test-Path $PvArtifact)) {
 # emulated NIC, which is a functional regression. A missing xencons costs a diagnostic only.
 if ($ConsArtifact -and (Test-Path $ConsArtifact)) {
     $consNames = 'xencons.sys','xencons.inf','xencons.cat','xencons-signer.cer',
-                 'xencons_monitor.exe','xencons_tty.exe'
+                 'xencons_monitor.exe','xencons_tty.exe','qubes-console-tty.exe'
     $consWanted = @(Get-ChildItem $ConsArtifact -Recurse -Include $consNames)
     # The INF's [monitor_copyfiles]/[tty_copyfiles] sections reference the two exes, so a
     # package carrying the .sys without them installs a driver whose userspace half is

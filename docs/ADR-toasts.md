@@ -39,12 +39,18 @@ verdict within about three seconds, it is shown and the fall-back is logged. Win
 setting is no longer touched. In non-seamless mode, where the guest's banner is visible inside the desktop window,
 the bridge forwards nothing, so no toast is shown twice there either.
 
+Windows has a privacy switch, per user and for the whole device, that says whether apps may read your
+notifications. The bridge reads every notification, so the switch governs it. If you set it to Deny, the bridge
+will not start, even on a Windows build that would let it through. Instead it tells you which setting stopped
+it, and it stays down until the agent next starts (§12, decided 2026-11-13, not built yet). Your notifications
+then keep appearing as guest windows, so none is lost.
+
 How one toast is routed (§2, §3, §7, §8, §11). §10 changes how the banner is suppressed, not the route:
 
 ```mermaid
 flowchart TD
     A["An application raises a toast in the guest"] --> G{"Gates, read once at agent start (§7)"}
-    G -->|"legacy-toasts set, or notify-bridge off"| W["Window path: the banner is an ordinary override-redirect<br/>guest window in dom0, its buttons intact"]
+    G -->|"legacy-toasts set, or notify-bridge off"| W["Window path: the banner is an ordinary override-redirect<br/>guest window in dom0, its buttons intact<br/>(managed while the user types into it, §14)"]
     G -->|"bridge on"| H{"Bridge healthy, dom0 connection up?"}
     H -->|no| W
     H -->|yes| L{"Sender's AUMID in NotifyBridgeAllow,<br/>or in the built-in seed (§4)?"}
@@ -74,6 +80,9 @@ flowchart TD
 | 9 | The allowlist is a guest-side convenience; the switches that matter are dom0's | ACCEPTED | 4.3.30 |
 | 10 | The guest banner is suppressed by not mapping it, never by ShowBanner | ACCEPTED (owner, Jev); built for 4.3.35, guest acceptance owed | 2026-10-04 |
 | 11 | A toast's buttons travel to dom0 as actions, and a dom0 click is carried out in the guest - all of them or none | ACCEPTED (owner, 2026-10-31); shipped - 4.3.36 carries seven fixes to the buttons a forwarded notification carries | 2026-10-31 |
+| 12 | An explicit Deny of notification access stops the bridge by its own reading: it says why and stands down | ACCEPTED (owner, Jev 0.95); not built | 2026-11-13 |
+| 13 | Stacked toasts | ACCEPTED (owner), AMENDED 2026-11-28 | 2026-11-24 |
+| 14 | A window-path banner the user types into is managed while it holds dom0's keyboard focus | ACCEPTED (owner, 2026-12-04); built, any-click trigger (gap below) | 2026-12-04 |
 
 Status words and the section format are defined in `docs/ADR-README.md`.
 
@@ -265,8 +274,8 @@ fucking ugly P1").
   was shown nowhere: a misroute that fails CLOSED, against §3.
 
 Measured 2026-10-04 on retail Windows 11 26300 and Windows 10 19045: ONE ShellExperienceHost banner window
-(`Windows.UI.Core.CoreWindow`, "New notification") serves every toast of the session; the shell shows banners one at a
-time, first in first out, a queued one seconds after its arrival; a new banner arrives either by a collapse-and-grow
+(`Windows.UI.Core.CoreWindow`, "New notification") serves every toast of the session; in that probe the shell showed
+banners one at a time, first in first out, a queued one seconds after its arrival. A new banner arrives either by a collapse-and-grow
 cycle or in place (same rectangle, a burst of location changes). The card's UI Automation tree names it by
 non-localized ids: `NormalToastView` (the card), `SenderName`, `Title` (11) or `TitleText` (10), `MessageText`. So a
 banner is identified by its content, never by its window or by arrival order alone.
@@ -276,10 +285,14 @@ banner is identified by its content, never by its window or by arrival order alo
 1. The agent keeps each toast's banner window unmapped in dom0 until THAT toast's verdict is known: `bridge` (or
    `forwarded`) - never mapped; `window` - mapped at once; none within 3 s - mapped, and the fall-back is logged loudly
    (`QGATOASTHOLDLATE`). A double is better than a loss; neither is the target.
+   **WITHDRAWN by §13** (2026-11-24): the 3 s fall-back that maps a banner whatever dom0 shows, and the ranking. The
+   ranking was never the owner's; the owner's words were «make sure nothing is lost, but no doubles» (2026-09-13).
 2. The bridge no longer writes `ShowBanner` (a sweep still restores markers older versions left). It publishes one
    record per listed notification - content identity hashes (sender, title, message; normalized the same way on both
    sides), verdict pending/bridge/window/forwarded, arrival tick - into a section the agent created, and signals an event
-   the agent's main loop waits on. Nothing polls.
+   the agent's main loop waits on. The agent signals one back, which the bridge's main loop waits on, after every claim
+   it wins for the bridge (§13) and when it first marks a `window` record shown (§11, the record settles then; owner
+   2026-12-05, TOASTWINDOWSETTLELATE). Nothing polls.
 3. Matching is by content; arrival order only breaks ties between identical texts - by arrival tick, then by the
    record's publish sequence, never by its position in the ring (which reorders across a wrap). A record with the same
    sender and title but another message is taken only when it is the unique such candidate. A banner re-claims the
@@ -288,9 +301,11 @@ banner is identified by its content, never by its window or by arrival order alo
    record or fail open. The identity is read in the UI Automation raw view, on the toastcrop worker, bounded.
 4. A suppression is not final: a record that turns `window`, a bridge that dies before dom0's acknowledgement (unless
    the record says `forwarded`), and a suppression not acknowledged within 3 s each show the banner after all, loudly.
-   A dead bridge's unacknowledged records read as `window`.
+   A dead bridge's unacknowledged records read as `window`. **WITHDRAWN by §13** (2026-11-24) wherever such a show can
+   put the toast in both places: that end is a defect, not a decision.
 5. While a newer record is still `bridge` or `pending`, a displayed window-path banner is unmapped before an in-place
    swap can paint (pre-emption), bounded (3 s for `pending`, 15 s for `bridge`, never while the bridge is down).
+   WITHDRAWN by §13.
 6. Only the banner is held: the ShellExperienceHost banner surface (a surface >= 90 % of the screen is not one); a window
    with no toast card in two reads at least 250 ms apart is a flyout and is shown at once.
 7. Nothing runs at rest: deadlines are armed only while something is held, suppressed or pre-empted.
@@ -327,7 +342,7 @@ non-seamless forwarding nothing - and failed only rule 5's case.
 **Open.** Not fixed by this section: a toast whose banner timed out before a correction is only in the guest's
 Notification Center; the identity of system toasts whose display name differs between the notification database and
 the card is unmeasured (a mismatch fails open: the double returns, logged).
-**DECIDED AND BUILT 2026-10-31: rule 5 is replaced by swap-edge gating.** The displayed window-path banner stays MAPPED and
+**WITHDRAWN by §13.** **DECIDED AND BUILT 2026-10-31: rule 5 is replaced by swap-edge gating.** The displayed window-path banner stays MAPPED and
 that window's frames are held back until a fresh identity read says which toast it now carries. The measurement this section
 was waiting on - "whether the capture path can hold back one mapped window's frames" (Jev 0.75) - is taken, from source:
 `SendWindowDamageEvent` has exactly ONE definition (`agent/gui-agent/send.c`, declared in `send.h`), every forwarding path
@@ -375,6 +390,32 @@ Four decisions, each measured rather than assumed:
   loads on the capture thread because a per-rect lock there was measured as the dominant tail cost of ProtoTrace itself
   (580 ms against 66 ms, FINDINGS 2026-08-12). If no slot is free the banner is unmapped - a loss, which is bad, rather than
   a misattribution, which is worse. That line is deliberately left undeclared in the log-sweep baseline so it surfaces.
+* **The gate holds the window, not only its damage** (added 2026-11-23, findings/issues.md TOASTSWAPBLACKINDOM0; NOT a Jev
+  verdict - design conf 0.36 under the floor - chosen on this section's own "dom0 keeps the frame it has"). The gate dropped
+  only `SendWindowDamageEvent`, so a configure and a rebuilt buffer still went out under it. dom0 answers a resize by moving and
+  resizing its window and repainting it on the X expose from whatever image it has mapped (`xside.c` handle_configure_from_vm
+  -> moveresize_vm_window, process_xevent_expose -> do_shm_update); handle_window_dump maps a buffer without repainting it, and
+  the rebuild's own damage is the one the gate drops. Toast-hold 2026-11-23, build 4.3.47.1459: the shell reshaped a banner
+  364x109 -> 396x43 -> 364x109 under the gate, both rebuilds went out, the last buffer held only rows carried from zeroed ones,
+  and dom0's capture showed a black window in the red frame at the clamped y=1331. So while a banner dom0 has MAPPED is gated,
+  its configure and its buffer rebuild are withheld as well; after the ungate the debt sweep announces the resting geometry,
+  queues the tracking pass that rebuilds a buffer of another size, and the repaint is paid only on a buffer of the live size.
+  An unmapped banner keeps announcing its geometry, because its re-map lands at the last one announced. Cost: for the gate's
+  duration (measured 15 and 78 ms; bound 3 s) dom0 shows the previous toast where it was, not the shell's reshaping of it.
+  Not covered: a swap that ends at another size still gets a rebuilt buffer that holds only carried rows until its first
+  frame. Unproven on the rig when written.
+* **A blank frame never enters a painted banner's buffer** (added 2026-11-23, findings/issues.md TOASTSWAPBLACKINDOM0; NOT
+  a Jev verdict - design 0.60 at conf 0.47, cause 0.49 against insufficient 0.46 - chosen on the owner's "no flash" and on
+  redesigning from the acceptance criterion, a black dom0 banner, rather than from the gate's timing). The granted buffer
+  is the image dom0 maps and re-reads on any damage, on the release repaint and on an X expose; the gate withholds none of
+  the copies into it, and the notice that closes it follows the swap's first frame. Toast-hold geo5 on agent ca80ce2: the
+  gate opened 47 ms with no frame dropped and no configure or rebuild, yet dom0's capture between the first toast's and
+  the second's was black, 0 of 37800 pixels lit inside its frame, while the only damages dom0 received were at 225503.853
+  (54 ms before the notice), the release repaint and .971. So once a toast banner's buffer holds painted content, a broker
+  frame that fails `SlicePainted` (the first-map hold's predicate) is consumed and not copied - no damage, dom0 keeps the
+  last painted frame - and `QGATOASTBLANK` names each one. Not covered: a PAINTED first frame of the next toast before the
+  notice (the inherent limit below, now narrowed to it); a high-contrast card that `SlicePainted` reads as black leaves
+  dom0 on the previous frame, logged per frame. Unproven on the rig when written.
 
 **Cost, measured.** The hold lasts one identity read: median 218 ms, p90 1109 ms, max 4953 ms over 2351 `held_ms` samples in
 the run data - so most holds resolve well inside the 3 s bound, and the max exceeds the "at most 3 s" stated above, which is
@@ -390,7 +431,9 @@ A second limit is **inherent and will not be designed away**: the hook event tha
 the paint it reacts to, so the gate can never be shut before the first frame of a swap. The agent has no
 signal that arrives before Windows repaints the shared window - the module's own note says a banner arriving
 in place keeps the same rect, so "the event is the only signal". What the gate removes is the rest of the
-swap, not its first frame, and a swap for which no change notice arrives at all is not covered either. Jev,
+swap, not its first frame, and a swap for which no change notice arrives at all is not covered either. (2026-11-23: a
+first frame that is BLANK no longer reaches dom0 - the frame's own content is judged at the copy, see "A blank frame
+never enters a painted banner's buffer" above; what stays inherent is a first frame painted with the next toast.) Jev,
 asked directly whether the implementation closes the leak, answered 0.58 - above its earlier 0.37 and still
 under the floor, which is the honest reading: narrowed, not eliminated. The gap itself is not measured:
 no guest capture on this disk contains a content swap on a held banner, because those lines only appear on a hold build under
@@ -463,7 +506,8 @@ without a window; `system` snooze is shell-internal; an `<input>` needs a surfac
    after dom0 dismissed the notification (reasons 2 and 3; an expiry keeps it - a daemon that lists notifications still
    lets the user click), cleared on connection loss (dom0 ids are per connection, like the dismissal table). A burst
    coalesced into one dom0 notification (more than three new toasts) never carries actions: an actionable toast inside
-   it takes the window path.
+   it takes the window path. If no banner shows it there and the agent claims it, it goes to dom0 on its own row WITH the
+   plan it was routed with; a claimed toast is never coalesced (owner 2026-12-06, «okey, implement C»).
 5. **A click** (`ActionInvoked{id, key}`, the id being the one the proxy's `Id` reply gave that notification - the id
    space `Dismissed` uses too; the table entry exists before the frame is sent and learns the id from that reply) runs
    in a SHORT-LIVED CHILD PROCESS of the bridge (`notifhost --act-exec <file>`, same user and session, started with
@@ -509,7 +553,7 @@ depend on a guess.
 **Cost.** Whether dom0 shows the buttons depends on its notification daemon; on one without `actions` the user sees the
 text and acts in the guest's Notification Center, as for every forwarded toast today. A click runs under the bridge's
 token, which has no foreground rights: an activated app may not come to the front (a taskbar flash) - to be measured on
-the guest. An actionable toast inside a burst of more than three loses its dom0 rendering. The activator lookup walks
+the guest. An actionable toast inside a burst of more than three loses its dom0 rendering unless the agent claims it (rule 4). The activator lookup walks
 the Start menu once per bridge run (plus at most one refresh per 10 minutes), bounded (depth 4, 4096 shortcuts), at the
 lowest priority; a toast arriving before that scan is done and whose route depends on it waits at most 750 ms (past which
 it takes the window path that time), an informational toast never - whose default click is then missing until the
@@ -555,9 +599,261 @@ provoked by `toastfire --unregister` between the forward and the click (`ACTION 
 `QGATOASTHOLD ... record-turned-window` with the banner mapped, or the dom0 error notice). Whether dom0's daemon shows
 the buttons at all is read off the dom0 screen by that human.
 
+**Decision (owner, 2026-11-25): a click that can be carried is carried.** «when we can carry click through we should.
+if we can not, then keep the list where we can not». An informational toast (no buttons, no input) is forwarded
+without its default click when the click is not carried; dom0's click then only dismisses it.
+
+**Decision (owner, 2026-12-03): a toast that requested the body click shows an Open button in dom0 - and the carried
+`default` action already is that button.** «can you distinguish if toast requested the body click back path? when it
+does, lets make open button», then «record this solution to ADR». The reason: the owner clicked the body of a forwarded
+toast whose actions were `default:com,b0:com,b1:com`; it closed and no `ActionInvoked` reached the bridge, whose reader
+logs every frame it gets (TOASTBODYCLICKNOOP, win11r-fix CLICK-2), while its buttons worked. The proxy relays every key
+the daemon invokes alike, `default` included (qubes-notification-proxy `notification-proxy-server.rs` 100-118, read from
+source), so a click on the body is never invoked by dom0's daemon. "Requested the body click" is the plan's
+`hasDefault`: the toast's own `launch`/`activationType` gave a click the bridge can carry (protocol with a launchable
+URI, or foreground through a known activator); such a toast is sent with the action `default`, label `Open`.
+SEEN (win11r-open 2026-12-03, build b84bb4bf): with a bridge-added `open` button on the wire beside `default`, the owner
+saw TWO Open buttons - so dom0's daemon shows the `default` action as a visible "Open" button, and the added one was
+removed. The owner clicked the left one on CLICK-OPEN-1 and the bridge carried it out (`ACTION id=20 key=default` ->
+`ACTEXEC ... result=OK`, the same second); that build logged both buttons as `default`, so which one it was is inferred
+from list order. MEASURED (win11r-flush 2026-12-03, build a76ec6f8, no added button): CLICK-OPEN-2 (`actions=default:com`)
+showed the owner ONE Open button; their click: `ACTION id=20 key=default` -> `ACTEXEC ... result=OK`, the same second. A
+click on the body itself only closes the notification. A toast with no carried body click has no Open button.
+Confirmed by the owner 2026-12-03 as written.
+
+**Current state, 2026-11-25 - not decisions.** Rows marked "measured" come from the bridge's `CLASSIFY`/`SENT` lines in
+the rig's run data; the rest are read from `tools/notifhost/toastactions.h` and not yet seen on a guest.
+
+| Default click | Carried | Why | Seen |
+|---|---|---|---|
+| Protocol, launch URI passes `UriValid` | yes | `ShellExecute` as the user | measured: Windows Security (English) |
+| Foreground, unpackaged sender with a toast activator | yes | `INotificationActivationCallback::Activate` | measured: toastfire's COM sender |
+| Foreground, shell sender without an activator (`Windows.SystemToast.*`) | **cannot** | the shell runs it internally; nothing callable is registered | measured: `Windows.SystemToast.AutoPlay` "DIAG (Z:)" |
+| Foreground, packaged UWP sender | **cannot** | only the notification platform delivers a UWP toast activation; a launch with the same arguments is not that activation | default allowlist: Snipping Tool, Camera, Photos |
+| Background, packaged UWP sender | **cannot** | a background task the platform starts | - |
+| Unrecognised `activationType` | **cannot** | nothing defined to carry out | - |
+| Protocol, launch refused by `UriValid` (scheme + `:`, no character <= 0x20, <= 2048) | not yet - ours | the check is ours; the launch string is not logged, so whether Windows launches it is not known | measured: `Windows.Defender.SecurityCenter` "Windows-Firewall aktivieren" (de) |
+| Foreground, unpackaged, activator lookup still pending | not yet - ours | an informational toast does not wait for the lookup (750 ms budget) | - |
+| Foreground, arguments over 4096 characters | not yet - ours | our cap; the arguments stay in the guest | - |
+| Background, unpackaged sender with a toast activator | not yet - ours | the same `Activate` call; out of scope under 1. | - |
+| Foreground, packaged (MSIX) desktop sender with a manifest COM activator | not yet - ours | the activator is in the package registration, not read (Open below) | - |
+
+Unpackaged senders registered with NO toast activator - their foreground click cannot be carried - read 2026-11-25
+from `HKCR\AppUserModelId` and the user's `Notifications\Settings` on win11r (26300, "11") and win10 (19045, "10");
+`Windows.SystemToast.` shortened to `SystemToast.`: Microsoft.Office.OUTLOOK.EXE.15 (11,10); Microsoft.SkyDrive.Desktop
+(10); Microsoft.Windows.ControlPanel (10); Microsoft.Windows.Defender (11,10); Microsoft.Windows.Explorer (10);
+Windows.Copilot.Recommendations (11); Windows.Defender (11,10); SystemToast.AOMD.MainToast (11); SystemToast.AutoPlay
+(11,10); SystemToast.BdeUnlock (11,10); SystemToast.Bthprops (11,10); SystemToast.CameraTroubleshooter (11);
+SystemToast.CloudExperienceHostLauncher (10); SystemToast.ConnectionManager (11); SystemToast.DeviceConsent (11,10);
+SystemToast.DeviceEnrollmentActivity (11,10); SystemToast.DeviceManagement (11,10);
+SystemToast.DeviceManagementTokenRenewalRequired (11,10); SystemToast.Ethernet (11); SystemToast.Explorer (11,10);
+SystemToast.Graphics.AutoHDR (11); SystemToast.Graphics.SR (11); SystemToast.LocationManager (11,10);
+SystemToast.Messaging.SystemAlertNotification (11,10); SystemToast.NfpAppAcquire (11,10); SystemToast.NfpAppLaunch
+(11,10); SystemToast.NfpDevicePairing (11,10); SystemToast.NfpReceiveContent (11,10); SystemToast.PinConsent (11);
+SystemToast.PresenceSensing.OnlookerDetection (11); SystemToast.Print.Notification (11,10); SystemToast.RasToastNotifier
+(11,10); SystemToast.RecallSetup (11); SystemToast.ServiceInitiatedHealing.Notification (11,10); SystemToast.Share
+(11,10); SystemToast.StartupApp (11); SystemToast.Usb.Notification (11,10); SystemToast.WindowsStudio (11);
+SystemToast.WindowsUpdate.MoNotification, .MoNotification2, .MoNotificationApps (11); SystemToast.Winlogon (11,10).
+Every other registered unpackaged sender (54 on 11, 40 on 10) names a `CustomActivator`. A protocol click from any
+sender is carried regardless. Store (UWP) senders appear in these keys only once they have notified, so they are not
+listed; their foreground clicks are all in the "cannot" row.
+
 **Open.** Foreground rights of the activated app (measured on the guest). Packaged (MSIX) desktop apps register COM
 activators through their manifest and could be carried later from the package's registration - not now. Which
 `NotificationClosed` reason dom0's daemon sends after an action (the table keeps an entry through an expiry and drops it
 5 s after a dismissal; a daemon that reports a click as reason 1 would keep entries until the TTL, harmless). The
 dom0 notification's buttons live as long as its daemon shows them (20 s for an informational notice on a daemon that
 honours the timeout; in the list on one that keeps notifications).
+
+## 12. An explicit Deny of notification access stops the bridge by its own reading: it says why and stands down
+
+**Status:** ACCEPTED (owner, 2026-11-13; Jev accept 0.95); built (`83b146b3`, agent `8225f30`); measured on
+25H2 with 4.3.43 (Evidence).
+
+**Extended by the owner, 2026-11-28:** «if bridge cannot forward, it shold emit an error and shut down, then we go for
+normal guest toasts indeed.» A Deny made while the bridge runs takes the same stand-down, logged at ERROR, and
+toasts go to guest windows. BUILT: not yet (bridge-prevention build, 2026-11-28).
+
+**Context.** The bridge reads every toast, so Windows' notification-access consent governs it. The consent is a
+`Value` under `...\CapabilityAccessManager\ConsentStore\userNotificationListener`, set per user and per device.
+`EnsureConsent` (`tools/notifhost/notifhost.cpp`) writes `Allow` only when the value is unset. Otherwise it logs
+that it is "respecting" the value, and leaves the decision to `RequestAccessAsync`. When that check refuses, the
+bridge names the cause (`ListenerDenialReason`: policy, device, user or unknown), sends that cause's
+`listener-denied-*` notice and returns 2. The window path stays in place.
+
+Measured 2026-11-13 on a clone of the German 25H2 guest running 4.3.42:
+* a user or device Deny written to the registry did NOT refuse the bridge: Windows granted access, and toasts
+  were forwarded;
+* Group Policy and device-management Force Deny (`LetAppsAccessNotifications=2`) did refuse it, with one
+  `listener-denied-policy` notice each.
+
+Every user-Deny refusal on record is on Win10 19045.
+
+**Decision.** The suggestion was that the bridge refuse on its own whenever it reads an explicit Deny. The owner:
+*"for bridge P2 sthe suggestion is right, the bridge should tell the diagnosis and disarm, not simply fail"*.
+
+1. On an explicit Deny, user or device, the bridge does not arm, whatever the access check answers.
+2. It sends that setting's notice (`listener-denied-user` or `-device`, rows that already exist) through the
+   error route, under its cap and dedupe. This is the path a policy refusal takes today.
+3. It stands down (ADR-supervision §7). It is not relaunched and not reported as a death. The next agent start
+   reads the setting again.
+
+**Cost.** A user who turned notification access off also loses forwarding to dom0. Nothing is lost: toasts take
+the guest-window path (§3), and the notice names the setting to change.
+
+**Evidence.** Seen to fail: the measurement above. Measured 2026-11-13 on a clone of the same guest running
+4.3.43 (`8f58e403`), one setting per boot. A user Deny and a device Deny each logged `FATAL access=deny`, sent
+its notice once, recorded why and exited. The agent logged that the bridge stood down at its start, with no
+`QGANOTIFNOTREADY` and no death record. Group Policy and device-management Force Deny refused as before, each
+followed by the 60 s ERROR. With every setting back to Allow, the bridge armed. A Deny set from the Settings
+toggles is the same Deny, measured 2026-11-13 on the same German 25H2 guest through UI Automation: the user toggle
+(`..._Notifications_UserGlobal_ToggleSwitch`) off wrote the user's `Value=Deny`, the device toggle
+(`..._Notifications_SystemGlobal_ToggleSwitch`) off wrote the device's `Value=Deny`, and on wrote `Allow` back.
+
+**Open.** Settled at build. The Deny is read after `EnsureConsent` and before the access check (Jev 0.67,
+confidence 0.50, no verdict). The bridge logs `FATAL access=deny`, sends the notice, records
+`listener-denied-device` or `-user` with a tick, and exits 2 before it publishes a pid (Jev 0.72, confidence
+0.58, no verdict). The agent accepts the record at its 60 s check when the tick is no earlier than the launch it
+awaits. A Force Allow policy does not override the Deny (Jev 0.80). No death record is written by construction:
+the bridge leaves before it publishes a pid, as the measured policy refusal does. On a guest, no death record
+was written (Evidence). A policy refusal is still left to the access check and records nothing, so the
+agent's 60 s `QGANOTIFNOTREADY` ERROR stays for it (Jev 0.49 against 0.49, no verdict).
+
+## 13. Stacked toasts
+
+**Status.** ACCEPTED (owner, 2026-11-24). AMENDED (owner, 2026-11-28; 2026-12-03, the banner slot).
+
+**Decision.**
+
+**Amended by the owner, 2026-12-03 (the banner slot):** «so the slot is freed if it occupant went out the dom0 way,
+and thats it. we keep the long hold as residue», «we just dismiss everything dom0 routed early», «i think we should not
+implement the whole thing for fallback toast path. let it wait just like windows does», and «the decision stands long
+term». This wording confirmed by the owner, 2026-12-03.
+- The shell has one banner window for normal toasts; a toast queued behind the banner in it waits until that banner
+  leaves. A forwarded toast's banner is never mapped, yet it held that slot as a hidden banner (95-132 s on Win11
+  runs, minutes on Win10).
+- A toast the bridge forwarded leaves the guest once dom0 has acknowledged it: the bridge removes it from the guest's
+  notifications, which frees the slot. Every dom0-routed toast, including one forwarded without its plan (the agent's
+  claim, except of a toast written off in a burst; the allowlist shortcut) or without its body click: it loses what
+  dom0 did not get. A toast written off in a burst and then claimed keeps the plan it was routed with (owner 2026-12-06).
+- A toast shown in a guest window (the window path) keeps the slot for as long as Windows shows it, and a toast queued
+  behind it waits, as on Windows. Past the no-banner scan's bounds the queued toast is claimed and goes to dom0
+  ("Claim, no timer" below), and is then removed from the guest like any forwarded toast. That long hold is the
+  accepted residue, not a defect.
+- §5's sync has nothing left to sync for a forwarded toast: it is gone from the guest's Notification Center from
+  dom0's ack on, dismissed in dom0 or not, and dom0's copy is the only one. A toast missed in dom0 is not kept in the
+  guest either (before, an expiry in dom0 left the guest record). A dom0 click whose action fails no longer has the
+  guest's buttons to fall back on: it always ends in the dom0 ERROR notice (§11).
+- Not built, by decision: pressing a window-path toast's card in the Notification Center so its banner can leave
+  early, and keeping its frame in dom0 (probed feasible on Win11, 2026-12-03).
+
+**Amended by the owner, 2026-11-28:** «amend ADR 13. It was based on wrong assumption that non-seamless mode
+properly stacks. so we just stack them if there is more than one at a time. just make sure there are no duplicates in
+this case, it matters even more.» Confirmed the same day («yes they may be combined», «ok, whatever» to the R1 option,
+«bridge death is serious error, recovery is secondary and mostly irrelevant task, we need it to be prevented, not
+worked around.»), and «all accepted» to options A-D and 1:
+- WITHDRAWN: «i want them to be stacked exactly like in non-seamless windows, just on dom0».
+- When more than one toast is on screen at a time, each is shown exactly once: a bridged toast as its own dom0
+  notification, the toasts the bridge does not take in one surface, in the guest's layout (A). A bridged toast is never
+  combined; where one sits between two shown toasts, its place stays as fill with the 2-pixel band and the shown cards
+  keep their guest positions (B).
+- A toast is shown exactly once: as the bridge's dom0 notification or in the stack, never both. A duplicate inside a
+  stack is the defect this section exists to prevent. Two toasts with identical text are two toasts, each with its own
+  record (D).
+- A toast waiting for its verdict does not unmap the toasts already shown.
+- When the read that names a new frame's cards fails, dom0 keeps the previous frame of every toast in that surface
+  past 3 s and the agent logs an ERROR (R1, per surface: C). A new stack whose cards cannot yet be laid out waits for
+  that read, with the same ERROR at 3 s and no upper bound (1a).
+- The 2-pixel black band is the gap between two toasts dom0 stacks.
+- Bridge death is a serious error to PREVENT; recovering from it is secondary.
+- A bridge that cannot forward emits an ERROR and shuts down; toasts then go to guest windows («if bridge cannot
+  forward, it shold emit an error and shut down, then we go for normal guest toasts indeed.»).
+- Kept unchanged below: «toast must show once», «dom0 shows every card in order of appearance», combining, «no
+  doubles», the 3 s rule, a frame waits for a read naming its cards, "Claim, no timer", «if it is lost or double it
+  is not tolerated».
+- BUILT: not yet. The build shows the guest's stack as one window (a card inserted below a shown toast unmaps it
+  until its verdict, TOASTSTACKNOTSHOWN R2); the stacking above is being built (2026-11-28).
+- Owner, 2026-11-24: «stacking toasts is NORMAL and REQUIRED and should not be "corrected" or "held"»
+- Owner, 2026-11-24: «toast must show once»
+- Owner, 2026-11-24: «dom0 shows every card in order of appearance»
+- Owner, 2026-11-24: «combining is allowed for non-bridged toasts. it is not allowed for bridged bubbles.»
+- Owner, 2026-09-13: «no doubles»
+- Owner, 2026-11-24: «the black band. we do not want it COMPLETELY gone, just make it 2 pixels high»
+- Owner, 2026-11-24: «i want them to be stacked exactly like in non-seamless windows, just on dom0»
+- Owner, 2026-11-24: «get rid of doubles and overcrop. if a toast is delayed up to 3s it is fine, but not on default
+  path. if it is lost or double it is not tolerated.»
+- Owner, 2026-11-24, of the hold every banner takes for its verdict (measured on win11r, n=56: p50 875 ms, max
+  1093 ms): «1093 ms is fine. toasts are not exactly realtime.»
+- Owner, 2026-11-24: «if we need that long for everything to settle down, let be it and record user requirements as
+  ADRs. DO NOT INVENT ... LIKE DOUBLE TOASTS ARE OK OR SHOULD NOT DISPLAY MORE THAN ONE AT A TIME»
+
+§10 rule 1's "A double is better than a loss; neither is the target." was never the owner's and is withdrawn, with every
+end of a hold that can show a toast both in the guest window and as dom0's notification (§10 rule 1's 3 s fall-back,
+rule 4's shows). Such an end is a defect to fix, not a decided behaviour.
+
+§10's "the shell shows banners one at a time, first in first out" is withdrawn. So are the two decisions built on it,
+which hold a toast back because another toast is on screen: §10 rule 5 (pre-emption) and the swap-edge gating that
+replaced it.
+
+Confirmed by the owner, 2026-11-24 («yes, right.»): a window's new frames reach dom0 only after a read has named the
+cards they show, at most 3 s later. A toast is never held back because another toast is on screen or queued.
+Pre-emption is removed.
+
+Chosen by the owner, 2026-11-24 («422ms on fast machine may exceed 3s on slow or resource exhausted one. so we
+may extend the wait and fail loudly», «fuck fallbacks», then the option "Claim, no timer"): the bridge has no
+clock. The agent and the bridge race on the record with one compare-exchange: the agent turns it pending -> window
+before it maps the banner, the bridge turns it pending -> bridge before it forwards. The winner decides, so no
+double is possible. The agent waits for the verdict for as long as the banner lives. Corrected by the owner the same
+day («claim, no timer and we do not drop it, we send it to dom0 way (because on windowed way it would be silently
+dismissed and not seen)»): when the banner nears its end (~4.5 s after first sight) with no verdict, the agent does
+NOT map it - it claims the record pending -> bridge and the bridge forwards it, logging an ERROR the log sweep
+flags. A toast is never dropped: one whose banner ended unshown, and one with no banner at all (banners off), goes
+to dom0 the bridge's way whatever its verdict. This replaces the earlier order of the same day («do the first fix»:
+a verdict after the record's 3 s goes to the window path and is never forwarded).
+
+Between two stacked cards, dom0 shows a black band 2 pixels high. The rest of the transparent gap is filled with the
+card's own background.
+
+## 14. A window-path banner the user types into is managed while it holds dom0's keyboard focus
+
+**Status:** ACCEPTED (owner, 2026-12-04 «ok lets accept it», after «prototype it. i want to see this abomination
+first hand» and a hands-on prototype). Built in agent `4e5f597` (merge of `proto/toast-focus-click`); the trigger
+narrowed to the text box in agent `1c2ba7d`.
+
+**Context.** A toast's text box (classifier row 1) keeps the window path, but typing into it worked only
+sometimes (TOASTINPUTFOCUSFLAKY). The stock gui-daemon forwards a key only when X delivers it to one of its windows
+(`xside.c:1632`); its one `XSetInputFocus` is for docked windows (`1697`); an override-redirect MAP is map and raise
+only (`3555`); crossing never touches focus (`2160`); the protocol has no guest focus request. So a click on an
+override-redirect banner never moves dom0 focus: the keys reached the guest only while another window of the same VM
+already held it, and landed in the box because the agent injects them into Windows' own focus. A managed MAP right
+after a guest click is focused by the dom0 window manager (the VM's shared `_NET_WM_USER_TIME` window, `385`,
+`1622`, was just refreshed by that click). Rejected: managed on arrival (measured: a managed toast MAP takes focus
+16 ms later with no click - it steals the user's keys); a hidden focus-holder window (a frame and a taskbar entry of
+its own, raised above the toast by a raise-on-focus window manager - owner, 2026-12-04).
+
+**Decision (the owner's accepted text).** «the window-path banner is an override-redirect guest window in dom0; while
+the user types into a text box in it (Windows focused the box after a dom0 click on the banner), it is a managed
+window, so dom0 gives it keyboard focus, and it returns to override-redirect when dom0 focus leaves it.»
+
+**As built (agent `1c2ba7d`).** A button-1 RELEASE on a tracked override-redirect toast (never the press: remapping
+under a held button would end X's implicit grab) queues one read of Windows' focused element on the toastcrop worker
+(UIA never runs on the vchan thread). Only when that element is an Edit inside the banner does the banner become
+`g_ToastFocusWindow`; the popup decision frames it with the same guards as `ShellManaged=1`, the popup flip remaps it
+(UNMAP+MAP ovr=0); dom0 FocusOut with mode Normal or WhileGrabbed, or the window's removal (the banner window is
+reused by the next toast), returns it. A FocusOut from a keyboard grab keeps it. Any other focused element leaves the
+banner override-redirect. The read is taken once per click: a box that has not taken focus yet reads as no, and the
+next click into it promotes. Each read, promotion and return logs `QGATOASTFOCUS`, with two silent paths: a release
+on a banner that is already promoted or is not an eligible toast queues no read, and a text-box read for a banner
+that closed or was promoted since the click is dropped.
+
+**Evidence.** win11r-focus, agent `c2276f0`, owner's hands, 2026-12-04 02:38-02:48: every click got dom0 focus in
+10-20 ms; at LogLevel 5, 14 key events arrived on the toast window after each of two clicks; FocusOut came ~1.2 s
+after the last key. `scratchpad/slotprobe/RESULTS-win11-1203.md`.
+win11r-prf, package 47305330942 (agent `1c2ba7d`), owner's hands, 2026-12-04 12:32-14:58, four rounds: every one of
+14 OK/Later/body/"..." clicks read "not in a text box" and left the banner override-redirect - including Later while
+a caret image showed the other stacked card's box (STACK-C, image 19 min before the click) or the card's own box (STACK-D, image 51 s before the
+click) holding focus, and "..." with the caret in the box (focus moved into the opened menu, control type 50011); X
+(one click, fresh single card) closed it to Notification Center with no `QGATOASTFOCUS` line and no frame. The "..."
+menu's two choices ("Go to notification settings" opened Settings; "Turn off all notifications for toastfire" muted
+the sender) framed nothing and queued no read - the menu is its own override-redirect window, not a toast. All 22 text-box reads were promoted, dom0
+focus 13-27 ms later; typed text reached the boxes. `scratchpad/slotprobe/RESULTS-focus-1204.md`.

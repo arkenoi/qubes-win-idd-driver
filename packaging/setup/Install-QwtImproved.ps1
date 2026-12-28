@@ -24,8 +24,9 @@
                qrexec service open - xenvif/xencons, the IddCx display driver installed AND
                ACTIVATED, the overlays, the PV NIC priming latch, the shipping state - THEN
                start QrexecAgent, observed RUNNING (Start-HeldQrexecAgent, docs/ADR-boot.md 2;
-               on the -Auto -RebootAtEnd path not at all: the stage powers off and the
-               auto-start service comes up on the next boot), deploy the Windows Update agent
+               on the -Auto -RebootAtEnd path only right before the power-off, to tell dom0
+               gui=1/gui-emulated=0 and nothing else - Start-QrexecAgentForGuiOnlyAdvertise),
+               deploy the Windows Update agent
                (no device work; after the release), reboot
 
     The stage is DETECTED, not remembered: if testsigning is not active in the current
@@ -99,7 +100,9 @@ Omit the Xen PV disk drivers (xenvbd). Leaves the guest on emulated IDE. Diagnos
     than rebooting it (see Emit-ResultThenPowerOff for why): a Qubes HVM is on_reboot=destroy /
     on_poweroff=destroy, so the qube goes Halted and the CALLER starts it again to continue
     (stage 1 -> stage 2) or to reach the finished state (-RebootAtEnd). The interactive path
-    (no -Auto) is unchanged: it exits 10 and asks the operator to restart manually.
+    (no -Auto) exits 10 and asks the operator to restart manually, except at the end of an upgrade
+    that leaves the guest with no display path: there dom0 is told that the qube shuts down and to
+    start it again, and the guest powers off.
 #>
 [CmdletBinding()]
 param(
@@ -140,6 +143,27 @@ param(
     # Windows' own auto-update is turned off. Use this only where updates are managed some
     # other way - a guest without it will neither report updates nor answer the Update GUI.
     [switch]$NoUpdaterAgent,
+
+    # /nodefender (owner 2026-12-11). Switches Microsoft Defender's real-time protection off - policy
+    # keys plus the preference, Defender's scheduled scans disabled - and VERIFIES it by effect
+    # (Get-MpComputerStatus). Under Tamper Protection Windows ignores both while reporting success
+    # (Learn, "Tamper protection overview"), so the install REFUSES before it changes anything and
+    # names the switch to turn off. A guest whose Defender is not running (tiny11sc) has nothing to do.
+    [switch]$DisableDefender,
+
+    # PRIVACY OPT-INS (owner 2026-12-13). Every install switches DiagTrack (telemetry) off and blocks Start's and Search's
+    # outbound network (Set-QwtPrivacyDefaults); these give each back. /telemetry keeps DiagTrack as Windows has it.
+    # /startmenuweb leaves Start and Search their network and their web results (Bing). /disablestartmenu switches the
+    # Start menu off and publishes no dom0 Start entry. /inputpanel keeps the touch keyboard, handwriting and voice typing,
+    # which every install otherwise switches off (keys come from dom0; owner 2026-12-13: «no guest-specific input methods»).
+    [switch]$KeepTelemetry,
+    [switch]$StartMenuWeb,
+    [switch]$DisableStartMenu,
+    [switch]$KeepInputPanel,
+    # An opt-in is recorded and holds across later installs that do not repeat it (Set-QwtPrivacyDefaults). /defaultprivacy
+    # clears the record first, so only the switches given on THIS run apply. The setup window always passes it: its boxes
+    # start from the record, and what is ticked when you press Install is the whole choice.
+    [switch]$ClearPrivacyChoices,
 
     # Escape hatch only. PV disk is ON by default because stock QWT installs it by default
     # and emulated IDE is markedly slower; use this only to isolate a suspected xenvbd fault.
@@ -182,6 +206,11 @@ $script:Result  = [ordered]@{
     error        = $null
     detail       = [ordered]@{}
 }
+# Which front end started this run: Setup-Gui.ps1 sets QWT_FRONTEND=window for the engine it starts; anything
+# else (install.cmd's console path, /auto, the stage-2 task) is the console. Read once and scrubbed, so no child
+# inherits it. It is the only witness of the window: both paths otherwise write the same log.
+$script:Result.detail.frontend = if ("$([Environment]::GetEnvironmentVariable('QWT_FRONTEND'))" -eq 'window') { 'window' } else { 'console' }
+[Environment]::SetEnvironmentVariable('QWT_FRONTEND', $null)
 # Whether -AutologonPassword was given on THIS command line. Read here, at script scope, because
 # inside a function $PSBoundParameters is that function's own, and because an unbound [string]
 # parameter is '' - not $null - so the value alone cannot tell "passed empty" from "not passed"
@@ -235,15 +264,21 @@ $script:GuiQuiesced = $false
 $script:GuiQuiesceHeld = $false
 # Set by Start-QwtServicesSerially when it leaves QubesGuiWatchdog unstarted after msiexec (the stage quiesces
 # the GUI agent right after; a service about to be stopped is not started). The GUI-QUIESCE block reads it and
-# records the held watchdog as quiesced, so the end of the stage restores it on the no-reboot path.
+# records the held watchdog as quiesced; it stays stopped until the qube's next start.
 $script:GuiWatchdogHeld = $false
 # THE QREXEC HOLD (docs/ADR-boot.md 2). Set by Start-QwtServicesSerially when it leaves QrexecAgent unstarted after msiexec, so the
 # stage's device work runs with no qrexec service open (no call from dom0 can land in it); released by Start-HeldQrexecAgent at the
 # QREXEC-RELEASE site after the last device-work step and by every exit path after msiexec that does not power off (Fail, the main
-# catch, a refused power-off). Emit-Result refuses to write a RESULT silently while it is still held (svc_qrexec_never_started).
+# catch, a refused power-off), and on -Auto -RebootAtEnd right before the power-off (Start-QrexecAgentForGuiOnlyAdvertise). Emit-Result refuses to write a RESULT silently while it is still held (svc_qrexec_never_started).
 $script:QrexecAgentHeld = $false
 $script:QrexecAgentHeldAt = $null
 $script:QrexecAgentReleased = $false
+# A `qwt-ng create` stage 2 (docs/ADR-boot.md 2 rule 5a): $null until Test-QwtNgCreateInFlight first decides it, then latched.
+$script:QwtNgCreateInFlight = $null
+# Set by stage 2's detection when no QWT was installed before this run (and it is not the resume after an uninstall): the only
+# case in which dom0 has never been told 'gui' and holds no 'qrexec' feature for this qube - so the case the gui-only advertise
+# before the -RebootAtEnd power-off exists for (Start-QrexecAgentForGuiOnlyAdvertise). Unknown reads as "not clean".
+$script:CleanQwtInstall = $false
 
 # THE SECOND LOG SINK (owner 2026-10-29). The primary log above is read by the harness OVER QREXEC
 # (mgmt/harness/quick-upgrade.sh:834) - but ADR-boot 2 deliberately holds QrexecAgent closed for
@@ -303,6 +338,52 @@ function Get-PvStageOnly {
     return $v
 }
 
+# XENCONSINPUTDEADLOCK. Upstream xencons_tty opens the monitor's pipe twice, read-only and
+# write-only; the monitor copies every input byte to every connection with a blocking write
+# inside its lock, the write-only connection is never read, and after ~1 KB typed in one login
+# the console takes no more input (measured 1026-1034 bytes, Win10 and Win11). qubes-console-tty
+# is the same tty.c with one overlapped read/write connection (patches/xencons-tty-one-connection
+# .patch). The monitor runs whatever Parameters\default\Executable names, and the xencons INF
+# rewrites that value to upstream's tty on every driver install - so this runs AFTER pnputil.
+# The monitor reads the value once, when its service starts, hence the stop/start. A value that
+# names a missing file means NO console at all (the monitor's CreateProcess fails and it never
+# retries), so the value is written only once the copy has succeeded, and the file goes to
+# System32 beside upstream's tty: xencons outlives a QWT uninstall, and so must the file it runs.
+function Set-ConsoleTty([string]$PvDir) {
+    $src = Join-Path $PvDir 'qubes-console-tty.exe'
+    if (-not (Test-Path -LiteralPath $src)) {
+        Write-Log 'pv-drivers/qubes-console-tty.exe not in the payload - the console keeps upstream xencons_tty (no input after ~1 KB per login)' 'WARN'
+        return 'not shipped'
+    }
+    $svcKey = 'HKLM:\SYSTEM\CurrentControlSet\Services\xencons_monitor'
+    if (-not (Test-Path -LiteralPath $svcKey)) {
+        Write-Log 'xencons_monitor is not registered (no device bound yet) - the console keeps upstream xencons_tty until the next install' 'WARN'
+        return 'deferred: monitor not registered'
+    }
+    $dst = Join-Path $env:SystemRoot 'System32\qubes-console-tty.exe'
+    $state = 'failed: stop'
+    try {
+        # Stopping the monitor ends the running tty, which is what holds an older copy of $dst open.
+        Stop-Service -Name xencons_monitor -Force -ErrorAction Stop
+        $state = 'failed: copy'
+        Copy-Item -LiteralPath $src -Destination $dst -Force -ErrorAction Stop
+        $state = 'failed: registry'
+        $key = Join-Path $svcKey 'Parameters\default'
+        if (-not (Test-Path -LiteralPath $key)) { New-Item -Path $key -Force -ErrorAction Stop | Out-Null }
+        New-ItemProperty -LiteralPath $key -Name 'Executable' -PropertyType String -Value ('"{0}"' -f $dst) -Force -ErrorAction Stop | Out-Null
+        $state = 'ours'
+    } catch {
+        Write-Log "console tty: $state ($_) - the monitor keeps the tty it had" 'WARN'
+    } finally {
+        try { Start-Service -Name xencons_monitor -ErrorAction Stop } catch {
+            Write-Log "console tty: xencons_monitor did not start ($_) - the next boot starts it" 'WARN'
+            if ($state -eq 'ours') { $state = 'ours: monitor start failed' }
+        }
+    }
+    if ($state -eq 'ours') { Write-Log "console tty: xencons_monitor now runs $dst (one pipe connection)" }
+    return $state
+}
+
 function Resolve-MirrorLog {
     # Resolved ONCE PER SUCCESS, then cached - see the note at $script:MirrorLog. A failed attempt
     # returns with the state untouched so the next line tries again; only an opened file latches.
@@ -342,6 +423,24 @@ function Write-Log {
     Write-Host $line
     try { Add-Content -LiteralPath $script:LogFile -Value $line -Encoding UTF8 } catch { }
     Write-MirrorLine $line
+    # ERROR and FATAL also go to dom0 through the qube's PV console: log.ps1's QwtConsoleLine, shipped beside this script,
+    # called in a child scope so none of its names land here. Nothing in it may throw out of the logger.
+    if ($Level -eq 'ERROR' -or $Level -eq 'FATAL') {
+        try {
+            $sink = Join-Path $PSScriptRoot 'log.ps1'
+            if (Test-Path -LiteralPath $sink) { & { param($p, $l) . $p; QwtConsoleLine 'qwt-improved-install' $l } $sink $line }
+        } catch { }
+    }
+}
+
+# THE SETUP WINDOW'S PROGRESS FEED (Setup-Gui.ps1). One INFO line `STEP <id>` at the start of each phase a user would
+# recognise; the window follows this log and maps the id to its own title and explanation. An id, never prose: the
+# window must not depend on the wording of any other line, and the id carries no locale. Ids in use (Setup-Gui.ps1
+# $Steps is the other half of this list): stage1 stage2 verify copy preflight defender certs testsigning autologon
+# stage1-done settle uninstall msi services blackout pvnet idd tweaks desktop updater finish.
+function Write-QwtStep {
+    param([Parameter(Mandatory)][string]$Id)
+    Write-Log "STEP $Id"
 }
 
 # ---- UPDATER-DEPLOY-RECORD-BEGIN  (tools/tests/wu-deploy-loud-test.ps1 extracts this function by marker)
@@ -352,14 +451,14 @@ function Get-UpdaterDeployFailureRecord {
     param([Parameter(Mandatory)][string]$Message)
     $code = 'DEPLOY-FAILED'
     if ($Message -match '^(QWT[A-Z]+)') { $code = $Matches[1] }
-    # Short on purpose: header + line 1 + cause + the technical line must stay under the route's 600 bytes (measured 2026-10-04 by
-    # tools/tests/wu-deploy-loud-test.ps1 on the shipped route: the QWTUPDMUTEXHELD form is sent as 498 bytes in 4 lines).
+    # Short on purpose: the remedy is the notice's line 1 and the cause is this log's, so each stands alone; header + line 1 +
+    # the technical line must stay under the route's 600 bytes (tools/tests/wu-deploy-loud-test.ps1 measures the sent text).
     $rerun = 'then run install.cmd /updatesonly from the install medium.'
     switch ($code) {
         'QWTUPDMUTEXHELD'       { $cause = 'an update pass of the previous updater was running when the installer reached the updater (QWTUPDMUTEXHELD)'
-                                  $remedy = "Let that pass finish or end it (schtasks /end /tn QubesWindowsUpdateRun), $rerun" }
+                                  $remedy = "Let the running update pass finish or end it (schtasks /end /tn QubesWindowsUpdateRun), $rerun" }
         'QWTUPDSCANWAITEXPIRED' { $cause = 'the previous updater''s update scan did not finish within its own time limit (QWTUPDSCANWAITEXPIRED)'
-                                  $remedy = "End that scan (schtasks /end /tn QubesWindowsUpdateScan), $rerun" }
+                                  $remedy = "End the running update scan (schtasks /end /tn QubesWindowsUpdateScan), $rerun" }
         'QWTUPDMUTEXABANDONED'  { $cause = 'a previous update pass was interrupted and what it was doing is unknown (QWTUPDMUTEXABANDONED)'
                                   $remedy = "Restart this qube (Windows settles pending servicing during boot), $rerun" }
         'QWTUPDSTATEUNKNOWN'    { $cause = 'a previous update pass was interrupted in this boot and what it was doing is unknown (QWTUPDSTATEUNKNOWN)'
@@ -392,6 +491,7 @@ function Warn-DisplayBlackout {
     # The warning is printed AND logged BEFORE the stop (the console dies with the agent, the log
     # does not), then held on screen long enough to be read.
     param([int]$HoldSeconds = 12)
+    Write-QwtStep 'blackout'
     $bar = '=' * 72
     foreach ($l in @(
         '',
@@ -403,8 +503,8 @@ function Warn-DisplayBlackout {
         '  in dom0 - including this installer window. Nothing has crashed.',
         '',
         '  DO NOT reboot the qube, and DO NOT run the installer again. It is still working.',
-        '  The windows come back by themselves when this stage finishes, or after the reboot',
-        '  the installer asks for.',
+        '  This window does not come back. The qube shows windows again at its next start.',
+        '  Setup finishes by itself; run by hand, dom0 then tells you the qube shuts down.',
         '',
         "  Progress is written to: $($script:LogFile)",
         '  Read it from dom0 at any time - it survives the blackout.',
@@ -416,13 +516,32 @@ function Warn-DisplayBlackout {
     }
 }
 
-# ---- EMIT-RESULT-BEGIN  (tools/tests/svc-serial-start-test.ps1 extracts this function by marker)
+function Test-QwtNgCreateInFlight {
+    # A `qwt-ng create` STAGE 2 KEEPS QrexecAgent HELD TO ITS POWER-OFF (docs/ADR-boot.md 2 rule 5a). True when this run is
+    # -Auto, testsigning is active (stage 2), create's marker C:\qwt-ng-create-pending.txt exists and its QWTSETUP stick shows
+    # a volume - the facts Send-ResultToAnswerStick powers off on. Decided at the first call made while the agent is held and
+    # latched, so the release site, Fail, the main catch and the RESULT writer agree even after the report deletes the marker.
+    if ($null -ne $script:QwtNgCreateInFlight) { return $script:QwtNgCreateInFlight }
+    $v = $false
+    try {
+        if ($Auto -and (Test-Path -LiteralPath 'C:\qwt-ng-create-pending.txt') -and (Test-TestSigningActive)) {
+            $v = $null -ne (Get-Volume -FileSystemLabel 'QWTSETUP' -ErrorAction SilentlyContinue | Where-Object { $_.DriveLetter } | Select-Object -First 1)
+        }
+    } catch { $v = $false }
+    $script:QwtNgCreateInFlight = $v
+    $script:Result.detail.qwtng_create_in_flight = $v
+    if ($v -and $script:QrexecAgentHeld -and -not $script:QrexecAgentReleased) { Write-Log 'qwt-ng create stage 2: QrexecAgent stays held to the answer-stick power-off (docs/ADR-boot.md 2 rule 5a) - dom0 gets qrexec at the next start' }
+    return $v
+}
+
+# ---- EMIT-RESULT-BEGIN
 function Emit-Result {
     param([int]$ExitCode)
     # THE LAST BELT OF THE QREXEC HOLD (docs/ADR-boot.md 2). This writer ends a path that does NOT power off (the power-off path has
     # its own writer, Emit-ResultThenPowerOff), so QrexecAgent still held here means no exit path started it: said in the RESULT
-    # itself, error-class for result-flags.py, never silently - a guest with no qrexec must never be graded green.
-    if ($script:QrexecAgentHeld -and -not $script:QrexecAgentReleased) {   # GUARD:emitcheck
+    # itself, error-class for result-flags.py, never silently - a guest with no qrexec must never be graded green. A qwt-ng
+    # create stage 2 is the exception: Send-ResultToAnswerStick below powers it off, and starts the agent if it cannot (rule 5a).
+    if ($script:QrexecAgentHeld -and -not $script:QrexecAgentReleased -and -not (Test-QwtNgCreateInFlight)) {
         $script:Result.detail.svc_qrexec_start = 'NEVER-STARTED: QrexecAgent was held through the device work and no exit path started it before this RESULT'
         $script:Result.detail.svc_qrexec_never_started = $true
         Write-Log $script:Result.detail.svc_qrexec_start 'ERROR'
@@ -432,11 +551,63 @@ function Emit-Result {
     Write-Host $json
     try { Add-Content -LiteralPath $script:LogFile -Value "=== RESULT === $json" -Encoding UTF8 } catch { }
     Write-MirrorLine "=== RESULT === $json"
+    if ($Auto -and $ExitCode -ne 10) { Send-ResultToAnswerStick -ExitCode $ExitCode }
     exit $ExitCode
 }
 # ---- EMIT-RESULT-END
 
-# ---- FAIL-PATH-BEGIN  (tools/tests/svc-serial-start-test.ps1 runs this region)
+# STAGE 2'S OUTCOME, OK OR FAILED, REACHES qwt-ng's ANSWER STICK, SO dom0 NEVER POLLS OVER QREXEC. `qwt-ng create`
+# (packaging/dom0/qwt-ng) learns of a stage-1 failure from the marker payload\setup.cmd writes onto its QWTSETUP stick.
+# FAILED (findings/issues.md QWTNGSTAGE2SILENTFAIL): stage 2 runs from the -Auto resume task, not setup.cmd, and a failure
+# there leaves no QWT and so no qrexec - dom0 waited out its whole deadline (180 min) with nothing said. So qwt-result.txt
+# carries the exit code. OK (findings/issues.md QWTNGINSTALLFREEZE): create used to learn of the finished install by a
+# qrexec call every 20 s; each ends in a vchan close, a grant unmap, and Xen then waits on the stub domain's QEMU to
+# invalidate its map cache - the call 2 of 2 kept freeze specimens sat in (vCPU0 pause_flags=4 at grant_table_op from
+# qrexec-wrapper) and never returned. So qwt-done.txt says done; create shut the qube down right after that answer anyway.
+# Either way this log goes onto the stick and the guest powers off; dom0's "Halted + marker" exit reads it. Only in a
+# stage-2 boot (testsigning active) with the stick: no stick (every harness path), or stage 1, changes nothing.
+function Send-ResultToAnswerStick {
+    param([int]$ExitCode)
+    $what = if ($ExitCode -eq 0) { 'finished' } else { "failed (exit $ExitCode)" }
+    $level = if ($ExitCode -eq 0) { 'INFO' } else { 'ERROR' }
+    $poweringOff = $false
+    try {
+        if (-not (Test-TestSigningActive)) { return }   # stage 1: payload\setup.cmd reports install.cmd's exit itself
+        $vol = Get-Volume -FileSystemLabel 'QWTSETUP' -ErrorAction SilentlyContinue | Where-Object { $_.DriveLetter } | Select-Object -First 1
+        if (-not $vol) {
+            # Silent in every boot without a stick (all harness paths, and `qwt-ng upgrade`). A create in flight -
+            # payload\setup.cmd left C:\qwt-ng-create-pending.txt and no report has removed it - must have one: say so,
+            # or dom0 learns of this stage 2 only at its deadline (GitHub issue 12: a partitionless stick got no volume).
+            if (Test-Path -LiteralPath 'C:\qwt-ng-create-pending.txt') {
+                Write-Log "stage 2 $($what), but no QWTSETUP answer stick volume is visible: qwt-ng create cannot learn of it before its deadline" 'ERROR'
+            }
+            return
+        }
+        $stick = "$($vol.DriveLetter):\"
+        Write-Log "stage 2 $($what): reporting it on the answer stick $stick and powering off, so dom0 reads it without qrexec" $level
+        Copy-Item -LiteralPath $script:LogFile -Destination (Join-Path $stick 'qwt-install.log') -Force -ErrorAction SilentlyContinue
+        if ($ExitCode -eq 0) { Set-Content -LiteralPath (Join-Path $stick 'qwt-done.txt') -Value '0' -Encoding ASCII -ErrorAction Stop }
+        else { Set-Content -LiteralPath (Join-Path $stick 'qwt-result.txt') -Value "$ExitCode" -Encoding ASCII -ErrorAction Stop }
+        Remove-Item -LiteralPath 'C:\qwt-ng-create-pending.txt' -Force -ErrorAction SilentlyContinue   # reported: create owes nothing more
+        $global:LASTEXITCODE = $null
+        try { & shutdown.exe /s /f /t 2 /c "Qubes Windows Tools setup $what" 2>&1 | Out-Null } catch { }
+        if ($LASTEXITCODE -ne 0) { Write-Log "shutdown.exe /s /f was refused (rc '$LASTEXITCODE'): dom0 sees that stage 2 $what only at its deadline" 'ERROR' }
+        else { $poweringOff = $true }
+    } catch {
+        try { Write-Log "could not report on the answer stick that stage 2 $($what): $($_.Exception.Message)" 'ERROR' } catch { }
+    } finally {
+        # A create stage 2 that kept QrexecAgent held for this power-off (docs/ADR-boot.md 2 rule 5a) and is NOT powering off -
+        # no volume after all, a failed write, a refused shutdown - KEEPS IT HELD: this boot runs on the emulated disk, and a
+        # full start here let dom0's GetAppmenus land in it 1 s later, ngk1's trigger (win11-fi4, 2026-12-17). The qube's next
+        # start brings qrexec, as it does after a stage that powered off (win11-fi2, win11-fi3). Jev: stay held 0.91. After
+        # the RESULT: this log records it, the RESULT cannot. (An OK stage already started it for the gui-only advertise.)
+        if (-not $poweringOff -and $script:QrexecAgentHeld -and -not $script:QrexecAgentReleased -and $script:QwtNgCreateInFlight) {
+            try { Write-Log "qwt-ng create stage 2 did not power off after its answer-stick report: QrexecAgent STAYS HELD in this boot (emulated disk, docs/ADR-boot.md 2 rule 5a) - qrexec answers from the qube's next start" 'ERROR' } catch { }
+        }
+    }
+}
+
+# ---- FAIL-PATH-BEGIN
 function Fail {
     param([string]$Message)
     Write-Log $Message 'FATAL'
@@ -456,7 +627,12 @@ function Fail {
     try { Clear-BootResume } catch { }
     try { Reset-AutoRunCounter } catch { }
     try { Restore-SweptBinaries } catch { }
-    if ($script:UpdTasksDisabled) {   # GUARD:failupdtasks
+    #  - the SCM recovery a Suspend-QubesServiceRecovery disarmed before a deliberate stop: only the end of a stage
+    #    re-arms it (Set-QubesServiceRecovery), so a Fail between the two left the service with NO relauncher - the
+    #    restore Resume-QubesServiceRecovery was written for and nothing called (Mythos audit 2026-12-06, :4079).
+    #    It runs LAST, just before the RESULT: after the failure path's serial start and held-agent start below, for
+    #    the reason Set- is armed after the start (an armed SCM restarting a failed service behind those waits).
+    if ($script:UpdTasksDisabled) {
         $prev = $ErrorActionPreference
         $ErrorActionPreference = 'Continue'
         foreach ($t in $script:UpdTasksDisabled) {
@@ -471,7 +647,7 @@ function Fail {
     # A FAIL AFTER msiexec STARTS QWT'S SERVICES FIRST, BEFORE THE RESULT IS WRITTEN (Jev review 2026-10-04, 0.67): the MSI no
     # longer starts them (QWTNG_SERIALSTART), and the RESULT is what the harness grades - so the start, or its failure, must be IN
     # it. The POST-MSI-ORDER finally covers a throw; this covers Fail, whose exit would otherwise write the RESULT first.
-    if ($script:MsiInstallCompleted -and -not $script:SerialStartDone -and (Get-Command Start-QwtServicesSerially -ErrorAction SilentlyContinue)) {   # GUARD:failstart
+    if ($script:MsiInstallCompleted -and -not $script:SerialStartDone -and (Get-Command Start-QwtServicesSerially -ErrorAction SilentlyContinue)) {
         Write-Log 'the stage ends early after msiexec - starting QWT''s services first (the MSI no longer does)' 'ERROR'
         try { Start-QwtServicesSerially } catch { Write-Log "the serialized start on the failure path failed too: $($_.Exception.Message)" 'ERROR' }
         $script:SerialStartDone = $true
@@ -479,9 +655,16 @@ function Fail {
     # THE HELD QrexecAgent TOO (docs/ADR-boot.md 2): a Fail during the device work ends a stage that does not power off, so the held
     # service is started here, observed, BEFORE the RESULT - the start or its failure is in it. Nothing held = nothing done (a Fail
     # before msiexec, an agent the MSI had started, a QdbDaemon failure the serialized start already reported).
-    if (Get-Command Start-HeldQrexecAgent -ErrorAction SilentlyContinue) {   # GUARD:failrelease
-        try { [void](Start-HeldQrexecAgent -Site 'fail-path') } catch { Write-Log "the qrexec release on the failure path failed too: $($_.Exception.Message)" 'ERROR' }
+    # A qwt-ng create stage 2 powers off through the answer stick after this RESULT instead (docs/ADR-boot.md 2 rule 5a):
+    # held, and gui=1 not sent for an install that failed; if it cannot power off it STAYS held (Send-ResultToAnswerStick).
+    if (Get-Command Start-HeldQrexecAgent -ErrorAction SilentlyContinue) {
+        if ($script:QrexecAgentHeld -and -not $script:QrexecAgentReleased -and (Test-QwtNgCreateInFlight)) {
+            $script:Result.detail.svc_qrexec_start = 'held-to-power-off: qwt-ng create reports this failure on the answer stick'
+        } else {
+            try { [void](Start-HeldQrexecAgent -Site 'fail-path') } catch { Write-Log "the qrexec release on the failure path failed too: $($_.Exception.Message)" 'ERROR' }
+        }
     }
+    try { Resume-QubesServiceRecovery } catch { }   # after the starts above (see the duties list)
     Emit-Result 1
 }
 # ---- FAIL-PATH-END
@@ -724,6 +907,44 @@ function Disable-XenbusMonitor {
 
 $script:TaskName = 'QwtImprovedSetup'
 
+# The qrexec agent's per-boot key (core-agent qrexec-agent.h QREXEC_HELLO_BOOT_KEY): an agent hello that finds it already
+# made is not the boot's first, so a trigger-pipe failure during an install warns and recovers instead of powering the
+# qube off. Volatile, native view, Boot = this boot's mark written only by whoever made the key. Made at every stage
+# entry and again before every QrexecAgent start; a failure is one ERROR line and the stage goes on.
+function New-QrexecHelloBootKey {
+    param([Parameter(Mandatory)][string]$Site)
+    # THE PARENT PERSISTENT, ONLY THE LEAF VOLATILE. RegCreateKeyEx creates every missing key of a path with the options
+    # it is given, so one volatile create of the full path on a clean guest - no Qubes Tools key yet - made
+    # 'Invisible Things Lab' and 'Qubes Tools' volatile: the MSI then wrote QWT's whole configuration into keys that
+    # vanish at the next restart, and every clean install of build-4.3.48.1657 ended in Windows recovery.
+    try {
+        $hklm = [Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive]::LocalMachine, [Microsoft.Win32.RegistryView]::Registry64)
+        $parent = $hklm.CreateSubKey($script:InstallResumeKey)
+        if ($null -eq $parent) { throw 'CreateSubKey of the Qubes Tools key returned no key' }
+        try {
+            $key = $parent.CreateSubKey('QrexecHelloThisBoot', [Microsoft.Win32.RegistryKeyPermissionCheck]::ReadWriteSubTree, [Microsoft.Win32.RegistryOptions]::Volatile)
+        } finally { $parent.Close() }
+        if ($null -eq $key) { throw 'CreateSubKey returned no key' }
+        try {
+            if ($null -eq $key.GetValue('Boot', $null)) {
+                $key.SetValue('Boot', [DateTime]::UtcNow.ToFileTimeUtc(), [Microsoft.Win32.RegistryValueKind]::QWord)
+            }
+        } finally { $key.Close() }
+    } catch {
+        Write-Log "qrexec per-boot key not made ($Site): $($_.Exception.Message) - an agent start in this stage counts as the boot's first, and a trigger-pipe failure there powers the qube off" 'ERROR'
+    }
+}
+
+# Set while a stage resumes after a reboot (core-agent QREXEC_INSTALL_RESUME_VALUE): the resumed boot's first agent hello
+# reads it as not at boot and deletes it. Native view, under the agent's configuration key.
+$script:InstallResumeKey   = 'SOFTWARE\Invisible Things Lab\Qubes Tools'
+$script:InstallResumeValue = 'QrexecInstallResume'
+# The progress window of a resumed stage (owner 2026-12-14: «it should still show the progress, even if there are no
+# controls»). The stage runs as SYSTEM in session 0, where no window can open, so the sign-in that follows the restart
+# starts Setup-Gui.ps1 -Watch, which only reads the install log. Armed with the resume task and removed with it.
+$script:ProgressRunKey   = 'SOFTWARE\Microsoft\Windows\CurrentVersion\Run'
+$script:ProgressRunValue = 'QubesToolsSetupProgress'
+
 function Set-BootResume {
     param([Parameter(Mandatory)][string]$ScriptPath, [string[]]$ExtraArgs = @())
     # A scheduled ONSTART task running as SYSTEM, NOT HKLM\...\RunOnce: RunOnce entries
@@ -759,7 +980,33 @@ function Set-BootResume {
     $global:LASTEXITCODE = $null
     try { & schtasks.exe /Query /TN $script:TaskName *>&1 | Out-Null } catch { }
     if ($LASTEXITCODE -ne 0) { Fail "schtasks /Create reported success but '$script:TaskName' does not exist (query rc '$LASTEXITCODE') - cannot arm the post-reboot resume" }
-    Write-Log "boot resume armed as SYSTEM task '$script:TaskName': $cmd"
+    try {
+        $hklm = [Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive]::LocalMachine, [Microsoft.Win32.RegistryView]::Registry64)
+        $cfg = $hklm.CreateSubKey($script:InstallResumeKey)
+        try { $cfg.SetValue($script:InstallResumeValue, 1, [Microsoft.Win32.RegistryValueKind]::DWord) } finally { $cfg.Close() }
+    } catch {
+        Write-Log "install-resume marker not set: $($_.Exception.Message) - the resumed boot's first agent start counts as at boot, and a trigger-pipe failure there powers the qube off" 'ERROR'
+    }
+    # The window is a view: failing to arm it is said, never fatal. conhost --headless: no console flashes at sign-in.
+    $gui = Join-Path (Split-Path -Parent $ScriptPath) 'Setup-Gui.ps1'
+    if (Test-Path -LiteralPath $gui) {
+        $line = "`"$env:SystemRoot\System32\conhost.exe`" --headless powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"$gui`" -Root `"$(Split-Path -Parent $ScriptPath)`" -Watch"
+        try {
+            $hklm = [Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive]::LocalMachine, [Microsoft.Win32.RegistryView]::Registry64)
+            $run = $hklm.CreateSubKey($script:ProgressRunKey)
+            try { $run.SetValue($script:ProgressRunValue, $line, [Microsoft.Win32.RegistryValueKind]::String) } finally { $run.Close() }
+            Write-Log "progress window armed for the next sign-in: $line"
+        } catch { Write-Log "progress window not armed for the next sign-in: $($_.Exception.Message)" 'WARN' }
+    } else { Write-Log "progress window not armed: no $gui" 'WARN' }
+    # The scheduler's own record of whether this task ran at the next boot (201/203 in
+    # Microsoft-Windows-TaskScheduler/Operational) exists only while that channel is on, and client
+    # Windows ships it off. Register-QwtDeathReporter turns it on in STAGE 2 - after the boot this
+    # task must fire in - so on a clean install the boot that matters kept no record, and
+    # STAGE2RESUMETASKSILENTLYDOESNOTFIRE could not be read. A diagnostic: a failure is said, never fatal.
+    $global:LASTEXITCODE = $null
+    try { & wevtutil.exe set-log Microsoft-Windows-TaskScheduler/Operational /enabled:true *>&1 | Out-Null } catch { }
+    $taskLog = if ($LASTEXITCODE -eq 0) { 'on' } else { "NOT on (wevtutil rc '$LASTEXITCODE') - the next boot keeps no record of whether it ran" }
+    Write-Log "boot resume armed as SYSTEM task '$script:TaskName': $cmd; task scheduler history $taskLog" $(if ($LASTEXITCODE -eq 0) { 'INFO' } else { 'WARN' })
 }
 
 function Clear-BootResume {
@@ -771,6 +1018,16 @@ function Clear-BootResume {
     # pnp-revert setup script hit earlier; swallow it explicitly.
     try { & schtasks.exe /Delete /TN $script:TaskName /F *>&1 | Out-Null } catch { }
     $global:LASTEXITCODE = 0
+    try {
+        $hklm = [Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive]::LocalMachine, [Microsoft.Win32.RegistryView]::Registry64)
+        $cfg = $hklm.OpenSubKey($script:InstallResumeKey, $true)
+        if ($cfg) { try { $cfg.DeleteValue($script:InstallResumeValue, $false) } finally { $cfg.Close() } }
+    } catch { Write-Log "install-resume marker not cleared: $($_.Exception.Message)" 'WARN' }
+    try {
+        $hklm = [Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive]::LocalMachine, [Microsoft.Win32.RegistryView]::Registry64)
+        $run = $hklm.OpenSubKey($script:ProgressRunKey, $true)
+        if ($run) { try { $run.DeleteValue($script:ProgressRunValue, $false) } finally { $run.Close() } }
+    } catch { Write-Log "progress window's sign-in entry not cleared: $($_.Exception.Message)" 'WARN' }
 }
 
 # --------------------------------------------------------------- gui-agent registry seed
@@ -780,13 +1037,32 @@ function Clear-BootResume {
 # only the configuration can. $null means the configuration could not be READ - missing data, never
 # mistaken for "no actions configured".
 function Read-QubesServiceRecovery {
+    # THE REGISTRY, NOT sc.exe's TEXT - guest/health-check.ps1's parse (SVC-RECOVERY-CHECK). FailureActions is the raw
+    # SERVICE_FAILURE_ACTIONS the SCM consumes (dwResetPeriod at 0; cActions at 12; the actions' offset at 16; SC_ACTION
+    # {Type, Delay} pairs), and `sc qfailure` localizes its action words: on German Windows the 'RESTART -- Delay =' match
+    # found nothing, so stored win11de-tup installs recorded 'reset=86400 actions=none' for armed services, the disarm
+    # readback passed vacuously, and Resume-'s readback could never see an action - svc_recovery_rearm_failed on every
+    # Fail there (Mythos re-audit 2026-12-06, :1036). Layout read on win11r-up QdbDaemon the same day:
+    # 80510100 00000000 00000000 03000000 14000000 01000000 88130000 ... = 86400 s, 3 x RESTART 5000/15000/60000.
+    # $null = the service key does not exist or cannot be read; no FailureActions value = no actions.
     param([Parameter(Mandatory)][string]$Name)
-    $q = (& sc.exe qfailure $Name 2>&1 | Out-String)
-    if ($LASTEXITCODE -ne 0) { return $null }
-    $reset = ([regex]::Match($q, 'RESET_PERIOD[^:]*:\s*(\d+)')).Groups[1].Value
-    $acts  = @([regex]::Matches($q, '(RESTART|RUN PROCESS|REBOOT)\s*--\s*Delay\s*=\s*(\d+)') |
-               ForEach-Object { "$($_.Groups[1].Value.ToLower())/$($_.Groups[2].Value)" })
-    return @{ reset = $(if ($reset) { $reset } else { '0' }); actions = $acts }
+    $svcKey = "HKLM:\SYSTEM\CurrentControlSet\Services\$Name"
+    try { if (-not (Test-Path -LiteralPath $svcKey)) { return $null } } catch { return $null }
+    $fa = $null
+    try { $fa = (Get-ItemProperty -LiteralPath $svcKey -Name 'FailureActions' -ErrorAction Stop).FailureActions } catch { $fa = $null }
+    $reset = 0; $acts = @()
+    if ($fa -and $fa.Count -ge 20) {
+        $reset = [BitConverter]::ToUInt32($fa, 0)
+        $cActions = [int][BitConverter]::ToUInt32($fa, 12)
+        $off = [int][BitConverter]::ToUInt32($fa, 16)
+        for ($i = 0; $i -lt $cActions -and ($off + 8 * $i + 8) -le $fa.Count; $i++) {
+            $aType = [BitConverter]::ToUInt32($fa, $off + 8 * $i)
+            $aDelay = [BitConverter]::ToUInt32($fa, $off + 8 * $i + 4)
+            $word = switch ($aType) { 1 { 'restart' } 2 { 'reboot' } 3 { 'run process' } default { $null } }   # 0 = SC_ACTION_NONE
+            if ($word) { $acts += "$word/$aDelay" }
+        }
+    }
+    return @{ reset = "$reset"; actions = $acts }
 }
 
 function Suspend-QubesServiceRecovery {
@@ -831,32 +1107,28 @@ function Suspend-QubesServiceRecovery {
     # absent.
     $exrc = 0
     try { & sc.exe query $Name 2>&1 | Out-Null; $exrc = $LASTEXITCODE } catch { $exrc = -1 }
-    if ($exrc -eq 1060) {   # GUARD:recovabsent
+    if ($exrc -eq 1060) {
         Write-Log "recovery disarm for ${Name}: the service is not installed on this system (sc query rc=1060), so the SCM has nothing to restart behind this stage - nothing to disarm"
         $script:RecoveryAbsent[$Name] = $true
         $script:Result.detail.svc_recovery_absent = (($script:RecoveryAbsent.Keys | Sort-Object) -join ' ')
         return $true
     }
 
+    # The first reading, through Read-QubesServiceRecovery (the registry, locale-free - see there): this parsed sc's
+    # localized text and recorded 'actions=none' for an armed service on German Windows.
     $before = 'unreadable'
-    $qrc = -1
     try {
-        $q = (& sc.exe qfailure $Name 2>&1 | Out-String)
-        $qrc = $LASTEXITCODE
-        if ($qrc -eq 0) {
-            $reset = ([regex]::Match($q, 'RESET_PERIOD[^:]*:\s*(\d+)')).Groups[1].Value
-            $acts  = ([regex]::Matches($q, '(RESTART|RUN PROCESS|REBOOT)\s*--\s*Delay\s*=\s*(\d+)') | ForEach-Object { "$($_.Groups[1].Value.ToLower())/$($_.Groups[2].Value)" }) -join '/'
-            $before = "reset=$reset actions=$(if ($acts) { $acts } else { 'none' })"
-        } else { $before = "sc qfailure rc=$qrc" }
+        $r0 = Read-QubesServiceRecovery $Name
+        if ($null -ne $r0) { $before = "reset=$($r0.reset) actions=$(if ($r0.actions.Count) { $r0.actions -join '/' } else { 'none' })" }
     } catch { $before = "error: $($_.Exception.Message)" }
-    # Reaching here means `sc query` found the service, so a non-zero qfailure is NOT absence: the
-    # configuration could not be READ, which stays missing data and keeps the ERROR path below.
+    # Reaching here means `sc query` found the service, so an unreadable configuration is NOT absence: it
+    # stays missing data and keeps the ERROR path below.
     # '""' IS A LITERAL TWO-QUOTE TOKEN, and the reason this function never worked. Windows PowerShell 5.1 -
     # what runs on the guest - DROPS a bare "" when calling a native executable, so sc.exe received
     # `failure <svc> reset= 0 actions=` with nothing after it and answered 1639, ERROR_INVALID_COMMAND_LINE.
     # Measured on the rig 2026-10-07: the disarm had therefore NEVER run, in any build, and the detail key
     # that said so was unclassified in the checker until the same day, so the install read green.
-    & sc.exe failure $Name reset= 0 actions= '""' 2>&1 | Out-Null   # GUARD:recovquote
+    & sc.exe failure $Name reset= 0 actions= '""' 2>&1 | Out-Null
     $rc1 = $LASTEXITCODE
     & sc.exe failureflag $Name 0 2>&1 | Out-Null
     $rc2 = $LASTEXITCODE
@@ -865,10 +1137,10 @@ function Suspend-QubesServiceRecovery {
     # second suspend of QubesGuiWatchdog ended stage 2 with that exception and the install delivered nothing. Keeping
     # the FIRST reading matters just as much: a second `sc qfailure` reads the DISARMED state, so overwriting would
     # make the re-arm restore "no actions" - the very configuration the arming exists to prevent.
-    if (-not $script:RecoverySuspended.ContainsKey($Name)) { $script:RecoverySuspended[$Name] = $before }   # GUARD:recovsuspend
+    if (-not $script:RecoverySuspended.ContainsKey($Name)) { $script:RecoverySuspended[$Name] = $before }
     # AND THE VERDICT IS THE READBACK, not $rc1/$rc2 - an exit code of 0 from a command that wrote nothing
     # would read exactly like success. The codes stay in the message as evidence.
-    $after = Read-QubesServiceRecovery $Name   # GUARD:recovreadback
+    $after = Read-QubesServiceRecovery $Name
     if ($null -ne $after -and $after.actions.Count -eq 0) {
         Write-Log "recovery disarmed for $Name before this stage stops it (was: $before; now reads no actions); the SCM cannot restart it behind us"
         $script:Result.detail.svc_recovery_suspended = (($script:RecoverySuspended.GetEnumerator() | ForEach-Object { "$($_.Key)[$($_.Value)]" }) -join ' ')
@@ -889,6 +1161,19 @@ function Resume-QubesServiceRecovery {
     foreach ($n in $names) {
         if (-not $script:RecoverySuspended.ContainsKey($n)) { continue }
         $prior = $script:RecoverySuspended[$n]
+        # A RECORDED SERVICE MAY BE GONE BY NOW: msiexec /x on the uninstall-first branch removes QubesGuiWatchdog after
+        # Stop-QwtRuntime recorded it, and pvnic-selfprime deletes QwtngNetSetup to recreate it. Arming a name that does
+        # not exist reads back 'unreadable' and would set svc_recovery_rearm_failed (error-class) on a run that failed
+        # for another reason - the wrong cause (Mythos re-audit 2026-12-06). Absent is Suspend-'s absent, not a failure.
+        $exrc = 0
+        try { & sc.exe query $n 2>&1 | Out-Null; $exrc = $LASTEXITCODE } catch { $exrc = -1 }
+        if ($exrc -eq 1060) {
+            Write-Log "recovery re-arm for ${n}: the service is no longer installed (sc query rc=1060; prior: $prior) - nothing to restore"
+            $script:RecoveryAbsent[$n] = $true
+            $script:Result.detail.svc_recovery_absent = (($script:RecoveryAbsent.Keys | Sort-Object) -join ' ')
+            [void]$script:RecoverySuspended.Remove($n)
+            continue
+        }
         $m = [regex]::Match([string]$prior, 'reset=(\d+) actions=(.+)$')
         if ($m.Success -and $m.Groups[2].Value -ne 'none') {
             & sc.exe failure $n reset= $m.Groups[1].Value actions= $m.Groups[2].Value 2>&1 | Out-Null
@@ -899,7 +1184,7 @@ function Resume-QubesServiceRecovery {
         # READ BACK HERE TOO. This call was never checked at all, and a silent failure here is worse than a
         # silent failure in the disarm: the guest leaves the installer with NO recovery for a service of ours
         # while the log says "re-armed".
-        $now = Read-QubesServiceRecovery $n   # GUARD:rearmreadback
+        $now = Read-QubesServiceRecovery $n
         if ($null -ne $now -and $now.actions.Count -gt 0) {
             Write-Log "recovery re-armed for $n (now: $($now.actions -join '/'); prior: $prior)"
         } else {
@@ -947,7 +1232,7 @@ function Set-QubesServiceRecovery {
     # not the MSI's: pvnic-selfprime.ps1 creates it later in this stage and arms it where it is
     # created (its NETSETUP-RECOVERY region); health-check.ps1 2b asserts all four.
     $recov = [ordered]@{}
-    foreach ($svc in 'QdbDaemon', 'QrexecAgent', 'QubesGuiWatchdog') {   # GUARD:recovthree
+    foreach ($svc in 'QdbDaemon', 'QrexecAgent', 'QubesGuiWatchdog') {
         try {
             & sc.exe failure $svc reset= 86400 actions= restart/5000/restart/15000/restart/60000 | Out-Null
             $rc1 = $LASTEXITCODE
@@ -956,6 +1241,8 @@ function Set-QubesServiceRecovery {
             if ($rc1 -eq 0 -and $rc2 -eq 0) {
                 Write-Log "service recovery armed for $svc (restart 5s/15s/60s, flag on)"
                 $recov[$svc] = 'armed'
+                # Armed now: a later failure path's Resume-QubesServiceRecovery must not restore the pre-stop reading over it.
+                [void]$script:RecoverySuspended.Remove($svc)
             } else {
                 # Not fatal: the install is still good, the guest just keeps the old
                 # no-recovery behaviour. Say so at WARN rather than failing the install.
@@ -971,7 +1258,7 @@ function Set-QubesServiceRecovery {
 }
 # ---- SVC-RECOVERY-END
 
-# ---- SVC-SERIAL-START-BEGIN  (tools/tests/svc-serial-start-test.ps1 extracts this region by marker)
+# ---- SVC-SERIAL-START-BEGIN
 # ONE SERVICE AT A TIME AFTER MSIEXEC, AND THE QREXEC SERVICE LAST (docs/ADR-boot.md 1 and 2; owner-approved 2026-10-04).
 #
 # THE DEFECT THIS REMOVES. The guest stall - qrexec dead, the guest frozen, the domain Running - is QEMU
@@ -1021,18 +1308,19 @@ function Set-QubesServiceRecovery {
 #                    advertise-tools runs AFTER a user logon, and the vchan server's xenstore node would need
 #                    xencontrol.dll) - at the QREXEC-RELEASE site after the last device-work step of the stage,
 #                    and on every exit path after msiexec that does not power off (Fail, the main catch, a
-#                    refused power-off). On the -Auto -RebootAtEnd path it is not started in this stage at all:
-#                    the guest powers off within seconds, the service is auto-start and comes up on the next
-#                    boot (as stock QWT's does), and the RESULT says so (svc_qrexec_start). One the MSI had
+#                    refused power-off). On the -Auto -RebootAtEnd path it stays held through the release site
+#                    and is started only right before the power-off, so advertise-tools tells dom0 gui=1 /
+#                    gui-emulated=0 and nothing else (Start-QrexecAgentForGuiOnlyAdvertise; svc_qrexec_start,
+#                    gui_only_advertise). One the MSI had
 #                    started anyway (svc_msi_started) is observed running like any other, never stopped to be
 #                    held. A RESULT written on a non-power-off path with it still held is an error of its own
 #                    (Emit-Result: svc_qrexec_never_started).
 #   QubesGuiWatchdog HELD - not started at all. The very next thing this stage does is stop it for the
 #                    rest of the stage (GUI-QUIESCE: no capture agent during the display surgery), so
 #                    the MSI-era start was a start, a framebuffer grant, a broker launch and a stop
-#                    within seconds - pure churn at the most fragile moment. The end of the stage starts
-#                    it when nothing reboots the guest (gui_restored), and the reboot brings it up with
-#                    its auto-start type otherwise, exactly as before.
+#                    within seconds - pure churn at the most fragile moment. It is NOT started again in
+#                    this boot (a restarted agent maps no windows - gui_restored 'skipped: next start');
+#                    the next start brings it up with its auto-start type.
 # Each wait is OBSERVED and bounded only as a FAILURE DETECTOR: a service that never reaches RUNNING or
 # never becomes ready is an ERROR with a flag the harness grades (svc_serial_start_failed), the services
 # after it are NOT attempted (their dependency failed; asking the SCM would only start more things), and
@@ -1056,35 +1344,28 @@ $script:RecoverySuspended = @{}
 $script:RecoveryAbsent = @{}
 
 function Read-QwtQubesDbValue {
-    # One qubesdb read through the client DLL (System32\qubesdb-client.dll, installed by the MSI's Core
-    # feature). $null = unreadable (no daemon, no pipe, dom0 not connected yet, key absent) - that is
-    # the NOT-READY answer, never an error. Inline mirror of guest/qubesdb-read.ps1's Get-QubesDbValue
-    # (that file lists the mirrors; this one carries its own type name so it can coexist with the
-    # per-boot priming block's QdbPrime in the same process).
+    # One qubesdb read, OUT OF THIS PROCESS: tools\qubesdb-read.exe from this setup tree (release-package
+    # always builds it, make-setup hashes it into SHA256SUMS) loads System32\qubesdb-client.dll, reads, and
+    # exits. $null = unreadable (no daemon, no pipe, dom0 not connected yet, key absent) - that is the
+    # NOT-READY answer, never an error.
+    # NEVER IN-PROCESS AGAIN. This read used to [DllImport] qubesdb-client.dll into the installer itself, and
+    # that DLL is a file of the MSI's Core feature: once the QdbDaemon readiness probe had run, the installer
+    # held it mapped, so the ADDLOCAL-only retry (REINSTALLMODE=amus, every file replaced) had the Restart
+    # Manager close the holder - the installer. Measured 2026-11-26, WIN10-reinstall on win10-acc: RestartManager
+    # 10002 "Shutting down ... 'Windows PowerShell'" at 00:52:06, the installer gone mid-retry, no RESULT,
+    # QrexecAgent still held, the cell an "install STALLED". The per-boot priming block's QdbPrime still loads the
+    # DLL in-process; it runs after the last msiexec of the stage.
     param([Parameter(Mandatory)][string]$Path)
-    try {
-        if (-not ('QwtQdbProbe' -as [type])) {
-            Add-Type @'
-using System; using System.Runtime.InteropServices;
-public static class QwtQdbProbe {
-    [DllImport("qubesdb-client.dll", CallingConvention=CallingConvention.Cdecl)]
-    public static extern IntPtr qdb_open(IntPtr vmname);
-    [DllImport("qubesdb-client.dll", CallingConvention=CallingConvention.Cdecl, CharSet=CharSet.Ansi)]
-    public static extern IntPtr qdb_read(IntPtr h, string path, out uint value_len);
-    [DllImport("qubesdb-client.dll", CallingConvention=CallingConvention.Cdecl)]
-    public static extern void qdb_close(IntPtr h);
-}
-'@
-        }
-        $h = [QwtQdbProbe]::qdb_open([IntPtr]::Zero)
-        if ($h -eq [IntPtr]::Zero) { return $null }
-        try {
-            $len = [uint32]0
-            $ptr = [QwtQdbProbe]::qdb_read($h, $Path, [ref]$len)
-            if ($ptr -eq [IntPtr]::Zero) { return $null }
-            return [Runtime.InteropServices.Marshal]::PtrToStringAnsi($ptr, [int]$len)
-        } finally { [QwtQdbProbe]::qdb_close($h) }
-    } catch { return $null }
+    $exe = Join-Path $PSScriptRoot 'tools\qubesdb-read.exe'
+    if (-not (Test-Path -LiteralPath $exe)) { Fail "setup tree has no $exe - a release package always carries it; the installer reads qubesdb only through it" }
+    # LOCAL 'Continue': under this script's 'Stop', Windows PowerShell 5.1 turns a native command's stderr line
+    # into a TERMINATING error even with 2>$null - and qubesdb-read writes one on every not-ready exit (DLL
+    # missing, daemon down, key absent), so callers got a throw instead of $null (the stage-1 clock WARN).
+    $prevEap = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try { $out = & $exe $Path 2>$null; $rc = $LASTEXITCODE } finally { $ErrorActionPreference = $prevEap }
+    if ($rc -ne 0) { return $null }   # 1 = key absent, >=2 = DLL/daemon not there yet
+    return (@($out) -join "`n")
 }
 
 # Readiness, where it is cheaply observable. A service without an entry is ready when the SCM says RUNNING.
@@ -1140,7 +1421,7 @@ function Assert-MsiSerialStartContract {
     $msg = ("REFUSING to run msiexec: this MSI would start QWT's services inside Windows Installer, all at once - $why. " +
             'The serialized start (docs/ADR-boot.md 1) needs the pinned WiX patched by packaging/patch-installer-serialize-services.ps1 ' +
             '(qwt-full.yml); this package was built without it, or the MSI is not the one this installer ships with.')
-    Fail $msg   # GUARD:msicontract
+    Fail $msg
 }
 
 function Assert-NoServiceStartedByMsi {
@@ -1164,7 +1445,7 @@ function Assert-NoServiceStartedByMsi {
         $s = Get-Service -Name $svc -ErrorAction SilentlyContinue
         if ($s -and $s.Status -ne 'Stopped') { $started += "$svc=$($s.Status)" }
     }
-    if ($started.Count -gt 0) {   # GUARD:noviolation
+    if ($started.Count -gt 0) {
     # WHO. The MSI first: its log is definitive about its own action, and it is already on disk.
     $msiVerdict = 'the MSI log could not be read'
     try {
@@ -1182,9 +1463,20 @@ function Assert-NoServiceStartedByMsi {
     foreach ($entry in $started) {
         $svc = ($entry -split '=')[0]
         $rec = @()
+        # The SCM names a service by its DISPLAY name, in the message and as the record's first field. On Win10
+        # a 7024 after our own service-specific stop cannot be formatted: the record comes back with a
+        # placeholder message and a bare EventLogException beside it, so only that error is tolerated, by type.
+        $disp = "$((Get-Service -Name $svc -ErrorAction SilentlyContinue).DisplayName)"
+        if (-not $disp) { $disp = $svc }
         try {
-            $ev = Get-WinEvent -FilterHashtable @{ LogName = 'System'; Id = 7023, 7024, 7031, 7034, 7036; StartTime = (Get-Date).AddMinutes(-15) } -ErrorAction Stop |
-                  Where-Object { $_.Message -like "*$svc*" } | Sort-Object TimeCreated
+            $everr = $null
+            $all = @(Get-WinEvent -FilterHashtable @{ LogName = 'System'; Id = 7023, 7024, 7031, 7034, 7036; StartTime = (Get-Date).AddMinutes(-15) } -ErrorAction SilentlyContinue -ErrorVariable everr)
+            foreach ($x in @($everr)) {
+                if ($x.FullyQualifiedErrorId -like 'NoMatchingEventsFound*') { continue }
+                if ($all.Count -gt 0 -and $x.Exception.GetType() -eq [System.Diagnostics.Eventing.Reader.EventLogException]) { continue }
+                throw $x.Exception
+            }
+            $ev = $all | Where-Object { "$($_.Message)" -like "*$disp*" -or "$(@($_.Properties)[0].Value)" -eq $disp } | Sort-Object TimeCreated
             foreach ($e in $ev) { $rec += "$($e.Id)@$($e.TimeCreated.ToString('HH:mm:ss'))" }
         } catch { $rec += 'System log unreadable' }
         $recov = 'recovery unknown'
@@ -1249,6 +1541,7 @@ function Start-QwtServiceObserved {
         Write-Log "${Tag}: $Name already running (started earlier in this stage) - observed, not restarted"
     } else {
         Write-Log "${Tag}: starting $Name (status was $($s.Status))"
+        if ($Name -eq 'QrexecAgent') { New-QrexecHelloBootKey -Site $Tag }
         try {
             Start-Service -Name $Name -ErrorAction Stop
         } catch {
@@ -1257,7 +1550,7 @@ function Start-QwtServiceObserved {
         }
         # OBSERVE RUNNING through the SCM - the service's own report, not the cmdlet's return.
         $running = $false
-        try { (Get-Service -Name $Name -ErrorAction Stop).WaitForStatus('Running', [TimeSpan]::FromSeconds($RunningTimeoutSec)); $running = $true } catch { $running = $false }   # GUARD:nowaitrunning
+        try { (Get-Service -Name $Name -ErrorAction Stop).WaitForStatus('Running', [TimeSpan]::FromSeconds($RunningTimeoutSec)); $running = $true } catch { $running = $false }
         $elRun = [math]::Round(((Get-Date) - $t0).TotalSeconds, 1)
         if (-not $running) {
             $st = (Get-Service -Name $Name -ErrorAction SilentlyContinue).Status
@@ -1269,7 +1562,7 @@ function Start-QwtServiceObserved {
     }
     if ($script:QwtServiceReadiness.ContainsKey($Name)) {
         $rd = $script:QwtServiceReadiness[$Name]
-        $w = Wait-QwtServiceReady -Name $Name -Probe $rd.probe -TimeoutSec $ReadyTimeoutSec   # GUARD:nowaitready
+        $w = Wait-QwtServiceReady -Name $Name -Probe $rd.probe -TimeoutSec $ReadyTimeoutSec
         if ($w.ready) {
             $note += " ready=$($w.secs)s"
             Write-Log "${Tag}: $Name ready after $($w.secs)s ($($rd.what); $($w.probes) probe(s))"
@@ -1291,9 +1584,9 @@ function Start-QwtServicesSerially {
     foreach ($svc in $script:QwtMsiServices) {
         if ($svc -eq $script:GuiWatchdogSvc) {
             # HELD, not started - see the header. Recorded as held; the quiesce block reads the flag.
-            $script:GuiWatchdogHeld = $true   # GUARD:startwatchdog
+            $script:GuiWatchdogHeld = $true
             $narr[$svc] = 'held-for-quiesce'
-            Write-Log "serial start: $svc HELD - not started; the stage quiesces the GUI agent next, and the end of the stage (or the reboot) brings it up"
+            Write-Log "serial start: $svc HELD - not started; the stage quiesces the GUI agent next, and the qube's next start brings it up"
             continue
         }
         if ($failedSvc -ne '') {
@@ -1306,7 +1599,7 @@ function Start-QwtServicesSerially {
             # HELD until the stage's device work is done (docs/ADR-boot.md 2) - see the header. Start-HeldQrexecAgent starts it
             # at the QREXEC-RELEASE site and on every exit path that does not power off. The hold's clock starts at the FIRST hold
             # (the ADDLOCAL-only retry holds it a second time). One already running is observed below like any other.
-            if (-not $script:QrexecAgentHeld) { $script:QrexecAgentHeldAt = Get-Date }; $script:QrexecAgentHeld = $true; $narr[$svc] = 'held-for-device-work'   # GUARD:holdqrexec
+            if (-not $script:QrexecAgentHeld) { $script:QrexecAgentHeldAt = Get-Date }; $script:QrexecAgentHeld = $true; $narr[$svc] = 'held-for-device-work'
             Write-Log "serial start: $svc HELD - not started; the device work of this stage runs with no qrexec service open, then Start-HeldQrexecAgent starts it (a power-off leaves it to the next boot's auto-start)"
             continue
         }
@@ -1323,14 +1616,15 @@ function Start-QwtServicesSerially {
         $script:Result.detail.svc_serial_start = $record
         $script:Result.detail.svc_serial_start_secs = $total
     }
-    if ($failedSvc -ne '') { $script:Result.detail.svc_serial_start_failed = $true }   # GUARD:silentfail
+    if ($failedSvc -ne '') { $script:Result.detail.svc_serial_start_failed = $true }
     Write-Log "serial start done in ${total}s: $record"
 }
 
 function Start-HeldQrexecAgent {
     # THE RELEASE OF THE HOLD (docs/ADR-boot.md 2). Called at the QREXEC-RELEASE site once the stage's device work is done,
     # and by every exit path after msiexec that does not power off - Fail, the main catch, a refused power-off - so no such
-    # path leaves the guest running with no qrexec service. Idempotent and site-stamped: the first caller starts the service,
+    # path leaves the guest running with no qrexec service - except a qwt-ng create stage 2 whose stick report cannot power
+    # off: that boot runs on the emulated disk, so it stays held there (docs/ADR-boot.md 2 rule 5a). Idempotent and site-stamped: the first caller starts the service,
     # observed RUNNING exactly as the serialized start observes (Start-QwtServiceObserved), and the RESULT records which site
     # did it and how long the hold lasted (svc_qrexec_start, svc_qrexec_held_secs); later callers find it released. Nothing
     # held = nothing to do: an agent the MSI had started, one not attempted after a QdbDaemon failure, a path before msiexec -
@@ -1340,10 +1634,10 @@ function Start-HeldQrexecAgent {
     $script:QrexecAgentReleased = $true
     $held = [math]::Round(((Get-Date) - $script:QrexecAgentHeldAt).TotalSeconds, 1)
     Write-Log "qrexec release ($Site): starting QrexecAgent now - held ${held}s since the serialized start, through the stage's device work"
-    $r = Start-QwtServiceObserved -Name 'QrexecAgent' -RunningTimeoutSec $RunningTimeoutSec -Tag "qrexec release ($Site)"   # GUARD:qrexecrelease
+    $r = Start-QwtServiceObserved -Name 'QrexecAgent' -RunningTimeoutSec $RunningTimeoutSec -Tag "qrexec release ($Site)"
     $script:Result.detail.svc_qrexec_start = "${Site}: $($r.note)"
     $script:Result.detail.svc_qrexec_held_secs = $held
-    if (-not $r.ok) {   # GUARD:qrexecsilentfail
+    if (-not $r.ok) {
         $script:Result.detail.svc_qrexec_start_failed = $true
         Write-Log "qrexec release ($Site): QrexecAgent did NOT start ($($r.note)) - this guest has NO qrexec until it is rebooted (svc_qrexec_start_failed)" 'ERROR'
     }
@@ -1351,17 +1645,82 @@ function Start-HeldQrexecAgent {
 }
 
 function Skip-HeldQrexecAgentForPowerOff {
-    # THE ONE PATH THAT LEAVES THE HOLD IN PLACE (docs/ADR-boot.md 2): -Auto -RebootAtEnd powers the guest off within seconds
-    # of the device work. QrexecAgent is auto-start (the MSI registers it so; nothing in this stage changes a start type) and
-    # comes up on the next boot exactly as stock QWT's does. The four recorded freezes were calls landing before the power-off,
-    # and a start here would reopen that window for the seconds the shutdown takes - with every dom0 call queued meanwhile
-    # landing at once. Recorded in the RESULT so the grader sees a deliberate skip, not a service that never started. NOT marked
-    # released: a power-off that is refused (Emit-ResultThenPowerOff) starts it after all, because that guest stays up.
+    # THE RELEASE SITE LEAVES THE HOLD IN PLACE ON -Auto -RebootAtEnd (docs/ADR-boot.md 2): the stage still deploys the updater
+    # agent and grades itself, and none of that needs dom0 to reach the guest. The service starts only right before the
+    # power-off, for the gui-only advertise (Start-QrexecAgentForGuiOnlyAdvertise), which overwrites this record. NOT marked
+    # released, so that start - or Fail, the main catch - still finds it held.
     if (-not $script:QrexecAgentHeld -or $script:QrexecAgentReleased) { return }
     $held = [math]::Round(((Get-Date) - $script:QrexecAgentHeldAt).TotalSeconds, 1)
-    Write-Log "QrexecAgent NOT started in this stage: the guest powers off now (-Auto -RebootAtEnd) and the auto-start service comes up on the next boot - a start seconds before the power-off would only reopen the window this stage kept closed (held ${held}s)"
-    $script:Result.detail.svc_qrexec_start = "not-started-powering-off: auto-start on the next boot (held ${held}s)"
+    Write-Log "QrexecAgent still held at the release site (-Auto -RebootAtEnd, or a qwt-ng create): it starts right before the power-off, for the gui-only advertise (held ${held}s)"
+    $script:Result.detail.svc_qrexec_start = "held-past-release: starts right before the power-off (held ${held}s)"
     $script:Result.detail.svc_qrexec_held_secs = $held
+}
+
+function Start-QrexecAgentForGuiOnlyAdvertise {
+    # GUI ONLY, RIGHT BEFORE THE -Auto -RebootAtEnd POWER-OFF (docs/ADR-boot.md 2 rule 5, WIN11CLEANSHUTDOWNSPIN). Left unstarted,
+    # dom0 has neither 'gui' nor 'gui-emulated' at the next spawn, so the next boot - our gui-agent's first - also gets a
+    # stub-domain viewer, killed the moment our agent's vchan opens (qvm_start_daemon.py:783-789, :748-754); a stub QEMU display
+    # write on that closed vchan ends the device model, and with it USB and ACPI power-off. So: a VOLATILE marker (gone at
+    # shutdown, so the next boot advertises in full), then the held QrexecAgent, whose advertise-tools sees the marker and tells
+    # dom0 gui=1 / gui-emulated=0 and NOT qrexec - qrexec=1 would fire dom0's template-postinstall into a guest that is about to
+    # power off. No call INTO the guest can land meanwhile: dom0 has no qrexec feature for it, so its calls fail at once instead
+    # of queueing (qrexec-daemon opens its socket only at the agent's hello; measured on the rig as 30-33 s poll spacing in
+    # three clean primes, not the 65 s a queued 45 s probe would give). The guest cannot see dom0 APPLY the request; it
+    # sees advertise-tools hand it to the local agent (Result 0). Whether dom0 holds it is read dom0-side before the next start.
+    # CLEAN INSTALLS ONLY. After an earlier QWT, dom0 already holds 'gui' from that QWT's boots and ignores the request, and it
+    # may hold 'qrexec' - then calls DO queue and would land at this start, seconds before the power-off. There the old rule
+    # stands: held to the next boot.
+    param([int]$ResultTimeoutSec = 120)
+    if (-not $script:QrexecAgentHeld -or $script:QrexecAgentReleased) { return }
+    if (-not $script:CleanQwtInstall) {
+        $script:Result.detail.gui_only_advertise = 'skipped: QWT was installed before this run - dom0 was told gui by its earlier boots; QrexecAgent stays held to the next boot'
+        Write-Log 'gui-only advertise skipped: QWT was installed before this run, so dom0 already holds gui from its earlier boots - QrexecAgent stays held, the auto-start service comes up on the next boot'
+        return
+    }
+    $sub = 'SOFTWARE\Invisible Things Lab\Qubes Tools\AdvertiseGuiOnly'
+    $key = $null; $why = 'CreateSubKey returned no key'
+    try {
+        # Registry64: advertise-tools is x64 and opens the native view (KEY_WOW64_64KEY), as qwt-notify-error.ps1's boot key.
+        $hklm = [Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive]::LocalMachine, [Microsoft.Win32.RegistryView]::Registry64)
+        # Deleted first: CreateSubKey returns an EXISTING key as it is, and a non-volatile one would make every later boot gui-only.
+        $hklm.DeleteSubKeyTree($sub, $false)
+        $key = $hklm.CreateSubKey($sub, [Microsoft.Win32.RegistryKeyPermissionCheck]::ReadWriteSubTree, [Microsoft.Win32.RegistryOptions]::Volatile)
+    } catch { $key = $null; $why = $_.Exception.Message }
+    if ($null -eq $key) {
+        $script:Result.detail.gui_only_advertise = "marker-failed: $why"
+        $script:Result.detail.gui_only_advertise_failed = $true
+        Write-Log "gui-only advertise: the volatile marker could not be created ($why) - QrexecAgent stays held, dom0 is not told gui=1, and the next boot gets a stub-domain viewer" 'ERROR'
+        return
+    }
+    $t0 = Get-Date
+    if (-not (Start-HeldQrexecAgent -Site 'gui-only-before-power-off')) {
+        $script:Result.detail.gui_only_advertise = 'not-attempted: QrexecAgent did not start'
+        $script:Result.detail.gui_only_advertise_failed = $true
+        Write-Log 'gui-only advertise: QrexecAgent did not start, so dom0 is not told gui=1 - the next boot gets a stub-domain viewer' 'ERROR'
+        return
+    }
+    $rc = $null
+    while ($null -eq $rc -and ((Get-Date) - $t0).TotalSeconds -lt $ResultTimeoutSec) {
+        Start-Sleep -Milliseconds 250
+        try { $rc = $key.GetValue('Result', $null) } catch { $rc = $null }
+    }
+    $secs = [math]::Round(((Get-Date) - $t0).TotalSeconds, 1)
+    if ($null -eq $rc) {
+        # The marker STAYS: advertise-tools may still read it, and without it it would advertise qrexec into this boot.
+        $script:Result.detail.gui_only_advertise = "TIMEOUT: advertise-tools recorded no result in ${secs}s"
+        $script:Result.detail.gui_only_advertise_failed = $true
+        Write-Log "gui-only advertise: no result from advertise-tools within ${secs}s - dom0 may not hold gui=1, and the next boot would then get a stub-domain viewer" 'ERROR'
+        return
+    }
+    try { $hklm.DeleteSubKeyTree($sub, $false) } catch { }   # read: a later advertise in this boot (a refused power-off) is a full one
+    if ([int]$rc -eq 0) {
+        $script:Result.detail.gui_only_advertise = "handed-to-agent rc=0 in ${secs}s"
+        Write-Log "gui-only advertise: qubes.NotifyTools handed to the agent in ${secs}s (gui=1 gui-emulated=0, no qrexec) - the next boot starts with no stub-domain viewer"
+    } else {
+        $script:Result.detail.gui_only_advertise = "FAILED rc=$rc in ${secs}s"
+        $script:Result.detail.gui_only_advertise_failed = $true
+        Write-Log "gui-only advertise FAILED (advertise-tools rc=$rc, see its log) - dom0 is not told gui=1, the next boot gets a stub-domain viewer" 'ERROR'
+    }
 }
 # ---- SVC-SERIAL-START-END
 
@@ -1388,7 +1747,7 @@ function Register-QwtEventSource {
             $script:Result.detail.event_source = "failed: message file absent ($dllPath)"
             return
         }
-        & reg.exe add $key /v EventMessageFile /t REG_EXPAND_SZ /d $dll /f | Out-Null   # GUARD:evsrc
+        & reg.exe add $key /v EventMessageFile /t REG_EXPAND_SZ /d $dll /f | Out-Null
         $rc1 = $LASTEXITCODE
         & reg.exe add $key /v TypesSupported /t REG_DWORD /d 7 /f | Out-Null
         $rc2 = $LASTEXITCODE
@@ -1424,7 +1783,10 @@ function Register-QwtEventSource {
 #                alone: 4011-4014 (the same children ended by the system with their session, deathevent.h)
 #                are recorded there and are not deaths, and a provider-only Select launched this task for
 #                them, during the shutdown that wrote them, where Task Scheduler refuses the launch (203,
-#                ERROR_SHUTDOWN_IN_PROGRESS) - one Error record per shutdown (measured 2026-10-10, win10-acc)
+#                ERROR_SHUTDOWN_IN_PROGRESS) - one Error record per shutdown (measured 2026-10-10, win10-acc);
+#                and, in a Select of their own, 4021 and 4022 of our source (winutils log.h): the first full
+#                qrexec connection table in a boot and the first client a pipe server drops for want of
+#                memory or a thread - not deaths, two ACTION notices (docs/ADR-qrexec.md 3, points 1 and 2)
 #   System       7031/7034/7023/7024 (Service Control Manager) for OUR four services, by DISPLAY name,
 #                which is what param1 carries (English only: Package.en-us.wxl is the MSI's one locale)
 #   TaskScheduler/Operational  201 with a non-zero ResultCode other than 2147943691, and 203, for OUR
@@ -1478,9 +1840,11 @@ function Register-QwtDeathReporter {
             if (-not (Test-Path -LiteralPath (Join-Path $Root $f))) { throw "$f is not in the payload" }
         }
         # ...and the PowerShell log sink the scripts of ours in bin dot-source (docs/ADR-logging.md): the PV NIC
-        # payload and the reboot-cause recorder. Their own installers place it before they write those scripts;
-        # the reporter does not use it, so its absence - or a copy that throws, under this script's Stop - is
-        # said here and does not fail the reporter: the enclosing catch would leave the whole route unregistered.
+        # payload and the reboot-cause recorder. Their own installers place it before they write those scripts.
+        # The reporter resolves its log directory through it (Get-QwtLogDir); its absence - or a copy that throws,
+        # under this script's Stop - is said here and does not fail the reporter's registration (the enclosing catch
+        # would leave the whole route unregistered): the reporter then keeps no log file and says so for each line on
+        # stderr and in the Application log, event 4031 of 'Qubes Windows Tools' (the source Register-QwtEventSource makes).
         $sinkSrc = Join-Path $Root 'log.ps1'
         if (Test-Path -LiteralPath $sinkSrc) {
             try { Copy-Item -LiteralPath $sinkSrc -Destination (Join-Path $script:DefaultBinDir 'log.ps1') -Force }
@@ -1491,7 +1855,7 @@ function Register-QwtDeathReporter {
 
         # 2. the channel 201/203 are written to
         $global:LASTEXITCODE = $null
-        & wevtutil.exe set-log Microsoft-Windows-TaskScheduler/Operational /enabled:true 2>&1 | Out-Null   # GUARD:tasklog
+        & wevtutil.exe set-log Microsoft-Windows-TaskScheduler/Operational /enabled:true 2>&1 | Out-Null
         if ($LASTEXITCODE -ne 0) { throw "wevtutil could not enable Microsoft-Windows-TaskScheduler/Operational (rc '$LASTEXITCODE')" }
 
         # 2b. NOTHING OF OURS MAY BE RUNNING THE SCRIPT WHILE IT IS REPLACED. MEASURED 2026-11-11, acceptance of
@@ -1549,7 +1913,8 @@ function Register-QwtDeathReporter {
         $ourServices = @('QubesDB daemon', 'Qubes RPC agent', 'Qubes GUI agent watchdog', 'Qubes PV NIC address applier')
         $ourTasks = @('\Qubes-WgcBroker', '\Qubes-NotifBridge', '\QubesPvNic', '\QubesPvNicRearm', '\QubesNetworkReapply',
                       '\QubesQuietDesktopGuard', '\QubesAutologonGuard', '\QubesWindowsUpdateScan', '\QubesWindowsUpdateRun',
-                      '\QubesWindowsUpdateDownload', '\QwtImprovedSetup')   # GUARD:selftrigger
+                      '\QubesWindowsUpdateDownload', '\QwtImprovedSetup', '\QubesUpdatesRelay', '\QubesWindowsUpdateHint',
+                      '\QubesAppVmIdentity')
         # Neither the reporter NOR its catch-up is in that list: a reporter that fails must not trigger itself, and the
         # catch-up's own 201/203 would do exactly that through the other task (2026-10-07).
         # TASK SCHEDULER REJECTS A SELECT WHOSE OR-LIST IS TOO LONG: "ERROR: The specified query is invalid." Measured 2026-10-04 on
@@ -1558,7 +1923,7 @@ function Register-QwtDeathReporter {
         # split into two lists, each well inside the limit, and every crash id gets one Select per list. The xpath selftest holds each
         # Select to at most 16 terms (knob onelist puts the single list back and must fail).
         $exeHalf = [int][math]::Ceiling($ourExes.Count / 2)
-        $exeOrA = ($ourExes[0..($exeHalf - 1)] | ForEach-Object { "Data='$_'" }) -join ' or '   # GUARD:termlimit
+        $exeOrA = ($ourExes[0..($exeHalf - 1)] | ForEach-Object { "Data='$_'" }) -join ' or '
         $exeOrB = ($ourExes[$exeHalf..($ourExes.Count - 1)] | ForEach-Object { "Data='$_'" }) -join ' or '
         $svcOr  = ($ourServices | ForEach-Object { "Data[@Name='param1']='$_'" }) -join ' or '
         $taskOr = ($ourTasks | ForEach-Object { "Data[@Name='TaskName']='$_'" }) -join ' or '
@@ -1572,6 +1937,7 @@ function Register-QwtDeathReporter {
             "<Select Path=`"Application`">*[System[Provider[@Name='Windows Error Reporting'] and EventID=1001] and EventData[$exeOrB]]</Select>",
             "<Select Path=`"Application`">*[System[Provider[@Name='.NET Runtime'] and EventID=1026]]</Select>",
             "<Select Path=`"Application`">*[System[Provider[@Name='Qubes Windows Tools'] and (EventID=4001 or EventID=4002 or EventID=4003 or EventID=4004)]]</Select>",
+            "<Select Path=`"Application`">*[System[Provider[@Name='Qubes Windows Tools'] and (EventID=4021 or EventID=4022)]]</Select>",
             '</Query>',
             '<Query Id="1" Path="System">',
             "<Select Path=`"System`">*[System[Provider[@Name='Service Control Manager'] and (EventID=7031 or EventID=7034 or EventID=7023 or EventID=7024)] and EventData[$svcOr]]</Select>",
@@ -1590,35 +1956,8 @@ function Register-QwtDeathReporter {
             '</Query>',
             '</QueryList>'
         ) -join ''
-        $arguments = '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + $reporter + '" -Channel "$(Channel)" -RecordId $(RecordId)'   # GUARD:argsinject
-        $xml = @"
-<?xml version="1.0" encoding="UTF-16"?>
-<Task version="1.3" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
-  <RegistrationInfo><Description>QWT: report every unexpected death of a Qubes Windows Tools component to dom0 (docs/ADR-supervision.md)</Description></RegistrationInfo>
-  <Triggers>
-    <EventTrigger>
-      <Enabled>true</Enabled>
-      <Subscription>$([Security.SecurityElement]::Escape($sub))</Subscription>
-      <ValueQueries>
-        <Value name="Channel">Event/System/Channel</Value>
-        <Value name="RecordId">Event/System/EventRecordID</Value>
-      </ValueQueries>
-    </EventTrigger>
-  </Triggers>
-  <Principals><Principal id="Author"><UserId>S-1-5-18</UserId><RunLevel>HighestAvailable</RunLevel></Principal></Principals>
-  <Settings>
-    <MultipleInstancesPolicy>Queue</MultipleInstancesPolicy>
-    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
-    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
-    <AllowHardTerminate>true</AllowHardTerminate>
-    <StartWhenAvailable>false</StartWhenAvailable>
-    <ExecutionTimeLimit>PT5M</ExecutionTimeLimit>
-    <Hidden>true</Hidden>
-    <Priority>7</Priority>
-  </Settings>
-  <Actions Context="Author"><Exec><Command>powershell.exe</Command><Arguments>$([Security.SecurityElement]::Escape($arguments))</Arguments></Exec></Actions>
-</Task>
-"@
+        $arguments = '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + $reporter + '" -Channel "$(Channel)" -RecordId $(RecordId)'
+        $xml = (Get-Content -LiteralPath (Join-Path $PSScriptRoot 'Install-QwtImproved.death-reporter.xml') -Raw).TrimEnd("`r","`n").Replace('@@SUBSCRIPTION@@', "$([Security.SecurityElement]::Escape($sub))").Replace('@@ARGUMENTS@@', "$([Security.SecurityElement]::Escape($arguments))")
         $f = Join-Path $env:TEMP 'qwt-death-reporter.xml'
         [IO.File]::WriteAllText($f, $xml, [Text.Encoding]::Unicode)
         # Cleared first: a swallowed stderr throw leaves the PREVIOUS native command's exit code in
@@ -1643,25 +1982,7 @@ function Register-QwtDeathReporter {
         # an event trigger, so a BootTrigger on that task would run its action with the literal text "$(Channel)". Still
         # ONE reporter and one route (ADR-supervision 3) - one script, one notification path, a second way in.
         $cuArgs ='-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + $reporter + '" -CatchUp'
-        $cuXml = @"
-<?xml version="1.0" encoding="UTF-16"?>
-<Task version="1.3" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
-  <RegistrationInfo><Description>QWT: at boot, report the component deaths whose notification could not be sent while the guest was going down (docs/ADR-supervision.md 5)</Description></RegistrationInfo>
-  <Triggers><BootTrigger><Enabled>true</Enabled><Delay>PT90S</Delay></BootTrigger></Triggers>
-  <Principals><Principal id="Author"><UserId>S-1-5-18</UserId><RunLevel>HighestAvailable</RunLevel></Principal></Principals>
-  <Settings>
-    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
-    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
-    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
-    <AllowHardTerminate>true</AllowHardTerminate>
-    <StartWhenAvailable>true</StartWhenAvailable>
-    <ExecutionTimeLimit>PT5M</ExecutionTimeLimit>
-    <Hidden>true</Hidden>
-    <Priority>7</Priority>
-  </Settings>
-  <Actions Context="Author"><Exec><Command>powershell.exe</Command><Arguments>$([Security.SecurityElement]::Escape($cuArgs))</Arguments></Exec></Actions>
-</Task>
-"@
+        $cuXml = (Get-Content -LiteralPath (Join-Path $PSScriptRoot 'Install-QwtImproved.death-catchup.xml') -Raw).TrimEnd("`r","`n").Replace('@@ARGUMENTS@@', "$([Security.SecurityElement]::Escape($cuArgs))")
         $cuF = Join-Path $env:TEMP 'qwt-death-catchup.xml'
         [IO.File]::WriteAllText($cuF, $cuXml, [Text.Encoding]::Unicode)
         $global:LASTEXITCODE = $null
@@ -1844,6 +2165,49 @@ function Get-InstalledQwt {
     return $found
 }
 
+function Set-QwtRuntimeAffinity {
+    # THE OLD VERSION'S TEARDOWN RUNS ON CPU 0. Stock xenbus's bucket lock wedges when two users of one bucket
+    # run on two CPUs, and the guest dispatches every user channel on CPU 0; a process of the INSTALLED version
+    # that closes its channel on another CPU while it is being stopped is that second user. Two upgrade freezes
+    # of that kind came in or right after this teardown (5679: in a channel close while the old processes
+    # stopped; 6021: at the new agent's first open, the bucket's lock word already set). The installed version
+    # may predate qrexec-agent's own pin (4.3.29, the German golden's, does), and no released version pins
+    # gui-agent or qubesdb-daemon, so the new installer - the only code that runs while they go - confines them
+    # first. Nothing is stopped or killed here, and nothing by name:
+    # the services by their SCM pid, and their direct children (qrexec-wrapper calls, the watchdog's agent).
+    param([string]$Site)
+    try { [Diagnostics.Process]::EnterDebugMode() } catch { }   # an elevated admin needs SeDebugPrivilege for a SYSTEM service
+    $roots = @()
+    foreach ($svc in 'QrexecAgent', 'QdbDaemon', $script:GuiWatchdogSvc) {
+        $sp = (Get-CimInstance Win32_Service -Filter "Name='$svc'" -ErrorAction SilentlyContinue).ProcessId
+        if ($sp) { $roots += [int]$sp }
+    }
+    $ids = @($roots)
+    if ($roots.Count) {
+        $ids += @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue |
+                  Where-Object { $roots -contains [int]$_.ParentProcessId } | ForEach-Object { [int]$_.ProcessId })
+    }
+    $done = @(); $gone = @(); $failed = @()
+    foreach ($id in ($ids | Select-Object -Unique)) {
+        try {
+            $p = Get-Process -Id $id -ErrorAction Stop
+            $before = [int64]$p.ProcessorAffinity
+            $p.ProcessorAffinity = [IntPtr]1
+            $p.Refresh()
+            $done += ('{0}/{1} 0x{2:x}->0x{3:x}' -f $p.ProcessName, $id, $before, [int64]$p.ProcessorAffinity)
+        } catch {
+            # A child listed above (a qrexec-wrapper call) can end before it is reached. A process that no
+            # longer exists holds no channel, so it is not one left unconfined.
+            $msg = $_.Exception.Message
+            if (Get-Process -Id $id -ErrorAction SilentlyContinue) { $failed += "$id ($msg)" } else { $gone += $id }
+        }
+    }
+    $line = "CPUPIN ($Site): " + $(if ($done.Count) { $done -join ', ' } else { 'no running Qubes service process' })
+    if ($gone.Count) { $line += '; exited before the pin: ' + ($gone -join ', ') }
+    Write-Log $line
+    if ($failed.Count) { Write-Log ("CPUPIN ($Site): could NOT confine " + ($failed -join '; ')) 'WARN' }
+}
+
 function Request-GuiAgentExit {
     # Graceful exit of gui-agent.exe: take the process handles FIRST, then signal Global\QGA_SHUTDOWN
     # (a fatal exit request the agent honours by dropping its framebuffer grants), then WAIT ON THE
@@ -1876,6 +2240,115 @@ function Request-GuiAgentExit {
 }
 
 # ---- QWT-RUNTIME-STOP-BEGIN  (tools/tests/procown-sites-test.ps1 extracts this function by marker)
+function Stop-QwtUpdateTasks {
+    # THE INSTALLED VERSION'S UPDATE TASKS ARE ENDED BEFORE ANY OF ITS RUNTIME IS STOPPED, and again before msiexec. MEASURED
+    # 2026-12-13 (precheck run 3, upgrade from 4.3.29): this block ran only at pre-msiexec, 3 s AFTER QrexecAgent was stopped;
+    # the old boot scan had started meanwhile, reached its proxy step at 20:39:31 and started a relay at 20:39:32 whose
+    # qubes.UpdatesProxy calls failed against the stopped agent (12 "open agent pipe failed" lines) and which then held
+    # 127.0.0.1:8082 through the updater deploy (QWTRELAYBUSY, the qube kept no updater). STEP stage2 was at 20:38:35, 56 s before
+    # that scan's record; Disable-QwtDefender and Set-QwtPrivacyDefaults then took 29 s. So stage 2 calls this first, before them (Jev 0.85), and pre-msiexec calls it again: idempotent - /end on a task with no
+    # instance and /disable on a disabled task both return 0 - and the deploy and the Fail path re-enable what it disabled.
+    param([string]$Site, [switch]$Record)
+    # ---- UPDTASKPRESTOP-BEGIN  (region markers; its offline suite was deleted 2026-11-26 when QubesUpdatesRelay joined the list)
+    # OUR INSTALLER, OUR TASKS - SO WE END THEM OURSELVES. The block above quiesces our SERVICES
+    # before msiexec for exactly this reason ("the Restart Manager will tear it down in bulk"), and
+    # our scheduled tasks were left out of it. MEASURED, campaign 3 cell win11-reinstall 2026-10-22:
+    # the MSI's Restart Manager opened a session at 04:01:35.590 and reported every file-holding
+    # application shut down at 04:01:36.256; \QubesWindowsUpdateScan's powershell died at
+    # 04:01:35.747 inside that window with 0xC000013A STATUS_CONTROL_C_EXIT, the death reporter
+    # correctly called that an unexplained stop, and THE USER WAS TOLD "The Windows Update scan task
+    # failed" about a scan our own install had just stopped. dom0_loud_failures=2 against a max of 0.
+    # A task WE end reports 267014 / 0x41306 instead, which qwt-report-death.ps1 already ignores as
+    # "a stop that was asked for, not a death" - so this needs no change in the reporter, and it is
+    # the declaration the inference would have had to reconstruct.
+    # /disable does NOT stop an instance already running - and a running instance is precisely this
+    # case - so a running pass is waited for (below, since 2026-12-16; until then it was /end-ed
+    # first). /disable keeps a new one from starting while the MSI holds our files. Both are re-enabled by the updater deploy at the end of this stage, and by
+    # the Fail path, so a failed install never leaves updates switched off.
+    # schtasks, not the ScheduledTasks cmdlets: the same reason install-updater-agent.ps1 gives -
+    # the cmdlet set is not present on every guest this runs on, and /change is spelled the same
+    # everywhere. An absent task is not a failure here (a clean install has none yet).
+    $script:UpdTaskPrestop = [ordered]@{}
+    $script:UpdTasksDisabled = @()
+    # QubesUpdatesRelay too: on a template the permanent relay (ADR-updater 12.4 point 3) runs from boot with windows-utils.dll
+    # and qubesdb-client.dll loaded - both MSI-installed - so the Restart Manager would reap it the same way. The updater deploy
+    # registers and starts it again; the Fail path re-enables it with the others.
+    foreach ($t in @('QubesWindowsUpdateScan', 'QubesWindowsUpdateRun', 'QubesWindowsUpdateDownload', 'QubesUpdatesRelay', 'QubesWindowsUpdateHint')) {
+        # ASK WHETHER THE TASK IS THERE, because without that answer the two failures below are the
+        # same failure. Until 2026-11-08 `absent` was written whenever /end and /disable BOTH failed,
+        # and that is two opposite facts in one word: a clean install with no task yet (benign, and
+        # what the comment above promises), or a task that IS there and that we ended nothing of and
+        # disabled nothing of - which is the residual of UPGRADEREAPREPORTEDASDEATH. In that second
+        # case an instance may still be running, msiexec's Restart Manager reaps it moments later
+        # with 0xC000013A (STATUS_CONTROL_C_EXIT, measured 2026-10-22 at 04:01:35.747), that code is
+        # NOT excluded in the death reporter, and the user is told "The Windows Update scan task
+        # failed" about a scan our own installer stopped. It was invisible because the log line for
+        # it read exactly like a clean install.
+        # EXIT CODES ONLY, NEVER schtasks' PROSE. This runs on a German guest, where /query prints
+        # localised field names and a localised Status value, so matching "Running" would match
+        # nothing there and make the loud state unreachable on the one environment that reported
+        # this. rc=0 from /query means the task exists, and that is the whole question.
+        # RESET PER TASK. $ended and $disabled were assigned only inside the try, so a throw left
+        # the PREVIOUS task's values standing and this task was graded on them.
+        # A RUNNING UPDATE PASS IS SETTLED, NOT ENDED. MEASURED 2026-12-16, quick-upgrade of win11r-up to 4.3.50.1841: the
+        # boot scan started at 02:56:06, this call ended it the same second, the task finished with 0x8007050B (not the
+        # 267014 a clean /end gives, which the reporter ignores), and dom0 was told "The Windows Update scan task failed"
+        # (update-scan.death-1) about a scan our own upgrade stopped. Owner: «settle it properly instead of ugly kill».
+        # So, as the death reporter's tasks are quiesced above (2b): /disable first, so no new pass starts, then wait on
+        # the Task Scheduler's NUMERIC state until it is 1 - TASK_STATE_DISABLED, "no instances queued or running" -
+        # for the pass to finish by itself. QubesUpdatesRelay is the exception: on a template it runs from boot and
+        # never finishes, so it is ended as before. A pass not finished in 30 min is ended then, and said as a WARN.
+        $exists = $false; $ended = $false; $disabled = $false
+        $prev = $ErrorActionPreference
+        $ErrorActionPreference = 'Continue'
+        try {
+            $null = & schtasks /query /tn $t 2>&1
+            $exists = ($LASTEXITCODE -eq 0)
+            if ($t -eq 'QubesUpdatesRelay') {
+                $null = & schtasks /end /tn $t 2>&1
+                $ended = ($LASTEXITCODE -eq 0)
+            }
+            $null = & schtasks /change /tn $t /disable 2>&1
+            $disabled = ($LASTEXITCODE -eq 0)
+            if ($exists -and $disabled -and $t -ne 'QubesUpdatesRelay') {
+                $tk = $null
+                try { $sch = New-Object -ComObject Schedule.Service; $sch.Connect(); $tk = $sch.GetFolder('\').GetTask($t) }
+                catch { Write-Log "${Site}: $t - the Task Scheduler could not read its state ($($_.Exception.Message)) - ending it instead" 'WARN' }
+                if ($tk) {
+                    $t0 = Get-Date
+                    if ($tk.State -ne 1) { Write-Log "${Site}: $t has a pass running (task state $($tk.State)) - waiting for it to finish, not ending it" }
+                    while ($tk.State -ne 1 -and ((Get-Date) - $t0).TotalMinutes -lt 30) { Start-Sleep -Milliseconds 500 }
+                    $el = [math]::Round(((Get-Date) - $t0).TotalSeconds, 1)
+                    if ($tk.State -eq 1) {
+                        $ended = $true
+                        if ($el -ge 1) { Write-Log "${Site}: $t's pass finished by itself after ${el}s" }
+                    } else {
+                        Write-Log "${Site}: $t's pass still running after ${el}s (task state $($tk.State)) - ending it" 'WARN'
+                    }
+                }
+                if (-not $ended) {
+                    $null = & schtasks /end /tn $t 2>&1
+                    $ended = ($LASTEXITCODE -eq 0)
+                }
+            }
+        } finally { $ErrorActionPreference = $prev }
+        if ($disabled) { $script:UpdTasksDisabled += $t }
+        $script:UpdTaskPrestop[$t] = if ($ended -and $disabled) { 'ended+disabled' }
+                                     elseif ($disabled)        { 'disabled' }
+                                     elseif ($ended)           { 'ended' }
+                                     elseif ($exists)          { 'present-but-unstopped' }
+                                     else                      { 'absent' }
+        if ($script:UpdTaskPrestop[$t] -eq 'present-but-unstopped') {
+            Write-Log "${Site}: $t EXISTS and neither /end nor /disable succeeded - if an instance is running, the Restart Manager will reap it and dom0 will be told the scan failed" 'WARN'
+        }
+    }
+    $states = (($script:UpdTaskPrestop.GetEnumerator() | ForEach-Object { "$($_.Key)=$($_.Value)" }) -join ' ')
+    # Only the pre-msiexec call records upd_task_prestop: it is the state msiexec runs against, and the harness grades that key.
+    if ($Record) { $script:Result.detail.upd_task_prestop = $states }
+    Write-Log "${Site}: update tasks $states"
+    # ---- UPDTASKPRESTOP-END
+}
+
 function Stop-QwtRuntime {
     # ORDER: the watchdog SERVICE first - through the SCM, waiting for the service's own process (its
     # SCM-reported pid, by handle) - then the graceful agent exit request, then a COUNT of what is left.
@@ -1900,6 +2373,7 @@ function Stop-QwtRuntime {
     # replace and re-grants framebuffers under the device work. Set-QubesServiceRecovery re-arms it at the end
     # of the stage.
     [void](Suspend-QubesServiceRecovery -Name $script:GuiWatchdogSvc)   # GUARD:wdstopdisarm
+    Set-QwtRuntimeAffinity -Site 'before the runtime stop'   # every process of the installed version, before any of it goes
     $wdStop = Stop-ServiceProcess -Name $script:GuiWatchdogSvc -TimeoutSec 20
     if ($wdStop.present) { Write-Log "service $script:GuiWatchdogSvc`: $($wdStop.detail)" }
     else { Write-Log "service $script:GuiWatchdogSvc not installed" }
@@ -2135,7 +2609,8 @@ function Uninstall-ExistingQwt {
 # beside the install log on C: - never in the payload directory, which may be a CD or an ISO.
 $script:StageFlagFile = 'C:\qwt-improved-stage1.json'
 $script:CarriedFlags  = @('NoIddDriver','NoPvNetwork','NoPvDisk','NoMoveUsers',
-                          'AcceptPvDiskUpgrade','NoAppTweaks','NoUpdaterAgent','RebootAtEnd')
+                          'AcceptPvDiskUpgrade','NoAppTweaks','NoUpdaterAgent','RebootAtEnd','DisableDefender',
+                          'KeepTelemetry','StartMenuWeb','DisableStartMenu','KeepInputPanel','ClearPrivacyChoices')
 
 function Get-StageFlagRecord {
     # The flag file as a hashtable, or an empty one. Shared by the switch carry and the -Auto run
@@ -2242,6 +2717,7 @@ function Invoke-Stage1 {
     param([Parameter(Mandatory)][string]$Root)
 
     $script:Result.stage = 'stage1-prepare'
+    New-QrexecHelloBootKey -Site 'stage 1 entry'
 
     $self = Join-Path $Root 'Install-QwtImproved.ps1'
     if ($Auto) {
@@ -2269,15 +2745,9 @@ function Invoke-Stage1 {
         # Armed now, the same premature reboot simply re-runs the script, which re-DETECTS its stage
         # and converges. The switches are carried on the task command line (explicit args win over the
         # stage-flag record in stage 2). Stage 2 retires the task when it reaches a terminal state.
-        $extra = @()
-        if ($NoIddDriver)      { $extra += '-NoIddDriver' }
-        if ($NoPvNetwork)      { $extra += '-NoPvNetwork' }
-        if ($NoPvDisk)         { $extra += '-NoPvDisk' }
-        if ($NoMoveUsers)      { $extra += '-NoMoveUsers' }
-        if ($AcceptPvDiskUpgrade) { $extra += '-AcceptPvDiskUpgrade' }
-        if ($NoAppTweaks)      { $extra += '-NoAppTweaks' }
-        if ($NoUpdaterAgent)   { $extra += '-NoUpdaterAgent' }
-        if ($RebootAtEnd)      { $extra += '-RebootAtEnd' }
+        # The carried switches ARE the list (one source: the uninstall-first resume below forwarded a hand-kept copy that
+        # had fallen behind it, without -DisableDefender).
+        $extra = @($script:CarriedFlags | Where-Object { (Get-Variable -Name $_ -Scope Script).Value } | ForEach-Object { "-$_" })
         $extra += '-Auto'
         Set-BootResume -ScriptPath $self -ExtraArgs $extra
     }
@@ -2294,11 +2764,13 @@ function Invoke-Stage1 {
     # Root  : makes the self-signed publisher chain valid.
     # TrustedPublisher : stops the "install this device software?" trust prompt, which
     #                    nobody is there to click during an unattended msiexec /qn.
+    Write-QwtStep 'certs'
     [void](Import-PayloadCerts -Root $Root -Why 'stage 1')
 
     Set-GuiAgentRegistryDefaults
 
     # --- testsigning ----------------------------------------------------------------
+    Write-QwtStep 'testsigning'
     & bcdedit.exe /set testsigning on | Out-Null
     if ($LASTEXITCODE -ne 0) { Fail 'bcdedit /set testsigning on failed (Secure Boot enabled?)' }
     Write-Log 'testsigning enabled for the NEXT boot'
@@ -2344,6 +2816,7 @@ function Invoke-Stage1 {
     # Armed here with the password in hand (never carried across the reboot on the task command
     # line); stage 2 verifies it, and arms it itself when it is the first stage to run - see
     # Invoke-AutologonArming.
+    Write-QwtStep 'autologon'
     [void](Invoke-AutologonArming -Root $Root)
     # Nothing is installed yet, so a password that was given and refused stops here, loudly, rather
     # than rebooting into a sign-in screen and a stage 2 that no longer has the password.
@@ -2357,6 +2830,7 @@ function Invoke-Stage1 {
     # command line (belt and braces, and those win because they arrive as explicit arguments);
     # the manual path has nothing else, and used to silently lose them.
     Save-StageFlags
+    Write-QwtStep 'stage1-done'
 
     if ($Auto) {
         # The resume task was armed as the first act of this stage.
@@ -2472,7 +2946,7 @@ function Invoke-AutologonArming {
             Write-Log "arming autologon for '$alUser' (password from: $alSource)"
             try {
                 $alOut = & $setal -User $alUser -Password $alPass 2>&1
-                foreach ($l in @($alOut | Select-Object -Last 6)) { Write-Log "  $l" }
+                foreach ($l in @($alOut | Select-Object -Last 8)) { Write-Log "  $l" }
                 $tr = @($alOut) | Where-Object { $_ -match '=== RESULT === armed=(\d)' } | Select-Object -Last 1
                 if ($tr -match 'armed=1') {
                     $armed = $true
@@ -2480,9 +2954,10 @@ function Invoke-AutologonArming {
                     Write-Log 'autologon armed and verified - this qube can come back on its own'
                 } else {
                     $reason = if ($tr -match 'reason=([a-z-]+)') { $Matches[1] } else { 'unknown' }
+                    $code = if ($tr -match 'win32=(\d+)') { ", win32 $($Matches[1])" } else { '' }
                     $script:Result.detail.autologon = "not-armed:$reason"
-                    Write-Log "autologon NOT armed ($reason). If this account has a password, arrange" 'WARN'
-                    Write-Log '  autologon yourself (guest\set-autologon.ps1 -Password ...) or the qube will' 'WARN'
+                    Write-Log "autologon NOT armed ($reason$code; the FAIL and cause lines above say why). Arm it with" 'WARN'
+                    Write-Log '  guest\set-autologon.ps1 -Password ... (the Windows password, not a PIN), or the qube will' 'WARN'
                     Write-Log '  come back at a sign-in screen that dom0 does not display in seamless mode.' 'WARN'
                 }
             } catch {
@@ -2505,7 +2980,7 @@ function Invoke-AutologonArming {
     return $armed
 }
 
-# ---- POWEROFF-BEGIN  (tools/tests/svc-serial-start-test.ps1 extracts this function by marker)
+# ---- POWEROFF-BEGIN
 function Emit-ResultThenPowerOff {
     param([int]$ExitCode)
     $json = $script:Result | ConvertTo-Json -Depth 6 -Compress
@@ -2513,10 +2988,10 @@ function Emit-ResultThenPowerOff {
     Write-Host $json
     try { Add-Content -LiteralPath $script:LogFile -Value "=== RESULT === $json" -Encoding UTF8 } catch { }
     Write-MirrorLine "=== RESULT === $json"
-    # This helper is reached ONLY on the -Auto (unattended) path - every caller is inside
-    # `if ($Auto)`. Nobody is watching a countdown, so a 15 s dialog was pure dead wait between
-    # stages. The RESULT is already flushed to the log above, so go down near-immediately; a 2 s
-    # margin just lets this process exit cleanly before the machine does.
+    # Callers: every -Auto stage transition, and the end of a run started by hand that left the guest
+    # with no display path (RESTART-TO-FINISH-NOTIFY). Nobody is watching a countdown on either, so a
+    # 15 s dialog would be pure dead wait. The RESULT is already flushed to the log above, so go down
+    # near-immediately; a 2 s margin just lets this process exit cleanly before the machine does.
     #
     # POWER OFF, NOT REBOOT - and this is load-bearing for DETERMINISM, not a style choice.
     # A Qubes HVM is configured `on_reboot=destroy` / `on_poweroff=destroy` (core-admin's
@@ -2543,10 +3018,13 @@ function Emit-ResultThenPowerOff {
     # install.cmd gone. A failed request is a FAILURE the caller must see. Stderr is captured (a
     # native stderr line is a terminating error under ErrorActionPreference=Stop) and the exit
     # code is cleared first so a stale one is never judged (see Set-BootResume).
-    # /f (force): close applications without warning. This is an unattended install in session 0
+    # /f (force): close applications without warning. On -Auto this is an unattended install in session 0
     # on a freshly-imaged guest - there is no user work to lose and nothing that legitimately needs
     # to veto the transition, but a stuck app or a "you have unsaved work" prompt CAN block a
     # /s without /f indefinitely, which would strand the install exactly as a refused shutdown does.
+    # On a run started by hand the guest has no display path by then, so such a prompt could not be
+    # answered at all; work left unsaved in an open app is lost, as nothing can reach it before the
+    # next start either.
     # NO FLUSH-AND-SETTLE HERE, AND THAT IS DELIBERATE (reverted 2026-09-10).
     # A flush + disk-settle wait used to sit at this point, added 2026-09-09 for a measured
     # "shutting down with writes in flight produces an unclean shutdown" (idle clean 3/3, loaded
@@ -2576,7 +3054,7 @@ function Emit-ResultThenPowerOff {
         $script:Result.detail.shutdown_rc = $LASTEXITCODE
         # THIS GUEST STAYS UP, so the hold on QrexecAgent ends here (docs/ADR-boot.md 2): the skip before this power-off left it
         # stopped on the promise of a next boot that is not coming. Started and observed before the second trailer, so it is in it.
-        [void](Start-HeldQrexecAgent -Site 'power-off-refused')   # GUARD:poweroffrefused
+        [void](Start-HeldQrexecAgent -Site 'power-off-refused')
         # Second RESULT trailer on purpose: a consumer reading the LAST trailer sees the failure.
         Emit-Result 1
     }
@@ -3011,11 +3489,70 @@ $script:MsiFeatureTable = @(
     @{ Feature = 'MoveUsers';        OptOut = 'NoMoveUsers' }
 )
 
+# APP EXECUTION ALIASES THAT MoveUsers TURNED INTO DIRECTORIES - repaired by guest/repair-aliases.ps1 (its header has the
+# defect and the measurement), from the payload, on every install and upgrade. The same script is what
+# `qwt-ng repair-aliases <qube>` runs once in an AppVM made before its template was upgraded. Its lines are logged as
+# data; its exit code (0 all rewritten, 1 not) sets the level.
+function Repair-QwtAppExecAliases {
+    param([Parameter(Mandatory)][string]$Root)
+    $s = Join-Path $Root 'repair-aliases.ps1'
+    if (-not (Test-Path -LiteralPath $s)) { Write-Log 'app execution aliases: repair-aliases.ps1 is not in the payload - not repaired' 'WARN'; return }
+    $out = @(); $global:LASTEXITCODE = $null
+    try { $out = @(& powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $s 2>&1); $rc = $LASTEXITCODE } catch { $rc = $null; $out = @("$($_.Exception.Message)") }
+    $level = 'WARN'; if ($rc -eq 0) { $level = 'INFO' }
+    foreach ($l in $out) { Write-Log "app execution aliases: $l" $level }
+    if ($rc -ne 0) { Write-Log "app execution aliases: repair-aliases.ps1 exit code '$rc'" 'WARN' }
+}
+
+# WINGET FOR SYSTEM. Owner 2026-12-16, of `qvm-run -u SYSTEM <vm> 'for /d %i in (...WindowsApps\...) do "%i\winget.exe" ...'`:
+# «thats fucking ugly as fuck. fix the path instead». `winget` is an app execution alias, a file in each user's
+# %LOCALAPPDATA%\Microsoft\WindowsApps; SYSTEM has none, so dom0's `qvm-run -u SYSTEM` (admin rights, which
+# `--scope machine` needs on winget 1.9) could reach winget only by the versioned package folder. So a winget.cmd in
+# its own folder goes on the machine Path: an account with the alias runs the alias, SYSTEM runs App Installer's
+# winget.exe from its newest x64 folder - the same image path ADR-updater 18 point 7's relay identifies winget by.
+# Services read the machine Path at boot, so `qvm-run -u SYSTEM <vm> 'winget ...'` works from the next start.
+# On a TemplateVM the relay serves this SYSTEM winget by ADR-updater 18 point 7's LocalSystem clause: SYSTEM has no
+# App Installer registration, so its winget carries no package identity.
+$script:WingetShimDir = 'C:\Program Files\Qubes Tools\path'
+function Install-QwtSystemWinget {
+    $shim = @(
+        '@echo off',
+        'rem Qubes Windows Tools: winget for every account, SYSTEM included (dom0: qvm-run -u SYSTEM <vm> "winget ...").',
+        'if exist "%LOCALAPPDATA%\Microsoft\WindowsApps\winget.exe" (',
+        '  "%LOCALAPPDATA%\Microsoft\WindowsApps\winget.exe" %*',
+        '  exit /b',
+        ')',
+        'set "QWT_WINGET="',
+        'for /f "delims=" %%i in (''dir /b /ad /o:d "%ProgramFiles%\WindowsApps\Microsoft.DesktopAppInstaller_*_x64__8wekyb3d8bbwe" 2^>nul'') do if exist "%ProgramFiles%\WindowsApps\%%i\winget.exe" set "QWT_WINGET=%ProgramFiles%\WindowsApps\%%i\winget.exe"',
+        'if not defined QWT_WINGET (',
+        '  echo winget: App Installer ^(Microsoft.DesktopAppInstaller^) is not installed in this Windows 1>&2',
+        '  exit /b 9009',
+        ')',
+        '"%QWT_WINGET%" %*'
+    ) -join "`r`n"
+    try {
+        New-Item -ItemType Directory -Force -Path $script:WingetShimDir | Out-Null
+        [IO.File]::WriteAllText((Join-Path $script:WingetShimDir 'winget.cmd'), $shim + "`r`n", [Text.Encoding]::ASCII)
+        $k = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey('SYSTEM\CurrentControlSet\Control\Session Manager\Environment', $true)
+        try {
+            $cur = [string]$k.GetValue('Path', '', [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+            $parts = @($cur -split ';' | Where-Object { $_ -ne '' })
+            if ($parts | Where-Object { $_.TrimEnd('\') -ieq $script:WingetShimDir }) {
+                Write-Log "winget for SYSTEM: $script:WingetShimDir\winget.cmd written; the folder is already on the machine Path"
+            } else {
+                $k.SetValue('Path', (($parts + $script:WingetShimDir) -join ';'), [Microsoft.Win32.RegistryValueKind]::ExpandString)
+                Write-Log "winget for SYSTEM: $script:WingetShimDir\winget.cmd written and the folder added to the machine Path (services see it from the next boot)"
+            }
+        } finally { $k.Close() }
+    } catch { Write-Log "winget for SYSTEM: not set up ($($_.Exception.Message)) - dom0's qvm-run -u SYSTEM must name winget.exe by its package folder" 'WARN' }
+}
+
 # ------------------------------------------------------------------------------- stage 2
 function Invoke-Stage2 {
     param([Parameter(Mandatory)][string]$Root)
 
     $script:Result.stage = 'stage2-install'
+    New-QrexecHelloBootKey -Site 'stage 2 entry'
 
     # READ THE EXPERIMENT KNOB BEFORE msiexec, not at its use site. msiexec rewrites the root key
     # as it upgrades - the same reason the log mirror resolves its path once and caches it - so a
@@ -3033,6 +3570,7 @@ function Invoke-Stage2 {
     # A MANUAL run (no -Auto) is the user overriding the automatic cycle, so a task some earlier
     # -Auto cycle left behind is cleared here as before.
     if (-not $Auto) { Clear-BootResume }
+    Write-QwtStep 'settle'
 
     # READINESS BEFORE THE FIRST INSTALLER RUNS, not only before msiexec /i. The resume task fires
     # 30 s after boot (Set-BootResume); vc_redist.x64.exe (a Burn bundle driving MSIs) and the
@@ -3061,7 +3599,113 @@ function Invoke-Stage2 {
     # that arrives with testsigning already on, stage 2 is the ONLY stage that runs, so this is
     # the single point at which the driver publishers become trusted before msiexec installs
     # them. That is the path the 2026-08-29 hang was found on.
+    Write-QwtStep 'certs'
     [void](Import-PayloadCerts -Root $Root -Why 'stage 2, before msiexec')
+
+    # KEYBOARD LAYOUTS AND APP TWEAKS RUN HERE, before the GUI agent stops (owner 2026-12-15: «keeps more steps
+    # visible»). Neither needs the MSI's files or the device work: the layouts go into System32 and HKLM, the tweaks are
+    # policies (disable-hw-accel.ps1 reads nothing of the Tools; its hive guard waits up to 120 s for an autologon in
+    # flight); on an upgrade the agent stops right below (in-place branch), so the setup window shows these finishing.
+    # The session lock does NOT move: disable-session-lock.ps1 reads SeamlessMode under the Qubes Tools key, which a
+    # fresh install has only after the MSI - before it the script would take the qube for fullscreen and leave UAC on
+    # the secure desktop the agent cannot show.
+    # --- generated keyboard layouts ------------------------------------------------------
+    # Owner 2026-12-14: «you need to map them all». The 131 XKB variants with no Windows layout within 8 letter keys have
+    # one generated (tools/kbdmap/gen-kbdlayout-dll.py; each built and checked key by key against XKB on CI): the DLLs and
+    # their layouts.tsv sit in kbdlayouts\ beside this script. Each DLL goes into System32 and its KLID under
+    # Control\Keyboard Layouts (Layout File, Layout Text, Layout Id) - the gui-agent's map names these KLIDs (class G) and
+    # loads one when dom0 switches to that variant. A DLL already there with the same bytes is left alone; one that cannot
+    # be overwritten (a session has the layout loaded) is renamed aside - NTFS renames a mapped image - and the new one
+    # copied in; the aside copy goes at the next install. A Layout Id that a layout other than ours already uses is
+    # refused before anything is written: two layouts on one id would load the wrong one. Any failure fails the install.
+    Write-QwtStep 'kbdlayouts'
+    $kbdDir = Join-Path $Root 'kbdlayouts'
+    $kbdTsv = Join-Path $kbdDir 'layouts.tsv'
+    if (-not (Test-Path -LiteralPath $kbdTsv)) { Fail "the generated keyboard layouts are not in the payload ($kbdTsv). Not continuing." }
+    $kbdRows = @(Get-Content -LiteralPath $kbdTsv -Encoding UTF8 | Where-Object { $_ -and -not $_.StartsWith('#') } |
+        ForEach-Object { $f = $_ -split "`t"; [pscustomobject]@{ Klid = $f[2]; LayoutId = $f[3]; File = $f[4]; Text = $f[5] } })
+    $kbdRoot = 'HKLM:\SYSTEM\CurrentControlSet\Control\Keyboard Layouts'
+    $kbdOurs = @{}; foreach ($r in $kbdRows) { $kbdOurs[$r.Klid.ToUpperInvariant()] = $r.LayoutId.ToLowerInvariant() }
+    foreach ($key in Get-ChildItem -LiteralPath $kbdRoot) {
+        $id = [string](Get-ItemProperty -LiteralPath $key.PSPath -Name 'Layout Id' -ErrorAction SilentlyContinue).'Layout Id'
+        if ($id -and -not $kbdOurs.ContainsKey($key.PSChildName.ToUpperInvariant()) -and $kbdOurs.Values -contains $id.ToLowerInvariant()) {
+            Fail "keyboard layout $($key.PSChildName) already uses Layout Id $id, which a generated layout needs. Not continuing."
+        }
+    }
+    $sys32 = [Environment]::GetFolderPath('System')
+    Get-ChildItem -LiteralPath $sys32 -Filter 'kbdq*.dll.old-*' -ErrorAction SilentlyContinue | ForEach-Object {
+        try { Remove-Item -LiteralPath $_.FullName -Force -ErrorAction Stop } catch { Write-Log "keyboard layouts: $($_.Exception.Message) - an aside copy still in use stays until the next install" }
+    }
+    $kbdCopied = 0
+    foreach ($r in $kbdRows) {
+        $src = Join-Path $kbdDir $r.File; $dst = Join-Path $sys32 $r.File
+        if (-not (Test-Path -LiteralPath $src)) { Fail "keyboard layout $($r.File) is in layouts.tsv but not in the payload. Not continuing." }
+        if (-not ((Test-Path -LiteralPath $dst) -and (Get-FileHash -LiteralPath $dst).Hash -eq (Get-FileHash -LiteralPath $src).Hash)) {
+            try { Copy-Item -LiteralPath $src -Destination $dst -Force -ErrorAction Stop }
+            catch {
+                $aside = $dst + '.old-' + [DateTime]::UtcNow.ToString('yyyyMMddHHmmss', [Globalization.CultureInfo]::InvariantCulture)
+                try { Move-Item -LiteralPath $dst -Destination $aside -ErrorAction Stop; Copy-Item -LiteralPath $src -Destination $dst -Force -ErrorAction Stop }
+                catch { Fail "keyboard layout $($r.File): could not replace $dst ($($_.Exception.Message)). Not continuing." }
+            }
+            $kbdCopied++
+        }
+        $k = Join-Path $kbdRoot $r.Klid
+        try {
+            New-Item -Path $k -Force -ErrorAction Stop | Out-Null
+            Set-ItemProperty -LiteralPath $k -Name 'Layout File' -Value $r.File -ErrorAction Stop
+            Set-ItemProperty -LiteralPath $k -Name 'Layout Text' -Value $r.Text -ErrorAction Stop
+            Set-ItemProperty -LiteralPath $k -Name 'Layout Id' -Value $r.LayoutId -ErrorAction Stop
+        } catch { Fail "keyboard layout $($r.Klid): could not register it ($($_.Exception.Message)). Not continuing." }
+    }
+    Write-Log "generated keyboard layouts: $($kbdRows.Count) registered, $kbdCopied DLLs copied into $sys32"
+    $script:Result.detail.kbdlayouts = "$($kbdRows.Count) registered, $kbdCopied copied"
+
+    # --- app hardware-acceleration pre-tweak (default ON, /noapptweaks skips) -----------
+    # Before the QWT install proper (see above): the policies are
+    # order-independent (they apply to software installed later), and a failure here must
+    # never fail the QWT install - it is an optimization, not a dependency.
+    Write-QwtStep 'tweaks'
+    if ($NoAppTweaks) {
+        Write-Log 'app HW-accel pre-tweak SKIPPED (/noapptweaks)'
+        $script:Result.detail.app_hwaccel = 'skipped'
+    } else {
+        $tweak = Join-Path $Root 'disable-hw-accel.ps1'
+        if (Test-Path -LiteralPath $tweak) {
+            Write-Log 'applying app HW-accel pre-tweak (disable-hw-accel.ps1; /noapptweaks to skip)'
+            try {
+                $tw = & $tweak 2>&1
+                foreach ($l in @($tw | Select-Object -Last 3)) { Write-Log "  $l" }
+                $trailer = @($tw) | Where-Object { $_ -match '=== RESULT === changed=(\d+) failed=(\d+)' } | Select-Object -Last 1
+                if ($trailer -match 'changed=(\d+) failed=(\d+)') {
+                    $script:Result.detail.app_hwaccel = "changed=$($Matches[1]) failed=$($Matches[2])"
+                    if ([int]$Matches[2] -gt 0) {
+                        # THE HIVE GUARD SPEAKS THROUGH THIS TRAILER (audit #2, fixed in b473ba4): failed>0 now also
+                        # means "the autologon user's hive never appeared / the account did not resolve / a hive was
+                        # left locked" - i.e. the FIRST LOGON WAS STILL IN FLIGHT or a profile is damaged, which is
+                        # exactly the temp-profile / no-shell outcome. That is an ERROR-CLASS flag the final ok=
+                        # write consults, not a WARN. A plain HKLM policy-write failure (Set-Reg) is still the WARN
+                        # it was; the two are told apart by the script's own FAIL/SKIP lines, not by the count.
+                        $guardLines = @($tw | Where-Object { "$_" -match '^(FAIL|SKIP)\s' -and "$_" -match 'loaded hive|resolve to a SID|PROFILE LEFT LOCKED|NOT loaded' })
+                        if ($guardLines.Count -gt 0) {
+                            foreach ($gl in $guardLines) { Write-Log "  app HW-accel: $gl" 'ERROR' }
+                            $script:Result.detail.app_hwaccel_failed = $true
+                        } else {
+                            Write-Log "app HW-accel pre-tweak: $($Matches[2]) writes failed (non-fatal)" 'WARN'
+                        }
+                    }
+                } else {
+                    $script:Result.detail.app_hwaccel = 'ran, no result trailer'
+                }
+            } catch {
+                Write-Log "app HW-accel pre-tweak failed: $($_.Exception.Message) (non-fatal)" 'WARN'
+                $script:Result.detail.app_hwaccel = "error: $($_.Exception.Message)"
+            }
+        } else {
+            Write-Log 'disable-hw-accel.ps1 not in payload - pre-tweak unavailable' 'WARN'
+            $script:Result.detail.app_hwaccel = 'not in payload'
+        }
+    }
+
 
     # --- remove any previously installed QWT ----------------------------------------
     # Rationale in the file header. Without this the MSI reports success while silently
@@ -3095,6 +3739,7 @@ function Invoke-Stage2 {
         $script:Result.detail.existing_qwt = @($existing | ForEach-Object {
             '{0} {1} {2}' -f $_.DisplayName, $_.Version, $_.ProductCode })
         if ($existing.Count -eq 0) {
+            $script:CleanQwtInstall = $true
             Write-Log 'no previously installed Qubes Windows Tools found - clean install path'
         } else {
             foreach ($e in $existing) {
@@ -3255,6 +3900,7 @@ function Invoke-Stage2 {
             # msiexec /x re-touches the PV drivers too, so a monitor survivor here restarts the guest
             # mid-uninstall exactly as it would mid-install. Fatal, same as before the install msiexec.
             Disable-XenbusMonitor -Why 'before msiexec /x' -FatalIfSurvives | Out-Null
+            Write-QwtStep 'uninstall'
             $needReboot = Uninstall-ExistingQwt -Products $existing
             # Only products we actually tried to remove count here: a non-MSI Uninstall key
             # is logged and skipped above, and must not turn into a hard failure.
@@ -3323,15 +3969,7 @@ function Invoke-Stage2 {
                 }
                 $self = Join-Path $Root 'Install-QwtImproved.ps1'
                 if ($Auto) {
-                    $extra = @()
-                    if ($NoIddDriver)      { $extra += '-NoIddDriver' }
-                    if ($NoPvNetwork)      { $extra += '-NoPvNetwork' }
-                    if ($NoPvDisk)         { $extra += '-NoPvDisk' }
-                    if ($NoMoveUsers)      { $extra += '-NoMoveUsers' }
-                    if ($AcceptPvDiskUpgrade) { $extra += '-AcceptPvDiskUpgrade' }
-                    if ($NoAppTweaks)      { $extra += '-NoAppTweaks' }
-                    if ($NoUpdaterAgent)   { $extra += '-NoUpdaterAgent' }
-                    if ($RebootAtEnd)      { $extra += '-RebootAtEnd' }
+                    $extra = @($script:CarriedFlags | Where-Object { (Get-Variable -Name $_ -Scope Script).Value } | ForEach-Object { "-$_" })
                     $extra += '-Auto'
                     $extra += '-ResumeAfterUninstall'
                     Set-BootResume -ScriptPath $self -ExtraArgs $extra
@@ -3435,7 +4073,7 @@ function Invoke-Stage2 {
     # QWTNG_SERIALSTART=1: Windows Installer registers QWT's services and does NOT start them - this installer
     # starts them one at a time right after msiexec (Start-QwtServicesSerially, docs/ADR-boot.md 1). Passed on
     # EVERY msiexec /i of this stage (the ADDLOCAL-only retry below builds its own argument list from it).
-    $serialProp = "$script:MsiSerialStartProperty=1"   # GUARD:msinostart
+    $serialProp = "$script:MsiSerialStartProperty=1"
     $msiArgs = @('/i', "`"$msi`"", '/qn', '/norestart', "ADDLOCAL=$addlocal", $serialProp)
     if ($script:SameVersionReinstall) { $msiArgs += 'REINSTALL=ALL' }
     # '/l*v!' - the '!' flushes every line to disk rather than buffering it. This is the install
@@ -3567,10 +4205,19 @@ function Invoke-Stage2 {
     # Restart Manager.
     # CORRECTED 2026-10-07: this comment used to say "a clean stop exits 0, so the recovery actions armed
     # after the MSI do not fire" - wrong twice. On a reinstall or an upgrade the recovery actions are armed
-    # by the PREVIOUS install, i.e. right now; and a requested stop did NOT exit 0 for QdbDaemon, whose
-    # worker returns an error on its stop path, so the SCM restarted it ~5 s later, behind this very step
-    # (measured on WIN10-reinstall, 2026-10-06; the MSI was innocent). Recovery is therefore DISARMED
-    # before each stop below and re-armed by Set-QubesServiceRecovery at the end of the stage.
+    # by the PREVIOUS install, i.e. right now; and the SCM restarted QdbDaemon ~5 s after this very step
+    # stopped it (measured on WIN10-reinstall, 2026-10-06; the MSI was innocent).
+    # CORRECTED AGAIN 2026-11-28, the CAUSE, from the source: a requested stop DOES report exit 0. The daemon's
+    # stop branch (qubes-core-qubesdb v4.3.1 daemon/db-daemon.c mainloop, "service stopped, exiting") returns
+    # success, its worker NO_ERROR, and SvcMain (windows-utils service.c) reports SERVICE_STOPPED with
+    # dwWin32ExitCode 0. What the SCM acted on was the PROCESS DYING inside its own stop, before SERVICE_STOPPED:
+    # the daemon's per-client threads are never joined, and one that woke after QpsDestroy freed the pipe server
+    # faulted in it (c0000005, measured 2026-10-26; fixed in windows-utils by QPSDESTROYED, pipe-server.c). A
+    # death before SERVICE_STOPPED is a crash to the SCM, so armed recovery restarts the service (restart/5000 -
+    # the ~5 s); disarmed, the same death is event 7034 and nothing restarts it - win11r-thold 2026-11-24, the
+    # 4.3.35 daemon this upgrade replaced, the one such death in 509 upgrade runs. A daemon whose windows-utils
+    # predates QPSDESTROYED can still die here. Recovery is therefore DISARMED before each stop below, and
+    # re-armed by Set-QubesServiceRecovery at the end of the stage.
     # A wait that runs out is an ERROR-CLASS detail (vchan_prestop), graded by the harness - never a
     # quiet fall-back to the bulk teardown.
     $prestop = [ordered]@{}
@@ -3578,7 +4225,8 @@ function Invoke-Stage2 {
         $s = Get-Service -Name $svc -ErrorAction SilentlyContinue
         if (-not $s) { $prestop[$svc] = 'absent'; continue }
         if ($s.Status -eq 'Stopped') { $prestop[$svc] = 'already-stopped'; continue }
-        [void](Suspend-QubesServiceRecovery -Name $svc)   # GUARD:prestopdisarm - the relauncher first (R1)
+        [void](Suspend-QubesServiceRecovery -Name $svc)   # the relauncher first (R1)
+        Set-QwtRuntimeAffinity -Site "pre-msiexec, before $svc stops"   # a service the SCM restarted since starts unpinned
         $svcPid = (Get-CimInstance Win32_Service -Filter "Name='$svc'" -ErrorAction SilentlyContinue).ProcessId
         try { Stop-Service -Name $svc -Force -ErrorAction Stop } catch { Write-Log "Stop-Service $svc threw: $($_.Exception.Message)" 'WARN' }
         $t0 = Get-Date; $done = $false
@@ -3599,69 +4247,8 @@ function Invoke-Stage2 {
         }
     }
     $script:Result.detail.vchan_prestop = (($prestop.GetEnumerator() | ForEach-Object { "$($_.Key)=$($_.Value)" }) -join ' ')
-    # ---- UPDTASKPRESTOP-BEGIN  (tools/tests/upd-task-prestop-test.ps1 extracts this region by marker)
-    # OUR INSTALLER, OUR TASKS - SO WE END THEM OURSELVES. The block above quiesces our SERVICES
-    # before msiexec for exactly this reason ("the Restart Manager will tear it down in bulk"), and
-    # our scheduled tasks were left out of it. MEASURED, campaign 3 cell win11-reinstall 2026-10-22:
-    # the MSI's Restart Manager opened a session at 04:01:35.590 and reported every file-holding
-    # application shut down at 04:01:36.256; \QubesWindowsUpdateScan's powershell died at
-    # 04:01:35.747 inside that window with 0xC000013A STATUS_CONTROL_C_EXIT, the death reporter
-    # correctly called that an unexplained stop, and THE USER WAS TOLD "The Windows Update scan task
-    # failed" about a scan our own install had just stopped. dom0_loud_failures=2 against a max of 0.
-    # A task WE end reports 267014 / 0x41306 instead, which qwt-report-death.ps1 already ignores as
-    # "a stop that was asked for, not a death" - so this needs no change in the reporter, and it is
-    # the declaration the inference would have had to reconstruct.
-    # /end BEFORE /disable, because /disable does NOT stop an instance already running - and a
-    # running instance is precisely this case. /disable then keeps one from starting while the MSI
-    # holds our files. Both are re-enabled by the updater deploy at the end of this stage, and by
-    # the Fail path, so a failed install never leaves updates switched off.
-    # schtasks, not the ScheduledTasks cmdlets: the same reason install-updater-agent.ps1 gives -
-    # the cmdlet set is not present on every guest this runs on, and /change is spelled the same
-    # everywhere. An absent task is not a failure here (a clean install has none yet).
-    $script:UpdTaskPrestop = [ordered]@{}
-    $script:UpdTasksDisabled = @()
-    foreach ($t in @('QubesWindowsUpdateScan', 'QubesWindowsUpdateRun', 'QubesWindowsUpdateDownload')) {
-        # ASK WHETHER THE TASK IS THERE, because without that answer the two failures below are the
-        # same failure. Until 2026-11-08 `absent` was written whenever /end and /disable BOTH failed,
-        # and that is two opposite facts in one word: a clean install with no task yet (benign, and
-        # what the comment above promises), or a task that IS there and that we ended nothing of and
-        # disabled nothing of - which is the residual of UPGRADEREAPREPORTEDASDEATH. In that second
-        # case an instance may still be running, msiexec's Restart Manager reaps it moments later
-        # with 0xC000013A (STATUS_CONTROL_C_EXIT, measured 2026-10-22 at 04:01:35.747), that code is
-        # NOT excluded in the death reporter, and the user is told "The Windows Update scan task
-        # failed" about a scan our own installer stopped. It was invisible because the log line for
-        # it read exactly like a clean install.
-        # EXIT CODES ONLY, NEVER schtasks' PROSE. This runs on a German guest, where /query prints
-        # localised field names and a localised Status value, so matching "Running" would match
-        # nothing there and make the loud state unreachable on the one environment that reported
-        # this. rc=0 from /query means the task exists, and that is the whole question.
-        # RESET PER TASK. $ended and $disabled were assigned only inside the try, so a throw left
-        # the PREVIOUS task's values standing and this task was graded on them.
-        $exists = $false; $ended = $false; $disabled = $false
-        $prev = $ErrorActionPreference
-        $ErrorActionPreference = 'Continue'
-        try {
-            $null = & schtasks /query /tn $t 2>&1
-            $exists = ($LASTEXITCODE -eq 0)
-            $null = & schtasks /end /tn $t 2>&1
-            $ended = ($LASTEXITCODE -eq 0)
-            $null = & schtasks /change /tn $t /disable 2>&1
-            $disabled = ($LASTEXITCODE -eq 0)
-        } finally { $ErrorActionPreference = $prev }
-        if ($disabled) { $script:UpdTasksDisabled += $t }
-        $script:UpdTaskPrestop[$t] = if ($ended -and $disabled) { 'ended+disabled' }
-                                     elseif ($disabled)        { 'disabled' }
-                                     elseif ($ended)           { 'ended' }
-                                     elseif ($exists)          { 'present-but-unstopped' }
-                                     else                      { 'absent' }
-        if ($script:UpdTaskPrestop[$t] -eq 'present-but-unstopped') {
-            Write-Log "pre-msiexec: $t EXISTS and neither /end nor /disable succeeded - if an instance is running, the Restart Manager will reap it and dom0 will be told the scan failed" 'WARN'
-        }
-    }
-    $script:Result.detail.upd_task_prestop = (($script:UpdTaskPrestop.GetEnumerator() |
-        ForEach-Object { "$($_.Key)=$($_.Value)" }) -join ' ')
-    Write-Log "pre-msiexec: update tasks $($script:Result.detail.upd_task_prestop)"
-    # ---- UPDTASKPRESTOP-END
+    Stop-QwtUpdateTasks -Site 'pre-msiexec' -Record
+    Write-QwtStep 'msi'
     $msiTries = 0
     while ($true) {
         $msiTries++
@@ -3685,7 +4272,7 @@ function Invoke-Stage2 {
     Write-Log "QWT_INSTALL_OK rc=$($p.ExitCode)"
     $script:Result.detail.msiexec_rc = $p.ExitCode
     $script:Result.detail.addlocal = $addlocal
-    # ---- POST-MSI-ORDER-BEGIN  (tools/tests/svc-serial-start-test.ps1 extracts this block by marker)
+    # ---- POST-MSI-ORDER-BEGIN
     # THE ORDER HERE IS THE PRODUCT (docs/ADR-boot.md 1 and 2): after msiexec, FIRST the xenbus_monitor safety stop
     # (the one thing that may not wait - a monitor the MSI re-registered answers a parked reboot request and
     # restarts the guest mid-stage), THEN QdbDaemon started and observed running and READY (the device work
@@ -3712,7 +4299,8 @@ function Invoke-Stage2 {
         # ready; QrexecAgent is HELD for the device work (docs/ADR-boot.md 2); QubesGuiWatchdog is held for
         # the quiesce.
         Assert-NoServiceStartedByMsi
-        Start-QwtServicesSerially   # GUARD:serialfirst
+        Write-QwtStep 'services'
+        Start-QwtServicesSerially
         $script:SerialStartDone = $true
     } finally {
         # NO EXIT PATH AFTER msiexec MAY LEAVE THE SERVICES STOPPED (Jev review 2026-10-04: the top concern, 0.63). The MSI used
@@ -3720,7 +4308,7 @@ function Invoke-Stage2 {
         # unwinds through this finally), still gets them started - one at a time, exactly as above - and the log says why.
         # QrexecAgent stays HELD by that start too: the exit path itself (Fail, or the main catch the throw lands in) starts it
         # before the RESULT (Start-HeldQrexecAgent), so no exit that does not power off leaves it stopped.
-        if (-not $script:SerialStartDone) {   # GUARD:startonexit
+        if (-not $script:SerialStartDone) {
             Write-Log 'a step between msiexec and the serialized start ended early - starting QWT''s services anyway (the MSI no longer does)' 'ERROR'
             try { Start-QwtServicesSerially } catch { Write-Log "the serialized start after an early exit failed too: $($_.Exception.Message)" 'ERROR' }
             $script:SerialStartDone = $true
@@ -3791,6 +4379,25 @@ function Invoke-Stage2 {
         if ($script:SameVersionReinstall) {
             Write-Log ("gui-agent.exe absent or requested features not LOCAL after REINSTALL=ALL - the MSI " +
                        "records a feature as Absent, which REINSTALL skips. Retrying ONCE with ADDLOCAL only.") 'WARN'
+            # THE RETRY GETS THE MAIN PASS'S PRECONDITION: nothing of ours holds a file of the package. Between the two
+            # passes the serial start brought QdbDaemon up (recovery armed), and QwtngNetSetup runs from boot; with
+            # REINSTALLMODE=amus the Restart Manager closed both in one session - the bulk teardown the pre-msiexec stop
+            # exists to prevent (2026-09-27) - and, through the in-process qubesdb read Read-QwtQubesDbValue no longer
+            # does, the installer itself. Measured 2026-11-26 WIN10-reinstall: RestartManager 10002 for 'Qubes PV NIC
+            # address applier' 00:52:04, 'QubesDB daemon' 00:52:06, 'Windows PowerShell' 00:52:06. So: disarm the
+            # relauncher, stop by the SCM's pid, and refuse the retry if one survives.
+            $retryStop = [ordered]@{}
+            foreach ($svc in 'QdbDaemon', 'QwtngNetSetup') {
+                [void](Suspend-QubesServiceRecovery -Name $svc)
+                $st = Stop-ServiceProcess -Name $svc -TimeoutSec 60
+                $retryStop[$svc] = if (-not $st.present) { 'absent' } else { $st.detail }
+                if ($st.present -and -not ($st.stopped -and $st.gone)) {
+                    $script:Result.detail.retry_prestop = (($retryStop.GetEnumerator() | ForEach-Object { "$($_.Key): $($_.Value)" }) -join '; ')
+                    Fail "before the ADDLOCAL-only retry: $svc did not stop ($($st.detail)) - the Restart Manager would close it, and the measured stall trigger is that teardown"
+                }
+            }
+            $script:Result.detail.retry_prestop = (($retryStop.GetEnumerator() | ForEach-Object { "$($_.Key): $($_.Value)" }) -join '; ')
+            Write-Log "before the ADDLOCAL-only retry: $($script:Result.detail.retry_prestop)"
             # Same QWTNG_SERIALSTART=1 as the main run: this msiexec may install a feature whose service was
             # Absent, and that service is then started below, serially, like the others - never by the MSI.
             $retryArgs = @('/i', "`"$msi`"", '/qn', '/norestart', "ADDLOCAL=$addlocal", $serialProp,
@@ -3808,6 +4415,12 @@ function Invoke-Stage2 {
             # post-msiexec "none running" assertion is NOT repeated here - the first pass legitimately left
             # QdbDaemon/QrexecAgent running, so it could not tell our start from the MSI's.
             Start-QwtServicesSerially -AfterRetry
+            # The relauncher the pre-retry stop disarmed goes back on, after the start as at the first pass. QwtngNetSetup's
+            # is not Set-'s: its recorded reading is restored here, because pvnic-selfprime - later in this stage, which
+            # recreates that service and arms it - may not run (not in the payload, no csc, a failed build) and the stage
+            # then completes with no relauncher for it (Mythos re-audit 2026-12-06, :4066).
+            Set-QubesServiceRecovery
+            Resume-QubesServiceRecovery -Name 'QwtngNetSetup'
             $fc = & $featureCheck $features
             $script:Result.detail.features_installed = $fc.states
         }
@@ -3968,10 +4581,8 @@ function Invoke-Stage2 {
     # a state anything was designed for, and on 2026-09-08 a clean install stopped dead inside it.
     # There is no defined behaviour to fall back on there, so the state is removed instead: the
     # agent does not run during the second half of its own installation.
-    # Brought back at the end of this stage when nothing is going to reboot the guest (see the tail:
-    # Result.reboot_needed is a REPORT, the restart itself happens only under -Auto -RebootAtEnd);
-    # on the rebooting path the untouched service start types bring it back on the next boot, with
-    # the device topology already final.
+    # NOT brought back in this boot (a restarted agent maps no windows - owner 2026-12-15): the untouched
+    # service start types bring it up at the qube's next start, with the device topology already final.
     # ---- GUI-QUIESCE-BEGIN  (tools/tests/procown-sites-test.ps1 extracts this block by marker)
     $script:GuiQuiesced = $false
     $quiesceStoppedNow = $false   # a watchdog this block actually stopped (the settle below is for that case only)
@@ -3979,7 +4590,7 @@ function Invoke-Stage2 {
         $wd = Get-Service -Name 'QubesGuiWatchdog' -ErrorAction SilentlyContinue
         if ($wd -and $wd.Status -ne 'Stopped') {
             Warn-DisplayBlackout
-            Write-Log 'stopping QubesGuiWatchdog for the rest of stage 2 (restarted at the end of the stage, or by the reboot)'
+            Write-Log 'stopping QubesGuiWatchdog for the rest of stage 2 (it stays stopped until the qube starts again)'
             # THE OWNER STOPS ITS CHILD. The watchdog started gui-agent.exe and holds its handle; since
             # 2026-10-03 (watchdog.c StopOwnAgent) its service stop signals QGA_SHUTDOWN, waits on that
             # handle, terminates it if it must, and reports STOPPED only once the agent is gone. So the
@@ -3991,14 +4602,13 @@ function Invoke-Stage2 {
             $wdStop = Stop-ServiceProcess -Name 'QubesGuiWatchdog' -TimeoutSec 30
             Write-Log "QubesGuiWatchdog: $($wdStop.detail)"
             # Quiesced = the SERVICE reached Stopped (a stop that threw inside the helper did not; the
-            # survivor count below says so). This is also what the end of the stage restarts.
+            # survivor count below says so).
             $script:GuiQuiesced = [bool]$wdStop.stopped
             $quiesceStoppedNow = [bool]$wdStop.stopped
         } elseif ($script:GuiWatchdogHeld) {
             # The serialized start after msiexec HELD the watchdog instead of starting it (SVC-SERIAL-START):
-            # held IS quiesced - nothing ran, nothing to stop - and the end of the stage restores it on the
-            # no-reboot path exactly as it would a watchdog this block had stopped.
-            Write-Log 'QubesGuiWatchdog held by the serialized start - never started in this stage; counted as quiesced (restored at the end of the stage, or by the reboot)'
+            # held IS quiesced - nothing ran, nothing to stop - and it stays stopped until the next start.
+            Write-Log 'QubesGuiWatchdog held by the serialized start - never started in this stage; counted as quiesced (it stays stopped until the qube starts again)'
             $script:GuiQuiesced = $true
         } else {
             Write-Log 'QubesGuiWatchdog not running - nothing to quiesce before the stage-2 device work'
@@ -4062,22 +4672,32 @@ function Invoke-Stage2 {
     $script:Result.detail.gui_quiesced_for_stage2 = $script:GuiQuiesced
     # ---- GUI-QUIESCE-END
 
-    # --- Start Menu qube-app shortcut: NOT INSTALLED (see docs/PLAN-start-menu.md) ------
-    # The agent does not present the Start menu in seamless mode (user decision
-    # 2026-08-13): on 25H2 it never rendered acceptably through the seamless path. A
-    # 'Start Menu' entry in the qube's application menu would therefore appear to do
-    # nothing, which is worse than no entry at all. Remove any entry an earlier build
-    # published; the opener script itself is left in place under guest/ for whoever
-    # restores the capability (agent knob SeamlessStart=1).
-    Remove-Item -LiteralPath 'C:\ProgramData\Microsoft\Windows\Start Menu\Programs\Start Menu.lnk' -Force -ErrorAction SilentlyContinue
-    Write-Log 'Start Menu appmenu shortcut intentionally NOT installed (Start is hidden in seamless mode)'
-    $script:Result.detail.start_menu_shortcut = 'not-installed-by-design'
+    # --- Start Menu app-menu entry (docs/ADR-windows.md 7.4) ---------------------------------
+    # The Windows Start menu is a regular dom0 app-menu entry. install-start-shortcut.ps1 writes the
+    # windowless opener and the all-users 'Start Menu.lnk' that qubes.GetAppMenus reports to dom0, and
+    # removes both on a guest whose own shell takes the Windows key (service.enableWinKey) - one source
+    # for the installer and the rig. The agent presents the Start it opens (SeamlessStart, default on).
+    # /disablestartmenu withdraws the entry along with the Start menu itself (Set-QwtPrivacyDefaults).
+    $sms = Join-Path $Root 'install-start-shortcut.ps1'
+    if (Test-Path -LiteralPath $sms) {
+        $smOut = @($(if ($DisableStartMenu) { & $sms -Remove 2>&1 } else { & $sms 2>&1 }) | ForEach-Object { "$_" })
+        $smJson = @($smOut | Where-Object { $_ -match '^\{' }) | Select-Object -Last 1
+        Write-Log "Start Menu app-menu entry: $smJson"
+        $script:Result.detail.start_menu_shortcut = if ($smJson -match '"lnk":true') { 'installed' }
+            elseif ($smJson -match '"reason":"requested"') { 'not-installed-disablestartmenu' }
+            elseif ($smJson -match '"reason":"enableWinKey') { 'not-installed-own-shell' }
+            else { 'not-installed: ' + (($smOut | Select-Object -Last 2) -join ' ') }
+    } else {
+        Write-Log 'install-start-shortcut.ps1 is not in the payload - no Start Menu app-menu entry' 'WARN'
+        $script:Result.detail.start_menu_shortcut = 'missing-from-payload'
+    }
 
     # (The netvm-hotplug re-apply task, QubesNetworkReapply, is decided AFTER pvnic-selfprime has
     # run - see the block below the PV NIC priming - because that step deletes the stock
     # network-setup.exe the task would point at.)
 
     # --- PV network fix: xenvif that can actually bind xennet -----------------------
+    Write-QwtStep 'pvnet'
     # SHIPPED BY DEFAULT (not optional): QWT 4.2.2's own xenvif tops out at VIF interface
     # REV_09000004 while its xennet requires REV_09000005, so the XENVIF NET child can
     # never bind and Windows falls back to the QEMU-emulated Realtek NIC. Measured on a
@@ -4121,8 +4741,8 @@ function Invoke-Stage2 {
             $script:Result.detail.clock_skew_refusal = $true
             Write-Log 'skipping ALL PV driver installs - the clock must be fixed first' 'ERROR'
         } else {
-        # The default arm keeps the call written out literally: two suites anchor on this exact
-        # source text (svc-serial-start-test.ps1's deviceAnchors, installer-clock-gate-selftest).
+        # The default arm keeps the call written out literally: installer-clock-gate-selftest anchors on this
+        # exact source text.
         $pvStageOnly = Get-PvStageOnly
         $global:LASTEXITCODE = $null   # stale-exit-code trap, see Set-BootResume
         if ($pvStageOnly) {
@@ -4201,6 +4821,9 @@ function Invoke-Stage2 {
             Write-Log ("xencons {0} - DEV_CONS should bind after the reboot" -f $(if ($consStageOnly) { 'staged (no /install)' } else { 'installed' }))
             $script:Result.detail.pv_xencons = $(if ($consStageOnly) { 'staged-only' } else { 'installed' })
             $script:Result.detail.exp_stage_pv_only = $consStageOnly
+            # Staged-only: the device install (and the INF's write of upstream's tty) happens at
+            # the next boot, after this, so there is nothing to override yet.
+            $script:Result.detail.pv_xencons_tty = $(if ($consStageOnly) { 'deferred: staged-only' } else { Set-ConsoleTty $pvDir })
         }
         }
     } else {
@@ -4227,6 +4850,7 @@ function Invoke-Stage2 {
     # degrades gracefully. detail.idd_driver records how far it got either way.
     $script:Result.detail.idd_driver = 'skipped (/noidd)'
     if (-not $NoIddDriver) {
+      Write-QwtStep 'idd'
       # ---- GUI-REASSERT-BEGIN  (tools/tests/procown-sites-test.ps1 extracts this block by marker)
       # RE-ASSERT the quiesce done at the end of the MSI phase. It should find nothing; if it
       # finds a live agent, something restarted it and the display surgery below would once again
@@ -4614,50 +5238,6 @@ function Invoke-Stage2 {
       }
     }
 
-    # --- app hardware-acceleration pre-tweak (default ON, /noapptweaks skips) -----------
-    # After the QWT install proper, before declaring the stage done: the policies are
-    # order-independent (they apply to software installed later), and a failure here must
-    # never fail the QWT install - it is an optimization, not a dependency.
-    if ($NoAppTweaks) {
-        Write-Log 'app HW-accel pre-tweak SKIPPED (/noapptweaks)'
-        $script:Result.detail.app_hwaccel = 'skipped'
-    } else {
-        $tweak = Join-Path $Root 'disable-hw-accel.ps1'
-        if (Test-Path -LiteralPath $tweak) {
-            Write-Log 'applying app HW-accel pre-tweak (disable-hw-accel.ps1; /noapptweaks to skip)'
-            try {
-                $tw = & $tweak 2>&1
-                foreach ($l in @($tw | Select-Object -Last 3)) { Write-Log "  $l" }
-                $trailer = @($tw) | Where-Object { $_ -match '=== RESULT === changed=(\d+) failed=(\d+)' } | Select-Object -Last 1
-                if ($trailer -match 'changed=(\d+) failed=(\d+)') {
-                    $script:Result.detail.app_hwaccel = "changed=$($Matches[1]) failed=$($Matches[2])"
-                    if ([int]$Matches[2] -gt 0) {
-                        # THE HIVE GUARD SPEAKS THROUGH THIS TRAILER (audit #2, fixed in b473ba4): failed>0 now also
-                        # means "the autologon user's hive never appeared / the account did not resolve / a hive was
-                        # left locked" - i.e. the FIRST LOGON WAS STILL IN FLIGHT or a profile is damaged, which is
-                        # exactly the temp-profile / no-shell outcome. That is an ERROR-CLASS flag the final ok=
-                        # write consults, not a WARN. A plain HKLM policy-write failure (Set-Reg) is still the WARN
-                        # it was; the two are told apart by the script's own FAIL/SKIP lines, not by the count.
-                        $guardLines = @($tw | Where-Object { "$_" -match '^(FAIL|SKIP)\s' -and "$_" -match 'loaded hive|resolve to a SID|PROFILE LEFT LOCKED|NOT loaded' })
-                        if ($guardLines.Count -gt 0) {
-                            foreach ($gl in $guardLines) { Write-Log "  app HW-accel: $gl" 'ERROR' }
-                            $script:Result.detail.app_hwaccel_failed = $true
-                        } else {
-                            Write-Log "app HW-accel pre-tweak: $($Matches[2]) writes failed (non-fatal)" 'WARN'
-                        }
-                    }
-                } else {
-                    $script:Result.detail.app_hwaccel = 'ran, no result trailer'
-                }
-            } catch {
-                Write-Log "app HW-accel pre-tweak failed: $($_.Exception.Message) (non-fatal)" 'WARN'
-                $script:Result.detail.app_hwaccel = "error: $($_.Exception.Message)"
-            }
-        } else {
-            Write-Log 'disable-hw-accel.ps1 not in payload - pre-tweak unavailable' 'WARN'
-            $script:Result.detail.app_hwaccel = 'not in payload'
-        }
-    }
 
     # --- session lock: never let the guest take the input desktop ----------------------
     # A Windows lock screen is a secure-desktop surface, which the agent refuses to map (that
@@ -4665,6 +5245,7 @@ function Invoke-Stage2 {
     # frozen with no way in. dom0's own screen lock is the one that protects the machine, and a
     # guest lock would invite typing a password into an untrusted VM. Not gated by /noapptweaks:
     # this is correctness for a Qubes guest, not a cosmetic tweak.
+    Write-QwtStep 'desktop'
     $nolock = Join-Path $Root 'disable-session-lock.ps1'
     if (Test-Path -LiteralPath $nolock) {
         Write-Log 'preventing guest session lock / screen blank (dom0 owns the screen lock)'
@@ -4694,6 +5275,10 @@ function Invoke-Stage2 {
         Write-Log 'disable-session-lock.ps1 not in payload - guest may idle-lock' 'WARN'
         $script:Result.detail.session_lock = 'not in payload'
     }
+
+    # The overlays, accounts and latches below need the MSI's files, so they stay after the device work; the steps
+    # that need neither (keyboard layouts, app tweaks) run before the GUI agent stops, right after certs.
+    Write-QwtStep 'tools'
 
     # --- qrexec rpc scripts + service definitions: place OUR copies over the stock ones -
     # The MSI is the stock QWT image plus our gui-agent binaries only, so every file it puts
@@ -5021,6 +5606,30 @@ function Invoke-Stage2 {
         $script:Result.detail.clock_sync = 'absent'
     }
 
+    # --- profile seed: Default and Public, kept on the ROOT volume ---------------------------
+    # MoveUsers puts every profile, Default and Public included, on the private volume. A standalone
+    # made with `qvm-create --template` gets this root with a blank private volume, and the boot guard
+    # (ensure-autologon.ps1 part 4) rebuilds Q:\Users from this copy (docs/ADR-windows.md section 14).
+    # Data, attributes and timestamps, junctions excluded: the shape measured to give a working profile.
+    # Refreshed at every install and upgrade, and by the boot guard at every boot (part 6); a failed copy
+    # leaves such a standalone notice-only.
+    # Templates only: `qvm-create --template` takes a TemplateVM, so no other qube's seed is ever read. A
+    # class QubesDB cannot answer keeps the copy.
+    $seedRoot = Join-Path $env:ProgramData 'Qubes\profile-seed'
+    $seedOut = @()
+    $seedClass = Read-QwtQubesDbValue '/type'
+    if ($seedClass -and $seedClass -ne 'TemplateVM') { $seedOut += "skipped:$seedClass" }
+    else { foreach ($sp in 'Default', 'Public') {
+        $src = Join-Path 'C:\Users' $sp
+        if (-not (Test-Path -LiteralPath $src)) { $seedOut += "${sp}:absent"; continue }
+        $null = & robocopy.exe $src (Join-Path $seedRoot $sp) /MIR /COPY:DAT /DCOPY:DAT /XJ /R:0 /W:0 /NP /NFL /NDL /NJH /NJS 2>&1
+        $rc = $LASTEXITCODE
+        $seedOut += "${sp}:rc$rc"
+        if ($rc -ge 8) { Write-Log "profile seed: robocopy $src -> $seedRoot failed (rc=$rc) - a standalone made from this template without its private volume will only be told the remedy" 'WARN' }
+    } }
+    $script:Result.detail.profile_seed = ($seedOut -join ' ')
+    Write-Log "profile seed: $($seedOut -join ' ') in $seedRoot"
+
     # --- autologon: VERIFY what stage 1 armed -------------------------------------------
     # The arming happens in stage 1 (the password is only available there - see the note next to
     # it). What stage 2 can do, and must, is check the result and report it, so an install that
@@ -5087,76 +5696,87 @@ function Invoke-Stage2 {
         $script:Result.detail.autologon = 'unverified'
     }
 
-    # --- consumer-nag silencer (same switch as the HW-accel tweak) ----------------------
-    if (-not $NoAppTweaks) {
-        $quiet = Join-Path $Root 'quiet-desktop.ps1'
-        if (Test-Path -LiteralPath $quiet) {
-            Write-Log 'silencing consumer nags (OneDrive reminder, Spotlight, OOBE prompts)'
-            try {
-                $qo = & $quiet 2>&1
-                $trailer = @($qo) | Where-Object { $_ -match '=== RESULT === changed=(\d+) failed=(\d+)' } | Select-Object -Last 1
-                if ($trailer -match 'changed=(\d+) failed=(\d+)') {
-                    $script:Result.detail.quiet_desktop = "changed=$($Matches[1]) failed=$($Matches[2])"
-                } else { $script:Result.detail.quiet_desktop = 'ran, no result trailer' }
-            } catch {
-                Write-Log "consumer-nag silencer failed: $($_.Exception.Message) (non-fatal)" 'WARN'
-                $script:Result.detail.quiet_desktop = "error: $($_.Exception.Message)"
-            }
-
-            # RE-ASSERT AT EVERY BOOT, and keep a persistent copy to re-assert FROM.
-            #
-            # Running this once at install time is not enough, for two reasons that both bite in
-            # normal use:
-            #   * a feature update rewrites consumer surface - the same reason the autologon guard
-            #     exists - so a qube that was quiet before 24H2 -> 25H2 is chatty after it;
-            #   * this is a TEMPLATE. Its AppVMs get fresh user profiles, and the per-user half of
-            #     these settings (File Explorer sync-provider adverts, ContentDeliveryManager) is
-            #     written per profile. quiet-desktop.ps1 covers existing profiles and the Default
-            #     hive, but only for profiles that exist WHEN IT RUNS.
-            # The installer runs the script straight out of the setup payload, which does not
-            # survive, so a persistent copy is a prerequisite rather than a nicety.
-            try {
-                $qBin = Join-Path $script:DefaultBinDir 'quiet-desktop.ps1'
-                New-Item -ItemType Directory -Force (Split-Path $qBin) | Out-Null
-                # ITS LOG SINK FIRST (docs/ADR-logging.md): the guard exits 1 at every boot without log.ps1 beside
-                # it, so with none in the payload nothing is placed or registered, and a guard an earlier install
-                # registered keeps its own copy.
-                $qSink = Join-Path $Root 'log.ps1'
-                if (-not (Test-Path -LiteralPath $qSink)) { throw "log.ps1 is not in the payload ($qSink)" }
-                $qSinkBin = Join-Path (Split-Path $qBin) 'log.ps1'
-                if (-not ((Test-Path -LiteralPath $qSinkBin) -and
-                          (Get-FileHash -LiteralPath $qSinkBin).Hash -eq (Get-FileHash -LiteralPath $qSink).Hash)) {
-                    Copy-Item -LiteralPath $qSink -Destination $qSinkBin -Force
-                }
-                Copy-Item -LiteralPath $quiet -Destination $qBin -Force
-                $qXml = @"
-<?xml version="1.0" encoding="UTF-16"?>
-<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
-  <RegistrationInfo><Description>QWT-NG: re-assert the consumer-nag policies at boot (feature updates and new user profiles undo them)</Description></RegistrationInfo>
-  <Triggers><BootTrigger><Enabled>true</Enabled><Delay>PT1M</Delay></BootTrigger></Triggers>
-  <Principals><Principal id="Author"><UserId>S-1-5-18</UserId><RunLevel>HighestAvailable</RunLevel></Principal></Principals>
-  <Settings>
-    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
-    <StartWhenAvailable>true</StartWhenAvailable>
-    <ExecutionTimeLimit>PT5M</ExecutionTimeLimit>
-    <AllowHardTerminate>true</AllowHardTerminate>
-    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
-    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
-  </Settings>
-  <Actions Context="Author"><Exec><Command>powershell.exe</Command><Arguments>-NoProfile -ExecutionPolicy Bypass -File "$qBin"</Arguments></Exec></Actions>
-</Task>
-"@
-                $qf = Join-Path $env:TEMP 'qubes-quiet-desktop.xml'
-                [IO.File]::WriteAllText($qf, $qXml, [Text.Encoding]::Unicode)
-                $qr = & schtasks /create /tn QubesQuietDesktopGuard /xml "$qf" /f 2>&1
-                Write-Log ("quiet-desktop boot guard rc=$LASTEXITCODE : " + ($qr -join ' '))
-                $script:Result.detail.quiet_desktop_guard = "rc=$LASTEXITCODE"
-            } catch {
-                Write-Log "quiet-desktop boot guard failed: $($_.Exception.Message) (non-fatal)" 'WARN'
-                $script:Result.detail.quiet_desktop_guard = "error: $($_.Exception.Message)"
-            }
+    # --- consumer-nag and privacy silencer: EVERY install, whatever /noapptweaks says ------------------------------------
+    # Until 2026-12-13 this sat behind /noapptweaks, the switch every document and the setup window describe as the GPU
+    # tweak ("Make applications draw in software"), and this script carries the owner's default-on Bing-off and Start
+    # Recommended-off (12-13). Unticking a GPU option brought both back. /startmenuweb, read by the script itself, is the
+    # opt-in that leaves them; /noapptweaks gates only the HW-accel tweak above.
+    $quiet = Join-Path $Root 'quiet-desktop.ps1'
+    if (Test-Path -LiteralPath $quiet) {
+        Write-Log 'silencing consumer nags (OneDrive reminder, Spotlight, OOBE prompts)'
+        try {
+            $qo = & $quiet 2>&1
+            $trailer = @($qo) | Where-Object { $_ -match '=== RESULT === changed=(\d+) failed=(\d+)' } | Select-Object -Last 1
+            if ($trailer -match 'changed=(\d+) failed=(\d+)') {
+                $script:Result.detail.quiet_desktop = "changed=$($Matches[1]) failed=$($Matches[2])"
+            } else { $script:Result.detail.quiet_desktop = 'ran, no result trailer' }
+        } catch {
+            Write-Log "consumer-nag silencer failed: $($_.Exception.Message) (non-fatal)" 'WARN'
+            $script:Result.detail.quiet_desktop = "error: $($_.Exception.Message)"
         }
-    } else { $script:Result.detail.quiet_desktop = 'skipped' }
+
+        # RE-ASSERT AT EVERY BOOT, and keep a persistent copy to re-assert FROM.
+        #
+        # Running this once at install time is not enough, for two reasons that both bite in
+        # normal use:
+        #   * a feature update rewrites consumer surface - the same reason the autologon guard
+        #     exists - so a qube that was quiet before 24H2 -> 25H2 is chatty after it;
+        #   * this is a TEMPLATE. Its AppVMs get fresh user profiles, and the per-user half of
+        #     these settings (File Explorer sync-provider adverts, ContentDeliveryManager) is
+        #     written per profile. quiet-desktop.ps1 covers existing profiles and the Default
+        #     hive, but only for profiles that exist WHEN IT RUNS.
+        # The installer runs the script straight out of the setup payload, which does not
+        # survive, so a persistent copy is a prerequisite rather than a nicety.
+        try {
+            $qBin = Join-Path $script:DefaultBinDir 'quiet-desktop.ps1'
+            New-Item -ItemType Directory -Force (Split-Path $qBin) | Out-Null
+            # ITS LOG SINK FIRST (docs/ADR-logging.md): the guard exits 1 at every boot without log.ps1 beside
+            # it, so with none in the payload nothing is placed or registered, and a guard an earlier install
+            # registered keeps its own copy.
+            $qSink = Join-Path $Root 'log.ps1'
+            if (-not (Test-Path -LiteralPath $qSink)) { throw "log.ps1 is not in the payload ($qSink)" }
+            $qSinkBin = Join-Path (Split-Path $qBin) 'log.ps1'
+            if (-not ((Test-Path -LiteralPath $qSinkBin) -and
+                      (Get-FileHash -LiteralPath $qSinkBin).Hash -eq (Get-FileHash -LiteralPath $qSink).Hash)) {
+                Copy-Item -LiteralPath $qSink -Destination $qSinkBin -Force
+            }
+            Copy-Item -LiteralPath $quiet -Destination $qBin -Force
+            # PT2H, the update tasks' bound: the guard's work takes seconds, so only a hang reaches the limit, and
+            # its stop (event 329) is what the death reporter tells dom0. PT5M was reached by PowerShell's own start
+            # on a slow boot.
+            $qXml = (Get-Content -LiteralPath (Join-Path $PSScriptRoot 'Install-QwtImproved.quiet-desktop-guard.xml') -Raw).TrimEnd("`r","`n").Replace('@@QBIN@@', "$($qBin)")
+            $qf = Join-Path $env:TEMP 'qubes-quiet-desktop.xml'
+            [IO.File]::WriteAllText($qf, $qXml, [Text.Encoding]::Unicode)
+            $qr = & schtasks /create /tn QubesQuietDesktopGuard /xml "$qf" /f 2>&1
+            Write-Log ("quiet-desktop boot guard rc=$LASTEXITCODE : " + ($qr -join ' '))
+            $script:Result.detail.quiet_desktop_guard = "rc=$LASTEXITCODE"
+        } catch {
+            Write-Log "quiet-desktop boot guard failed: $($_.Exception.Message) (non-fatal)" 'WARN'
+            $script:Result.detail.quiet_desktop_guard = "error: $($_.Exception.Message)"
+        }
+    }
+
+    # --- AN APPVM'S OWN MACHINE IDENTIFIERS (owner 2026-12-22; docs/PLAN-privacy.md 4 item 2) ------------------------------
+    # Registered on every install, as the AppVMs boot this root; the script itself leaves a template or a standalone alone.
+    # NO DELAY on its boot trigger, unlike the guard above: it has to be done before the programs that read the values.
+    $idSrc = Join-Path $Root 'appvm-identity.ps1'
+    if (Test-Path -LiteralPath $idSrc) {
+        try {
+            $idBin = Join-Path $script:DefaultBinDir 'appvm-identity.ps1'
+            New-Item -ItemType Directory -Force (Split-Path $idBin) | Out-Null
+            Copy-Item -LiteralPath (Join-Path $Root 'log.ps1') -Destination (Join-Path (Split-Path $idBin) 'log.ps1') -Force
+            Copy-Item -LiteralPath $idSrc -Destination $idBin -Force
+            $idXml = (Get-Content -LiteralPath (Join-Path $PSScriptRoot 'Install-QwtImproved.appvm-identity.xml') -Raw).TrimEnd("`r","`n").Replace('@@IBIN@@', "$($idBin)")
+            $idf = Join-Path $env:TEMP 'qubes-appvm-identity.xml'
+            [IO.File]::WriteAllText($idf, $idXml, [Text.Encoding]::Unicode)
+            $idr = & schtasks /create /tn QubesAppVmIdentity /xml "$idf" /f 2>&1
+            Write-Log ("AppVM identity boot task rc=$LASTEXITCODE : " + ($idr -join ' '))
+            $script:Result.detail.appvm_identity = "rc=$LASTEXITCODE"
+        } catch {
+            Write-Log "AppVM identity boot task failed: $($_.Exception.Message) - AppVMs of this template will show its identifiers (non-fatal)" 'WARN'
+            $script:Result.detail.appvm_identity = "error: $($_.Exception.Message)"
+        }
+    }
 
     # --- PV NIC priming latch: UNCONDITIONAL, every qube class (owner, 2026-08-29) -------
     # Was TEMPLATES-only. The stated reason was that "a StandaloneVM has a persistent root that
@@ -5313,6 +5933,63 @@ public static class QdbPrime {
         } # end: latch armed only under a verified applier
     }
 
+    # --- PV DISK LATCH (docs/ADR-boot.md 6) -----------------------------------------------------
+    # The PV bus driver's INF writes Services\XEN\Unplug DISKS=0 whenever its service is installed
+    # (xenbus.inf AddReg XenBus_Unplug, no NOCLOBBER), and a same-version reinstall (REINSTALL=ALL)
+    # makes DIFxApp repair it onto the device. xen.sys reads the latch delete-on-read at boot start,
+    # so the next boot kept the EMULATED disk, and every unmap of a call into the guest then waited on
+    # a QEMU that was also carrying the system disk: the 2026-11-25 WIN10-reinstall freeze (xentop:
+    # guest VBD 0, stub 3,247,024 sectors read). Re-arm it here, as NICS is above. Gated: only a guest
+    # whose C: was on the PV path when this run started, whose xenvbd is boot-start with its image on
+    # disk, and which has the Enum\XENBUS VBD key xen.sys itself requires before it unplugs. Any gate
+    # failing leaves the INF's 0 (the first boot is emulated, as before), says why at ERROR, and tells
+    # the per-boot task (pvnic-selfprime.ps1) that that one boot is expected to be emulated.
+    $qwtStateKey = 'HKLM:\SOFTWARE\Invisible Things Lab\Qubes Tools'
+    $diskWhy = $null
+    try {
+        $vbdSvc = Get-ItemProperty -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Services\xenvbd' -EA SilentlyContinue
+        $vbdImg = if ($vbdSvc -and $vbdSvc.ImagePath) { "$($vbdSvc.ImagePath)" -replace '^\\SystemRoot\\', "$env:WINDIR\" -replace '^(?i)system32\\', "$env:WINDIR\System32\" } else { "$env:WINDIR\System32\drivers\xenvbd.sys" }
+        $vbdEnum = @(Get-ChildItem -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Enum\XENBUS' -EA SilentlyContinue |
+                     Where-Object { $_.PSChildName -match 'VBD' })
+        if ($script:Result.detail.pv_boot_disk -ne $true) { $diskWhy = "C: was not on the PV path when this run started (pv_boot_disk=$($script:Result.detail.pv_boot_disk))" }
+        elseif (-not $vbdSvc -or $vbdSvc.Start -ne 0) { $diskWhy = "xenvbd is not boot-start (Start='$($vbdSvc.Start)')" }
+        elseif (-not (Test-Path -LiteralPath $vbdImg)) { $diskWhy = "xenvbd image '$vbdImg' is not on disk" }
+        elseif ($vbdEnum.Count -eq 0) { $diskWhy = 'no Enum\XENBUS subkey names VBD - xen.sys would veto the unplug' }
+        if ($diskWhy) {
+            # A clean install starts on the emulated disk: not arming is the design there, INFO. A guest
+            # that WAS on the PV path and fails a later gate is an anomaly, ERROR; an unreadable probe, WARN.
+            $lvl = if ($script:Result.detail.pv_boot_disk -eq $false) { 'INFO' } elseif ($script:Result.detail.pv_boot_disk -eq $true) { 'ERROR' } else { 'WARN' }
+            # WHAT THE LATCH ACTUALLY HOLDS, read back rather than assumed (docs/ADR-boot.md 2 rule 5a): xenvbd, live in this
+            # stage when a PV disk is attached (qwt-ng's answer stick), may have armed it itself, and the stage's msiexec may
+            # have written the INF's 0 after that. Non-zero = xen.sys unplugs the emulated disk at the next boot start (if an
+            # Enum\XENBUS VBD key exists by then); 0 or absent = the next boot keeps the emulated disk.
+            $disksNow = $null
+            try { $disksNow = (Get-ItemProperty -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Services\XEN\Unplug' -Name DISKS -ErrorAction Stop).DISKS } catch { }
+            $script:Result.detail.pvdisk_latch_disks = if ($null -eq $disksNow) { 'absent' } else { "$disksNow" }
+            Write-Log "PV disk unplug latch NOT armed by this installer: $diskWhy - XEN\Unplug DISKS reads '$($script:Result.detail.pvdisk_latch_disks)' now (0 or absent: the next boot runs on the EMULATED disk)" $lvl
+            $script:Result.detail.pvdisk_latch = "not-armed: $diskWhy"
+            # NEVER New-Item -Force on an existing key: it recreates the key EMPTY (values and subkeys gone). This is
+            # winutils' REG_CONFIG_KEY - InstallDir and every module's config - and the unguarded form left a clean
+            # install with no InstallDir, so advertise-tools found no gui-agent.exe and qrexec never registered.
+            if (-not (Test-Path -LiteralPath $qwtStateKey)) { New-Item -Path $qwtStateKey -Force -EA SilentlyContinue | Out-Null }
+            Set-ItemProperty -LiteralPath $qwtStateKey -Name PvDiskEmulatedBootExpected -Value $diskWhy
+        } else {
+            reg add "HKLM\SYSTEM\CurrentControlSet\Services\XEN\Unplug" /v DISKS /t REG_DWORD /d 1 /f | Out-Null
+            $disks = (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Services\XEN\Unplug' -EA SilentlyContinue).DISKS
+            Remove-ItemProperty -LiteralPath $qwtStateKey -Name PvDiskEmulatedBootExpected -EA SilentlyContinue
+            if ($disks -eq 1) {
+                Write-Log "PV disk unplug latch armed for shutdown (DISKS=1; xenvbd '$vbdImg' boot-start, $($vbdEnum.Count) VBD enum key(s))"
+                $script:Result.detail.pvdisk_latch = 'armed'
+            } else {
+                Write-Log "PV disk unplug latch did NOT read back armed (DISKS='$disks') - the next boot may run on the EMULATED disk" 'ERROR'
+                $script:Result.detail.pvdisk_latch = "unconfirmed:$disks"
+            }
+        }
+    } catch {
+        Write-Log "arming the PV disk unplug latch failed: $($_.Exception.Message) - the next boot may run on the EMULATED disk" 'ERROR'
+        $script:Result.detail.pvdisk_latch = "error: $($_.Exception.Message)"
+    }
+
     # --- netvm hotplug: re-apply Qubes addressing when an interface appears ----------
     # QWT applies the qubesdb-driven static IP with network-setup.exe at BOOT, and nothing
     # re-runs it when a vif is hot-plugged, so `qvm-prefs <vm> netvm <net>` on a running
@@ -5346,16 +6023,7 @@ public static class QdbPrime {
         $sub = '&lt;QueryList&gt;&lt;Query Id="0" Path="Microsoft-Windows-NetworkProfile/Operational"&gt;' +
                '&lt;Select Path="Microsoft-Windows-NetworkProfile/Operational"&gt;*[System[EventID=10000]]' +
                '&lt;/Select&gt;&lt;/Query&gt;&lt;/QueryList&gt;'
-        $xml = @"
-<?xml version="1.0" encoding="UTF-16"?>
-<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
-  <RegistrationInfo><Description>Re-apply Qubes network config when an interface appears</Description></RegistrationInfo>
-  <Triggers><EventTrigger><Enabled>true</Enabled><Subscription>$sub</Subscription><Delay>PT3S</Delay></EventTrigger></Triggers>
-  <Principals><Principal id="Author"><UserId>S-1-5-18</UserId><RunLevel>HighestAvailable</RunLevel></Principal></Principals>
-  <Settings><MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy><StartWhenAvailable>true</StartWhenAvailable><ExecutionTimeLimit>PT2M</ExecutionTimeLimit><AllowHardTerminate>true</AllowHardTerminate></Settings>
-  <Actions Context="Author"><Exec><Command>"$netExe"</Command></Exec></Actions>
-</Task>
-"@
+        $xml = (Get-Content -LiteralPath (Join-Path $PSScriptRoot 'Install-QwtImproved.net-reapply.xml') -Raw).TrimEnd("`r","`n").Replace('@@SUBSCRIPTION@@', "$($sub)").Replace('@@NETEXE@@', "$($netExe)")
         [IO.File]::WriteAllText($taskXml, $xml, [Text.Encoding]::Unicode)
         # Cleared first: a swallowed stderr throw leaves the PREVIOUS native command's exit code in
         # $LASTEXITCODE, and this site judged it as its own. $null reads as failure below.
@@ -5412,22 +6080,24 @@ public static class QdbPrime {
         $script:Result.detail.uac_prompt_on_secure_desktop = $psd
     } catch { Write-Log "could not seed PromptOnSecureDesktop: $($_.Exception.Message)" 'WARN' }
 
-    # ---- QREXEC-RELEASE-BEGIN  (tools/tests/svc-serial-start-test.ps1 extracts this block by marker)
+    # ---- QREXEC-RELEASE-BEGIN
     # THE DEVICE WORK IS DONE - NOW THE QREXEC SERVICE (docs/ADR-boot.md 2). Everything since msiexec that touched a
     # device or a driver - xenvif, xencons, the IDD device and the VGA disable, the overlays, the PV NIC priming latch,
     # the shipping state, the UAC policy - ran with QrexecAgent HELD, so no call from dom0 could land
     # in it (each would map and unmap the caller's vchan ring in the guest: two synchronous round trips to QEMU, the
     # recorded freeze shape). From here the stage deploys the Windows Update agent (no device work - UPDATER-DEPLOY just
-    # below), grades itself, writes its RESULT and, on the interactive path,
-    # restores the GUI watchdog - which declares QrexecAgent as its dependency, so this start MUST precede that restore
-    # or the SCM would start QrexecAgent itself, unobserved. On -Auto -RebootAtEnd the guest powers off within seconds:
-    # the service stays unstarted (it is auto-start and comes up on the next boot, as stock QWT's does) and the RESULT
-    # says so; a refused power-off starts it after all (Emit-ResultThenPowerOff), and Fail and the main catch start it
-    # on their paths. Nothing here is a pause: the start is observed, like every start of this stage.
-    if ($Auto -and $RebootAtEnd) {
-        Skip-HeldQrexecAgentForPowerOff   # GUARD:skiponpoweroff
+    # below), grades itself and writes its RESULT. (The GUI watchdog, which declares QrexecAgent as its dependency, is no
+    # longer restarted in this stage - "NO RESTART OF THE GUI AGENT, EVER" below, 2026-12-15 - so nothing starts
+    # QrexecAgent behind this site.)
+    # On -Auto -RebootAtEnd, and in a qwt-ng create stage 2 (docs/ADR-boot.md 2 rule 5a: create powers off through the
+    # answer stick right after the RESULT), the service stays held here and starts right before the power-off, for the
+    # gui-only advertise (Start-QrexecAgentForGuiOnlyAdvertise); in a create, Fail and the main catch keep it held to the
+    # stick power-off and a stick report that cannot power off keeps it held in this boot; on -Auto -RebootAtEnd, Fail,
+    # the main catch and a refused power-off start it on their paths. Nothing here is a pause: the start is observed, like every start of this stage.
+    if (($Auto -and $RebootAtEnd) -or (Test-QwtNgCreateInFlight)) {
+        Skip-HeldQrexecAgentForPowerOff
     } else {
-        [void](Start-HeldQrexecAgent -Site 'after-device-work')   # GUARD:releaseafterdevicework
+        [void](Start-HeldQrexecAgent -Site 'after-device-work')
     }
     # ---- QREXEC-RELEASE-END
 
@@ -5450,7 +6120,9 @@ public static class QdbPrime {
     # it only sat in that stretch. There, a deploy that waits for the previous updater's running boot scan (install-updater-agent.ps1,
     # DEPLOY-MUTEX) would keep dom0 out of the guest for as long as the scan holds on - and that scan reaches dom0's update proxy
     # over qrexec (qubes.UpdatesProxy), so with the service held it had no network path to finish on. Here dom0 can reach the guest
-    # and the scan can complete while the deploy waits. On -Auto -RebootAtEnd QrexecAgent is not started in this stage either way.
+    # and the scan can complete while the deploy waits. On -Auto -RebootAtEnd QrexecAgent is still held here: it starts only right
+    # before the power-off, for the gui-only advertise.
+    Write-QwtStep 'updater'
     # ---- UPDATER-DEPLOY-BEGIN  (tools/tests/wu-deploy-loud-test.ps1 runs this region)
     if ($NoUpdaterAgent) {
         Write-Log 'Windows Update agent SKIPPED (/noupdates)'
@@ -5490,10 +6162,10 @@ public static class QdbPrime {
             } catch {
                 $udMsg = "$($_.Exception.Message)"
                 $script:UpdaterDeployFailure = Get-UpdaterDeployFailureRecord -Message $udMsg
-                Write-Log "Windows Update agent deploy FAILED: $udMsg" 'ERROR'   # GUARD:deployerror
+                Write-Log "Windows Update agent deploy FAILED: $udMsg" 'ERROR'
                 Write-Log "  the install continues without it; this qube keeps its previous updater (if any). $($script:UpdaterDeployFailure.remedy)" 'ERROR'
                 $script:Result.detail.updater_agent = "error: $udMsg"
-                $script:Result.detail.updater_agent_failed = $true   # GUARD:deployflag
+                $script:Result.detail.updater_agent_failed = $true
             }
         } else {
             Write-Log 'install-updater-agent.ps1 not in payload - updater agent unavailable' 'WARN'
@@ -5512,7 +6184,7 @@ public static class QdbPrime {
     $errFlags = @()
     $dd = $script:Result.detail
     if ($dd.idd_failed -eq $true)                                   { $errFlags += 'idd_failed' }
-    if ($dd.updater_agent_failed -eq $true)                         { $errFlags += 'updater_agent_failed' }   # GUARD:deployfold
+    if ($dd.updater_agent_failed -eq $true)                         { $errFlags += 'updater_agent_failed' }
     if ($dd.idd_vga_disable_pending -eq $true)                      { $errFlags += 'idd_vga_disable_pending' }
     if ($dd.pvnic_prime_failed -eq $true)                           { $errFlags += 'pvnic_prime_failed' }
     if ($dd.vchan_prestop_failed -eq $true)                         { $errFlags += 'vchan_prestop_failed' }
@@ -5521,7 +6193,6 @@ public static class QdbPrime {
     if ("$($dd.svc_msi_started)" -ne '')                            { $errFlags += 'svc_msi_started' }
     if ("$($dd.gui_quiesce_failed)" -ne '')                         { $errFlags += 'gui_quiesce_failed' }
     if ("$($dd.gui_runtime_survivors)" -ne '')                      { $errFlags += 'gui_runtime_survivors' }
-    if ("$($dd.gui_restored)" -like 'FAILED*')                      { $errFlags += 'gui_restored' }
     if ("$($dd.pv_xenvif)" -like 'failed*')                         { $errFlags += 'pv_xenvif' }
     if ("$($dd.pnp_settle)" -like 'unavailable*')                   { $errFlags += 'pnp_settle' }
     if ("$($dd.private_disk_gate)" -like 'WARN*')                   { $errFlags += 'private_disk_gate' }
@@ -5590,7 +6261,12 @@ public static class QdbPrime {
     # Upgrade-time diagnostics do not depend on this: a notification with no route is queued by
     # NotifyDeferWrite and drained by the session bridge after the reboot (P1 NOTIFYLOSTINSESSIONGAP,
     # 8fe8828a), which survives the reboot where a 17-second agent cannot.
-    if ($script:GuiQuiesced -and $script:Result.reboot_needed -and -not ($Auto -and $RebootAtEnd)) {
+    # NO RESTART OF THE GUI AGENT, EVER (owner 2026-12-15: «"restarting" agent makes no sense: it loses dom0 connection
+    # and vanishes from the screen forever» and «faking "recovery" paths around agent restart that never worked»). The
+    # branch that restarted QubesGuiWatchdog when no reboot was pending, waited for a gui-agent.exe pid and wrote
+    # gui_restored=true, is DELETED: the restarted agent never mapped a window. A quiesced agent stays down whether a
+    # reboot is pending or not; the qube shows windows again at its next start.
+    if ($script:GuiQuiesced -and -not ($Auto -and $RebootAtEnd)) {
         # SAY IT, because the guest really is windowless until somebody reboots. The branch below
         # shouts when the restore FAILS; a deliberate skip that leaves the same condition must not be
         # the one silent path. The caller is told twice - a log line and a RESULT detail it can grade
@@ -5601,36 +6277,11 @@ public static class QdbPrime {
         # the part that must not be silent. Jev: noise=0.70 expected=0.27 defect=0.00. It fired 12
         # times in one campaign for 2 distinct wordings; a WARN per occurrence for intended
         # behaviour is the noise the gate is supposed to be free of.
-        Write-Log ('gui-agent NOT restarted: a reboot is pending (reboot_needed) and the agent would ' +
-                   'map no windows before it - this qube maps no windows until it is rebooted') 'INFO'
+        Write-Log ('gui-agent NOT restarted: a restarted agent maps no windows - this qube shows windows again ' +
+                   'at its next start') 'INFO'
         # A human who ran this by hand can see neither the line above nor the RESULT - there is no display path
         # left to show them. RESTART-TO-FINISH-NOTIFY below tells that caller through dom0.
-        $script:Result.detail.gui_restored = 'skipped: reboot pending'
-    }
-    elseif ($script:GuiQuiesced -and -not ($Auto -and $RebootAtEnd)) {
-        try {
-            Start-Service -Name 'QubesGuiWatchdog' -ErrorAction Stop
-            # VERIFY THE OUTCOME, not the cmdlet: Start-Service returning proves the WATCHDOG started,
-            # not that it launched gui-agent.exe. Bounded process-arrival wait; the flag is written
-            # from what is actually running. (audit 2026-09-16 #17)
-            $agentUp = $false
-            $wdDeadline = (Get-Date).AddSeconds(30)
-            while ((Get-Date) -lt $wdDeadline) {
-                if (Get-Process -Name 'gui-agent' -ErrorAction SilentlyContinue) { $agentUp = $true; break }
-                Start-Sleep -Seconds 2
-            }
-            if ($agentUp) {
-                Write-Log 'gui-agent restarted: this stage quiesced it and is NOT rebooting from here (gui-agent.exe verified running)'
-                $script:Result.detail.gui_restored = $true
-            } else {
-                Write-Log 'QubesGuiWatchdog started but gui-agent.exe is NOT running 30 s later - THIS QUBE WILL MAP NO WINDOWS until it is rebooted' 'ERROR'
-                $script:Result.detail.gui_restored = 'FAILED: watchdog started, gui-agent.exe not running after 30 s'
-            }
-        } catch {
-            Write-Log ("could not restart QubesGuiWatchdog: $($_.Exception.Message) - THIS QUBE WILL " +
-                       'MAP NO WINDOWS until it is rebooted') 'ERROR'
-            $script:Result.detail.gui_restored = "FAILED: $($_.Exception.Message)"
-        }
+        $script:Result.detail.gui_restored = 'skipped: next start'
     }
     # A PASSED password that could not be armed is a failure of the install, not a WARN inside
     # detail: the caller asked for a guest that comes back by itself and would otherwise read ok=true
@@ -5643,37 +6294,41 @@ public static class QdbPrime {
     # from HERE, the end of the stage, once (the deploy runs right after the QREXEC-RELEASE site, so on the interactive path
     # QrexecAgent is already running when it fails). The route is the existing one (qwt-notify-error.ps1: gate, redaction,
     # once per boot; notifhost --notify-file over qubes.Notifications, started and not waited for) and it rides qrexec: it
-    # delivers only while QrexecAgent is running. On -Auto -RebootAtEnd the service is not started in this boot at all (the
-    # guest powers off in seconds), so no notification can leave before the power-off and none is attempted; the RESULT
+    # delivers only while QrexecAgent is running. On -Auto -RebootAtEnd the service is still held at this point (it starts only for
+    # the gui-only advertise right before the power-off), so no notification can leave and none is attempted; the RESULT
     # (ok:false, updater_agent_failed) and this log carry it, and that is said here. Whether the agent is CONNECTED to dom0 by
     # the time the one-shot runs (it reaches RUNNING at the QREXEC-RELEASE site, before the deploy) is not measured offline;
     # the route logs its own outcome ('send', 'failed:transport', ...) on the line below.
     if ($script:UpdaterDeployFailure) {
         $udf = $script:UpdaterDeployFailure
-        Write-Log "Windows Update agent was NOT installed: $($udf.cause)." 'ERROR'   # GUARD:deployverdict
+        Write-Log "Windows Update agent was NOT installed: $($udf.cause)." 'ERROR'
         Write-Log "  What to do: $($udf.remedy)" 'ERROR'
         Write-Log '  Until then this qube keeps its previous updater (if it had one), and dom0 may show no updates while Windows Update lists some.' 'ERROR'
         $qa = Get-Service -Name 'QrexecAgent' -ErrorAction SilentlyContinue
-        if ($qa -and "$($qa.Status)" -eq 'Running') {   # GUARD:deploynotify
+        if ($qa -and "$($qa.Status)" -eq 'Running') {
             $notifyHelper = Join-Path $Root 'qwt-notify-error.ps1'
             $sent = 'unavailable:helper-absent'
             if (Test-Path -LiteralPath $notifyHelper) {
                 try {
                     . $notifyHelper
                     $sent = Send-QwtError -Component 'installer' -Id 'updater-not-installed' -Severity ACTION `
-                        -Header 'The Windows Update agent was not installed' `
-                        -Next "This qube keeps its previous updater; dom0 may show no updates while Windows Update lists some. $($udf.remedy)" `
-                        -Cause "Cause: $($udf.cause)." `
-                        -Tech (Format-QwtNotifyTechLine -Subject 'Install-QwtImproved.ps1' -Code $udf.code -Count 'reported once per install' -Evidence 'C:\qwt-improved-install.log')
+                        -Header 'Windows Update agent not installed' `
+                        -Next "dom0 may miss updates. $($udf.remedy)" `
+                        -Tech (Format-QwtNotifyTechLine -Subject 'Install-QwtImproved.ps1' -Code $udf.code -Evidence 'C:\qwt-improved-install.log')
                 } catch { $sent = "failed: $($_.Exception.Message)" }
             }
             Write-Log "  dom0 notification installer.updater-not-installed: $sent"
             if ("$sent" -ne 'send') { Write-Log "  dom0 was NOT notified ($sent) - the RESULT (ok:false, updater_agent_failed) and this log carry it" 'ERROR' }
         } else {
-            Write-Log '  dom0 was NOT notified from this boot: QrexecAgent is not running (on -Auto -RebootAtEnd it starts at the next boot) - the RESULT (ok:false, updater_agent_failed) and this log carry it' 'ERROR'
+            Write-Log '  dom0 was NOT notified from this boot: QrexecAgent is not running (on -Auto -RebootAtEnd and in a qwt-ng create it is held until the power-off) - the RESULT (ok:false, updater_agent_failed) and this log carry it' 'ERROR'
         }
     }
     # ---- UPDATER-DEPLOY-VERDICT-END
+    # Every executable is in place by now (the MSI, the updater agent), and nothing below writes one.
+    Write-QwtStep 'finish'
+    Repair-QwtAppExecAliases -Root $Root
+    Install-QwtSystemWinget
+    Initialize-QwtSigningLevelCache
     # The next boot is the first with a dom0-local RTC, so settle the convention for it HERE, where
     # qubesdb is finally readable (the pre-flight's attempt runs before the Qubes services exist).
     try { Set-GuestClockForNextBoot } catch { Write-Log "clock: settling the next boot's convention failed ($($_.Exception.Message))" 'WARN' }
@@ -5697,10 +6352,9 @@ public static class QdbPrime {
                     # TEMPLATED TEXT ONLY - no zone names here. The notify route refuses a value read
                     # from the system, and both zones were read from the system (tzutil and qubesdb).
                     $sentTz = Send-QwtError -Component 'installer' -Id 'timezone-overridden' -Severity ACTION `
-                        -Header 'The time zone set on this qube was not kept' `
-                        -Next 'Setting a time zone here is not supported: it was replaced with dom0 time zone, the only one this qube clock can carry.' `
-                        -Cause 'Cause: the hardware clock carries dom0 local time, which has no zone of its own.' `
-                        -Tech (Format-QwtNotifyTechLine -Subject 'Install-QwtImproved.ps1' -Code 'QWTTZOVERRIDE' -Count 'reported once per install' -Evidence 'C:\qwt-improved-install.log')
+                        -Header 'Time zone reset to match dom0' `
+                        -Next 'Only the dom0 time zone is supported in this qube.' `
+                        -Tech (Format-QwtNotifyTechLine -Subject 'Install-QwtImproved.ps1' -Code 'QWTTZOVERRIDE' -Evidence 'C:\qwt-improved-install.log')
                 } catch { $sentTz = "failed: $($_.Exception.Message)" }
             }
             Write-Log "  dom0 notification installer.timezone-overridden: $sentTz"
@@ -5712,16 +6366,16 @@ public static class QdbPrime {
     # ---- TZ-OVERRIDE-NOTIFY-END
 
     # ---- RESTART-TO-FINISH-NOTIFY-BEGIN
-    # A HUMAN WHO RAN THIS BY HAND IS TOLD THROUGH DOM0, BECAUSE NOTHING ELSE CAN REACH THEM. The skip above leaves
-    # the guest with no display path at all - the emulated adapter is disabled and no agent maps windows - so the
-    # RESULT, the log lines and install.cmd's "Done. Restart the qube if the script asked you to." are all written
-    # into a console nobody can see. No harness sees it: every automated caller passes -Auto and reboots the guest
-    # itself within seconds. The skip itself stays, on every path (owner: "ok lets not restart the gui agent when
-    # reboot is pending in upgrade"); restarting the agent on a run without -Auto is the alternative, one condition
-    # away at the skip above.
-    # ACTION, by the route's own definition: the product is not delivering and a human must act. Not under -Auto:
-    # there the caller restarts the qube and a notification would be noise in every acceptance cell.
-    if (-not $Auto -and "$($script:Result.detail.gui_restored)" -eq 'skipped: reboot pending') {
+    # A HUMAN WHO RAN THIS BY HAND IS TOLD THROUGH DOM0 THAT THE QUBE SHUTS DOWN, AND THEN IT POWERS OFF. The skip
+    # above leaves the guest with no display path at all - the emulated adapter is disabled and no agent maps
+    # windows - so nothing written in here reaches them, and the qube is of no use to them before its next start.
+    # The notice says it is shutting down and to start it again; the power-off after this block follows whether or
+    # not the notice went out, since the qube is of no use until that start either way. The skip itself stays, on
+    # every path (owner: "ok lets not restart the gui agent when reboot is pending in upgrade").
+    # ACTION, by the route's own definition: a human must act. Not under -Auto: there the caller restarts the qube.
+    $powerOffForUser = $false
+    if (-not $Auto -and "$($script:Result.detail.gui_restored)" -eq 'skipped: next start') {
+        $powerOffForUser = $true
         $sentRs = 'unavailable:qrexec-not-running'
         $qa3 = Get-Service -Name 'QrexecAgent' -ErrorAction SilentlyContinue
         if ($qa3 -and "$($qa3.Status)" -eq 'Running') {
@@ -5731,25 +6385,90 @@ public static class QdbPrime {
                 try {
                     . $nh3
                     $sentRs = Send-QwtError -Component 'installer' -Id 'restart-to-finish' -Severity ACTION `
-                        -Header 'The tools install is complete - restart this qube' `
-                        -Next 'This qube shows no windows until it is restarted: shut it down from dom0 and start it again.' `
-                        -Cause 'Cause: the display path was switched during the install and the new one starts at the next boot.' `
-                        -Tech (Format-QwtNotifyTechLine -Subject 'Install-QwtImproved.ps1' -Count 'reported once per install' -Evidence 'C:\qwt-improved-install.log')
+                        -Header 'Tools installed, qube shutting down' `
+                        -Next 'Start it again once it has stopped.' `
+                        -Tech (Format-QwtNotifyTechLine -Subject 'Install-QwtImproved.ps1' -Evidence 'C:\qwt-improved-install.log')
                 } catch { $sentRs = "failed: $($_.Exception.Message)" }
             }
         }
         Write-Log "  dom0 notification installer.restart-to-finish: $sentRs"
-        if ("$sentRs" -ne 'send') { Write-Log "  dom0 was NOT told to restart this qube ($sentRs) - only this log says so" 'ERROR' }
+        if ("$sentRs" -ne 'send') { Write-Log "  dom0 was NOT told that this qube shuts down and must be started again ($sentRs) - only this log says so" 'ERROR' }
     }
     # ---- RESTART-TO-FINISH-NOTIFY-END
 
+    if ($powerOffForUser) {
+        Write-Log 'powering off in 2 s: this run was started by hand and the guest shows nothing until its next start'
+        Emit-ResultThenPowerOff 0
+    }
     if ($Auto -and $RebootAtEnd) {
+        Start-QrexecAgentForGuiOnlyAdvertise
         Write-Log 'powering off in 2 s (-RebootAtEnd); start the qube again for the finished, PV-bound state'
         Emit-ResultThenPowerOff 0
+    }
+    if (Test-QwtNgCreateInFlight) {
+        # docs/ADR-boot.md 2 rule 5a: gui=1 / gui-emulated=0 and no qrexec, then Emit-Result reports on the answer stick
+        # and powers off. qrexec answers from the qube's next start.
+        Start-QrexecAgentForGuiOnlyAdvertise
+        Write-Log 'qwt-ng create: reporting on the answer stick and powering off; qrexec answers from the next start'
+        Emit-Result 0
     }
     Write-Log 'No reboot from here. qrexec answers in this boot (QrexecAgent started after the device work); PV drivers and their'
     Write-Log 'emulated-device handover complete the next time the qube starts.'
     Emit-Result 0
+}
+
+function Initialize-QwtSigningLevelCache {
+    # EVERY INSTALLED EXECUTABLE CARRIES ITS CACHED SIGNING LEVEL BEFORE THIS BOOT ENDS. With Defender on, Windows
+    # verifies an image's signature on its first start in a boot unless the file itself carries the cached level
+    # ($KERNEL.PURGE.ESBCACHE, purged when the file changes). An AppVM boots its template's root and discards what it
+    # writes, so an executable no template boot ever started is verified again on its first start in EVERY AppVM boot
+    # (findings/issues.md DEFENDERFIRSTSTARTEVERYBOOT). SetCachedSigningLevel with VALIDATE_ONLY computes and stores the
+    # level without running the file. A file left uncached costs only its own first starts, so nothing here fails the
+    # install; each call is bounded, and the first one that does not return stops the pass.
+    $root = Split-Path -Parent (Get-QwtBinDir)
+    $files = @(); $cached = 0; $notCached = @()
+    try {
+        if (-not ('QwtSigningLevelCache' -as [type])) {
+            Add-Type @'
+using System; using System.IO; using System.Runtime.InteropServices; using System.Threading;
+public static class QwtSigningLevelCache {
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool SetCachedSigningLevel(IntPtr[] sourceFiles, uint sourceFileCount, uint flags, IntPtr targetFile);
+    const uint SIGNING_LEVEL_FILE_CACHE_FLAG_VALIDATE_ONLY = 0x4;
+    // 0 = cached; -1 = still inside the call after timeoutMs (the worker is abandoned); otherwise the Win32 error, or
+    // the HRESULT of the exception that opening the file raised.
+    public static int Cache(string path, int timeoutMs) {
+        int rc = -1;
+        Thread t = new Thread(() => {
+            try {
+                using (FileStream fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete)) {
+                    IntPtr h = fs.SafeFileHandle.DangerousGetHandle();
+                    rc = SetCachedSigningLevel(new IntPtr[] { h }, 1, SIGNING_LEVEL_FILE_CACHE_FLAG_VALIDATE_ONLY, h) ? 0 : Marshal.GetLastWin32Error();
+                }
+            } catch (Exception e) { rc = Marshal.GetHRForException(e); }
+        });
+        t.IsBackground = true;
+        t.Start();
+        return t.Join(timeoutMs) ? rc : -1;
+    }
+}
+'@
+        }
+        $files = @(Get-ChildItem -LiteralPath $root -Recurse -File -Filter '*.exe' -ErrorAction SilentlyContinue | Where-Object { $_.Extension -ieq '.exe' })
+        foreach ($f in $files) {
+            $rc = [QwtSigningLevelCache]::Cache($f.FullName, 15000)
+            if ($rc -eq 0) { $cached++; continue }
+            if ($rc -eq -1) {
+                $notCached += "$($f.Name):no-answer-in-15s"
+                Write-Log "signing level: caching $($f.FullName) did not return in 15 s - the files after it are left uncached" 'WARN'
+                break
+            }
+            $notCached += ('{0}:0x{1:x}' -f $f.Name, $rc)
+        }
+    } catch { $notCached += "error:$($_.Exception.Message)" }
+    $summary = "cached $cached of $($files.Count)" + $(if ($notCached.Count) { "; not cached: $($notCached -join ', ')" } else { '' })
+    Write-Log "signing level: $summary under $root"
+    $script:Result.detail.signing_level_cache = $summary
 }
 
 function Set-GuestClockForNextBoot {
@@ -6081,6 +6800,428 @@ function Import-PayloadCerts {
     return $certs.Count
 }
 
+function Disable-QwtDefender {
+    # /nodefender. Nothing to do without the switch. A guest whose Defender service is absent or not
+    # running (tiny11sc ships it disabled) is recorded and left alone. Otherwise: refuse under Tamper
+    # Protection (Windows ignores every change below while reporting success), else write the policy
+    # and the preference, disable Defender's scheduled tasks, and VERIFY real-time protection is off.
+    if (-not $DisableDefender) { return }
+    Write-QwtStep 'defender'
+    $svc = Get-Service -Name 'WinDefend' -ErrorAction SilentlyContinue
+    if (-not $svc -or $svc.Status -ne 'Running') {
+        $why = if (-not $svc) { 'not installed' } else { "service $($svc.Status), start type $($svc.StartType)" }
+        Write-Log "/nodefender: Microsoft Defender is not running on this guest ($why) - nothing to switch off"
+        $script:Result.detail.defender = "not-running ($why)"
+        return
+    }
+    $st = $null
+    try { $st = Get-MpComputerStatus -ErrorAction Stop }
+    catch { Fail ("/nodefender: cannot read Defender's state ($($_.Exception.Message)), so switching it off could not be verified. " +
+                  'Not continuing. Run without /nodefender, or fix Windows Security and run again.') }
+    if ($st.IsTamperProtected) {
+        $script:Result.detail.defender = 'refused: tamper protection on'
+        Fail ('/nodefender: Tamper Protection is ON, and while it is on Windows silently ignores any program that switches ' +
+              'Defender off. Nothing has been changed. Open Windows Security > Virus & threat protection > Manage settings, ' +
+              'switch "Tamper Protection" off, then run the installer again with /nodefender. (Or run without /nodefender to keep Defender.)')
+    }
+    $policy = [ordered]@{
+        'SOFTWARE\Policies\Microsoft\Windows Defender\Real-Time Protection' = @('DisableRealtimeMonitoring', 'DisableBehaviorMonitoring',
+                                                                               'DisableOnAccessProtection', 'DisableScanOnRealtimeEnable', 'DisableIOAVProtection')
+        'SOFTWARE\Policies\Microsoft\Windows Defender Security Center\Notifications' = @('DisableNotifications')
+    }
+    $hklm = [Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive]::LocalMachine, [Microsoft.Win32.RegistryView]::Registry64)
+    foreach ($k in $policy.Keys) {
+        $key = $hklm.CreateSubKey($k)
+        try { foreach ($v in $policy[$k]) { $key.SetValue($v, 1, [Microsoft.Win32.RegistryValueKind]::DWord) } } finally { $key.Close() }
+    }
+    # CLOUD REPORTING AND SAMPLE UPLOAD OFF TOO (owner 2026-12-13 «apply privacy fixes»). With real-time protection off,
+    # Defender still joins MAPS and sends "safe samples" by default - a capture on a /nodefender-class guest showed
+    # MpDefenderCoreService holding a :443 connection with DiagTrack off. SpynetReporting 0 = no MAPS, SubmitSamplesConsent
+    # 2 = never send (Learn, Policy CSP Defender, Pro: yes). Only on this path: with Defender kept they would switch off
+    # block at first sight, which is the user's protection.
+    $spynet = $hklm.CreateSubKey('SOFTWARE\Policies\Microsoft\Windows Defender\Spynet')
+    try {
+        $spynet.SetValue('SpynetReporting', 0, [Microsoft.Win32.RegistryValueKind]::DWord)
+        $spynet.SetValue('SubmitSamplesConsent', 2, [Microsoft.Win32.RegistryValueKind]::DWord)
+        $cloudBack = "SpynetReporting=$($spynet.GetValue('SpynetReporting')) SubmitSamplesConsent=$($spynet.GetValue('SubmitSamplesConsent'))"
+    } finally { $spynet.Close() }
+    if ($cloudBack -ne 'SpynetReporting=0 SubmitSamplesConsent=2') {
+        Fail "/nodefender: Defender's cloud reporting policy reads back '$cloudBack', wanted SpynetReporting=0 SubmitSamplesConsent=2. Not continuing."
+    }
+    try {
+        Set-MpPreference -DisableRealtimeMonitoring $true -DisableBehaviorMonitoring $true -DisableIOAVProtection $true `
+                         -DisableScriptScanning $true -MAPSReporting Disabled -SubmitSamplesConsent NeverSend -ErrorAction Stop
+    } catch { Write-Log "/nodefender: Set-MpPreference refused ($($_.Exception.Message)) - the policy keys above still apply; verifying" 'WARN' }
+    $tasks = @()
+    try { $tasks = @(Get-ScheduledTask -TaskPath '\Microsoft\Windows\Windows Defender\' -ErrorAction Stop) } catch { }
+    foreach ($t in $tasks) {
+        try { [void](Disable-ScheduledTask -TaskPath $t.TaskPath -TaskName $t.TaskName -ErrorAction Stop) }
+        catch { Write-Log "/nodefender: could not disable task $($t.TaskPath)$($t.TaskName): $($_.Exception.Message)" 'WARN' }
+    }
+    # Defender applies the change asynchronously: read the effect for up to 30 s. Three exits, each named.
+    $deadline = (Get-Date).AddSeconds(30)
+    do {
+        Start-Sleep -Seconds 2
+        try { $st = Get-MpComputerStatus -ErrorAction Stop } catch { $st = $null }
+    } while ($st -and $st.RealTimeProtectionEnabled -and (Get-Date) -lt $deadline)
+    if (-not $st) {
+        Fail '/nodefender: Defender''s state could not be read back after the change, so it is not verified off. Not continuing.'
+    }
+    if ($st.RealTimeProtectionEnabled) {
+        $script:Result.detail.defender = 'still-on'
+        Fail ("/nodefender: real-time protection is still ON 30 s after it was switched off (tamper protected: $($st.IsTamperProtected)). " +
+              'Windows refused the change; Qubes Windows Tools has not been installed yet. Switch it off in Windows Security and run again.')
+    }
+    $script:Result.detail.defender = "off-verified (scheduled tasks disabled: $($tasks.Count); cloud: $cloudBack)"
+    Write-Log "/nodefender: real-time protection is OFF (read back), policy written, $($tasks.Count) Defender scheduled task(s) disabled, cloud reporting and sample upload off ($cloudBack)"
+}
+
+function Invoke-QwtAsSystem {
+    # Run $Script once as SYSTEM and return the lines it printed. For the one API here that answers only SYSTEM: the MDM
+    # WMI bridge ("For all device settings, the WMI Bridge client must be executed as SYSTEM", Learn, "Using PowerShell
+    # scripting with the WMI Bridge Provider"). Stage 2 is SYSTEM under -Auto (the resume task) and the signed-in
+    # administrator when run by hand or from the setup window, so the latter goes through a one-shot task, registered by
+    # the SYSTEM SID as packaging/dom0/guest/office-install.ps1 does. The script travels in the task's encoded command, not
+    # a file a user could replace before SYSTEM runs it; its output comes back through a file with an unguessable name.
+    # A script that throws prints 'ERROR <message>' as its last line.
+    param([Parameter(Mandatory)][string]$Script, [Parameter(Mandatory)][string]$What)
+    $wrapped = "try { & { $Script } 2>&1 | ForEach-Object { `"`$_`" } } catch { `"ERROR `$(`$_.Exception.Message)`" }"
+    if ([Security.Principal.WindowsIdentity]::GetCurrent().User.Value -eq 'S-1-5-18') {
+        return @(& ([scriptblock]::Create($wrapped)))
+    }
+    $id = [guid]::NewGuid().ToString('N')
+    $out = Join-Path $env:SystemRoot "Temp\qwt-system-$id.txt"
+    $task = "QubesToolsSystemOnce-$id"
+    $cmd = "`$r = @($wrapped); Set-Content -LiteralPath '$out' -Value `$r -Encoding UTF8"
+    $enc = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($cmd))
+    $pr = New-ScheduledTaskPrincipal -UserId 'S-1-5-18' -LogonType ServiceAccount -RunLevel Highest
+    $act = New-ScheduledTaskAction -Execute (Join-Path $PSHOME 'powershell.exe') -Argument "-NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand $enc"
+    Register-ScheduledTask -TaskName $task -Action $act -Principal $pr -Force -ErrorAction Stop | Out-Null
+    try {
+        Start-ScheduledTask -TaskName $task -ErrorAction Stop
+        # Done when the task has run and is no longer running: 267011 is SCHED_S_TASK_HAS_NOT_RUN, 267009 SCHED_S_TASK_RUNNING.
+        do {
+            Start-Sleep -Milliseconds 500
+            $st = "$((Get-ScheduledTask -TaskName $task -ErrorAction Stop).State)"
+            $rc = (Get-ScheduledTaskInfo -TaskName $task -ErrorAction Stop).LastTaskResult
+        } while ($st -in 'Running', 'Queued' -or $rc -in 267011, 267009)
+        if (-not (Test-Path -LiteralPath $out)) { Fail "${What}: the SYSTEM task ended (result $rc) and wrote no output. Not continuing." }
+        return @(Get-Content -LiteralPath $out -Encoding UTF8)
+    } finally {
+        Unregister-ScheduledTask -TaskName $task -Confirm:$false -ErrorAction SilentlyContinue
+        Remove-Item -LiteralPath $out -Force -ErrorAction SilentlyContinue
+    }
+}
+
+function Set-QwtPrivacyDefaults {
+    # PRIVACY DEFAULTS, every install and upgrade, whatever /noapptweaks says (owner 2026-12-13: "StartMenuExperienceHost and
+    # DiagTrack should be fully off in all our installations unless opted in", "network off by default").
+    #   DiagTrack (Connected User Experiences and Telemetry): disabled and stopped, read back. /telemetry keeps it.
+    #   Start and Search network: an outbound Windows Firewall block on StartMenuExperienceHost and the search host. Measured
+    #     on win11r-sct2d (2026-12-13): with DisableWebSearch=1 and ConnectedSearchUseWeb=0 in force, Start search still
+    #     showed live Bing results and an IP-located weather card, both processes holding connections; with these two
+    #     program-path rules neither opened a connection. /startmenuweb leaves them their network and web results.
+    # The rules carry one group, so a re-run replaces them and /startmenuweb removes them.
+    $d = [ordered]@{}
+    # AN OPT-IN HOLDS ACROSS UPGRADES. A switch given once is recorded under the Qubes Tools key (KeepTelemetry, StartMenuWeb,
+    # DisableStartMenu, KeepInputPanel = 1; the MSI writes single values there and never removes the key whole) and applies to every later
+    # install that does not pass it - otherwise an upgrade run without the switch would silently undo the choice.
+    # -ClearPrivacyChoices (/defaultprivacy, and always from the setup window) clears the record first, so the switches of
+    # THIS run are the whole choice. quiet-desktop.ps1 reads StartMenuWeb from the same place.
+    $hklm = [Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive]::LocalMachine, [Microsoft.Win32.RegistryView]::Registry64)
+    $tk = $hklm.CreateSubKey($script:InstallResumeKey)
+    if ($null -eq $tk) { Fail 'privacy defaults: the Qubes Tools key could not be opened. Not continuing.' }
+    $optIns = @()
+    try {
+        if ($ClearPrivacyChoices) {
+            foreach ($n in 'KeepTelemetry', 'StartMenuWeb', 'DisableStartMenu', 'KeepInputPanel') { $tk.DeleteValue($n, $false) }
+            $d.recorded_choices = 'cleared (/defaultprivacy)'
+        }
+        foreach ($n in 'KeepTelemetry', 'StartMenuWeb', 'DisableStartMenu', 'KeepInputPanel') {
+            if ((Get-Variable -Name $n -Scope Script).Value) {
+                $tk.SetValue($n, 1, [Microsoft.Win32.RegistryValueKind]::DWord); $optIns += $n
+            } elseif ("$($tk.GetValue($n, ''))" -eq '1') {
+                Set-Variable -Name $n -Scope Script -Value ([switch]$true); $optIns += "$n (recorded)"
+            }
+        }
+    } finally { $tk.Close() }
+    $d.opt_ins = if ($optIns.Count) { $optIns -join ', ' } else { 'none' }
+    if ($KeepTelemetry) {
+        $d.diagtrack = 'kept (/telemetry)'
+    } elseif (-not (Get-Service -Name DiagTrack -ErrorAction SilentlyContinue)) {
+        $d.diagtrack = 'absent'
+    } else {
+        Set-Service -Name DiagTrack -StartupType Disabled -ErrorAction Stop
+        Stop-Service -Name DiagTrack -Force -ErrorAction SilentlyContinue
+        $deadline = (Get-Date).AddSeconds(30)
+        do {
+            $svc = Get-CimInstance Win32_Service -Filter "Name='DiagTrack'" -ErrorAction SilentlyContinue
+            if ($svc -and $svc.State -eq 'Stopped') { break }
+            Start-Sleep -Seconds 2
+        } while ((Get-Date) -lt $deadline)
+        if (-not $svc -or $svc.StartMode -ne 'Disabled' -or $svc.State -ne 'Stopped') {
+            Fail ("DiagTrack (telemetry) was switched off but reads back state=$($svc.State) start=$($svc.StartMode) after 30 s. " +
+                  'Not continuing. (Run with /telemetry to keep it.)')
+        }
+        $d.diagtrack = 'off-verified'
+    }
+
+    # A rule is enforced only while the Windows Firewall service runs with its profiles on. Without the service (or the
+    # NetSecurity cmdlets) nothing is written and the record says NOT ENFORCED - named, never fatal; a write that fails
+    # on a running firewall is.
+    $group = 'Qubes Tools privacy'
+    $fw = Get-Service -Name mpssvc -ErrorAction SilentlyContinue
+    $fwUp = [bool](Get-Command New-NetFirewallRule -ErrorAction SilentlyContinue) -and $fw -and $fw.Status -eq 'Running'
+    if ($fwUp) { Get-NetFirewallRule -Group $group -ErrorAction SilentlyContinue | Remove-NetFirewallRule -ErrorAction Stop }
+    $apps = [ordered]@{
+        'Start menu'           = 'Microsoft.Windows.StartMenuExperienceHost_cw5n1h2txyewy\StartMenuExperienceHost.exe'
+        'Search (Windows 11)'  = 'MicrosoftWindows.Client.CBS_cw5n1h2txyewy\SearchHost.exe'
+        'Search (Windows 10)'  = 'Microsoft.Windows.Search_cw5n1h2txyewy\SearchApp.exe'
+    }
+    # SEARCH IS ALSO BLOCKED BY PACKAGE. MEASURED on win11r-priv (2026-12-13): with the program rule alone, SearchHost's
+    # WebView2 (msedgewebview2.exe, a child running in SearchHost's AppContainer, MicrosoftWindows.Client.CBS) held
+    # 150.171.27.11:443 while Start search was used, in three boots - the last with every documented Search policy also
+    # set (DisableWebSearch, ConnectedSearchUseWeb=0, EnableDynamicContentInWSB=0, AllowCloudSearch=0). A program rule
+    # matches SearchHost.exe's path only, and the WebView2 path changes with every WebView2 update. In the boot with an
+    # outbound block on the package's AppContainer SID, no SearchHost WebView2 connection, and local search worked the
+    # same. Start is not in an AppContainer (measured: no AppContainer SID), so its program rule is the whole of it.
+    # The package rule cuts EVERY process of that package off the network: its manifest also declares TextInputHost
+    # (touch keyboard), WebExperienceHost (Widgets), WindowsBackupClient, CrossDeviceResume, DiscoveryHub, AppActions,
+    # VisualAssist, SoftLandingTask and Global.Account* entries; only SearchHost and its WebView2 were seen running in it.
+    $pkgOf = @{ 'Search (Windows 11)' = 'MicrosoftWindows.Client.CBS_cw5n1h2txyewy'; 'Search (Windows 10)' = 'Microsoft.Windows.Search_cw5n1h2txyewy' }
+    if (-not ('QwtAppContainer' -as [type])) {
+        Add-Type @'
+using System; using System.Runtime.InteropServices;
+public static class QwtAppContainer {
+    [DllImport("userenv.dll", CharSet = CharSet.Unicode)] static extern int DeriveAppContainerSidFromAppContainerName(string name, out IntPtr sid);
+    [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern bool ConvertSidToStringSidW(IntPtr sid, out IntPtr str);
+    [DllImport("advapi32.dll")] static extern IntPtr FreeSid(IntPtr sid);
+    [DllImport("kernel32.dll")] static extern IntPtr LocalFree(IntPtr p);
+    // The package's AppContainer SID (S-1-15-2-...), or null when it cannot be derived.
+    public static string Derive(string packageFamilyName) {
+        IntPtr sid; if (DeriveAppContainerSidFromAppContainerName(packageFamilyName, out sid) != 0) return null;
+        try { IntPtr s; if (!ConvertSidToStringSidW(sid, out s)) return null; try { return Marshal.PtrToStringUni(s); } finally { LocalFree(s); } }
+        finally { FreeSid(sid); }
+    }
+}
+'@
+    }
+    if ($StartMenuWeb) {
+        $d.start_network = 'allowed (/startmenuweb)'
+    } elseif (-not $fwUp) {
+        $d.start_network = "NOT ENFORCED: no rules written - Windows Firewall service $(if ($fw) { $fw.Status } else { 'absent' })" +
+                           $(if (-not (Get-Command New-NetFirewallRule -ErrorAction SilentlyContinue)) { ', no New-NetFirewallRule' } else { '' })
+        Write-Log "Start/Search network block: $($d.start_network)" 'WARN'
+    } else {
+        $blocked = @(); $rules = 0
+        foreach ($name in $apps.Keys) {
+            $exe = Join-Path $env:SystemRoot ('SystemApps\' + $apps[$name])
+            if (-not (Test-Path -LiteralPath $exe)) { continue }
+            New-NetFirewallRule -DisplayName "Qubes Tools: no network for $name" -Group $group -Direction Outbound -Action Block `
+                                -Program $exe -Profile Any -ErrorAction Stop | Out-Null
+            $rules++
+            if ($pkgOf.Contains($name)) {
+                $sid = [QwtAppContainer]::Derive($pkgOf[$name])
+                if (-not $sid) { Fail "Start/Search network block: no AppContainer SID for package $($pkgOf[$name]). Not continuing. (Run with /startmenuweb to leave it.)" }
+                New-NetFirewallRule -DisplayName "Qubes Tools: no network for the $name package" -Group $group -Direction Outbound -Action Block `
+                                    -Package $sid -Profile Any -ErrorAction Stop | Out-Null
+                $rules++
+            }
+            $blocked += $name
+        }
+        $live = @(Get-NetFirewallRule -Group $group -ErrorAction SilentlyContinue | Where-Object { "$($_.Enabled)" -eq 'True' })
+        if ($live.Count -ne $rules) {
+            Fail "Start/Search network block: $rules rule(s) written, $($live.Count) read back enabled. Not continuing. (Run with /startmenuweb to leave it.)"
+        }
+        $off = @(Get-NetFirewallProfile -ErrorAction SilentlyContinue | Where-Object { "$($_.Enabled)" -ne 'True' } | ForEach-Object { $_.Name })
+        $d.start_network = "blocked: $($blocked -join ', ')"
+        if ($off.Count) {
+            $d.start_network += " - NOT ENFORCED: Windows Firewall profiles off: $($off -join ',')"
+            Write-Log "Start/Search network block written but not enforced: $($d.start_network)" 'WARN'
+        }
+    }
+    # THE PROGRAMS THAT UPLOAD A DEVICE'S INVENTORY OR CRASHES (owner 2026-12-22: "disable all telemetry that could be used for
+    # fingerprinting without losing main functionality"). No policy stops them on Pro: DisableInventory is set and the
+    # compatibility runner still ran and downloaded its configuration in an idle hour (2026-12-22, docs/PLAN-privacy.md 4).
+    # Cut off, not disabled: they keep their LOCAL work, which the death reporter reads (WER reports and Application 1001,
+    # docs/ADR-supervision.md 2). Own group, so this and the Start block above are counted and removed apart. /telemetry
+    # leaves them their network.
+    $upGroup = 'Qubes Tools telemetry'
+    if ($fwUp) { Get-NetFirewallRule -Group $upGroup -ErrorAction SilentlyContinue | Remove-NetFirewallRule -ErrorAction Stop }
+    if ($KeepTelemetry) {
+        $d.uploaders_network = 'allowed (/telemetry)'
+    } elseif (-not $fwUp) {
+        $d.uploaders_network = 'NOT ENFORCED: no rules written - see start_network'
+    } else {
+        $upRules = 0
+        foreach ($rel in 'System32\CompatTelRunner.exe', 'System32\DeviceCensus.exe', 'System32\dmclient.exe', 'System32\wermgr.exe', 'System32\WerFault.exe',
+                         'System32\WerFaultSecure.exe', 'SysWOW64\wermgr.exe', 'SysWOW64\WerFault.exe', 'SysWOW64\WerFaultSecure.exe') {
+            $exe = Join-Path $env:SystemRoot $rel
+            if (-not (Test-Path -LiteralPath $exe)) { continue }
+            New-NetFirewallRule -DisplayName "Qubes Tools: no network for $rel" -Group $upGroup -Direction Outbound -Action Block `
+                                -Program $exe -Profile Any -ErrorAction Stop | Out-Null
+            $upRules++
+        }
+        # Spotlight's and the suggestions' content fetcher runs in backgroundTaskHost, so only its package names it: with this rule
+        # the connection it was allowed to fd.api.iris.microsoft.com became a refused one (measured 2026-12-23). Its features are
+        # off by policy already (quiet-desktop.ps1).
+        $cdm = [QwtAppContainer]::Derive('Microsoft.Windows.ContentDeliveryManager_cw5n1h2txyewy')
+        if (-not $cdm) { Fail 'telemetry upload block: no AppContainer SID for the content delivery package. Not continuing. (Run with /telemetry to leave it.)' }
+        New-NetFirewallRule -DisplayName 'Qubes Tools: no network for the content delivery package' -Group $upGroup -Direction Outbound -Action Block `
+                            -Package $cdm -Profile Any -ErrorAction Stop | Out-Null
+        $upRules++
+        $upLive = @(Get-NetFirewallRule -Group $upGroup -ErrorAction SilentlyContinue | Where-Object { "$($_.Enabled)" -eq 'True' })
+        if ($upLive.Count -ne $upRules) {
+            Fail "telemetry upload block: $upRules rule(s) written, $($upLive.Count) read back enabled. Not continuing. (Run with /telemetry to leave it.)"
+        }
+        $d.uploaders_network = "blocked: $upRules rule(s)"
+    }
+    # /disablestartmenu (owner 2026-12-13: "disablestartmenu as an option (should also disable start menu desktop entry)"):
+    # a deny-execute entry for Everyone on StartMenuExperienceHost.exe, the owner put back to TrustedInstaller after. Measured
+    # on win11r-sct2f (2026-12-13): with it Start does not start (no process, nothing on the Windows key, no respawn churn in
+    # the shell) and removing it brings Start back; an Image File Execution Options Debugger value does NOT stop it (Start
+    # opened, win11r-sct2e). Without the switch a deny entry left by an earlier run is removed, so Start comes back. NOT
+    # measured: whether a cumulative update that replaces the file brings Start back before the next install or upgrade.
+    # The dom0 entry is withdrawn in stage 2 (install-start-shortcut.ps1 -Remove).
+    $smeh = Join-Path $env:SystemRoot 'SystemApps\Microsoft.Windows.StartMenuExperienceHost_cw5n1h2txyewy\StartMenuExperienceHost.exe'
+    $denied = { @((Get-Acl -LiteralPath $smeh).GetAccessRules($true, $false, [System.Security.Principal.SecurityIdentifier]) |
+                  Where-Object { $_.IdentityReference.Value -eq 'S-1-1-0' -and "$($_.AccessControlType)" -eq 'Deny' }).Count -gt 0 }
+    # The owner is part of the state: a run whose owner restore failed left the deny entry right and Administrators as
+    # owner, and judging the deny entry alone would never repair that, nor notice it. Compared by SID (TrustedInstaller).
+    $ownedByTi = { (Get-Acl -LiteralPath $smeh).GetOwner([System.Security.Principal.SecurityIdentifier]).Value -eq
+                   'S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464' }
+    if (-not (Test-Path -LiteralPath $smeh)) {
+        $d.start_menu = 'absent'
+    } else {
+        $want = [bool]$DisableStartMenu
+        if (($want -ne (& $denied)) -or -not (& $ownedByTi)) {
+            # PUTTING THE OWNER BACK NEEDS TWO PRIVILEGES ENABLED. icacls /setowner to TrustedInstaller was refused "Access
+            # is denied" as SYSTEM (win11r-sct3, 2026-12-13, which then had no QWT). MEASURED on win11r-priv the same day, as
+            # SYSTEM: without them /setowner exits 5 "Access is denied"; with SeTakeOwnershipPrivilege and SeRestorePrivilege
+            # enabled in this process - icacls, a child, inherits the token as it stands - this block put the owner back,
+            # repaired a file left by the failed sequence, and the switch-off pass removed the entry. (Why the two are needed -
+            # an owner holds WRITE_DAC, not WRITE_OWNER, and naming another owner takes SeRestorePrivilege - is the documented
+            # model, not measured.) Same shape as EnablePriv in guest/sup-goingdown-latch.ps1, not packaged with the installer.
+            if (-not ('QwtTokenPriv' -as [type])) {
+                Add-Type @'
+using System; using System.Runtime.InteropServices;
+public static class QwtTokenPriv {
+    [StructLayout(LayoutKind.Sequential, Pack = 4)]
+    struct TOKEN_PRIVILEGES { public uint Count; public long Luid; public uint Attributes; }
+    [DllImport("kernel32.dll")] static extern IntPtr GetCurrentProcess();
+    [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
+    [DllImport("advapi32.dll", SetLastError = true)] static extern bool OpenProcessToken(IntPtr proc, uint acc, out IntPtr tok);
+    [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern bool LookupPrivilegeValueW(string sys, string name, out long luid);
+    [DllImport("advapi32.dll", SetLastError = true)]
+    static extern bool AdjustTokenPrivileges(IntPtr tok, bool disableAll, ref TOKEN_PRIVILEGES newState, uint len, IntPtr prev, IntPtr retLen);
+    // 0 on success, else the Win32 error. AdjustTokenPrivileges returns true while assigning nothing
+    // (ERROR_NOT_ALL_ASSIGNED, 1300), so the last error is read on a true return too.
+    public static int EnablePriv(string name) {
+        IntPtr tok;
+        if (!OpenProcessToken(GetCurrentProcess(), 0x0028u /* ADJUST_PRIVILEGES | QUERY */, out tok)) return Marshal.GetLastWin32Error();
+        try {
+            long luid;
+            if (!LookupPrivilegeValueW(null, name, out luid)) return Marshal.GetLastWin32Error();
+            TOKEN_PRIVILEGES tp = new TOKEN_PRIVILEGES(); tp.Count = 1; tp.Luid = luid; tp.Attributes = 0x00000002u; // ENABLED
+            if (!AdjustTokenPrivileges(tok, false, ref tp, (uint)Marshal.SizeOf(tp), IntPtr.Zero, IntPtr.Zero)) return Marshal.GetLastWin32Error();
+            return Marshal.GetLastWin32Error();
+        } finally { CloseHandle(tok); }
+    }
+}
+'@
+            }
+            foreach ($p in 'SeTakeOwnershipPrivilege', 'SeRestorePrivilege') {
+                $e = [QwtTokenPriv]::EnablePriv($p)
+                if ($e) { Fail "Start menu: $p could not be enabled (Win32 error $e). Not continuing." }
+            }
+            # Judged by exit code, never by the stream: under ErrorActionPreference 'Stop' Windows PowerShell 5.1 turns a
+            # native tool's stderr into a terminating error (what stopped sct3 before the rc check), and the tool's own
+            # words go into the Fail message.
+            $prevEap = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+            try {
+                $steps = @(@('takeown.exe', @('/f', $smeh, '/a')),
+                           @('icacls.exe', $(if ($want) { @($smeh, '/deny', '*S-1-1-0:(X)') } else { @($smeh, '/remove:d', '*S-1-1-0') })),
+                           @('icacls.exe', @($smeh, '/setowner', '*S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464')))   # NT SERVICE\TrustedInstaller
+                foreach ($s in $steps) {
+                    $global:LASTEXITCODE = $null
+                    $out = (& $s[0] @($s[1]) 2>&1 | ForEach-Object { "$_" }) -join ' '
+                    if ($LASTEXITCODE -ne 0) {
+                        $ErrorActionPreference = $prevEap
+                        Fail "Start menu: $($s[0]) $($s[1] -join ' ') failed (rc=$LASTEXITCODE): $out Not continuing."
+                    }
+                }
+            } finally { $ErrorActionPreference = $prevEap }
+            # A Start already running stays until the shell next starts it - the next sign-in - and that start is refused.
+        }
+        if ($want -ne (& $denied)) { Fail "Start menu: the deny entry on $smeh reads back $(-not $want), wanted $want. Not continuing." }
+        if (-not (& $ownedByTi)) { Fail "Start menu: $smeh is not owned by TrustedInstaller after the owner was put back. Not continuing." }
+        $d.start_menu = if ($want) { 'off (/disablestartmenu)' } else { 'on' }
+    }
+
+    # TOUCH KEYBOARD, HANDWRITING AND VOICE TYPING OFF unless /inputpanel (owner 2026-12-13: «touch keyboard, voice typing.
+    # no guest-specific input methods»; keys come from dom0, and the guest's own layout follows dom0's - kbdlayout.c).
+    # Microsoft's documented switches, nothing else:
+    #   device policies TextInput/AllowInputPanel=0 (touch and handwriting keyboard),
+    #     TouchKeyboardDictationButtonAvailability=2, TouchKeyboardHandwritingModeAvailability=2 (Policy CSP - TextInput),
+    #     written through the MDM WMI bridge (root\cimv2\mdm\dmmap, SYSTEM only);
+    #   group policy AllowInputPersonalization=0: online speech recognition, which dictation uses (Policy CSP - Privacy);
+    #   the speech and handwriting recognition language features (Language.Speech*, Language.Handwriting*) removed.
+    # MEASURED on win11r-priv (Windows 11 26H2, 2026-12-13): every value reads back, both features read NotPresent, and
+    # typing into a text box and into Start search still works. NOT measured: Win+H and the touch keyboard closed - neither
+    # was seen open on that guest before the change either (Win+H showed no window; ITipInvocation is not registered).
+    # A removed feature does not come back offline (Windows Update or the Languages and Optional Features ISO puts it
+    # back), so /inputpanel after a default install lifts the policies and says the features stay removed.
+    # The bridge part runs as SYSTEM (Invoke-QwtAsSystem) and prints one line per fact; the decisions are made here.
+    $bridge = @'
+$ns = 'root\cimv2\mdm\dmmap'; $cls = 'MDM_Policy_Config01_TextInput02'
+$props = @{ AllowInputPanel = 0; TouchKeyboardDictationButtonAvailability = 2; TouchKeyboardHandwritingModeAvailability = 2 }
+if (-not (Get-CimClass -Namespace $ns -ClassName $cls -ErrorAction SilentlyContinue)) { 'CLASS absent'; return }
+$ti = Get-CimInstance -Namespace $ns -ClassName $cls -ErrorAction Stop | Where-Object { $_.InstanceID -eq 'TextInput' } | Select-Object -First 1
+if ('MODE' -eq 'keep') {
+    if ($ti) { Remove-CimInstance -InputObject $ti -ErrorAction Stop }
+} elseif ($ti) {
+    Set-CimInstance -InputObject $ti -Property $props -ErrorAction Stop
+} else {
+    New-CimInstance -Namespace $ns -ClassName $cls -Property (@{ ParentID = './Vendor/MSFT/Policy/Config'; InstanceID = 'TextInput' } + $props) -ErrorAction Stop | Out-Null
+}
+$ti = Get-CimInstance -Namespace $ns -ClassName $cls -ErrorAction Stop | Where-Object { $_.InstanceID -eq 'TextInput' } | Select-Object -First 1
+if (-not $ti) { 'INSTANCE absent' } else { foreach ($p in $props.Keys) { "VALUE $p=$($ti.$p)" } }
+'@
+    $want = @{ AllowInputPanel = 0; TouchKeyboardDictationButtonAvailability = 2; TouchKeyboardHandwritingModeAvailability = 2 }
+    $ipKey = 'HKLM:\SOFTWARE\Policies\Microsoft\InputPersonalization'
+    $caps = @(Get-WindowsCapability -Online -ErrorAction Stop | Where-Object { $_.Name -like 'Language.Speech~~~*' -or $_.Name -like 'Language.Handwriting~~~*' })
+    $mode = if ($KeepInputPanel) { 'keep' } else { 'off' }
+    $lines = @(Invoke-QwtAsSystem -Script ($bridge -replace "'MODE'", "'$mode'") -What 'touch keyboard policy')
+    $err = @($lines | Where-Object { $_ -like 'ERROR *' })
+    if ($err.Count) { Fail "touch keyboard policy ($mode): $($err -join '; '). Not continuing." }
+    if ($KeepInputPanel) {
+        if (@($lines | Where-Object { $_ -like 'VALUE *' }).Count) { Fail "touch keyboard policy: still present after removal ($($lines -join '; ')). Not continuing." }
+        if (Test-Path -LiteralPath $ipKey) { Remove-ItemProperty -LiteralPath $ipKey -Name AllowInputPersonalization -ErrorAction SilentlyContinue }
+        $installed = @($caps | Where-Object { "$($_.State)" -eq 'Installed' } | ForEach-Object { $_.Name })
+        $d.input_panel = 'kept (/inputpanel); speech/handwriting recognition installed: ' +
+                         $(if ($installed.Count) { $installed -join ', ' } else { 'none - a feature removed earlier comes back only through Windows Update or the Languages and Optional Features ISO' })
+    } else {
+        if ($lines -contains 'CLASS absent') { Fail "touch keyboard policy: this Windows has no MDM_Policy_Config01_TextInput02. Not continuing. (Run with /inputpanel to leave it.)" }
+        foreach ($p in $want.Keys) {
+            if ($lines -notcontains "VALUE $p=$($want[$p])") { Fail "touch keyboard policy: $p reads back as [$($lines -join '; ')], wanted $($want[$p]). Not continuing. (Run with /inputpanel to leave it.)" }
+        }
+        New-Item -Path $ipKey -Force | Out-Null
+        New-ItemProperty -LiteralPath $ipKey -Name AllowInputPersonalization -Value 0 -PropertyType DWord -Force -ErrorAction Stop | Out-Null
+        $tiState = 'set'
+        $removed = @()
+        foreach ($c in @($caps | Where-Object { "$($_.State)" -eq 'Installed' })) {
+            Remove-WindowsCapability -Online -Name $c.Name -ErrorAction Stop | Out-Null
+            $removed += $c.Name
+        }
+        $left = @(Get-WindowsCapability -Online -ErrorAction Stop | Where-Object { ($_.Name -like 'Language.Speech~~~*' -or $_.Name -like 'Language.Handwriting~~~*') -and "$($_.State)" -eq 'Installed' })
+        if ($left.Count) { Fail "speech/handwriting recognition: $(@($left | ForEach-Object { $_.Name }) -join ', ') still installed after removal. Not continuing. (Run with /inputpanel to keep them.)" }
+        $d.input_panel = "off: policies $tiState; online speech off; removed $(if ($removed.Count) { $removed -join ', ' } else { 'none (already absent)' })"
+    }
+    $script:Result.detail.privacy = $d
+    Write-Log ("privacy defaults: " + (($d.Keys | ForEach-Object { "$_=$($d[$_])" }) -join '; '))
+}
+
 function Assert-Stage1Preflight {
     # THE TERMINAL REFUSALS, EVALUATED BEFORE STAGE 1 MUTATES ANYTHING. Stage 2 refuses to proceed
     # on (a) an installed QWT whose version it cannot compare, (b) a package carrying an OLDER PV
@@ -6381,9 +7522,11 @@ try {
                    'guest with no boot disk at all, which was reproduced and could not be recovered ' +
                    'from inside. Use a version-bumped package, which upgrades in place.') 'WARN'
     }
+    Write-QwtStep 'verify'
     $n = Test-Payload -Root $src
     $script:Result.detail.payload_files_verified = $n
 
+    Write-QwtStep 'copy'
     Copy-Payload -Source $src -Dest $WorkDir
     # Re-verify AFTER the copy: a truncated copy from a CD is exactly the failure this
     # catches, and the installer runs from the copy, not from the source.
@@ -6403,28 +7546,43 @@ try {
         # line. Without this a manual `install.cmd /noidd` reached here with $NoIddDriver unset and
         # activated the IDD - the switch was accepted, then quietly discarded across the reboot.
         Restore-StageFlags -Bound $PSBoundParameters
+        Write-QwtStep 'stage2'
+        Stop-QwtUpdateTasks -Site 'stage 2 start, before any runtime stop'   # the installed version's scan must not run during the upgrade
+        # Before msiexec, and again in stage 2 because an upgrade (testsigning already on) has no stage 1.
+        Disable-QwtDefender
+        Set-QwtPrivacyDefaults
         Invoke-Stage2 -Root $WorkDir
     } else {
         Write-Log 'testsigning is NOT active in this boot -> stage 1'
+        Write-QwtStep 'stage1'
         # Stage 2's terminal refusals, checked BEFORE stage 1 arms, trusts, or reboots anything.
+        Write-QwtStep 'preflight'
         Assert-Stage1Preflight -Root $WorkDir
+        # /nodefender's Tamper Protection refusal is terminal too, so it runs before stage 1 changes anything else.
+        Disable-QwtDefender
         Invoke-Stage1 -Root $WorkDir
     }
 } catch {
-    # ---- MAIN-CATCH-BEGIN  (tools/tests/svc-serial-start-test.ps1 extracts this block by marker)
+    # ---- MAIN-CATCH-BEGIN
     $msg = "$($_.Exception.Message)"
     Write-Log $msg 'FATAL'
     Write-Log ($_.ScriptStackTrace) 'FATAL'
     $script:Result.ok = $false
     $script:Result.error = $msg
     # Same terminal-state duties as Fail: an unexpected exception must not leave the resume task
-    # armed (it would re-run this on every boot) or the swept-aside gui binaries missing.
+    # armed (it would re-run this on every boot) or the swept-aside gui binaries missing, or a service disarmed.
     try { Clear-BootResume } catch { }
     try { Reset-AutoRunCounter } catch { }
     try { Restore-SweptBinaries } catch { }
     # ...nor the held QrexecAgent stopped (docs/ADR-boot.md 2): an exception during the device work ends a
     # stage that does not power off, so it is started here, observed, before the RESULT it is recorded in.
-    try { [void](Start-HeldQrexecAgent -Site 'main-catch') } catch { Write-Log "the qrexec release in the main catch failed too: $($_.Exception.Message)" 'ERROR' }   # GUARD:catchrelease
+    # ...except in a qwt-ng create stage 2, which powers off through the answer stick after the RESULT (rule 5a, as in Fail).
+    if ($script:QrexecAgentHeld -and -not $script:QrexecAgentReleased -and (Test-QwtNgCreateInFlight)) {
+        $script:Result.detail.svc_qrexec_start = 'held-to-power-off: qwt-ng create reports this failure on the answer stick'
+    } else {
+        try { [void](Start-HeldQrexecAgent -Site 'main-catch') } catch { Write-Log "the qrexec release in the main catch failed too: $($_.Exception.Message)" 'ERROR' }
+    }
+    try { Resume-QubesServiceRecovery } catch { }   # last, after the start above, as in Fail
     Emit-Result 1
     # ---- MAIN-CATCH-END
 }

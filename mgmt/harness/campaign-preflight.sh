@@ -6,15 +6,12 @@
 # Exit: 0 clear to launch · 11 the rig is busy · 12 the entry images are wrong · 13 the package or
 #       the product is wrong · 14 CI is not green for the package's commit · 2 usage.
 #
-# WHY THIS IS A TRACKED FILE WITH A SUITE. These checks lived in a scratchpad chain script: untracked,
-# unreviewed, covered by nothing. So the one thing standing between a mistake and FOUR HOURS of
-# exclusive rig time - plus the operator's screen, which the visual cells take over - was a scratch
-# file whose refusals had never been seen to fire. On this project that is the cardinal rule: never a
-# PASS the check has not been seen to FAIL. tools/tests/campaign-preflight-selftest.sh drives every
-# refusal below by stubbing the programs this script shells out to, so the REAL code path runs.
+# WHY THIS IS A TRACKED FILE. It is the one thing standing between a mistake and FOUR HOURS of
+# exclusive rig time - plus the operator's screen, which the visual cells take over - so every refusal
+# is here, reviewed, and seen to fire once by hand before it is trusted (CLAUDE.md).
 #
-# EVERY EXTERNAL IS OVERRIDABLE for exactly that reason - the suite replaces gh, qvm-check, the
-# golden tool and the CI reader, and nothing stubs this script itself.
+# EVERY EXTERNAL IS OVERRIDABLE (gh, qvm-check, the golden tool, the CI reader), so a refusal can be
+# driven against stubs and the REAL code path runs; nothing stubs this script itself.
 set -uo pipefail
 cd "$(git rev-parse --show-toplevel 2>/dev/null || echo .)" || exit 2
 
@@ -174,7 +171,7 @@ FIXTURES_DIR="${FIXTURES_DIR:-mgmt/fixtures}"
 # until a campaign measures it on a build that HAS it - so a package without it cannot be that
 # receipt). cut_predecessor is the ingestion-time sweep exclusion: without it the campaign's own
 # verdict is computed over the predecessor's lines, which is what voided run 40037710497's.
-FIX_MARKERS="${FIX_MARKERS:-guest/qwt-report-death.ps1:GUARD:bootbacklog tools/notifhost/notifhost.cpp:NotifyDeferDrain tools/wgcbroker/wgcbroker.cpp:CropWinValid tools/log-sweep.py:cut_predecessor}"
+FIX_MARKERS="${FIX_MARKERS:-guest/qwt-report-death.ps1:Test-QwtDeathMarkIsThisBoot tools/notifhost/notifhost.cpp:NotifyDeferDrain tools/wgcbroker/wgcbroker.cpp:CropWinValid tools/log-sweep.py:cut_predecessor}"
 ENTRY_GOLDENS="${ENTRY_GOLDENS:-win10-base win11r-base win11r-qwt}"
 ENTRY_FIXTURES="${ENTRY_FIXTURES:-win10-iqi:win10-base win11-iqi:win11r-base}"
 SUBJECTS="${SUBJECTS:-win11r-lt win10-clean win11-clean win10-appvm win11-appvm win10-acc win11-acc}"
@@ -274,6 +271,9 @@ BLOCKCLAIM_LIB="${BLOCKCLAIM_LIB:-mgmt/harness/blockclaim-lib.sh}"
 # be made to fail is decoration, and qubesadmin cannot be stubbed from a test. Prints GB free, or
 # nothing when it cannot tell - and "cannot tell" is a refusal, never an assumption.
 POOL_FREE_CMD="${POOL_FREE_CMD:-}"
+# The metadata read is its own external for the same reason. Prints "<usage bytes> <size bytes>", or
+# nothing when it cannot tell.
+POOL_META_CMD="${POOL_META_CMD:-}"
 
 # (a) THE TOOLS THAT READ THE EVIDENCE. mtools lives in ~/bin and is LOST ON EVERY MGMT REBOOT
 # (findings: rpm2cpio recovery) - and without it the log volume cannot be read at all, which is the
@@ -363,6 +363,33 @@ if [ -n "$_peak" ]; then
 else
     log "space: ${_free} GB free on $POOL_NAME, above the per-cell floor of ${POOL_FLOOR_GB} GB - the campaign-level requirement is UNVERIFIED (no peak recorded in $SPACE_RECORD yet; the matrix records one as it runs)"
 fi
+# AND THE METADATA, WHICH FREE DATA SPACE SAYS NOTHING ABOUT. lvm creates no thin volume - and every
+# qube start creates them - once the pool's free metadata is under min(25%, 4 MiB) of its size,
+# however much data space is left. That line is lvm's own rule, so it is a refusal here. How much
+# metadata a campaign draws is not recorded anywhere, so no earlier bound is claimed: the level and
+# the line are logged and the margin is UNVERIFIED.
+if [ -n "$POOL_META_CMD" ]; then
+    _meta=$($POOL_META_CMD 2>/dev/null)
+else
+    _meta=$(python3 - "$POOL_NAME" <<'PYMETA' 2>/dev/null
+import sys
+try:
+    import qubesadmin
+    d = qubesadmin.Qubes().pools[sys.argv[1]].usage_details
+    print(int(d['metadata_usage']), int(d['metadata_size']))
+except Exception:
+    print("")
+PYMETA
+)
+fi
+read -r _mused _msize _ <<<"$_meta"
+[[ "${_mused:-}" =~ ^[0-9]+$ && "${_msize:-}" =~ ^[1-9][0-9]*$ ]] \
+    || die 15 "the metadata usage of pool '$POOL_NAME' could not be read - a campaign is not started blind on space"
+_mline=$(( _msize - (_msize / 4 < 4194304 ? _msize / 4 : 4194304) ))
+_mpct=$(awk -v u="$_mused" -v s="$_msize" 'BEGIN{printf "%.2f", 100*u/s}')
+_lpct=$(awk -v u="$_mline" -v s="$_msize" 'BEGIN{printf "%.2f", 100*u/s}')
+[ "$_mused" -lt "$_mline" ] || die 15 "pool '$POOL_NAME' metadata is ${_mpct}% of $(( _msize / 1048576 )) MiB, at or above lvm's refusal line of ${_lpct}% - lvm creates no thin volume past it and every qube start needs one; reclaim (mgmt/harness/rig-cleanup.sh lists every leftover subject) or extend the pool's metadata in dom0"
+log "metadata: ${_mpct}% of $(( _msize / 1048576 )) MiB on $POOL_NAME, under lvm's refusal line of ${_lpct}% - whether a campaign's draw fits is UNVERIFIED (no campaign records its metadata draw)"
 
 # (e) THE UPDATES PROXY REACHES WINDOWS UPDATE. A netvm-less guest has exactly one route to Windows
 # Update - qubes.UpdatesProxy, a symlink to 127.0.0.1:8082 in THIS qube - and nothing restarts it.
@@ -387,6 +414,13 @@ con=$("$GH_BIN" run view "$PKG" --json conclusion -q .conclusion 2>/dev/null)
 PKGSHA=$("$GH_BIN" run view "$PKG" --json headSha -q .headSha 2>/dev/null)
 [ -n "$PKGSHA" ] || die 13 "could not read the commit behind package $PKG"
 git merge-base --is-ancestor "$PKGSHA" HEAD 2>/dev/null || die 13 "${PKGSHA:0:8} is not an ancestor of HEAD"
+# THE CHECKOUT MUST BE THE COMMIT IT NAMES, SUBMODULES INCLUDED. The harness and the recorders read files from this
+# tree; on 2026-12-12 agent/ sat at 4.3.49's commit under a 4.3.50 HEAD and the acceptance record said 4.3.49.
+# `git submodule status` marks a checked-out commit that differs from the gitlink with +, an uninitialised one with -,
+# a conflict with U.
+_subs=$(git submodule status 2>&1) || die 13 "git submodule status failed: $_subs"
+_bad=$(printf '%s\n' "$_subs" | grep -E '^[-+U]')
+[ -z "$_bad" ] || die 13 "the checkout's submodules are not the commits HEAD pins - run git submodule update: $(printf '%s' "$_bad" | tr '\n' ' ')"
 # shellcheck disable=SC2086
 drift=$(git diff --name-only "$PKGSHA"..HEAD -- $PRODUCT_PATHS 2>/dev/null)
 [ -z "$drift" ] || die 13 "the product changed since the package was built: $(printf '%s' "$drift" | tr '\n' ' ')"

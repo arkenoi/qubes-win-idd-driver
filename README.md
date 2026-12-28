@@ -21,260 +21,371 @@ Anywhere this README says "stock", it means unmodified upstream QWT 4.2.2 as shi
 
 ## Download
 
-Release **[v4.3.40-agent5ed1aa0](https://github.com/arkenoi/qubes-win-idd-driver/releases/tag/v4.3.40-agent5ed1aa0)** — agent `5ed1aa0`, package `4.3.40`, built from commit `01e6d48a`. See
-[`docs/RELEASE-NOTES-4.3.40.md`](docs/RELEASE-NOTES-4.3.40.md) for what changed and what was
-verified.
+Release **[v4.3.52-agent799784f](https://github.com/arkenoi/qubes-win-idd-driver/releases/tag/v4.3.52-agent799784f)** — agent `799784f`, package `4.3.52`, built from commit `d4427c87` (build 4.3.52.1901). See
+[`docs/RELEASE-NOTES-4.3.52.md`](docs/RELEASE-NOTES-4.3.52.md).
 
-> **Read this before you install it.** 4.3.40 was published **under two deliberate overrides**, both
-> printed in full at the top of the notes on the release page. On these exact bytes the **full
-> eight-cell matrix** ran — clean install, same-version reinstall, in-place upgrade and
-> template→AppVM derivation, on both Windows 10 and Windows 11 — **89 checks passed, 0 failed, and
-> zero product failures**. Four of the five feature tests passed: `crop-before-map`,
-> `notify-errors-guest-test`, `supervision-gate`, `updater-component`.
+> **Published with no override, on a CLEAN acceptance record and a met change-scoped gate.** On these exact bytes:
+> package verification; the eight-cell install matrix (clean install, reinstall, upgrade and AppVM, on Windows 10
+> and Windows 11), 89 checks, no failure; all six feature tests and all remainder suites. The coverage receipt
+> covers 20 suites; this change required 18.
+
+**New in 4.3.52**
+* **Windows follows dom0's monitor layout:** one display per dom0 monitor, at dom0's positions and sizes, from the
+  stock `qubes.SetMonitorLayout`; back to one display when a monitor goes; Windows at 100 %, not 200 %. `qwt-ng
+  create` and `upgrade` set `no-monitor-layout ''` so dom0 sends the layout.
+* **Maximize is Windows' own** and fills only the monitor the window is on.
+* **One fullscreen setting:** dom0's `gui-allow-fullscreen` for the qube (else the GuiVM's default) decides whether a
+  borderless app goes fullscreen. `service.gui-fullscreen` is retired.
+* `qwt-ng create --iso` puts in the generic key for Windows 10/11 Pro, so Setup no longer stops at its key page.
+* `qwt-ng create` keeps dom0's calls out of the boot where QWT is installed; in 4.3.51 a create froze right after
+  dom0's application-menu call landed there. This avoids the trigger; the freeze itself is not explained.
+* The display driver logs to `qubes-idd-<date>.log` in the Qubes log directory like every other component, and a
+  reinstall no longer meets the installer's Restart Manager error 351.
+* Window shadows apply right after logon.
+
+**Measured where:** the acceptance campaign has no second monitor. Monitor layout and maximize were measured on
+earlier 4.3.52 development builds, on a one-monitor test dom0 with its layout split in two; **a real two-monitor
+dom0 was not available**, and the work area of a second monitor is still open. The create hold was measured on
+builds 1861 and 1867.
+
+4.3.51 ([notes](docs/RELEASE-NOTES-4.3.51.md)) was a hotfix of 4.3.50: `qwt-ng create` finishes again (the answer
+stick has a partition table). 4.3.50 ([notes](docs/RELEASE-NOTES-4.3.50.md)):
+
+> **Published with no override, on a CLEAN acceptance record and a met change-scoped gate.**
+> - On these exact bytes the full eight-cell matrix ran: clean install, same-version reinstall, in-place
+>   upgrade and template→AppVM derivation, on both Windows 10 and Windows 11. **89 checks passed, 0
+>   failed**; the two upgrade cells' log sweeps could not measure (a dating defect of our own sweep, fixed) and
+>   were re-run on the same package: 31 passed, 0 failed, both sweeps clean.
+> - All six feature tests and all five remainder suites passed.
+> - **All 18 modules this diff requires were covered** (20 ran)
+>   ([`docs/ADR-acceptance.md`](docs/ADR-acceptance.md)).
 >
-> **The first override covers one unmeasurable item, not a defect.** The fifth feature test,
-> `template-update`, returned **INSTRUMENT** — the suite could not measure, so it is recorded as
-> *uncovered* rather than as passed. Its own run was clean: three dom0-driven update rounds,
-> `fails=0`, and all eight graded updater gates passed. What could not be judged is a single
-> *excluded* update — a Microsoft audio-driver offer carrying no KB and no self-contained URL. The
-> harness that builds independent evidence for excluded items only knows how to measure
-> Defender-shaped artefact versions, so for this item it reports that no measured artefact is known,
-> and the audit cannot then positively judge the exclusion. An independent catalog measurement taken
-> 2026-11-08 shows the exclusion is honest — the catalog holds no entry with that title — but that
-> measurement is not yet wired into the audit. **No product defect is implicated and nothing about
-> this item reaches a user.**
->
-> **The second override is the one that matters.** The remainder suites did not run at this build:
-> `failproof-faultinject`, `failproof-gates`, `gate-preflight`, `log-sweep`, `p3a-etw-gate` and
-> `toast-hold-test` are **unmeasured here**. The receipt covers **13 of the 19 suites** this diff
-> requires. Fault injection, the failproof gates and the ETW drills are therefore not evidence for
-> this release in either direction — treat them as unknown, not as clean.
->
-> **How this compares with 4.3.39.** 4.3.39 was cut on a clean acceptance record with no override,
-> but its coverage shortfall was the same shape and the gate that should have said so *did not fire*:
-> it matched the command text of the `gh` release-publishing call, which the sanctioned cut script
-> runs from inside itself, where the matcher could not see it. That check now lives inside the cut
-> tool, which is why this release had to override it out loud instead of passing quietly. The
-> 19-of-19 floor has never been met by any release in this series.
+> **Known defects:** `qwt-ng create --iso <your ISO>` of media with several editions needs `--install-key` with
+> the generic key of the edition you name: without it Setup asks for a key and create waits out its `--timeout`
+> (qwt-ng adds the key itself only when it downloads Windows; fixed in 4.3.52). A dom0-driven update pass can lose its channel to the guest (cause not measured). winget's
+> `msstore` source fails on a template (a certificate mismatch through the updates relay); `--source winget` works.
+> A notification's banner can reach dom0 late (about 11 s, seen once on a test build; cause not yet known).
+> A notification queued behind a banner shown in the guest, for which Windows then never shows a banner, still
+> reaches dom0 only after the measured queue bound (about 130 s on a test build), now with its buttons.
 
-**The change you will notice: a Windows qube that stops answering while its log says everything is
-fine.** Every component we ship writes to dom0 over a vchan, and when that write ring filled the
-sender parked — holding the lock every other sender on the channel needs. One slow reader on the dom0
-side therefore did not slow one send, it froze every thread that wanted to say anything, which is why
-a slow daemon could stop the agent answering outright rather than merely delay a message. Underneath
-that, the senders waited on an **auto-reset** event shared with the reader, and such an event releases
-exactly one waiter: when a reader and a sender were both parked the wake went to whichever Windows
-chose, and the loser learned room had appeared only when its own timeout slice expired. Each
-component now owns a process-wide auto-reset room event, and the reader relays every wake
-unconditionally, because a data-less wake *is* the room notification a sender armed. In `qrexec`,
-where this wait is reachable on a shipping configuration, stalls attributable to the lost wake went
-from **67–72% of 187** recorded stalls to **0 of 149**. Two further defects sat at the same four
-sites — a header committed before the body had room, and a wait parked on a handle the peer's close
-can shut — and both are closed; the detail is in
-[`docs/RELEASE-NOTES-4.3.40.md`](docs/RELEASE-NOTES-4.3.40.md).
+**Which fixes were exercised on a guest** (the case the fix is for happened on a guest running the fix):
 
-**A Windows qube can no longer lose its entire desktop** — from 4.3.39, carried forward unchanged.
-A guest would keep answering `qvm-run`, keep writing its log, and show nothing at all for the rest
-of that boot. What dies is dom0's `gui-daemon`, and nothing restarts it — deliberately, because it
-parses bytes a guest controls, so `exit(1)` is fail-closed and that is not being changed. Which
-makes every path by which *our* bytes can kill it our defect. The daemon looks window 0 up like any
-other window id, so a screen-scoped message with no outstanding `CREATE(0)` is answered with
-`exit(1)`; the agent entered that window on **every capture reinitialisation**. Three senders
-reached the wire unguarded. The check now lives at the single send-side choke point, so every
-screen-scoped sender inherits it. And the thing that walked us in is gone too: the ETW proxy's
-helper launch ran on the agent's main loop and was measured at **14.2 s, 15.2 s and 16.5 s** under
-a Winlogon secure desktop against 0.14–0.27 s normally — tripping a 15 s watchdog whose reinit is
-exactly the destructive window. It now runs on its own thread, and the watchdog measures main-loop
-*progress* rather than elapsed duration, which could not tell *blocked* from *slow*.
+| fix | exercised? |
+|---|---|
+| winget run as SYSTEM installs a browser into a template with no netvm | **yes, on 4.3.50.1849** (a Windows 11 template upgraded to 1849; both browser lines exit 0, run over qrexec; by hand from dom0 with `qvm-run -u SYSTEM`, Firefox in machine scope, into a serviceable-core template on a 4.3.50 release candidate) |
+| `qwt-ng create`: a template from dom0 | **yes, on 4.3.51.1855, from an ISO**: Windows 10 22H2 and Windows 11 26300 from Microsoft's ISOs with `--iso` and the generic Pro key, each finished through the answer stick (16 and 24 min). On 4.3.50.1849 create did not finish. The default download path (serviceable core) finished by hand on 4.3.50 candidate 1838 only; not run on 4.3.51 |
+| Office LTSC 2024 activated from dom0 with `office-activate-online` | **yes, on 4.3.50.1779** (licence status read back: licensed); activation in a template carries to its AppVMs, checked by hand |
+| A serviceable-core template installs its first update from dom0 | **yes, on a 4.3.50 test build** |
+| An update pass ends by removing what Windows keeps to go back | **yes, once on 4.3.50.1795** (3648 MB); not after a feature update |
+| dom0's keyboard layout followed in the guest | **the layout table maps all 575 XKB variants (4.3.50.1791)**; typing in each layout not measured |
+| Start and Search get no network by default | **yes, Windows 11 25H2** (neither process connected) |
+| The PV console keeps taking error lines after a burst | **yes, on a test build** (0 of 16 console opens accepted by the old monitor after a burst, 16 of 16 by the patched one) |
 
-**A failed capture initialisation reported success**, because the status really was zero and the
-caller believed it. **Two dom0 notifications for one broker death** is fixed — the standing P1 on
-double notifications. The boot clock pull is gone, and the installer's log no longer depends on a
-channel the install itself holds closed: it mirrors to `Q:\Qubes Logs\qwt-improved-install.log`,
-written through rather than buffered, so a hung or killed install still leaves a log that ends on
-the step it hung in. If you have hit the installer leaving a dead empty window, **that log is now
-worth sending** — but on 4.3.39 itself the mirror appears only where Qubes Tools was already
-installed. On a first install the registry value it resolves does not exist yet (the installer
-creates it), the resolution was cached as a failure, and the mirror stayed off for the whole run:
-absent in all four clean-install cells and present in all eight reinstall/upgrade cells of the two
-builds since it shipped. On 4.3.39, send `C:\qwt-improved-install.log` instead. The next build
-caches only a directory that opened, so the mirror starts as soon as the value exists.
+**dom0: `qwt-ng` in the RPM**
+* `qwt-ng create` makes a Windows template from dom0: Windows fetched from Microsoft (or `--iso`), installed
+  unattended, then QWT; `--office` adds Office LTSC 2024. `appvm`, `upgrade`, `menu`, `repair-aliases`,
+  `purge-rollback` and the Office commands (`office-install`, `office-activate`, `office-confirm`,
+  `office-activate-online`, `office-status`) do the rest from dom0. The RPM replaces legacy `qubes-windows-tools`.
 
-**Carried forward from 4.3.38: "updates available" stops coming back a minute after you updated.**
-Windows Defender republishes its virus definitions several times a day, and the guest was reporting
-them to dom0 exactly like a cumulative update — so a freshly updated qube went back to *updates
-available* almost immediately, forever. Definitions no longer raise that flag, so it means
-*servicing work is pending*, which is something you can act on. They are still installed, just on
-whatever pass runs rather than by prompting one. The long version, including why this is keyed on
-WU's classification GUID and not on the update's title, is a few paragraphs down.
+**Installer**
+* `install.cmd` opens a setup window (Default / Custom); `/auto` shows read-only progress; `/nodefender` switches
+  Defender off and stops, changing nothing, while Tamper Protection is on.
+* Privacy by default: DiagTrack, Start and Search network, Bing and Recommended, WER and Office/Edge/inventory uploads
+  off; touch keyboard, handwriting and voice typing off. `/telemetry`, `/startmenuweb`, `/inputpanel`,
+  `/disablestartmenu`; `/defaultprivacy` forgets recorded choices.
+* winget is on the machine Path, so dom0 can run it as SYSTEM; app execution aliases broken by profile relocation
+  are repaired.
 
-**And a crash in our own code is gone.** On a service stop, the pipe server freed its server object
-— lock, memory and all — while a per-client thread was still on its way into that same lock. An
-18 ms window, measured in the source, that produced an `0xc0000005` in `qubesdb-daemon` at shutdown.
-The object is now retained with its lock valid and calls that arrive after the destroy are answered
-"no such client". The unhandled-exception filter also learned to put the faulting address in the one
-line it actually writes, which is the only reason that crash was diagnosable at all.
+**Updates (dom0-driven)**
+* Every pass ends by removing what Windows keeps to go back; the restart has no sign-out window; a template gets
+  the machine proxy Windows Update reads, so a serviceable-core template is updated by dom0; the relay serves
+  dom0's SYSTEM winget on a template.
 
-Underneath, the de-slice supervisor stopped measuring from a stale clock. When a window no longer
-needs the sliced capture path, a supervisor gives the broker a grace period to come up before it
-stands the slicing down — and that grace was being counted from a tick taken *before* the launch, in
-two places (the second being a "fix" for the first that was itself placed above `WgcLaunch()`, so it
-was inert too). A slow broker launch could therefore eat its own grace. Both anchors are now read
-after the launch returns, and a teardown no longer leaves the supervisor armed with nothing to
-supervise. `E_ACCESSDENIED` at capture init is also handled as the ordinary desktop-switch transient
-it is — a UAC prompt or the sign-in screen appearing exactly as capture starts no longer fails it.
+**Agent**
+* Follows dom0's keyboard layout, including 131 generated layouts for XKB variants Windows lacks.
+* A clicked window frozen on the press settles without waiting for a frame or for the pointer to stop.
 
-Everything 4.3.37 brought — the Start menu as a movable framed window, the broker's per-window crop,
-the shadow-restore and spawn-path failures that stopped being silent — is carried forward unchanged.
+**PV console**
+* The console monitor's two unchecked returns are patched, so a burst of log writes no longer stops error lines
+  reaching dom0.
 
-**What was verified, and what was not.** The matrix — clean install, same-version reinstall, in-place
-upgrade and template→AppVM derivation, on **both Windows 10 and Windows 11**, eight cells — ran
-against this exact package: **89 checks passed, 0 failed, zero product failures.** Per cell, on each
-OS: 16 clean install, 12 same-version reinstall, 13 in-place upgrade, 3 AppVM derivation. The build
-the captures declare is `4.3.40+agent.5ed1aa018f70`, so these measurements are of these bytes and not
-of a neighbouring build. Four of the five feature tests passed — `crop-before-map`,
-`notify-errors-guest-test`, `supervision-gate`, `updater-component`. **The acceptance record for this
-ISO reads FAILED, and the release carries both `--acceptance-override` and `--coverage-override`**,
-for the reasons set out in the banner above.
+Everything 4.3.49 and earlier brought is carried forward; see the history below.
+Full detail in [`docs/RELEASE-NOTES-4.3.50.md`](docs/RELEASE-NOTES-4.3.50.md).
 
-The change-scoped gate ([`docs/ADR-acceptance.md`](docs/ADR-acceptance.md)) is **not met**: 19 suites
-required, 13 covered. Nothing in that gap is a measured product defect — it is one suite that could
-not measure (`template-update`) and six that did not run at this build (`failproof-faultinject`,
-`failproof-gates`, `gate-preflight`, `log-sweep`, `p3a-etw-gate`, `toast-hold-test`). That is not the
-same thing as evidence of correctness in those areas, and it should not be read as such.
-
-4.3.39's run settled the `win11-upgrade` `qubesdb` sweep breach and the `win10-reinstall` pipe-server
-crash; those, the `p3a-etw-gate` suite defects and the `QUBESDBCONNECTPERREAD` (P2) log-classification
-debt are written out in [`docs/RELEASE-NOTES-4.3.39.md`](docs/RELEASE-NOTES-4.3.39.md).
-**On "updates available" reappearing right after an update — this is Windows Defender, and dom0 is telling you the truth.**
-On a freshly updated guest, dom0's updates-available can go back to "available" within a minute of clearing. We chased this as a
-possible defect and it is not one: the guest's own scan record names what it found — `KB2267602`, a Microsoft Defender Security
-Intelligence update, flagged actionable with a download URL. Microsoft republishes Defender definitions several times a day, so
-by the time a scan runs there genuinely is a new one. A Windows qube with Defender enabled will therefore show "updates
-available" again shortly after you update it, indefinitely, and that is correct rather than a bug — the definitions are real
-updates, they are simply published faster than anyone installs them.
-
-**Up to and including 4.3.37 the product did nothing about it, by omission.** The guest scanned with
-`IsInstalled=0 and IsHidden=0` and no category filter, so Defender Security Intelligence definitions
-were offered, counted and reported to dom0 exactly like a cumulative update, and raised
-`updates-available` like one. Nothing suppressed, filtered or deferred them. On those releases the
-only lever is Defender itself.
-
-> **Fixed in 4.3.38, and carried forward unchanged.** Definition updates no longer raise dom0's `updates-available`. The
-> flag now means *servicing work is pending*, which is a thing an operator can act on. Three
-> properties of that change are worth stating, because each is a way it could have been done wrong:
->
-> * **Definitions are identified structurally, never by title.** WU classifies every offer, and
->   "Definition Updates" is a fixed classification GUID carried in `Categories`. A title match would
->   have been locale-dependent — the field reporter runs a German edition, where the same offer reads
->   *"Definitionsupdate für Microsoft Defender Antivirus"* — and would have stopped excluding
->   anything the day a product name changed.
-> * **The Defender platform update still counts.** The antimalware engine/platform updates are
->   classified as ordinary servicing, not definitions, and they remain real work an operator should
->   see. Neither a KB number nor a title can separate those two; the classification can.
-> * **An offer we cannot classify still counts.** If the categories are unreadable, the update is
->   reported. An exclusion that swallowed what it failed to classify would hide real servicing.
->
-> Definitions are still *installed* — only the count dom0 reads is narrowed, and the excluded offers
-> are counted and named in the guest log rather than silently vanishing. Because installs here are
-> dom0-driven, the practical consequence is that definitions now install on whatever pass runs
-> instead of prompting one.
-
-What the agent already carries is each offer's **identity** — `UpdateID` plus `RevisionNumber`, taken
-straight off the COM object rather than parsed out of a localised title — which is what makes "the
-offer the last pass already resolved" distinguishable from "a genuinely new one" at all. Our own
-acceptance check does not yet use it: it compares whether dom0 and the guest agree that *any*
-update is pending, which catches the two sides disagreeing but makes no judgement about an update
-coming back. So a definition republished mid-campaign and an update we claimed to have resolved
-reappearing are, to the gate, the same event. That is a gap in our testing, not in the build.
+**"Updates available" again right after an update is Windows Defender, not a defect.** Microsoft republishes
+Defender definitions several times a day. Since 4.3.44 definition updates are not counted in the number dom0
+is told; they are still offered, installed and recorded.
 
 | file | use it for |
 |---|---|
-| [`qubes-windows-tools-ng-4.3.40-1.agent5ed1aa018f70.noarch.rpm`](https://github.com/arkenoi/qubes-win-idd-driver/releases/download/v4.3.40-agent5ed1aa0/qubes-windows-tools-ng-4.3.40-1.agent5ed1aa018f70.noarch.rpm) | **dom0** — installs the ISO at `/usr/lib/qubes/qubes-windows-tools.iso`, auto-patches `qvm-create-windows-qube` to use it, and runs nothing in dom0 |
-| [`qwt-improved-setup.iso`](https://github.com/arkenoi/qubes-win-idd-driver/releases/download/v4.3.40-agent5ed1aa0/qwt-improved-setup.iso) | attach to a running Windows qube as a CD and run `install.cmd` elevated |
-| [`qubes-tools-4.3.40.exe`](https://github.com/arkenoi/qubes-win-idd-driver/releases/download/v4.3.40-agent5ed1aa0/qubes-tools-4.3.40.exe) | the installer on its own, if you already have a way to get a file into the guest |
-| [`SHA256SUMS.txt`](https://github.com/arkenoi/qubes-win-idd-driver/releases/download/v4.3.40-agent5ed1aa0/SHA256SUMS.txt) | checksums for all of them |
+| [`qubes-windows-tools-ng-4.3.52-1901.agent799784fb0046.noarch.rpm`](https://github.com/arkenoi/qubes-win-idd-driver/releases/download/v4.3.52-agent799784f/qubes-windows-tools-ng-4.3.52-1901.agent799784fb0046.noarch.rpm) | **dom0** — installs the ISO at `/usr/lib/qubes/qubes-windows-tools.iso`, auto-patches `qvm-create-windows-qube` to use it, and runs nothing in dom0 |
+| [`qwt-improved-setup.iso`](https://github.com/arkenoi/qubes-win-idd-driver/releases/download/v4.3.52-agent799784f/qwt-improved-setup.iso) | attach to a running Windows qube as a CD and run `install.cmd` elevated |
+| [`qubes-tools-4.3.52.exe`](https://github.com/arkenoi/qubes-win-idd-driver/releases/download/v4.3.52-agent799784f/qubes-tools-4.3.52.exe) | the installer on its own, if you already have a way to get a file into the guest |
+| [`qubes-updates-relay.exe`](https://github.com/arkenoi/qubes-win-idd-driver/releases/download/v4.3.52-agent799784f/qubes-updates-relay.exe), [`qubes-posix-cat.exe`](https://github.com/arkenoi/qubes-win-idd-driver/releases/download/v4.3.52-agent799784f/qubes-posix-cat.exe), [`qwtng-netsetup.exe`](https://github.com/arkenoi/qubes-win-idd-driver/releases/download/v4.3.52-agent799784f/qwtng-netsetup.exe) | the signed guest tools the ISO already carries, published on their own |
+| [`SHA256SUMS.txt`](https://github.com/arkenoi/qubes-win-idd-driver/releases/download/v4.3.52-agent799784f/SHA256SUMS.txt) | checksums for all of them |
 
 The dom0 RPM is unsigned, so `qubes-dom0-update` will refuse it; install it directly:
 
 ```
-sudo rpm -i qubes-windows-tools-ng-4.3.40-1.agent5ed1aa018f70.noarch.rpm
+sudo rpm -Uvh qubes-windows-tools-ng-4.3.52-1901.agent799784fb0046.noarch.rpm
 ```
+
+It supersedes the legacy `qubes-windows-tools` package in place: if that is installed, the same command removes it
+and puts this ISO at its path (`rpm -i` would refuse instead, on that shared path).
 
 With the RPM in place, dom0 can attach the media itself — `qvm-start <vm> --install-windows-tools`
 hands the guest exactly this ISO as a CD.
 
-Upgrading a guest that already runs stock QWT or an older build of this package is a
-plain in-place upgrade — run the installer, it detects the older version and lets the
-MSI replace it in one transaction. Validated end to end for an upgrade **from an older
-build of this package** — 4.3.40's acceptance ran the in-place upgrade cell on both
-Windows 10 and Windows 11 and **both swept clean**, 13 checks each, zero failures. An
-upgrade from **stock QWT 4.2.2** uses the same unchanged
-MSI machinery but has not been exercised on our testbed since August 2026, because the
-test images themselves carry a newer build.
+Upgrading a guest that runs an older build of this package, or stock QWT, is a plain in-place upgrade: run the
+installer. From an older build of this package: **validated** on Windows 10 and 11. From stock QWT 4.2.2: **not
+exercised** since August 2026.
 
 **Hand-created qube?** Run `qvm-features <qube> vmexec 1` and `qvm-prefs <qube> qrexec_timeout 1800`
 in dom0 (on the template; AppVMs inherit), or the Qubes Update tool fails against it.
 
-**What changed in 4.3.40 — one wait, four defects, three components.**
-Almost everything here is downstream of a single idiom: a sender blocked because the vchan write ring
-is full. Every component we ship writes to dom0 over a vchan, all three had copied the same wait, and
-it was wrong in four independent ways. The send lock was held across the wait, so one slow reader on
-the dom0 side did not slow one send — it froze every thread that wanted to say anything. `qrexec-agent`
-committed a message header and then waited for room for the body, so a peer saw a header promising
-bytes that would not arrive until the ring drained. The wait blocked on a handle the peer's close can
-shut. And the senders shared an **auto-reset** event with the reader, which releases exactly one
-waiter — so when a reader and a sender were both parked the wake went to whichever Windows picked,
-and the loser only learned room had appeared when its own timeout slice expired. Each component now
-has a process-wide auto-reset room event, with the reader relaying every wake unconditionally,
-because a data-less wake *is* the room notification a sender armed. Measured in `qrexec`, where the
-wait is reachable on a shipping configuration: stalls attributable to the lost wake went from
-**67–72% of 187** recorded stalls to **0 of 149**. Alongside it, the agent's main loop is no longer
-held hostage by a subprocess, the toast hold finally holds the right thing, and supervision makes one
-decision instead of nine. Full story, and what was not verified, in
-[`docs/RELEASE-NOTES-4.3.40.md`](docs/RELEASE-NOTES-4.3.40.md).
+### Quick start: a Windows template, an AppVM and a browser, from dom0
 
-**What changed in 4.3.39 — a Windows qube could lose its whole desktop, and we were the ones closing it.**
-Two paths by which our own bytes could make dom0's `gui-daemon` call `exit(1)` are closed at a
-single send-side choke point, and the thing that drove the agent into that window — a 14–16 s
-synchronous helper launch under the secure desktop tripping a 15 s watchdog — is off the main loop.
-The watchdog now measures main-loop progress rather than elapsed time, because elapsed time cannot
-tell *blocked* from *slow*. A failed `CaptureInitialize` no longer reports success; one broker death
-no longer produces two dom0 notifications; the de-slice supervisor stopped reporting deaths already
-repaired; the boot clock pull is gone; and the installer's log mirrors to `Q:\Qubes Logs\`
-write-through, so a hung install still leaves a log ending on the step it hung in. No driver change
-and no security-model change in this range. Full story, and what was not verified, in
-[`docs/RELEASE-NOTES-4.3.39.md`](docs/RELEASE-NOTES-4.3.39.md).
+Everything below runs in dom0 and types nothing into Windows. It needs this package's RPM installed in dom0
+(see *Download*).
 
-**What changed in 4.3.38 — Defender definitions stop raising dom0's update flag, a shutdown crash in
-our own pipe server is gone, and the de-slice supervisor measures its grace from a fresh tick.**
-Definition updates are identified by WU's classification GUID rather than by title (the reporter runs
-a German edition, where a title match would have failed), the Defender *platform* update still
-counts as real servicing, and an offer we cannot classify still counts. `QpsDestroy` no longer frees
-the server object out from under a per-client thread that is on its way into its lock, and the
-unhandled-exception filter now writes the faulting address in the one line it emits. The de-slice
-stand-down's grace is anchored after `WgcLaunch()` returns on both paths, a teardown disarms the
-supervisor, and `E_ACCESSDENIED` at capture init is treated as the desktop-switch transient it is.
-Its notes are [`docs/RELEASE-NOTES-4.3.38.md`](docs/RELEASE-NOTES-4.3.38.md).
+**1. Make the template.**
 
-**What changed in 4.3.37 — the Start menu is a window you can move, and three things that failed silently now say so.**
-The Start menu is an ordinary framed window with a title bar you can drag, and its expanding cards are drawn as their own
-windows that dismiss when they should. The reason it used to render partly black or show the desktop through itself was found:
-the broker's per-window crop was dead code, because nothing in the agent ever wrote the field the broker reads to locate a
-shell surface's pixels, so it had been falling back to a whole-surface crop the entire time. A failed restore of window
-shadows on leaving seamless mode used to be discarded, latched "done", and logged as if a retry would follow — the retry was
-gated on the other direction and never ran, so guest windows could stay shadowless for a whole session with nothing saying
-why; it is now reported as an error naming what you would see. Three spawn paths that returned without logging anything now
-say which failed and why, instead of the caller blaming "no usable interactive session yet" for a session that was
-demonstrably usable. Applying an exact resolution on the sign-in screen no longer burns a 12-second deadline on a pre-flight
-query that cannot see modes on the secure desktop. And `DXGI_ERROR_ACCESS_LOST` — which Windows renders as "The keyed mutex
-was abandoned", a message about an object that is not involved — is routed through one reporter across all seven calls, so
-nobody chases that phantom again. Its notes are
-[`docs/RELEASE-NOTES-4.3.37.md`](docs/RELEASE-NOTES-4.3.37.md); earlier releases:
-[4.3.36](docs/RELEASE-NOTES-4.3.36.md), [4.3.35](docs/RELEASE-NOTES-4.3.35.md), [4.3.34](docs/RELEASE-NOTES-4.3.34.md), [4.3.33](docs/RELEASE-NOTES-4.3.33.md), [4.3.32](docs/RELEASE-NOTES-4.3.32.md).
+```
+qwt-ng create win11
+```
+
+This makes the TemplateVM `win11`: Windows 11 fetched from Microsoft, installed unattended as the *serviceable
+core* (below), then Qubes Windows Tools from this package. It ends with the template shut down. Expect about 20 min
+plus the first download. `--office` adds Office LTSC 2024, `--nodefender` (only on the `regular` flavor) switches
+Defender off, and `qwt-ng --help` lists every option. dom0's Qubes Update tool updates the template like any other;
+it needs no netvm. dom0 needs about 8 GiB free for the downloaded serviceable core. A serviceable-core
+template has been made from dom0 end to end by hand on an earlier 4.3.50 candidate (1838). On 4.3.51, create
+finished from Microsoft's Windows 10 and Windows 11 ISOs given with `--iso`. On 4.3.52, create's install-boot hold
+was measured on development builds 1861 and 1867; create itself was not run on the release build (1901), and this
+default download path has not been run since 1838.
+
+**2. Put a browser into the template.** The template needs no netvm: like a Linux template, it downloads through
+the updates proxy, and Qubes Windows Tools lets winget through it.
+
+
+```
+qvm-start win11
+qvm-run -p -u SYSTEM win11 'winget install -e --id Hibbiki.Chromium --scope machine --source winget --accept-package-agreements --accept-source-agreements --disable-interactivity'
+qvm-run -p -u SYSTEM win11 'winget install -e --id Mozilla.Firefox  --scope machine --source winget --accept-package-agreements --accept-source-agreements --disable-interactivity'
+qvm-shutdown win11
+while qvm-check --quiet --running win11; do sleep 5; done
+```
+
+Do not use `qvm-shutdown --wait` on a Windows qube: it kills the qube if it has not halted within 60 s, and a
+Windows template finishing an install often takes longer.
+
+`-u SYSTEM` runs winget with the rights `--scope machine` needs, so the browser is installed for every user and
+every AppVM of the template. QWT puts `winget` on the machine Path for this (from 4.3.50; before it, SYSTEM had no
+`winget`): it takes effect from the template's next start after QWT is installed or upgraded. `--source winget` keeps to the community repository; the Store source does not work on a template.
+Measured on 4.3.50.1849 on a Windows 11 template (an existing template upgraded to 1849) with no netvm: both lines exit 0 (run as SYSTEM over
+qrexec from a test qube), and Firefox was installed by hand from dom0 with `qvm-run -u SYSTEM`, machine scope, into a serviceable-core
+template on a 4.3.50 release candidate (the core keeps App Installer, winget, by design).
+
+**3. Office LTSC 2024 in the template, and its activation.** Easiest at creation: `qwt-ng create win11 --office`
+fetches Office LTSC 2024 from Microsoft (every file checked against Microsoft's hash) and installs it after QWT. For
+a template that exists already, build an Office image once with `/usr/share/qubes-windows-tools-ng/office-stage.sh`
+in a Linux qube with a network, then:
+
+```
+qwt-ng office-install win11 <that-qube>:/path/to/office-image
+```
+
+Activate with your volume (MAK) key. The template needs no network for either way:
+
+```
+# a) online in one step: a temporary networked qube trades the IDs with Microsoft's activation service
+qwt-ng office-activate win11 --key-file /home/user/office-mak.txt
+qwt-ng office-activate-online win11
+
+# b) fully offline, by phone or Microsoft's web page
+qwt-ng office-activate win11 --key-file /home/user/office-mak.txt   # prints the installation ID
+qwt-ng office-confirm win11 <last 5 characters of the key>          # type the 48-digit confirmation ID
+
+qwt-ng office-status win11
+```
+
+The key file is one line, the 25-character key. It reaches Windows as a file, never on a command line, and Windows
+deletes it on first read (a key typed on the dom0 command line stays in dom0's shell history). The activation is
+stored on the template's C:, which every AppVM boots from: Office activated in the template is activated in its
+AppVMs (checked by hand, December 2026). Shut the template down afterwards (`qvm-shutdown win11`, then wait until it is halted) to keep it.
+
+**4. Make an AppVM from it.**
+
+```
+qwt-ng appvm work --template win11 --netvm <your-netvm>
+qvm-start work
+```
+
+`appvm` is `qvm-create --class AppVM` plus what `qvm-create` does not copy from a Windows template (HVM, no Linux
+kernel, memory, vCPUs, qrexec timeout, the os and timezone features) and its application menu. The browser
+installed in step 2 is in the menu.
+
+**What the serviceable core is.** `sc`, the default `--windows-flavor`, is Windows 11 stripped at install, about as
+far as tiny11 core goes, but with two things core cannot do: Windows Update is left as Microsoft ships it, so the
+qube **updates like any other Windows qube**, and anything removed can come back from
+`C:\Windows\tiny11sc\tiny11sc.cmd`. What it removes:
+
+* Edge (and EdgeUpdate) and Microsoft Defender (`tiny11sc -Component Defender` brings Defender back, best effort);
+* every provisioned app except an allowlist: the Store, App Installer (winget) and their frameworks, which are how
+  apps come back;
+* Features on Demand such as Steps Recorder, Quick Assist, IE mode, handwriting, OCR, speech, legacy Media Player,
+  WordPad, PowerShell ISE, the Wi-Fi drivers, the OpenSSH client and WMIC;
+* optional features such as Recall, Work Folders and PowerShell 2.0.
+
+What it keeps, each for a reason: VBScript (QWT's Start-menu entry runs one), the system Notepad, the Ethernet
+drivers, the inbox WebView, and OneDrive's installer (hard-linked from the component store, so deleting it frees
+nothing; it never runs at logon). `regular` is Windows as Microsoft ships it. `core` cuts the component store too
+and can never be updated (see `--windows-flavor` below). The full lists are in `mgmt/tiny11sc/README.md`.
+
+### New in 4.3.50: a Windows qube, QWT and Office from dom0 commands
+
+The RPM now ships `qwt-ng`, a dom0 command that builds a whole Windows qube with nothing typed in the guest:
+
+```
+qwt-ng create win11                       # Windows 11 + QWT, unattended; Windows is fetched from Microsoft
+qwt-ng create win11 --office --nodefender # + Office LTSC 2024 (fetched too), + Defender off
+qvm-start win11                           # create leaves the qube shut down
+qwt-ng office-activate win11 XXXXX-XXXXX-XXXXX-XXXXX-XXXXX      # installs your MAK, prints the installation ID
+qwt-ng office-activate win11 --key-file /home/user/office-mak.txt   # the same, the key read from a dom0 file
+qwt-ng office-confirm win11 <last 5 characters of the key>   # asks for the confirmation ID, activates offline
+qwt-ng office-activate-online win11   # or: online in one step; win11 stays offline (a template works too)
+qwt-ng office-status win11
+qwt-ng purge-rollback win11               # after Windows moved to its next release: drop what it keeps to go back
+```
+
+* **`create`** makes a TemplateVM (or `--class StandaloneVM`), installs Windows with an answer file, then QWT
+  from this package's ISO (`/usr/lib/qubes/qubes-windows-tools.iso`), and Office with `--office`. Every step's
+  success or failure is reported in dom0 - a failed installer stage, either stage, ends the command with its log
+  lines instead of waiting out the deadline, and so does a Windows Setup failure before Windows is installed
+  (Setup's own log is copied off WinPE's ramdisk onto the answer stick, and its error lines are shown). About 18 min without Office, about 24 with it, on our rig, plus the
+  first download. `qwt-ng --help` lists the options (memory, disk sizes, locale, user, password).
+* **One command, nothing to pick.** What `create` needs and is not given, it downloads: Windows 11 from Microsoft's
+  download page, the current build (26300.9457 on 2026-12-14; Microsoft bans an address for a day after a few
+  requests, and a language other than English needs `--windows-language`) - or, with `--windows-source mct`, from
+  the Media Creation Tool catalog (the file checked against the catalog's SHA-1, rebuilt into an install ISO
+  holding the one edition installed), which is **frozen at 24H2 26100.4349**: read on 2026-12-14, its
+  products.xml is dated 2025-06-08 and lists that build only. Until 2026-12-14 the catalog was the default, so a template made with an earlier
+  4.3.50 `create` started on that build - and, with `--office`, Office LTSC 2024 at the
+  newest version Microsoft lists, every file checked against Microsoft's published hash. dom0 has no network: the
+  download runs in a temporary qube with one, made from your disposable template's template and removed
+  afterwards. The files stay in dom0's `~/.cache/qwt-ng/media` and the next `create` reuses them
+  (`--refresh-media` fetches them again). A cached ISO ages as Microsoft ships updates. What brings a template current
+  depends on the class (see *Windows updates* below): a template (`--class TemplateVM`, the default) is updated by dom0's Qubes
+  Update tool with no netvm - measured on a template of the default `sc` flavor: its first update installs, with no
+  restart first (a `regular` template, and one from `--iso` media, are not measured on this build); a StandaloneVM
+  (`--class StandaloneVM`) updates itself only if it has a netvm (`--netvm`), and
+  **a standalone with no netvm is not updated at all** (its updater records `skipped-standalone`). Microsoft changes its download
+  page's protocol from time to time; when the download fails, `create` stops and says so.
+  dom0 needs about 7 GiB free for Windows (8 for `sc` and `core`) and 5 GiB for Office in that cache; the
+  temporary qube's private volume is grown to 50 GiB, of which a `sc` build uses about 12 (measured).
+* **Three flavors of Windows** (`--windows-flavor`), made from the fetched media in the same temporary qube:
+  * `sc` (the default) - *tiny11 serviceable core*: no Edge, no Defender (`regular` keeps it unless
+    `--nodefender`), provisioned
+    apps, Features on Demand and optional features removed, Windows Update left exactly as shipped - so it should update like any other Windows qube of its class
+    (above: by dom0 as a template, by itself as a standalone with a netvm) - and everything removed should come back
+    (neither measured on `sc` yet) with
+    `C:\Windows\tiny11sc\tiny11sc.cmd`.
+  * `regular` - Windows 11 as Microsoft ships it.
+  * `core` - *minimal core*: `sc` plus the component store cut down to what the installed system runs on and
+    Windows Update switched off. **A core qube can never be updated**, and nothing removed can be added back.
+    `create` marks it so: the qube gets `qvm-features <vm> skip-update 1` (dom0's updater and its "updates
+    available" notices leave it out) and QWT goes in without its Windows Update agent (`/noupdates`). Use it for
+    a qube you throw away and rebuild, never for one you keep. Its first boot sits a long time at "This might take
+    a few minutes" (about 25 minutes, measured once), and `create` reports its strip as `partial`: one Feature on
+    Demand cannot be removed from the cut store, by design.
+* **Or your own files.** `--iso` and `--office-image` take files from dom0 or from another qube (`qube:/path`,
+  looped there, read-only, never copied into dom0). An `--iso` is installed as it is: a flavor is made only from
+  the media `create` fetches, so a core ISO passed with `--iso` is not marked non-updatable. An ISO built with
+  `mgmt/tiny11sc/build-tiny11sc.sh` works with `--iso` too. An Office image is built by the shipped
+  `/usr/share/qubes-windows-tools-ng/office-stage.sh` in a Linux qube with a network.
+* **dom0 builds nothing and reads no guest-written files.** The answer stick (answer file + QWT) is built in a fresh disposable qube
+  with no network - dom0's `default_dispvm`, or `--builder-dvm` - and dom0 keeps only the finished image, to attach.
+  What the guest writes back onto it is read in another fresh disposable. No extra package is needed in dom0;
+  the disposable's template needs `python3` and `dosfstools`, and what a download needs (wimlib, genisoimage,
+  cabextract, mtools) is installed in the temporary download qube while it runs. No Linux qube has to stay around.
+* **Activation with a MAK, offline.** Give the key on the command line or in a dom0 file (one line,
+  the 25-character key). Either way it reaches the guest as a file, never on a guest command line, and the guest
+  deletes it on first read; a key typed on the command line stays in dom0's shell history. Office prints its installation ID; enter it at Microsoft's
+  activation service, then run `office-confirm` with the key's last 5 characters and type the 48-digit confirmation ID at its prompt.
+  Or in one step: `office-activate-online <qube>` reads the installation ID and product ID in the qube, a
+  temporary networked qube trades them with Microsoft's volume activation service for the confirmation ID (the
+  exchange VAMT makes), and the qube deposits it offline. The Windows qube never gets a network, so a template works
+  the same way.
+* **`purge-rollback`** removes what Windows keeps to undo an upgrade: the "go back" rollback (DISM
+  `/Remove-OSUninstall`), `Windows.old` and the setup folders (Disk Cleanup's Previous Installations and setup-file
+  handlers) and every superseded component (`DISM /StartComponentCleanup /ResetBase`), then retrims C:. On Qubes the
+  way back is the root volume's earlier revisions (`qvm-volume revert`), so none of it is needed. Installed updates
+  can no longer be uninstalled inside Windows afterwards. It is refused while Windows still owes a restart; shut the
+  qube down afterwards to keep the result (a template's AppVMs get it at their next start). Measured on clones of a
+  retail 26300 golden (2026-12-15): its nearly empty `Windows.old` removed in 2 min 20 s and 2 min 12 s, which freed
+  no space (-29 and -7 MB: that golden held nothing to free); a purge cut off by a shutdown answers `FAILED
+  interrupted` and can be started again. Not measured yet: after a real feature update, and whether the retrim
+  hands blocks back to dom0's pool. From 4.3.50 the updater runs the same purge at the end of
+  every update pass dom0 starts (see *Windows updates*), so the command is for a qube whose QWT is older.
+* **Defender.** `--nodefender` (or `install.cmd /nodefender` by hand) switches Microsoft Defender's real-time
+  protection off and checks that it is off. Windows refuses this while Tamper Protection is on, which is the
+  default on retail Windows 11: the installer then stops before changing anything and says so. With Defender
+  off, the updater leaves out the Malicious Software Removal Tool too (KB890830 follows Defender).
+* **Privacy, by default.** Every install switches DiagTrack (Windows telemetry) off and keeps it off at every boot,
+  blocks the Start menu's and Search's network with two Windows Firewall rules, and removes Bing's web results and
+  Start's Recommended section. Office, Edge and the compatibility inventory are told to send no diagnostic data,
+  and Windows Error Reporting declines Microsoft's requests for crash dumps and files. The programs that upload the
+  compatibility inventory, device census, feedback and crash reports get no network, nor does the fetcher of Spotlight
+  and suggestion content; Windows' usage-reporting and OneDrive's reporting and update tasks are disabled, and updates
+  download without Delivery Optimization's peers or cloud. Sign-in, licensing, Windows Update and the Store keep working. With `--nodefender`,
+  Defender's cloud reporting and sample upload go off too. It also switches the touch keyboard, handwriting and voice typing off and removes
+  the speech and handwriting recognition features: keys come from dom0, in dom0's layout, which the guest follows.
+  On a networked qube Start search showed Bing results and an IP-located weather card although Windows' "no web
+  search" policies were set; with the firewall rules neither process connected (measured, Windows 11 25H2).
+  `--telemetry` keeps DiagTrack and those uploaders, `--startmenuweb` gives Start and Search their network and web results back, and
+  `--disablestartmenu` switches the Start menu off and publishes no Start entry to dom0, and `--inputpanel` keeps the
+  touch keyboard, handwriting and voice typing (`install.cmd /telemetry`, `/startmenuweb`, `/disablestartmenu`,
+  `/inputpanel` by hand; four boxes in the setup window). A feature removed by an earlier install comes back only
+  through Windows Update or the Languages and Optional Features ISO. A choice is recorded in the
+  guest and holds across upgrades that do not repeat it; `install.cmd /defaultprivacy` forgets it, and the setup
+  window starts its boxes from it, so unticking a box there undoes that choice.
+* **What only your Qubes settings can do.** On Windows Pro no policy turns diagnostic data off, and a networked
+  guest still contacts Microsoft for configuration, updates, Store and push services. If a qube is to stay private:
+  - **The route is the only complete control.** Give the qube no netvm, or a `qvm-firewall` allowlist that drops
+    everything else.
+  - **AppVMs of one template are separate devices only in part.** At every boot an AppVM replaces the template's
+    MachineGuid, diagnostic data device ID, hardware profile GUID, Edge updater ID and Windows Update ID with its own, the
+    same at each boot except the last. The machine SID, computer name, product ID, activation and Defender ID stay the
+    template's; Windows' sign-in service shows Microsoft the template's device before it registers the AppVM's own, even
+    with no account; and all your qubes may share one public address. Install a separate template for each identity that must
+    not be linked. Software licensed in the template by machine ID may ask for activation in the AppVMs: set the DWORD
+    `KeepTemplateIdentity` to 1 under `HKLM\SOFTWARE\Invisible Things Lab\Qubes Tools` in the template to turn this off.
+  - **Keep the template's profile clean.** AppVMs start from it: do not sign in, open Edge or open the Store there.
+  - **No Microsoft account** in an AppVM of a shared template, in a qube meant to stay private (a managed-account
+    setup is a different configuration).
+
+**The installer has a window.** Run `install.cmd` by hand and a setup window explains each step and shows its
+progress. Its first page offers Default, which installs the recommended options and keeps a choice made at an
+earlier install, or Custom, which shows every option; switches still run it in a console, and `/auto` stays
+unattended.
+
+**Earlier releases** (details on the [releases page](https://github.com/arkenoi/qubes-win-idd-driver/releases)):
+* 4.3.49 — a lost qubesdb ends the qube with a notice to dom0, burst toasts keep their buttons, password-less autologon stops raising false notices, guest tools ship signed.
+* 4.3.48 — dom0's notifications free the guest's banner slot, reminders keep their buttons, a toast's text box takes your typing, a broken qrexec pipe tells dom0.
+* 4.3.47 — stacked notifications in seamless mode, dom0's close on Start and Search, a notification bridge that reports its own ends.
+* 4.3.46 — no key pokes and no desktop duplication in seamless mode, Start as a dom0 menu entry, windows open at dom0's size.
+* 4.3.45 — app menus say why they start nothing, a qube made from a template gets its profile, and disks grow.
+* 4.3.44 — an uninstall leaves a guest that boots, and dialogs show on a slow Windows 11.
+* 4.3.43 — a stripped window is repaired, a StandaloneVM is told not to restart while a user is signed in.
+* 4.3.42 — a failure says why.
+* 4.3.41 — a guest with UAC on.
+* 4.3.40 — one wait, four defects, three components.
+* 4.3.39 — a Windows qube could lose its whole desktop, and we were the ones closing it.
+* 4.3.38 — a shutdown crash in our own pipe server is gone, and the de-slice supervisor measures its grace from a fresh tick.
+* 4.3.37 — the Start menu is a window you can move, and three things that failed silently now say so.
 
 **Provenance.** Every asset above is built by GitHub Actions from this repository at the tagged
-commit; the agent is `f0dd19f` on
+commit; the agent is `b50209f` on
 [arkenoi/qubes-gui-agent-windows](https://github.com/arkenoi/qubes-gui-agent-windows). The
 Windows build is not timestamp-reproducible, so binary hashes differ across rebuilds of identical
 source; `MANIFEST.json` inside each asset records the exact source commits the build came from.
@@ -296,7 +407,7 @@ a change here. But the Qubes default private volume is 2 GiB and a bare Windows 
 already uses ~550 MB, so it is worth extending before it fills:
 
 ```
-qvm-volume extend <vm>:private 20GiB
+qvm-volume extend <vm>:private 10GiB
 ```
 
 ---
@@ -370,6 +481,10 @@ behaviour regardless.
 
 Notification cards no longer show black bars between them when several stack up.
 
+Since 4.3.48 a notification dom0 has taken is removed from the guest, so the next guest banner shows without
+waiting behind it; a reminder keeps its own banner and buttons; and a click into a notification's text box
+lets you type into it.
+
 ### Windows no longer blink black when they are resized
 
 Rebuilding a window's capture buffer — on a resize or a mode change — used to paint the newly
@@ -392,13 +507,33 @@ cosmetic one. A guest that reaches a *visible* Windows login screen is a misconf
 
 ### The Windows key and the Start menu in seamless mode
 
-In seamless mode the Windows key is blocked by default, and the Windows Start menu itself is not
-shown: on Windows 11 25H2 it cannot be reproduced acceptably as a seamless window. Set
-`qvm-features <vm> service.enableWinKey 1` to let the key through for a third-party start menu such
-as Open-Shell, which is shown like any other window. If the Windows Start menu is opened anyway
-(Shift+Win, or the Windows key with no third-party menu installed), **4.3.35 closes it at once** and
-says so once per session — before, it stayed open and invisible and took your clicks. The Qubes app
-menu in dom0 is the other way to start programs.
+In seamless mode the Windows key is blocked by default: dom0 owns it. The Windows Start menu is an
+entry in the qube's application menu, **Start Menu**, and opens as a normal window on Windows 10 and
+11. Set `qvm-features <vm> service.enableWinKey 1` to let the key through for a third-party start
+menu such as Open-Shell, which is shown like any other window; an install or upgrade on such a qube
+publishes no Start Menu entry and removes one an earlier install published. dom0 caches the
+application list, so `qvm-sync-appmenus <vm>` picks up the change.
+
+**Opening one qube's Start menu with the Windows key, if you want it.** Qubes 4.3's dom0 does not bind
+the Windows key on its own (its default shortcuts use only Super+P and Super+Tab), so you can bind it
+to one Windows qube's **Start Menu** entry in dom0's Xfce settings:
+
+1. Open Xfce's keyboard settings in dom0 (`xfce4-keyboard-settings`), go to **Application Shortcuts**,
+   and click **Add**.
+2. As the command, enter the one the qube's Start Menu entry runs, with your qube's name:
+   `qvm-run -q -a --service -- <qube> qubes.StartApp+Start_Menu`
+3. When asked for the shortcut, press and release the Windows key alone.
+
+The key then opens that qube's Start; `qvm-run` starts the qube first if it is not running.
+- Xfce runs a shortcut bound to a bare modifier when the key is released, and is designed so that
+  combinations such as Super+P still work.
+- We have not tried this on a dom0: our test rig has no access to dom0's desktop. The steps follow the
+  sources of Qubes 4.3 and of Xfce 4.18.6, the version Fedora 41 packages; Qubes 4.3's dom0 is built
+  for Fedora 41.
+- As for every menu entry, the qube's `default_user` must name its Windows account. Otherwise nothing
+  opens, and dom0 says why.
+- On a qube with `service.enableWinKey 1` there is no Start Menu entry, so the shortcut has nothing to
+  open.
 
 ### A qube built from a Windows template boots the first time
 
@@ -423,8 +558,17 @@ The qube reports available updates through `qubes.NotifyUpdates`, so it appears 
 Update tool with the same "updates available" marker as a Fedora or Debian template, and
 updating it is the same click. No separate command, and no networking for the guest: update
 traffic goes over `qubes.UpdatesProxy`, and the proxy is raised only for the duration of a
-pass. Windows' own automatic updates are turned **off** — dom0 decides when the qube updates,
-exactly as it does for Linux qubes.
+pass. On templates and AppVMs, Windows' own automatic updates are turned **off** — dom0 decides
+when the qube updates, exactly as it does for Linux qubes. A StandaloneVM with its own internet route
+keeps them on, and Windows is told not to restart it while a user is signed in (see *Windows updates*
+below).
+
+Every update pass dom0 starts ends by removing what Windows keeps to go back: the "go back" rollback, `Windows.old`
+and the setup folders, and every superseded component (docs/ADR-updater.md 20). On Qubes the way back is the root
+volume's earlier revisions (`qvm-volume revert`); installed updates can no longer be uninstalled inside Windows. Not
+while Windows owes a restart: a pass that leaves one pending defers the purge to the next pass, which is also when a
+feature update's `Windows.old` first exists. The Qubes Update output shows the purge's result as its own line, and a
+purge that fails does not fail the update. Measured once on a pass, on 4.3.50.1795 (3648 MB removed); not after a feature update.
 
 This needed work on our side because dom0's updater does not call an agent in the guest, it
 *injects* a Python one per run — which is why every Linux qube is updatable with nothing
@@ -474,8 +618,9 @@ Stock Windows Tools ships **no display driver**. The guest runs on the emulated 
 Adapter, whose mode list is fixed — so an arbitrary size like 2566x1022 is simply never
 offered, and matching the guest resolution to a dom0 window is unreachable by construction.
 
-This package installs and **activates the Qubes IddCx display driver by default** — an IddCx
-monitor becomes the guest's **sole active output** and the emulated VGA is disabled, so the
+This package installs and **activates the Qubes IddCx display driver by default** — its IddCx
+monitors become the guest's **only active outputs**, one per dom0 monitor in dom0's layout (from
+4.3.52), and the emulated VGA is disabled, so the
 guest resolution follows the dom0 window with no fixed-mode snapping. (If activation ever
 fails the install still completes so the guest is usable, and the failure is flagged loudly in
 the install log for retry.)
@@ -499,33 +644,19 @@ Two things are worth knowing about how it behaves, because they are not obvious:
   happens to perform an apply on its own; Windows 10 does not. The driver itself has no
   OS-build branch. An earlier build of this package shipped without that apply, so `/idd`
   worked on 11 and silently did nothing on 10.)
-- Every other display is **detached**, not merely deprioritised. An additional active display
-  enlarges the desktop bounding box the agent maps as the screen, which lets Windows place
-  windows in a region dom0 never sees and breaks seamless coordinates.
+- Every display that is not a Qubes IDD monitor is **detached**, not merely deprioritised. An
+  additional active display enlarges the desktop bounding box the agent maps as the screen, which
+  lets Windows place windows in a region dom0 never sees and breaks seamless coordinates. The IDD
+  monitors themselves sit exactly where dom0's monitors are, so that box is dom0's screen.
 
 ---
 
 ## Upstream defect: PV networking could never bind
 
-This is the one genuine defect in stock Windows Tools that this build fixes. Everything else
-below is either a capability stock does not have at all, or a regression this package had
-introduced against stock and has since corrected.
-
-QWT 4.2.2 ships a Xen PV network stack that **cannot bind**. Its `xenvif` publishes VIF
-interface revision `0x09000004` at most, while its own `xennet` requires `0x09000005`. No
-hardware ID intersects, the `XENVIF\…&DEV_NET` child sits at code 28
-(`CM_PROB_FAILED_INSTALL`), and Windows silently falls back to the QEMU-emulated Realtek NIC.
-Networking *works*, which is why it went unnoticed — but never over the PV path.
-
-Upstream `xennet` raised its requirement in July 2024; upstream `xenvif` only gained revision
-5 in June 2025. The pin Qubes carries sits in that eleven-month window, identically on `main`,
-`release4.3` and `v4.2.0-1`. This build ships `xenvif` built from xenbits master.
-
-```
-before:  Realtek RTL8139C+ Fast Ethernet NIC   (emulated)
-after:   Xen PV Network Device #0              (emulated NIC UNPLUGGED)
-         10.137.0.70 -> gateway reachable
-```
+Stock QWT 4.2.2's PV network stack **cannot bind**: its `xenvif` publishes VIF interface revision
+`0x09000004` at most, while its `xennet` requires `0x09000005`, so Windows falls back to the emulated
+Realtek NIC. **Fixed:** this build ships `xenvif` from xenbits master, and the qube's network runs over
+the Xen PV device.
 
 ---
 
@@ -586,9 +717,20 @@ every retraction: [docs/BENCHMARKS.md](docs/BENCHMARKS.md).
 
 ## Windows updates
 
-dom0 drives every pass (Qube Manager); the guest never installs on its own (`NoAutoUpdate=1`).
-All content travels over a qrexec relay that serves an allowlist of Microsoft's update hosts and
-refuses every other host with a final `403` — no netvm, no general egress. Windows Update's own
+On templates and AppVMs, dom0 drives every pass (Qube Manager); the guest never installs on its own
+(`NoAutoUpdate=1`). A StandaloneVM with its own internet route is the exception, below. All content
+travels over a qrexec relay that serves only update processes, and for them only an allowlist of
+Microsoft's update hosts. It refuses every other host with a final `403`: no netvm, no general egress.
+
+**Command-line winget is served too (since 4.3.46).** The relay identifies winget by both its real
+image path under `WindowsApps` (written only by the AppX deployment service) and its package family
+name, and serves it to any host, so `winget install` works on a template. The template's policy also
+turns WinINet's certificate revocation check off and points winget's `DefaultProxy` at the relay. Both
+values are removed in every other class of qube. Measured on a German 25H2 template with no network
+adapter: before, winget failed after 122 s with `0x80072f19` (revocation) and installed no package;
+with both values, the download took 1 s and the install 5 s.
+
+Windows Update's own
 online search, through the same relay, decides what is offered. How an update is then installed
 depends on what it is:
 
@@ -607,12 +749,20 @@ installed update needs a boot, the pass ends by shutting the qube down and Windo
 update at its next start. Autologon is re-checked first: a qube that would come back to a sign-in
 screen, where qrexec has nobody to run as, is left running and says so. When Windows Update's
 first contact through the proxy fails with `0x8024402C`, the qube does not restart on its own:
-dom0 is told exactly that and asked for one restart, which clears it (measured) — asked once per
-boot, never in a loop.
+dom0 is told exactly that and asked for one restart (before the template wrote the connection Windows
+Update reads, it cleared the failure on an `--iso` 26300 template and not on an `sc` one; since then this path
+is not measured) — asked once per
+boot, never in a loop. A StandaloneVM that installs updates by itself is told not to restart while a
+user is signed in (below).
 
 The proxy is **template-only**: an app qube, a disposable or a standalone never acquires a proxy
 and never starts the relay. A standalone with real internet turns the proxy updater off *and*
-lifts `NoAutoUpdate`, so it is not left with updates disabled and nobody driving them.
+lifts `NoAutoUpdate`, so it is not left with updates disabled and nobody driving them. Since 4.3.43
+it first writes `AUOptions=4` and `NoAutoRebootWithLoggedOnUsers=1`, so Windows does not restart the
+qube while a user is signed in; if either write fails, `NoAutoUpdate` stays and an ERROR is logged.
+On every kind of qube, each pass then reads the Windows Update policy in force (Group Policy and
+device management) and, if it would let Windows install an update and restart the qube by itself,
+logs `WUAUTORESTART possible` at ERROR and sends dom0 *"Windows may restart this qube by itself"*.
 
 Three failure modes that made this unreliable are fixed in 4.3.3: `0x80072F8F` (schannel could not
 fetch Microsoft's certificate trust lists on a guest with no direct route — the CTLs are now
@@ -642,7 +792,7 @@ overrides, is [docs/QVM-FEATURES.md](docs/QVM-FEATURES.md). The short version:
 | set in dom0 | what it does |
 |---|---|
 | `qvm-features <vm> service.enableWinKey 1` | let the Windows key through, so a third-party start menu (Open-Shell, for example) opens. The Windows Start menu itself is not shown in seamless mode and is closed if opened. Default: blocked in seamless mode |
-| `qvm-features <vm> service.gui-fullscreen 1` | allow a **borderless true-fullscreen app window** (a game, a video, a presentation taking over the screen). A maximized app with a title bar is always allowed; the boot/shutdown screen is never allowed, feature or not. It no longer gates the **non-seamless desktop**: dom0 asking for the whole desktop in one window is honoured on any guest — the desktop surface is plugged in like a monitor when you switch and unplugged when you switch back, so a seamless guest still never holds a whole-desktop grant |
+| `qvm-features <vm> gui-allow-fullscreen 1` | the **one fullscreen setting**, dom0's own (Qube Settings, "allow fullscreen"; unset, the GuiVM's `gui-default-allow-fullscreen` applies). A **borderless app window filling the screen** (a game, a video, a presentation) asks dom0 for fullscreen: with this on it is fullscreen, otherwise dom0 maximizes it on its monitor. A maximized app with a title bar is a normal window; the boot/logon/shutdown screen is never shown, whatever the setting. The guest-side `service.gui-fullscreen` is **retired** (ignored) since 4.3.52. The **non-seamless desktop** is not gated by either: dom0 asking for the whole desktop in one window is honoured on any guest |
 | `qvm-features <vm> service.hideGuestTitleBar ""` | keep the guest's own title bars. Stripping them so only dom0's decoration shows is the **default since 4.3.21** — set the feature to an empty value to opt out |
 | `qvm-features <vm> service.notify-bridge 0` | turn **off** the forwarding of guest notifications to dom0. Default: **on** since 4.3.30 |
 | `qvm-features <vm> service.legacy-toasts 1` | keep the old in-guest toast windows for this qube. It **wins over** `service.notify-bridge`, so it holds even if the bridge is enabled or becomes default-on later |
@@ -736,10 +886,12 @@ deliberately differs from the Linux script are in [docs/BIND-DIRS.md](docs/BIND-
   qube's `audiovm`. Windows Tools contains no audio component because it does not need one —
   the path is entirely QEMU-side. Nothing here changes that, and there is no PV audio driver
   in Xen's Windows family to move to.
-- **An intermittent guest stall** can still happen in a qube's first minutes: QEMU in the qube's stub domain stops answering
-  the guest's requests, which Windows Tools cannot fix. 4.3.34 removes the install window where the recorded install stalls
-  happened (none in its acceptance), but one is on record in the first start after an install and one on a qube with no
-  Windows Tools at all.
+- **A guest can stop answering during or right after an install** (NOT FIXED). On record:
+  - 2026-11-25, build 4.3.47.1498, Windows 10 same-version reinstall in acceptance: vCPU0 held in Xen after a
+    successful grant unmap, in the close of a completed qrexec call; the guest never answered again.
+
+  An earlier version of this line said 4.3.34 removed the install window where install stalls happened. That is
+  withdrawn: the record above is later.
 - **A template with both a .NET and a cumulative update to install asks dom0 for a restart
   twice**: the updater stages one update package per restart. Removing the second request is the
   next step.

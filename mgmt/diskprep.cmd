@@ -40,8 +40,35 @@ REM
 REM  Everything is logged to X:\diskprep.log (WinPE's X: is a ramdisk).
 REM ===========================================================================
 setlocal EnableDelayedExpansion
+
+REM --- WATCH mode: Setup's own logs, out of the ramdisk -----------------------
+REM Windows Setup in WinPE logs to X: (the new 24H2 Setup to X:\$WINDOWS.~BT\
+REM Sources\Panther, the classic one to X:\Windows\Panther) and a failure there
+REM ends at the modal "Windows 11 installation has failed", naming nothing,
+REM while the reason dies with the ramdisk (2026-12-12, the first tiny11sc
+REM install). The normal run below starts this mode DETACHED, so it copies those
+REM logs and diskprep.log onto the drive this script is on (the answer stick)
+REM every 4 seconds for an hour, then stops. Copy failures are ignored: a
+REM read-only medium simply gets nothing, and rule 1 still holds.
+if /i "%~1"=="WATCH" (
+    md "%~d0\setuplogs" >nul 2>&1
+    for /l %%i in (1,1,900) do (
+        xcopy /y /q /c /i "X:\$WINDOWS.~BT\Sources\Panther\*.log" "%~d0\setuplogs\bt" >nul 2>&1
+        xcopy /y /q /c /i "X:\Windows\Panther\*.log" "%~d0\setuplogs\pe" >nul 2>&1
+        REM After its media layout step Setup works, and logs, on the TARGET drive (E: on 2026-12-12: the
+        REM stick held C:), so every letter's $WINDOWS.~BT is copied too.
+        for %%d in (C D E F G H I J K L M N O P Q R S T U V W Y Z) do (
+            if exist "%%d:\$WINDOWS.~BT\Sources\Panther\setupact.log" xcopy /y /q /c /i "%%d:\$WINDOWS.~BT\Sources\Panther\*.log" "%~d0\setuplogs\bt-%%d" >nul 2>&1
+        )
+        copy /y X:\diskprep.log "%~d0\setuplogs\diskprep.log" >nul 2>&1
+        ping -n 5 127.0.0.1 >nul 2>&1
+    )
+    exit /b 0
+)
+
 set LOG=X:\diskprep.log
 echo === diskprep %DATE% %TIME% === > %LOG%
+if /i not "%~1"=="CHECK0" start "diskprep-watch" /min cmd /c %~f0 WATCH
 
 REM --- ask diskpart what disks exist -----------------------------------------
 echo list disk > X:\dp-list.txt

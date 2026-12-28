@@ -1,0 +1,32 @@
+{
+  "note": "recreated 2026-12-14 by golden_recreate.sh from win11dn-qwt",
+  "props": {
+    "klass": "TemplateVM",
+    "maxmem": "0",
+    "memory": "8192",
+    "vcpus": "4",
+    "virt_mode": "hvm"
+  },
+  "sealed_utc": "2026-12-14T09:58:51Z",
+  "vm": "win11dn-qwt",
+  "volumes": {
+    "private": {
+      "revisions": [
+        "1797240859-back",
+        "1797241067-back"
+      ],
+      "revisions_to_keep": "2",
+      "size": "21474836480",
+      "usage": "889058230"
+    },
+    "root": {
+      "revisions": [
+        "1797240859-back",
+        "1797241067-back"
+      ],
+      "revisions_to_keep": "2",
+      "size": "85899345920",
+      "usage": "10385230921"
+    }
+  }
+}

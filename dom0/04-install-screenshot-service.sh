@@ -9,10 +9,18 @@ set -euo pipefail
 
 SVC=/etc/qubes-rpc/local.WinScreenshot
 
-# dependencies in dom0
-for tool in xprop import; do
+# dependencies in dom0. A window is captured from its OWN drawable with ImageMagick's
+# `import -window <id>` - that guest window's pixels, never what lies over it on the screen.
+# Its one failure (2026-11-15): import treats an id it cannot find as "no target" and falls back to
+# interactive selection, grabbing the pointer and the X server until someone clicks, and a guest
+# window that closes between the listing and the capture is such an id. That case alone is guarded:
+# the window must be viewable right before import, and import runs under `timeout`, so one that
+# closes inside that gap is killed and X drops its grab with the connection. (16b84a7b had replaced
+# import with a `scrot -a` grab of the window's screen rectangle, which captured every window lying
+# over the guest - the owner's terminal among them, 2026-12-06 and 2026-12-17. Reverted here.)
+for tool in xprop xwininfo import timeout; do
     command -v "$tool" >/dev/null || {
-        echo "Missing '$tool' in dom0 — install with: sudo qubes-dom0-update xdotool ImageMagick" >&2
+        echo "Missing '$tool' in dom0 — install with: sudo qubes-dom0-update ImageMagick xorg-x11-utils" >&2
         exit 1
     }
 done
@@ -65,8 +73,14 @@ for wid in $(sudo -u "$DOMUSER" "${XENV[@]}" xprop -root _NET_CLIENT_LIST 2>/dev
     owner=$(sudo -u "$DOMUSER" "${XENV[@]}" xprop -id "$wid" _QUBES_VMNAME 2>/dev/null \
             | sed -n 's/^_QUBES_VMNAME(STRING) = "\(.*\)"$/\1/p')
     [ "$owner" = "$VM" ] || continue
-    if sudo -u "$DOMUSER" "${XENV[@]}" import -window "$wid" "$TMP/win-$i.png" 2>/dev/null; then
+    # The window's own pixels. Viewable right before the read, or skipped: a window gone or unmapped
+    # would send import into interactive selection. The timeout bounds the gap that leaves: a window
+    # closing between the check and the read is killed with import, never left holding the X server.
+    sudo -u "$DOMUSER" "${XENV[@]}" xwininfo -id "$wid" 2>/dev/null | grep -q 'Map State: IsViewable' || continue
+    if sudo -u "$DOMUSER" "${XENV[@]}" timeout -k 2 30 import -window "$wid" "$TMP/win-$i.png" 2>/dev/null; then
         i=$((i+1))
+    else
+        rm -f "$TMP/win-$i.png"
     fi
 done
 

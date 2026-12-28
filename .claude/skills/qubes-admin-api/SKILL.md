@@ -90,8 +90,8 @@ server-side `CloneFrom`/`CloneTo` (what the above uses) is.
 ## Recovering a guest you can no longer run code in
 
 A Windows qube that boots to the SIGN-IN SCREEN is unreachable: qrexec service calls have nobody
-to run as, so `qubes.VMShell` and `qubes.VMExec` both fail (measured rc=117, which is NOT the 126
-of a policy refusal). No agent, no script, no update can be run inside it.
+to run as, so `qubes.VMShell` and `qubes.VMExec` both fail with rc 117 (a policy
+refusal is 126). No agent, no script, no update can be run inside it.
 
 The way back in does not need a session, because it operates on the VOLUME:
 

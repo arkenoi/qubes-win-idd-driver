@@ -21,9 +21,9 @@
 # git repo (sm1-3.tar, commit fbee3ed, found and removed 2026-08-29).
 #
 # So this service is NOT a workaround for a proven gap in 04. It is the per-window path made
-# explicit and diagnosable: it captures ONE WINDOW AT A TIME, never the root window, records which
-# rule matched each capture, and on no-match prints WHICH failure mode occurred instead of
-# returning an empty tar for the next reader to misdiagnose.
+# explicit and diagnosable: it captures ONE WINDOW AT A TIME from that window's own drawable,
+# never the screen around or over it, records which rule matched each capture, and on no-match prints
+# WHICH failure mode occurred instead of returning an empty tar for the next reader to misdiagnose.
 #
 # UNVERIFIED, and deliberately marked as such: the title fallback below covers the case where a
 # qube's window carries no _QUBES_VMNAME at all. That case is plausible but has NOT been observed
@@ -54,30 +54,27 @@ CALLER=win-idd-mgmt
 
 [ "$(id -u)" -eq 0 ] || { echo "Run with sudo." >&2; exit 1; }
 
-# Only `import` and `xprop` are hard requirements — both are already used by local.WinScreenshot,
-# so they are known present. `xwininfo` is OPTIONAL and only buys frame-accurate capture (see
-# below); 07 deliberately refused to install packages into dom0 for a debugging nicety and that
-# judgement is kept here.
+# `xprop`, `xwininfo`, `import` and `timeout` are all required. The capture reads the frame's OWN
+# drawable with ImageMagick's `import -window <id>` - no `-screen`, which read the composited screen
+# region and so any window lying over the qube's. import's one failure: an id it cannot find (a
+# window closed after the listing) sends it into interactive selection, grabbing the pointer and the
+# X server until someone clicks. Guarded alone: the frame must be viewable right before import, and
+# import runs under `timeout`, so a window closing inside that gap is killed with it and X drops the
+# grab. (16b84a7b had replaced import with a `scrot -a` grab of the frame's screen rectangle, which
+# captured the owner's terminal lying over a guest, 2026-12-06 and 2026-12-17. Reverted here.)
 missing=()
-for tool in import xprop; do command -v "$tool" >/dev/null || missing+=("$tool"); done
+for tool in xprop xwininfo import timeout; do command -v "$tool" >/dev/null || missing+=("$tool"); done
 if [ ${#missing[@]} -gt 0 ]; then
     echo "Missing in dom0: ${missing[*]}" >&2
-    echo "  sudo qubes-dom0-update ImageMagick" >&2
+    echo "  sudo qubes-dom0-update ImageMagick xorg-x11-utils" >&2
     exit 1
-fi
-if command -v xwininfo >/dev/null; then
-    echo "xwininfo present: frame capture enabled (dom0 window borders will be visible)"
-else
-    echo "xwininfo absent: client-window capture only — dom0-drawn BORDERS WILL NOT APPEAR."
-    echo "  This matters if you are checking bordering/decoration behaviour. To enable:"
-    echo "    sudo qubes-dom0-update xorg-x11-utils"
 fi
 
 # NB: quoted heredoc — nothing expands at install time; every $ below is a RUNTIME variable.
 cat > "$SVC" <<'EOF'
 #!/bin/bash
 # Capture the named qube's own dom0 window(s). tar of win-N.png + manifest.txt on stdout.
-# NEVER captures the root window. See the installer header for the security model.
+# Returns only the target's own window rectangles, never the desktop. See the installer header.
 set -u
 
 VM="${QREXEC_SERVICE_ARGUMENT:-}"
@@ -139,16 +136,17 @@ capture() {  # capture <client-id> <rule>
     local wid="$1" rule="$2" frame png
     frame=$(frame_of "$wid")
     png="win-$i.png"
-    # -screen reads the region as COMPOSITED ON SCREEN. Without it X hands back the window's own
-    # drawable, which for an obscured or unmapped window is stale or blank. What we want to know
-    # is what is actually displayed, so -screen is correct here — with the consequence that an
-    # overlapping window WILL appear in the capture. Anything on top of the qube's window is by
-    # definition already visible on the same physical screen; this never widens the region beyond
-    # that one window's rectangle.
-    if "${X[@]}" import -window "$frame" -screen "$TMP/$png" 2>/dev/null; then
+    # The frame's own pixels (dom0's border included, nothing lying over it). Viewable right before
+    # the read, or skipped: a frame gone or unmapped would send import into interactive selection.
+    # The timeout bounds the gap that leaves: a frame closing between the check and the read is
+    # killed with import, never left holding the X server.
+    "${X[@]}" xwininfo -id "$frame" 2>/dev/null | grep -q 'Map State: IsViewable' || return 0
+    if "${X[@]}" timeout -k 2 30 import -window "$frame" "$TMP/$png" 2>/dev/null; then
         printf '%s\t%s\t%s\t%s\t%s\n' "$png" "$rule" "$wid" "$frame" "$(title_of "$wid" | head -1)" \
             >> "$TMP/manifest.txt"
         i=$((i+1))
+    else
+        rm -f "$TMP/$png"
     fi
 }
 

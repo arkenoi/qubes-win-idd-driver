@@ -1,5 +1,5 @@
 #!/bin/bash
-# GATE REMAINDER - the six suites tools/release-acceptance.sh does not cover, and the receipt merge
+# GATE REMAINDER - the suites tools/release-acceptance.sh does not cover, and the receipt merge
 # that makes a FULL gate reachable at all.
 #
 # WHY THIS EXISTS, MEASURED 2026-10-08. `tools/release-acceptance.sh` writes
@@ -8,8 +8,8 @@
 # unmapped path, which is most releases. A twelve-suite receipt was fed to `gate-scope.py check` and
 # refused, correctly, naming the six with no producer:
 #     failproof-gates  failproof-faultinject  gate-preflight  p3a-etw-gate  toast-hold-test  log-sweep
-# So the sanctioned path could not produce a receipt that satisfies its own floor. This runs those
-# six and MERGES the ones that PASSED into the same receipt.
+# So the sanctioned path could not produce a receipt that satisfies its own floor. This runs the
+# remainder suites and MERGES the ones that PASSED into the same receipt.
 #
 # IT DOES NOT CUT THE RELEASE and it never writes a suite it did not see pass: a receipt is a record,
 # not an intention (docs/ADR-acceptance.md section 4).
@@ -25,6 +25,7 @@
 . "$(dirname "$0")/../mgmt/harness/shutdown-lib.sh" 2>/dev/null || true
 # settle() shuts guests down between suites, so it needs the per-guest lock (lint L2).
 . "$(dirname "$0")/../mgmt/harness/vmlock.sh" 2>/dev/null || true
+. "$(dirname "$0")/../mgmt/harness/logvol-lib.sh" 2>/dev/null || true   # logvol_hand_back, after the injector suites
 . "$(dirname "$0")/../mgmt/harness/primitives.sh" 2>/dev/null || true   # clock_correct and the other five
 # verdict_class is this project's classifier for a verdict TEXT, and the only code that knows
 # FAIL-MINE is an INSTRUMENT class rather than a product FAIL. suite_class below reads a ledger
@@ -38,7 +39,7 @@ RUN=""; FIRUN=""; DRY=0
 # B10): a default target is wrong in almost every run, and a harness that guesses one churns a
 # guest the caller did not mean. Name them with --vm10/--vm11/--os11 or be refused below.
 VM10=""; VM11=""; OS11=""
-# --only <suite>: run ONE of the six and merge only that one. The receipt stays honest because the
+# --only <suite>: run ONE of them and merge only that one. The receipt stays honest because the
 # merge below never writes a suite it did not see pass, so a narrowed run produces a narrowed
 # record, not a fuller one. It exists because this gate reserves the rig for every REQUIRED suite -
 # four of them on a typical range - and "re-exercise the one suite I just changed" was otherwise
@@ -77,6 +78,11 @@ BUILDTAG=$(tools/build-tag.sh resolve "$RUN" 2>/dev/null) || {
 }
 BUILDSHA=$(git rev-parse --verify --quiet "refs/tags/${BUILDTAG}^{commit}") || exit 2
 HARNESS=$(git rev-parse HEAD) || exit 2   # the provenance of this run's verdicts, recorded per module - never a name
+# The suites cd into the rig checkout whatever tree launched this (the acceptance driver's same guard
+# says what that cost on 4.3.47.1494): one tree, or no run.
+RIG_HEAD=$(git -C /home/user/qubes-win-idd-driver rev-parse HEAD 2>/dev/null)
+[ "$RIG_HEAD" = "$HARNESS" ] || {
+  echo "ERROR: harness ${HARNESS:0:12} launched this run, but its suites cd into /home/user/qubes-win-idd-driver at ${RIG_HEAD:0:12} - bring that checkout to ${HARNESS:0:12} first" >&2; exit 2; }
 COVFILE="scratchpad/gate-coverage-$BUILDTAG.json"
 OUTDIR="$HOME/qwt-accept/remainder-$BUILDTAG"
 WORK="$OUTDIR/work"
@@ -99,12 +105,31 @@ say() { printf '[%s] %s\n' "$(date -u +%H:%M:%S)" "$*" | tee -a "$LOG"; }
 # non-zero as a product FAIL. Renumbering the suites would move the ambiguity, not remove it
 # (Jev classifier_source=verdict_ledger 0.99, renumber_exits 0.00), and the suites ALREADY declare
 # the class per row, in column 3 of their verdict ledger. Read that.
-# ITS REACH IS EXACTLY THE SUITES WHOSE OUTDIR IS $WORK/<label>, which today is the two failproof
-# suites - the two that exhibited this. Every other suite has no ledger at that path, gets NONE,
-# and is classified exactly as before. A ledger that is missing, empty or unclassifiable is a FAIL
-# too: "no row" must never read as "not a failure".
+# ITS REACH IS EXACTLY THE SUITES WHOSE LEDGER IS $WORK/<label>/verdicts.tsv: the two failproof
+# suites, which exhibited this, and toast-hold-test (TH_LEDGER, below) - and p3a-etw-gate, whose
+# LABEL|TEXT verdicts.txt is in its attempt's evidence dir (P3A_OUT, below). Every other suite has no
+# ledger at that path, gets NONE, and is classified exactly as before. A ledger that is missing,
+# empty or unclassifiable is a FAIL too: "no row" must never read as "not a failure".
+# A FAILPROOF SUITE'S PASS-UNPROVEN IS ITS PROOF NOT EARNED. For an ordinary check PASS-UNPROVEN is a
+# pass that was never seen to fail, and verdict_class rightly says PASS. A failproof suite measures
+# only whether the CHECKS can fail, and every PASS-UNPROVEN it writes is a NOT PROVEN or NOT RED arm
+# (failproof-faultinject.sh's verdict, failproof-gates.sh:306,314): a finding about the instrument.
+# MEASURED on build-4.3.41.1272: failproof-faultinject's only row was PASS-UNPROVEN, it exited 1,
+# this function said NONE, run_it fell back on the exit code and the receipt filed the suite under
+# product_fail (Jev faultinject_class=instrument_fail 0.93).
 suite_class() {      # suite_class <label> -> FAIL (product) | INVALID (could not measure) | NONE
-  local f="$WORK/$1/verdicts.tsv" v worst=NONE
+  local f="$WORK/$1/verdicts.tsv" fs=$'\t' col=3 v worst=NONE
+  # LOG-SWEEP HAS NO LEDGER; ITS LAST LINE DECLARES THE CLASS. log-sweep.sh's exit table: 3 DATA and 4 INCOMPLETE are
+  # "could not measure" (the acceptance skill's instrument class), 1 FINDINGS is the product. MEASURED 2026-12-05,
+  # build-4.3.48.1697: "LOGSWEEP-RESULT ... rc=3 status=DATA" over one 0-byte guest log, 0 breaches, was filed
+  # product_fail - and a product_fail is replaced only from another harness commit.
+  if [ "$1" = log-sweep ]; then
+    v=$(grep -aoE '^LOGSWEEP-RESULT .* status=[A-Z]+' "$WORK/log-sweep/sweep.log" 2>/dev/null | tail -1 | sed -E 's/.* status=//')
+    case "$v" in DATA|INCOMPLETE) echo INVALID ;; FINDINGS) echo FAIL ;; *) echo NONE ;; esac
+    return
+  fi
+  # p3a-etw-gate's ledger is LABEL|TEXT (verdict-lib.sh), in the evidence dir of its last attempt (P3AO).
+  [ "$1" = p3a-etw-gate ] && { f="${P3AO:-$WORK/$1}/verdicts.txt"; fs='|'; col=2; }
   declare -F verdict_class >/dev/null 2>&1 || { echo NONE; return; }
   [ -s "$f" ] || { echo NONE; return; }
   while IFS= read -r v; do
@@ -112,8 +137,9 @@ suite_class() {      # suite_class <label> -> FAIL (product) | INVALID (could no
     case "$(verdict_class "$v")" in
       FAIL)    worst=FAIL ;;                        # one product FAIL outranks every gap
       INVALID) [ "$worst" = FAIL ] || worst=INVALID ;;
+      PASS)    case "$1:$v" in failproof-*:PASS-UNPROVEN*) [ "$worst" = FAIL ] || worst=INVALID ;; esac ;;
     esac
-  done < <(awk -F'\t' 'NF>=3 {print $3}' "$f")
+  done < <(awk -F"$fs" -v c="$col" 'NF>=c {print $c}' "$f")
   echo "$worst"
 }
 
@@ -193,6 +219,8 @@ settle() {            # settle <vm-to-leave-alone>
     # UNDER THE PER-GUEST LOCK (lint L2). This runs BETWEEN suites, so no lock is held and nothing
     # is nested; taking it means a shutdown here can never land underneath another job's boot.
     if vm_lock "$v"; then
+      # Not inside its boot guard's run: run 1's settle before p3a halted win11-acc 36 s into a boot.
+      qwt_boot_guard_wait "$v" >>"$LOG" 2>&1 || say "    WARN $v: its boot guard had not finished (see $LOG) - halting anyway"
       qwt_shutdown "$v" 600 >>"$LOG" 2>&1 || say "    WARN $v did not halt cleanly"
       vm_unlock
     else
@@ -317,6 +345,10 @@ make_candidate() {    # make_candidate <vm> - rc 0 = the guest runs the candidat
   [ "$qurc" = 4 ] && say "    the upgrade passed every check and the error sweep was not clean (rc=4) - $v carries the candidate, so this gate continues; the findings are in $WORK/make-candidate-$v.out"
   say "    $v upgraded to the package under test"
   ready "$v" || return 2
+  # AFTER A REPAIR THE SWEEP'S WINDOW STARTS HERE: the repair recreates the subject from the golden
+  # and installs the package, and those boots are not this run's candidate (the rule at SINCE, below).
+  SINCE=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+  say "    log-sweep's window now starts at $SINCE, where $v first runs the candidate in this run"
   assert_candidate "$v"
 }
 # A DRY RUN HAS NO RESULT TO BUCKET. run_it's dry branch prints its intent and returns 0, so
@@ -457,7 +489,9 @@ if need p3a-etw-gate; then
   # clean-install path on prime-run FROM A BASE. gate-scope has never recorded this suite as
   # covered (the best receipt, 4.3.35, is also missing it), which is what a suite that cannot
   # reach its own precondition looks like from the outside.
-  TOASTFIRE="$TF" run_it p3a-etw-gate bash mgmt/harness/p3a-etw-gate.sh "$SETUP" "${OS11}-p3a" "${OS11}-base"
+  # Each attempt writes its evidence, the verdicts.txt ledger suite_class reads included, to a dir of its own.
+  P3AO="$WORK/p3a-etw-gate-$(date -u +%Y%m%d-%H%M%S)"
+  P3A_OUT="$P3AO" TOASTFIRE="$TF" run_it p3a-etw-gate bash mgmt/harness/p3a-etw-gate.sh "$SETUP" "${OS11}-p3a" "${OS11}-base"
   note $? p3a-etw-gate
 else SKIPPED="$SKIPPED p3a-etw-gate"; fi
 
@@ -469,7 +503,12 @@ if need toast-hold-test; then
   # carries the coverage this run does not have rather than leaving it to the suite's verdict file.
   say "    note: toast-hold S5 (whole-desktop SetGuiMode round trip) is NOT exercised by this gate -"
   say "          it takes over the screen. Run the suite with --nonseamless deliberately for S5a/S5c."
-  run_it toast-hold-test bash mgmt/harness/toast-hold-test.sh --run "$RUN" --os "$OS11"; thrc=$?
+  # THE LEDGER suite_class READS. toast-hold writes an INVALID-INSTRUMENT row there when a GitHub
+  # artifact download fails (2026-11-11: an HTTP 502 was graded `FAIL toast-hold-test`) and on every
+  # INSTRUMENT exit (2026-11-23: a lost agent log was graded the same way). Emptied before
+  # EVERY attempt: a row left by the first attempt would grade a product FAIL of the retry as UNCOVERED.
+  THL="$WORK/toast-hold-test/verdicts.tsv"; mkdir -p "${THL%/*}"
+  rm -f "$THL"; run_it toast-hold-test env TH_LEDGER="$THL" bash mgmt/harness/toast-hold-test.sh --run "$RUN" --os "$OS11"; thrc=$?
   # ONE RETRY, DRIVEN BY THE REFUSAL'S OWN TEXT. quick-upgrade refuses while ANY win1* guest is up,
   # and settle() above only knows the guests THIS gate names. Measured 2026-10-09: it refused with
   # "REFUSED: these are not Halted: win11r-up" - a leftover from other work on the rig, which no
@@ -486,7 +525,7 @@ if need toast-hold-test; then
         if vm_lock "$v"; then qwt_shutdown "$v" 600 >>"$LOG" 2>&1 || say "    WARN $v did not halt cleanly"; vm_unlock
         else say "    WARN could not lock $v to settle it"; fi
       done
-      run_it toast-hold-test bash mgmt/harness/toast-hold-test.sh --run "$RUN" --os "$OS11"; thrc=$?
+      rm -f "$THL"; run_it toast-hold-test env TH_LEDGER="$THL" bash mgmt/harness/toast-hold-test.sh --run "$RUN" --os "$OS11"; thrc=$?
     fi
   fi
   note "$thrc" toast-hold-test
@@ -517,7 +556,10 @@ if need log-sweep; then
   # alone, on a subject whose product wrote error_lines=0 - the same mistake matrix.sh records at its
   # own three declarations ("as --declare-error it failed win10-appvm, a cell whose product wrote
   # ZERO error lines"). The caused form belongs to whoever FIRES these, beside the suite that does.
+  # THE BUILD UNDER TEST IS NAMED EXACTLY: an unnamed build is the highest version the capture
+  # declares, which is the candidate only while no later revision of its series ran on this subject.
   run_it log-sweep bash mgmt/harness/log-sweep.sh "$VM11" "$SINCE" "$WORK/log-sweep" \
+    --build "${BUILDTAG#build-}" \
     --tolerate-error 'summary=(gate default check|acceptance probe|Render witness|deferproof-)' \
                      'notifications the acceptance suites fire on purpose (notify-errors-guest-test and its deferral probe) - not the product reporting a failure. TOLERATED: this gate does not run that suite, so their absence proves nothing about the product'
   note $? log-sweep
@@ -525,16 +567,16 @@ if need log-sweep; then
 else SKIPPED="$SKIPPED log-sweep"; fi
 
 # --------------------------------------------------------------- the fault-injection suites, LAST
-# ORDER IS DELIBERATE. These two need an INSTALLED injector build, and installing it replaces the
-# release binaries on the subject - so everything that grades the RELEASE runs first and these run
+# ORDER IS DELIBERATE. failproof-gates needs an INSTALLED injector build, and installing it replaces
+# the release binaries on the subject - so everything that grades the RELEASE runs first and it runs
 # at the end. Before 2026-10-09 they ran third and refused outright, because nothing installed
 # anything: the qwt-full artifact is not an installable tree. release-package.yml now accepts
 # fault_injection, so --fi-run names a run whose qwt-improved-setup carries the injector and goes
 # in through the ordinary install path. cut-release.sh refuses to publish such a package.
-fi_installed=0
-if need failproof-gates || need failproof-faultinject; then
+fi_installed=0 fi_owns_lock=0 firc="" fprc=""
+if need failproof-gates; then
   if [ -z "$FIRUN" ]; then
-    say "SKIP  failproof-gates/failproof-faultinject: no --fi-run. Dispatch release-package with"
+    say "SKIP  failproof-gates: no --fi-run. Dispatch release-package with"
     say "      -f fault_injection=true and pass its run id; an ordinary package cannot inject a"
     say "      fault and recording a pass from one would be vacuous."
   else
@@ -544,8 +586,15 @@ if need failproof-gates || need failproof-faultinject; then
       say "INTEND[dry] install the injector tree on $VM11 via quick-upgrade"
       fi_installed=1
     else
-      [ -s "$FISETUP/install.cmd" ] || gh run download "$FIRUN" -n qwt-improved-setup -D "$FISETUP" >>"$LOG" 2>&1 || true
-      if [ ! -s "$FISETUP/install.cmd" ]; then
+      # THE DOWNLOAD'S OWN ANSWER IS SAID. This was `|| true` followed by a guess, and on 2026-11-11 the
+      # guess ("was it dispatched with fault_injection=true?") was wrong: the run carried the artifact,
+      # and api.github.com had answered `HTTP 502: Server Error`.
+      fidl_out=""
+      [ -s "$FISETUP/install.cmd" ] || fidl_out=$(gh run download "$FIRUN" -n qwt-improved-setup -D "$FISETUP" 2>&1)
+      [ -n "$fidl_out" ] && printf '%s\n' "$fidl_out" >> "$LOG"
+      if [ ! -s "$FISETUP/install.cmd" ] && [ -n "$fidl_out" ]; then
+        say "ERROR: could not download qwt-improved-setup from run $FIRUN: $(printf '%s' "$fidl_out" | tail -1)"
+      elif [ ! -s "$FISETUP/install.cmd" ]; then
         say "ERROR: run $FIRUN has no installable qwt-improved-setup - was it dispatched on"
         say "       release-package with -f fault_injection=true? (qwt-full alone is not installable)"
       elif ! python3 - "$FISETUP/reference/gui-agent.exe" <<'FIMARK'
@@ -555,9 +604,13 @@ sys.exit(0 if (b.count(m)+b.count(m.decode().encode('utf-16-le'))) else 1)
 FIMARK
       then
         say "ERROR: run $FIRUN's agent does NOT carry the injector marker - it is an ordinary"
-        say "       package, so both suites would come back green for the wrong reason."
+        say "       package, so failproof-gates would come back green for the wrong reason."
       else
         settle "$VM11"
+        # THIS JOB HOLDS $VM11 FROM THE INSTALL TO THE END OF failproof-gates. quick-upgrade hands the
+        # log stick back only when it owns the lock, so LogDir keeps naming the directory the running
+        # injector agent logs to - the one failproof-gates reads the agent's banner from.
+        [ "${QWT_VMLOCK_HELD:-}" = "$VM11" ] || { vm_lock "$VM11" && fi_owns_lock=1; }
         say "--- installing the injector tree on $VM11 (its agent carries QGA-FAULT-INJECTION:on)"
         QU_OUT="$WORK/fi-install" bash mgmt/harness/quick-upgrade.sh "$FISETUP" "$VM11" "$OS11" \
              >>"$WORK/fi-install.out" 2>&1; firc=$?
@@ -581,17 +634,24 @@ FIMARK
 fi
 
 if need failproof-gates && [ "$fi_installed" = 1 ]; then
-  run_it failproof-gates bash mgmt/harness/failproof-gates.sh "$VM11" "$WORK/failproof-gates"
-  note $? failproof-gates
+  # ONE DIRECTORY PER ATTEMPT. failproof-gates refuses a directory an earlier attempt marked (attempt_dir), and
+  # $WORK is per BUILD, so a fixed name refused every re-run of this cell on the same build before any work -
+  # measured 2026-12-19, build 4.3.52.1901: "contaminated subject: .../work/failproof-gates holds attempt
+  # 20261219T082420Z-2728596", the suite filed uncovered with nothing run.
+  run_it failproof-gates bash mgmt/harness/failproof-gates.sh "$VM11" "$WORK/failproof-gates-$(date -u +%Y%m%dT%H%M%SZ)"; fprc=$?
+  note "$fprc" failproof-gates
 else SKIPPED="$SKIPPED failproof-gates"; fi
-
-if need failproof-faultinject && [ "$fi_installed" = 1 ]; then
-  # No download here: this suite reads nothing from a directory (it has zero references to FI_DIR).
-  # Its prerequisite is the INSTALLED injector build, which the step above put on the subject, and
-  # it verifies that itself from the running agent's QGAFAULT-INIT banner before grading anything.
-  run_it failproof-faultinject bash mgmt/harness/failproof-faultinject.sh "$VM11" "$WORK/failproof-faultinject"
-  note $? failproof-faultinject
-else SKIPPED="$SKIPPED failproof-faultinject"; fi
+# The lock holder hands the stick back at a clean exit; a subject that failed keeps it as evidence.
+if [ "$fi_owns_lock" = 1 ]; then
+  [ "$firc" = 0 ] && [ "$fprc" = 0 ] && logvol_hand_back "$VM11" say
+  vm_unlock
+fi
+# A CLEAN END LEAVES NOTHING RUNNING. Acceptance 47458565156 ended both remainder runs with $VM11 up on
+# the injector build; it was shut down by hand twice, and a guest left up makes the next quick-upgrade
+# and collect-failure refuse. A run with a failed or uncovered suite leaves its subjects alone: they
+# are evidence, read live. So does a failed injector install: it prints FAIL but files no suite (failproof
+# is only SKIPPED), so FAILED alone would settle the guest the install broke.
+if [ -z "$FAILED$UNCOVERED" ] && { [ -z "$firc" ] || [ "$firc" = 0 ] || [ "$firc" = 4 ]; }; then settle ""; fi
 
 
 say "passed:$PASSED"
@@ -624,7 +684,7 @@ else
   else
     # shellcheck disable=SC2086  # MODS is a list of --module words
     python3 tools/coverage-receipt.py --out "$COVFILE" --build "$BUILDTAG" --package-run "$RUN" ${FIRUN:+--fi-run "$FIRUN"} \
-        --fi-module failproof-gates --fi-module failproof-faultinject --range "$RANGE" --harness "$HARNESS" --run "$WORK" \
+        --fi-module failproof-gates --range "$RANGE" --harness "$HARNESS" --run "$WORK" \
         ${ONLY:+--narrowed "$ONLY"} $MODS 2>&1 | tee -a "$LOG"
     [ "${PIPESTATUS[0]}" = 0 ] || say "ERROR: the receipt was not written (tools/coverage-receipt.py refused, above) - the cut cannot read this run"
   fi

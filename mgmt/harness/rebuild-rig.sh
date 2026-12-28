@@ -49,7 +49,7 @@ RUN_ID="rebuild-$(date -u +%Y%m%d-%H%M%S)"
 OUT="$PWD/evidence/$RUN_ID"; mkdir -p "$OUT"
 LOG="$OUT/rebuild.log"
 MANIFEST="$OUT/manifest.jsonl"
-N1_TREE="${N1_TREE:-/home/user/qwt-accept/n1-4.3.35/tree}"
+N1_TREE="${N1_TREE:-/home/user/qwt-accept/prev-4.3.49/setup}"   # the last release; owner 2026-12-14: «move our upgrade cell base to some newer release»
 ISO10="${ISO10:-/home/user/win-iso/Win10_22H2_EnglishInternational_x64v1.iso}"
 ISO11="${ISO11:-/home/user/win-iso/Win11_26300_English_x64.iso}"
 STICK10="${STICK10:-/home/user/win-iso/answer-pristine-win10.img}"
@@ -142,15 +142,19 @@ assert_prove(){ # $1=vm $2=selftest-output-file
 
 # A fixture is good when it carries the N-1 package, verified file-for-file, and is parked Halted.
 assert_fixture(){ # $1=vm
-    local vm="$1" want got ev
+    local vm="$1" want got ev nfiles
     want=$(python3 -c "import json;print(json.load(open('$N1_TREE/MANIFEST.json'))['package_version'])")
     ev=$(ls -dt evidence/prime-ours-"$vm"-* 2>/dev/null | head -1)
     [ -n "$ev" ]                             || { say "  ASSERT FAIL: no evidence dir for $vm"; return 1; }
     got=$(grep -aoE '"package_version":"[^"]*"' "$ev/qwt-improved-install.log" 2>/dev/null | head -1 | cut -d'"' -f4)
     [ "$got" = "$want" ]                     || { say "  ASSERT FAIL: $vm carries '$got', expected '$want'"; return 1; }
-    grep -aq '"payload_files_verified":85' "$ev/qwt-improved-install.log" 2>/dev/null                                              || { say "  ASSERT FAIL: $vm did not verify all 85 payload files"; return 1; }
+    # The installer's Test-Payload counts the non-empty lines of the tree's SHA256SUMS.txt: 85 for
+    # 4.3.35, 92 for 4.3.49. The literal 85 failed the 4.3.49 rebuild of 2026-12-14 on a good fixture.
+    nfiles=$(grep -c '[^[:space:]]' "$N1_TREE/SHA256SUMS.txt" 2>/dev/null)
+    [ "${nfiles:-0}" -ge 5 ]                 || { say "  ASSERT FAIL: cannot count $N1_TREE/SHA256SUMS.txt"; return 1; }
+    grep -aq "\"payload_files_verified\":$nfiles," "$ev/qwt-improved-install.log" 2>/dev/null                                      || { say "  ASSERT FAIL: $vm did not verify all $nfiles payload files"; return 1; }
     assert_halted "$vm"                      || { say "  ASSERT FAIL: $vm is not Halted"; return 1; }
-    say "  assert ok: $vm carries $got, 85 payload files verified, Halted"
+    say "  assert ok: $vm carries $got, $nfiles payload files verified, Halted"
 }
 
 assert_template(){ # $1=tpl $2=appvm

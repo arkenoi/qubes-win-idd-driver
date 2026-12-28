@@ -64,6 +64,9 @@ for f in ('os', 'gui', 'qrexec', 'stubdom-qrexec', 'vmexec', 'audio-model', 'tim
         dst.features[f] = src.features[f]
     except KeyError:
         pass
+# No fullscreen on a test subject: dom0's gui-allow-fullscreen is the one fullscreen setting (the guest's
+# service.gui-fullscreen retired 2026-12-18), and '' reads as False per qube - a maximize, never a takeover.
+dst.features['gui-allow-fullscreen'] = ''
 # A PARKED SOURCE MUST NOT PARK THE CLONE. Checkpoints are stored with their resources wound
 # down to save host RAM - ckpt-win11de-gwt-pretuesday sits at memory=400, vcpus=2 - and copying
 # prefs verbatim hands that to a guest which then has to BOOT WINDOWS. Measured 2026-09-21:

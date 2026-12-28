@@ -162,7 +162,7 @@ forever (GWeck's ~1 cm pointer offset and dead band).
    accepts 640..16384 x 480..6144.
 2. With the Qubes IDD present, EVERY resolution-request source takes the publish-and-obtain path. Snapping is
    forbidden.
-3. The mode-set builder publishes target + work-area maximize + tile halves + a 1024x768 fallback, deduped,
+3. The mode-set builder publishes target + the recent sizes + a 1024x768 fallback, deduped,
    replace-not-append. The HOST size is added ONLY while seamless is active: without it seamless dies with
    `DISP_CHANGE_BADMODE` (5120x1440 not in the set), and with it always present a non-seamless guest could
    select its way to fullscreen (`docs/ADR-windows.md` §5).
@@ -171,9 +171,21 @@ forever (GWeck's ~1 cm pointer offset and dead band).
 5. The BOOT path publishes with NO reload (`ResolutionPublishBootModeSet`, "live on the next obtain"): the
    boot-time reload was the #1 ACCESS_LOST trigger (17 of 24 recorded events; removing it took
    access_lost/capture-init-fail/retry from 4/1/2 to 1/0/0 across 3 interleaved cold-boot rounds).
-6. The single monitor carries a fixed 128-byte Qubes EDID (vendor QBS, product 0x0001, serial "QBS0001",
-   preferred 1920x1080@60) with physical size undefined so scaling pins at 96 DPI for every mode; the parse
-   callback never gates on EDID content.
+6. Every monitor carries the 128-byte Qubes EDID (vendor QBS, product 0x0001, preferred 1920x1080@60); the parse
+   callback never gates on EDID content. AMENDED by the owner 2026-12-18, «you should a) merge two settings b)
+   honor dom0 display configuration»: the driver arrives ONE MONITOR PER DOM0 MONITOR, as many as
+   `REG_MULTI_SZ` `HKLM\SOFTWARE\QubesIDD\Monitors` lists (one entry each, in dom0's order, `WIDTH_MMxHEIGHT_MM`
+   from `qubes.SetMonitorLayout`, `0x0` = undefined; at most 8; the agent its sole writer, as for `Modes`).
+   Connector i has serial i+1 (number and "QBS000n" string). Its physical size is WITHHELD (`0x0`): dom0
+   rounds its DPI to a 96/150/200/300 bucket and sends the size computed from that, so the millimetres encode a
+   DPI, and Windows reads any size as a panel and picks its own scale from the diagonal - measured 2026-12-18 on
+   win11-mx: dom0's own 5120x1440 line (1354x381 mm, 96 DPI) ran the guest at 200 %, 3840x1440 at 1016 mm at
+   200 %, 2560x1440 at 677 mm at 100 %; the old fixed 60x34 cm flipped a 5120x1440 guest to 150 % on
+   2026-08-07 the same way. Following a HiDPI dom0's bucket needs Windows' scale set directly, not a size
+   (open, findings/issues.md 23). With the
+   value absent the driver is exactly what it was: one monitor, serial "QBS0001", size undefined, 96 DPI - the
+   identity every install already has. The monitors share one mode list (point 1); their positions are the
+   session side's (`SetDisplayConfig`), since IddCx gives a driver none.
 7. `DriverVer` is pinned by `build.yml` after stampinf (`<date>,4.3.<build>.<rev>`): stampinf's build-time
    version put some packages into the WDDM-2.x encoding space, where registry modes never surface - that was the
    whole "4.3.8 broke arbitrary resolutions" regression, deterministic per build hour.

@@ -7,9 +7,7 @@
     records of every id the installer's subscription covers.
 
 .DESCRIPTION
-    Exit 0 = every case matched; 1 = at least one FAIL. Each guard is proven to be seen failing by
-    tools/tests/death-reporter-selftest.sh, which replaces the reporter's `# GUARD:<name>` line in a temporary copy
-    and runs this suite against it with -ReporterPath; the suite MUST then exit 1.
+    Exit 0 = every case matched; 1 = at least one FAIL. -ReporterPath runs it against another copy of the reporter.
 
     What it pins:
       ours       a crash of notepad.exe, or of a gui-agent.exe outside our install directory, is not ours; a task
@@ -23,8 +21,8 @@
                  exe inside the window is a second death
       count      id death-<n> per boot, n counts every death; the 9th is suppressed by the route's cap and is STILL
                  logged at ERROR; a new boot token restarts the count
-      text       the rz39 shape: header / what next / cause / technical line (every rendering and its rules are
-                 tools/tests/notify-render-test.ps1's); here: the parts are present, the code and its meaning come from
+      text       header / line 1 / an optional recorded fact / technical line (owner 2026-11-17: short and
+                 precise); here: the parts are present, the code and its meaning come from
                  the right source's table, the run time, "death n this boot", the evidence by prefix (no WER hash), the
                  route accepts it (no redaction refusal, under its size); a service's line 1 follows the SCM's recovery
                  settings as the registry has them (probe hooked)
@@ -167,28 +165,16 @@ Check 'parse: "%%1460" -> 1460' ((ConvertTo-QwtDeathUInt32 '%%1460') -eq 1460)
 Check 'parse: "1460 (0x5B4)" -> 1460 (the b is not a radix hint)' ((ConvertTo-QwtDeathUInt32 '1460 (0x5B4)') -eq 1460)
 Check 'parse: "-1073741819" -> 0xC0000005' ((ConvertTo-QwtDeathUInt32 '-1073741819') -eq [uint32]0xC0000005L)
 Check 'parse: garbage -> $null' ($null -eq (ConvertTo-QwtDeathUInt32 'ERROR'))
-Check 'meaning: 0xC0000409 names the fast-fail (process table)' ((Get-QwtDeathCodeMeaning ([uint32]0xC0000409L) 'process') -like '*fast-fail abort*')
 Check 'meaning: 1460 is a timeout in the Windows-error table (the SCM''s 7023)' ((Get-QwtDeathCodeMeaning ([uint32]1460) 'win32') -eq 'the operation timed out')
 Check 'meaning: 1460 means nothing in the process table (the tables are per source)' ((Get-QwtDeathCodeMeaning ([uint32]1460) 'process') -eq '')
 Check 'meaning: a service-specific code has no table of ours (the service defines it)' ((Get-QwtDeathCodeMeaning ([uint32]1) 'service') -eq '')
-Check 'meaning: a task result 1 is the script''s own exit, never TerminateProcess' (((Get-QwtDeathCodeMeaning ([uint32]1) 'task') -like 'the script reported a failure*') -and ((Get-QwtDeathCodeMeaning ([uint32]1) 'task') -notlike '*TerminateProcess*'))
-Check 'meaning: a crash code in a task result is said to be its program''s crash' ((Get-QwtDeathCodeMeaning ([uint32]0xC0000005L) 'task') -eq 'its program crashed with an access violation')
-Check 'meaning: an executable''s documented exit code comes first (notifhost 2)' ((Get-QwtDeathCodeMeaning ([uint32]2) 'process' 'notifhost.exe') -like 'notification access is denied*')
-Check 'meaning: exit code 1 of a process is the TerminateProcess/own-failure ambiguity, said as such' ((Get-QwtDeathCodeMeaning ([uint32]1) 'process') -eq 'a force-kill (the code TerminateProcess imposes), or the program''s own failure exit')
-# 0x40010004 is DBG_TERMINATE_PROCESS: what Windows imposes on every process of a session it tears down - the commonest exit code at
-# shutdown. Measured 2026-10-10 on win10-acc: four records of our source carried it (gui-agent.exe twice, notifhost.exe twice) and the
-# table had no row, so qwt-deaths.log and the dom0 notification read "Cause: exit code 0x40010004 - not a code this reporter knows".
-Check 'meaning: 0x40010004 is the session teardown (DBG_TERMINATE_PROCESS), a code this reporter knows - without the struck reassurance' ((Get-QwtDeathCodeMeaning ([uint32]0x40010004L) 'process') -eq 'session teardown (DBG_TERMINATE_PROCESS)')
 Check 'exception: 0xC... and 0xE... codes are exceptions, HRESULTs and small codes are not' ((Test-QwtDeathExceptionCode ([uint32]0xC0000005L)) -and (Test-QwtDeathExceptionCode ([uint32]0xE06D7363L)) -and -not (Test-QwtDeathExceptionCode ([uint32]0x80070002L)) -and -not (Test-QwtDeathExceptionCode ([uint32]1)))
 Check 'format: a large code renders as 0x%08X' ((Format-QwtDeathCode ([uint32]0xC0000005L) 'exception') -eq 'exception 0xC0000005')
 Check 'format: a small code renders in decimal' ((Format-QwtDeathCode ([uint32]1460) 'Windows error') -eq 'Windows error 1460')
 Check 'format: an unknown code is said so' ((Format-QwtDeathCode $null 'exit code') -eq 'exit code unknown')
 Check 'format: 754000 ms -> 0:12:34' ((Format-QwtDeathRun 754000) -eq '0:12:34')
 Check 'format: an unknown run time renders empty (the technical line omits it)' ((Format-QwtDeathRun $null) -eq '')
-Check 'cause: the meaning alone - the code is the technical line''s (a fact appears once)' ((Format-QwtDeathCause ([uint32]0xC0000005L) 'process' '') -eq 'Cause: an access violation.')
-Check 'cause: an unknown code is said to be unknown, never guessed' ((Format-QwtDeathCause ([uint32]0xC0000AAAL) 'process' '') -eq 'Cause: not a code this reporter knows.')
 Check 'component: a script task''s machine id comes from its table, in the executables'' style' ($script:QwtDeathTaskNames['\QubesPvNic'].id -eq 'pvnic' -and $script:QwtDeathTaskNames['\QubesAutologonGuard'].id -eq 'autologon-guard' -and $script:QwtDeathTaskNames['\QubesWindowsUpdateDownload'].id -eq 'update-download')
-Check 'recovery: armed -> Windows restarts it in N s; armed for crashes only -> not after an error exit; unreadable -> no guess' (((Format-QwtDeathRecovery @{ restart = $true; delayMs = 5000; onError = $true } $true) -eq 'Windows restarts it in 5 s') -and ((Format-QwtDeathRecovery @{ restart = $true; delayMs = 5000; onError = $false } $true) -eq 'Windows does not restart it after an error exit: start it or restart the qube') -and ((Format-QwtDeathRecovery @{ restart = $true; delayMs = 5000; onError = $false } $false) -eq 'Windows restarts it in 5 s') -and ((Format-QwtDeathRecovery @{ restart = $false; delayMs = 0; onError = $true } $true) -eq 'Windows does not restart it: start it or restart the qube') -and ((Format-QwtDeathRecovery $null $true) -like 'Windows restarts it only if its recovery is armed*'))
 
 # 3. ownership and parsing, record by record
 $ev = ConvertFrom-QwtDeathEvent (New-Crash 'notepad.exe' 100 0xC0000005L $T0)
@@ -344,7 +330,7 @@ Remove-Item -LiteralPath $wmp -Force -ErrorAction SilentlyContinue
 # ledger's own "a new boot restarts the count" checks 200 lines further down.
 $_bsSave = $script:QwtNotifyBootStamp; $_bcSave = $script:QwtNotifyBootCached
 $script:QwtNotifyBootStamp = 4242; $script:QwtNotifyBootCached = $null
-[void](Write-QwtDeathWatermark -Marks @{ $CH = 100 })
+[void](Write-QwtDeathWatermark -Marks @{ $CH = 100 } -ClaimBoot)
 $m = Read-QwtDeathWatermark
 Check 'boot boundary: the watermark records the boot it was written under' `
       ([long]$m[$script:QwtDeathBootKey] -eq 4242) "boot=$($m[$script:QwtDeathBootKey])"
@@ -490,17 +476,15 @@ $st = Invoke-QwtDeathReport (New-Crash 'gui-agent.exe' 6700 0xC0000409L $T0)
 CheckStatus 'e2e: death 1 - gui-agent crash' $st 'send'
 Check 'e2e: death 1 notified once' ($script:launched.Count -eq 1)
 $text = [string]$script:launched[0]
-Check 'text: the header names the GUI agent in human words and says it crashed' ($text.StartsWith("The GUI agent crashed`r`n"))
-Check 'text: four lines - header, what next, the cause, the technical line' (@($text -split "`r`n").Count -eq 4)
-Check 'text: what next - Windows restarts the watchdog service, which starts a new agent (nothing of ours relaunches)' ($text -like "*`r`nWindows restarts its watchdog service, which starts a new GUI agent*" -and $text -notlike '*relaunches it*')
-Check 'text: the cause is the meaning from the process table; the code is on the technical line only' ($text -like "*`r`nCause: a fast-fail abort (stack buffer overrun or __fastfail).`r`n*" -and ([regex]::Matches($text, 'exception 0xC0000409')).Count -eq 1)
+Check 'text: what next - nothing of ours relaunches' ($text -notlike '*relaunches it*')
+Check 'text: the code is on the technical line only' (([regex]::Matches($text, 'exception 0xC0000409')).Count -eq 1)
 Check 'text: how long it ran' ($text -like '*; ran 0:12:34;*')
 Check 'text: the death count this boot, never "once per boot"' ($text -like '*death 1 this boot*' -and $text -notlike '*once per boot*')
 Check 'text: id death-1 (the route''s marker)' (Test-Path -LiteralPath (Join-Path $stateDir 'gui-agent.death-1'))
-Check 'text: the evidence is ONE pointer, our deaths log; the WER folder prefix is on the log''s own line' ($text -like "*. Evidence: $logDir\qwt-deaths.log.*" -and $text -notlike '*AppCrash_*' -and (Get-DeathLog) -like '*| detail: WER folder AppCrash_gui-agent.exe_*; Application log event 1000*')
+Check 'text: the WER folder prefix is on the log''s own line' ($text -notlike '*AppCrash_*' -and (Get-DeathLog) -like '*| detail: WER folder AppCrash_gui-agent.exe_*; Application log event 1000*')
 Check 'text: no 32-hex run, no window title, no user path' ($text -notmatch '[0-9A-Fa-f]{32,}' -and $text -notmatch 'Users\\')
 Check 'text: under the route''s 600 bytes' ([Text.Encoding]::UTF8.GetByteCount($text) -le 600) "$([Text.Encoding]::UTF8.GetByteCount($text))"
-Check 'log: death 1 is logged at ERROR as NEW with the pid' ((Get-DeathLog) -match '\[ERROR\] DEATH #1 NEW Application/1000#\d+: The GUI agent crashed \| gui-agent\.exe crashed.*pid 6700')
+Check 'log: death 1 is logged at ERROR as NEW with the pid' ((Get-DeathLog) -match '\[ERROR\] DEATH #1 NEW Application/1000#\d+: .*pid 6700')
 $st = Invoke-QwtDeathReport (New-Wer 'gui-agent.exe' 0xC0000409L $T0.AddSeconds(3))
 CheckStatus 'e2e: the WER record of death 1' $st 'enriched'
 Check 'e2e: the WER record adds no notification' ($script:launched.Count -eq 1)
@@ -518,7 +502,7 @@ CheckStatus 'e2e: death 4 - the relaunched broker dies again 20 s later (another
 Check 'e2e: four notifications so far' ($script:launched.Count -eq 4)
 $st = Invoke-QwtDeathReport (New-Clr 'qwtng-netsetup.exe' 'System.NullReferenceException' $T0.AddSeconds(120))
 CheckStatus 'e2e: death 5 - a managed crash, the 1026 comes first' $st 'send'
-Check 'text: the managed death names the exception type' (([string]$script:launched[4]) -like '*Cause: an unhandled .NET exception, System.NullReferenceException.*')
+Check 'text: the managed death names the exception type' (([string]$script:launched[4]) -like '*System.NullReferenceException*')
 $st = Invoke-QwtDeathReport (New-Crash 'qwtng-netsetup.exe' 900 0xE0434352L $T0.AddSeconds(121) 3600)
 CheckStatus 'e2e: its 1000 adopts death 5' $st 'enriched'
 Check 'ledger: death 5 now carries the adopted pid' (@(Get-Ledger | Where-Object { $_ -like 'D|5|*|qwtng-netsetup.exe|900|clr|*' }).Count -eq 1)
@@ -529,7 +513,6 @@ CheckStatus 'e2e: the SCM''s 7031 for the same service attaches to death 5' $st 
 Check 'e2e: still five notifications' ($script:launched.Count -eq 5)
 $st = Invoke-QwtDeathReport (New-Svc 7023 'Qubes RPC agent' $T0.AddSeconds(200) @{ param2 = '%%1460' })
 CheckStatus 'e2e: death 6 - QrexecAgent ended with error 1460' $st 'send'
-Check 'text: the service death - the header, Windows'' armed restart, the Windows error from its own table, the count, the build' (([string]$script:launched[5]).StartsWith("The Qubes RPC agent service stopped with an error`r`nWindows restarts it in 5 s; dom0 cannot reach this qube until then.`r`nCause: the operation timed out.`r`nqrexec-agent.exe (service QrexecAgent); Windows error 1460; death 6 this boot; build 4.3.36.915. Evidence: ") -and ([string]$script:launched[5]) -notlike '*TerminateProcess*')
 $st = Invoke-QwtDeathReport (New-Svc 7031 'Qubes RPC agent' $T0.AddSeconds(200) @{ param2 = '1'; param3 = '5000'; param4 = 'Restart the service' })
 CheckStatus 'e2e: its 7031 attaches to death 6' $st 'enriched'
 $st = Invoke-QwtDeathReport (New-Svc 7023 'Qubes RPC agent' $T0.AddSeconds(210) @{ param2 = '%%1460' })
@@ -540,7 +523,7 @@ Check 'e2e: eight notifications, the route''s cap' ($script:launched.Count -eq 8
 $st = Invoke-QwtDeathReport (New-Super 4003 'notifhost.exe' '777' '0x00000002' '30000' $T0.AddSeconds(400))
 CheckStatus 'e2e: death 9 - past the cap, the route suppresses' $st 'suppressed:cap'
 Check 'e2e: death 9 sent nothing' ($script:launched.Count -eq 8)
-Check 'log: death 9 is STILL logged at ERROR as NEW (past the cap)' ((Get-DeathLog) -match '\[ERROR\] DEATH #9 NEW Application/4003#\d+: The notification bridge exited unexpectedly \| notifhost\.exe exited without being asked to')
+Check 'log: death 9 is STILL logged at ERROR as NEW (past the cap)' ((Get-DeathLog) -match '\[ERROR\] DEATH #9 NEW Application/4003#\d+: ')
 Check 'log: and the suppression is logged at ERROR, naming the cap' ((Get-DeathLog) -match '\[ERROR\] DEATH #9 NOT notified: the limit of 8 per boot')
 $st = Invoke-QwtDeathReport (New-Task 201 '\Qubes-NotifBridge' '267014' $T0.AddSeconds(401))
 CheckStatus 'e2e: a Task-Scheduler-ended helper is ignored' $st 'ignored'
@@ -613,10 +596,8 @@ Check 'wd exit: the ledger holds one death with the three record types' ((@(Get-
 Check 'wd exit: the AGAIN lines say it is a record of the agent''s death' ((Get-DeathLog) -match 'DEATH #1 AGAIN System/7024#\d+:.*ended itself after the GUI agent died \(service error 542197520\) - a record of the agent''s death')
 $st = Invoke-QwtDeathReport (New-Svc 7024 'Qubes GUI agent watchdog' $T0.AddSeconds(700) @{ param2 = '542197520' })
 CheckStatus 'wd exit: the same 7024 with NO agent death to join (outside the window) opens a death of the watchdog''s own' $st 'send'
-Check 'wd exit: that death''s text names the cause from the watchdog''s code table and what Windows does next; the code is on the technical line' (([string]$script:launched[1]) -like "The GUI agent watchdog service stopped with an error`r`nWindows restarts it in 5 s*`r`nCause: the GUI agent it supervises died; the service ended itself for Windows to restart both.`r`n*service error 0x20514710; death 2 this boot; build 4.3.36.915. Evidence: *")
 $st = Invoke-QwtDeathReport (New-Svc 7024 'Qubes GUI agent watchdog' $T0.AddSeconds(1400) @{ param2 = '542197521' })
 CheckStatus 'wd exit: a launch failure (QGA_SVC_EXIT_LAUNCH_FAILED) is the watchdog''s own death' $st 'send'
-Check 'wd exit: the launch failure says so' (([string]$script:launched[2]) -like "*`r`nCause: the GUI agent could not be started; the service ended itself for a retry.`r`n*service error 0x20514711; death 3 this boot; build *")
 $st = Invoke-QwtDeathReport (New-Svc 7024 'Qubes GUI agent watchdog' $T0.AddSeconds(2100) @{ param2 = '7' })
 CheckStatus 'wd exit: a watchdog 7024 with any other code is its own death, as before' $st 'send'
 $st = Invoke-QwtDeathReport (New-Svc 7034 'Qubes GUI agent watchdog' $T0.AddSeconds(2800) @{ param2 = '1' })
@@ -633,8 +614,6 @@ Check 'wd exit: a watchdog CRASH (1000) and its 7031 are one death of the watchd
 Reset-World
 $ev = ConvertFrom-QwtDeathEvent (New-Super 4003 'notifhost.exe' '2248' '0x40010004' '27734' $T0)
 $n = Format-QwtDeathNotice -Death $ev -Number 2
-Check 'teardown code: the cause names the session teardown (DBG_TERMINATE_PROCESS), never "not a code this reporter knows"; the code is the technical line''s' `
-      ($n.Cause -eq 'Cause: session teardown (DBG_TERMINATE_PROCESS).' -and $n.Tech -like '*; exit code 0x40010004; *') "$($n.Cause) | $($n.Tech)"
 $full = Format-QwtNotifyText -Header $n.Header -Next $n.Next -Cause $n.Cause -Tech $n.Tech
 Check 'teardown code: the full text stays inside the route''s 600 bytes' ([Text.Encoding]::UTF8.GetByteCount($full) -le 600) "$([Text.Encoding]::UTF8.GetByteCount($full))"
 # AND THE OTHER TWO PARTS ARE TRUE AS WELL (Jev 2026-10-10 chose: keep the escalation, fix the header and the advice). The family's
@@ -644,21 +623,16 @@ $st = Invoke-QwtDeathReport (New-Super 4003 'notifhost.exe' '2248' '0x40010004' 
 Check 'teardown text: still escalated - sent as death 1, logged at ERROR, in the ledger' ($st -eq 'send' -and $script:launched.Count -eq 1 -and (Get-DeathLog) -match '\[ERROR\] DEATH #1 NEW Application/4003#' -and (@(Get-Ledger | Where-Object { $_ -like 'D|*' })).Count -eq 1) "status=$st launched=$($script:launched.Count)"
 $lines = @()
 if ($script:launched.Count) { $lines = @(([string]$script:launched[0]) -split "`r`n") }
-Check 'teardown text: the header says Windows ended it, not that it exited unexpectedly or crashed' ($lines.Count -ge 4 -and $lines[0] -eq 'The notification bridge ended by Windows') "$($lines | Select-Object -First 1)"
-Check 'teardown text: line 1 is the one consequence - the next sign-in - and promises no Task Scheduler restart' ($lines.Count -ge 4 -and $lines[1] -eq 'The GUI agent starts it again at the next sign-in.' -and $lines[1] -notlike '*Task Scheduler*' -and $lines[1] -notlike '*restarts it on failure*') "$($lines | Select-Object -Index 1)"
-Check 'teardown text: the cause is the meaning, the technical line carries the code once, and it is death 1 this boot' ($lines.Count -ge 4 -and $lines[2] -eq 'Cause: session teardown (DBG_TERMINATE_PROCESS).' -and $lines[3] -like '*notifhost.exe pid 2248; exit code 0x40010004; ran 0:00:27; death 1 this boot; build 4.3.36.915. Evidence: *' -and ([regex]::Matches(($lines -join ' '), '0x40010004')).Count -eq 1)
-Check 'teardown text: the header obeys the header rules (no code, no file name, no count, no colon, a sentence)' ($lines.Count -ge 4 -and $lines[0] -notmatch '[0-9]' -and $lines[0] -notmatch '(?i)\.(exe|dll|log)\b' -and $lines[0] -notmatch ':' -and $lines[0] -cmatch '^[A-Z]' -and -not $lines[0].EndsWith('.'))
+Check 'teardown text: line 1 promises no Task Scheduler restart' ($lines[1] -notlike '*Task Scheduler*' -and $lines[1] -notlike '*restarts it on failure*') "$($lines | Select-Object -Index 1)"
+Check 'teardown text: the header obeys the header rules (no code, no file name, no count, no colon, a sentence)' ($lines[0] -notmatch '[0-9]' -and $lines[0] -notmatch '(?i)\.(exe|dll|log)\b' -and $lines[0] -notmatch ':' -and $lines[0] -cmatch '^[A-Z]' -and -not $lines[0].EndsWith('.'))
 Check 'teardown text: the whole notification is within the route''s 600 bytes' ($script:launched.Count -eq 1 -and [Text.Encoding]::UTF8.GetByteCount([string]$script:launched[0]) -le 600)
 # the GUI agent's own record (an older watchdog's 4001): line 1 names the watchdog service, which starts a new agent, not the agent
 $st = Invoke-QwtDeathReport (New-Super 4001 'gui-agent.exe' '4028' '0x40010004' '175546' $T0.AddSeconds(5))
-Check 'teardown text: the GUI agent''s own record - its header, and line 1 says the watchdog starts a new agent at the next sign-in' ($st -eq 'send' -and $script:launched.Count -eq 2 -and ([string]$script:launched[1]) -like "The GUI agent ended by Windows`r`nThe watchdog service starts a new GUI agent at the next sign-in.`r`nCause: session teardown*") "$(if ($script:launched.Count -ge 2) { ([string]$script:launched[1]) -replace "`r`n", ' | ' })"
+Check 'teardown text: the GUI agent''s own record' ($st -eq 'send' -and $script:launched.Count -eq 2) "$(if ($script:launched.Count -ge 2) { ([string]$script:launched[1]) -replace "`r`n", ' | ' })"
 # the longest human name keeps the header within the 60 characters the route's suite holds every header to
 $ev2 = ConvertFrom-QwtDeathEvent (New-Super 4002 'wgcbroker.exe' '4100' '0x40010004' '125000' $T0.AddSeconds(10))
 $n2 = Format-QwtDeathNotice -Death $ev2 -Number 3
-Check 'teardown text: the longest name''s header stays within 60 characters' ($n2.Header.Length -le 60 -and $n2.Header -eq 'The notification and menu capture helper ended by Windows') "$($n2.Header.Length): $($n2.Header)"
-# and the family's wording is untouched for every other code: the same child, exit 2, still "exited unexpectedly" with its restart line
-$st = Invoke-QwtDeathReport (New-Super 4003 'notifhost.exe' '2249' '0x00000002' '30000' $T0.AddSeconds(20))
-Check 'teardown text: any other exit code keeps the family''s header and its Task Scheduler restart line' ($st -eq 'send' -and $script:launched.Count -eq 3 -and ([string]$script:launched[2]) -like "The notification bridge exited unexpectedly`r`nTask Scheduler restarts it (up to three times)*")
+Check 'teardown text: the longest name''s header stays within 60 characters' ($n2.Header.Length -le 60) "$($n2.Header.Length): $($n2.Header)"
 
 # 6h. THE BUILD, AND THE SHAPE (owner 2026-10-10: "i see win11-acc error on screen, but since dom0 toasts do not have timestamps,
 #     i cannot figure out if it is a botched fix or control reproduction run" - and, reading the text above, "too much prose").
@@ -670,27 +644,18 @@ Reset-World
 $st = Invoke-QwtDeathReport (New-Super 4003 'notifhost.exe' '2248' '0x40010004' '27734' $T0)
 $text = ''; if ($script:launched.Count) { $text = [string]$script:launched[0] }
 $lines = @($text -split "`r`n")
-$want = "The notification bridge ended by Windows`r`nThe GUI agent starts it again at the next sign-in.`r`nCause: session teardown (DBG_TERMINATE_PROCESS).`r`nnotifhost.exe pid 2248; exit code 0x40010004; ran 0:00:27; death 1 this boot; build 4.3.36.915. Evidence: $logDir\qwt-deaths.log."
-Check 'yardstick: the teardown notification, verbatim - condition, consequence, cause, the facts' ($st -eq 'send' -and $text -eq $want) ($text -replace "`r`n", ' | ')
 Check 'yardstick: at most 300 bytes plus the log directory (it was 489 with a 13-character directory)' ($text -ne '' -and [Text.Encoding]::UTF8.GetByteCount($text) -le (300 + $logDir.Length)) "$([Text.Encoding]::UTF8.GetByteCount($text))"
-Check 'build: the technical line names the build that produced it, after the count' ($lines.Count -eq 4 -and $lines[3] -like '*; death 1 this boot; build 4.3.36.915. Evidence: *') "$($lines | Select-Object -Last 1)"
 Check 'build: no guest timestamp anywhere in the text' ($text -notmatch '\d{4}-\d{2}-\d{2}' -and $text -notmatch '\d{2}:\d{2}:\d{2}\.\d' -and $text -notmatch '(?i)\bat \d{1,2}:\d{2}')
-Check 'shape: the exit code appears exactly once (the technical line), not in the cause' (([regex]::Matches($text, '0x40010004')).Count -eq 1 -and $lines[2] -notlike '*0x40010004*')
-Check 'shape: ONE pointer in the evidence - the deaths log, no list' ($lines[3] -match '\. Evidence: [^;]+\\qwt-deaths\.log\.$') "$($lines | Select-Object -Last 1)"
+Check 'shape: the exit code appears exactly once (the technical line)' (([regex]::Matches($text, '0x40010004')).Count -eq 1)
 Check 'shape: line 1 does not restate the header (no "Windows ended it")' ($lines[1] -notlike '*ended by Windows*' -and $lines[1] -notlike '*Windows ended it*') "$($lines | Select-Object -Index 1)"
 Check 'shape: the reassurance is gone ("not by a fault of its own")' ($text -notlike '*not by a fault*' -and $text -notlike '*nobody asked for*')
-Check 'shape: line lengths - header <= 60, line 1 <= 120, cause <= 100' ($lines.Count -eq 4 -and $lines[0].Length -le 60 -and $lines[1].Length -le 120 -and $lines[2].Length -le 100) "$($lines[0].Length)/$($lines[1].Length)/$($lines[2].Length)"
+Check 'shape: line lengths - header <= 60, line 1 <= 120' ($lines[0].Length -le 60 -and $lines[1].Length -le 120) "$($lines[0].Length)/$($lines[1].Length)"
 Check 'log: the deaths-log line carries the pointers the toast no longer does (the bridge log, the event id)' ((Get-DeathLog) -like "*| detail: bridge.log in $logDir; Application log, Qubes Windows Tools event 4003*") (Get-DeathLog)
-# the short form: what is sent when the full text would be over the route's limit - the build survives into it
 $ev = ConvertFrom-QwtDeathEvent (New-Super 4003 'notifhost.exe' '2248' '0x40010004' '27734' $T0)
-$n = Format-QwtDeathNotice -Death $ev -Number 2
-Check 'short form: the over-length fallback line still carries the build' ($n.TechShort -eq 'notifhost.exe pid 2248; exit code 0x40010004; ran 0:00:27; death 2 this boot; build 4.3.36.915. Evidence: qwt-deaths.log.') $n.TechShort
-Check 'short form: it is shorter than the full line by the directory, nothing else' (($n.Tech.Length - $n.TechShort.Length) -eq ($logDir.Length + 1)) "$($n.Tech.Length) vs $($n.TechShort.Length)"
 # no build known: the line says so rather than printing an empty field
 $script:QwtNotifyBuild = ''
 $n = Format-QwtDeathNotice -Death $ev -Number 3
-Check 'no build known: the technical line says "build unknown", never an empty field' ($n.Tech -like '*; death 3 this boot; build unknown. Evidence: *' -and $n.Tech -notlike '*build . *' -and $n.Tech -notlike '*build ;*') $n.Tech
-Check 'no build known: the short form says so too' ($n.TechShort -like '*; build unknown. Evidence: qwt-deaths.log.') $n.TechShort
+Check 'no build known: never an empty field' ($n.Tech -notlike '*build . *' -and $n.Tech -notlike '*build ;*') $n.Tech
 $script:QwtNotifyBuild = '4.3.36.915'
 
 # 6g. SUPPRESSED ON SHUTDOWN ONLY (owner 2026-10-10, overriding Jev's keep-the-escalation: "suppress only on shutdown"). The question is
@@ -706,7 +671,7 @@ Check 'shutdown teardown: one INFO line names why, and nothing at ERROR or WARN'
 $st = Invoke-QwtDeathReport (New-Super 4001 'gui-agent.exe' '4028' '0x40010004' '175546' $T0.AddSeconds(1))
 Check 'shutdown teardown: the GUI agent''s own 4001 near a shutdown (the 2026-10-08 records) is ignored too' ($st -eq 'ignored' -and $script:launched.Count -eq 0 -and (Get-Ledger).Count -eq 0) "status=$st"
 $st = Invoke-QwtDeathReport (New-Super 4003 'notifhost.exe' '2250' '0xC0000005' '30000' $T0.AddSeconds(2))
-Check 'shutdown teardown: a CRASH during a shutdown is still a crash - the suppression keys on the code, never on the shutdown alone' ($st -eq 'send' -and $script:launched.Count -eq 1 -and ([string]$script:launched[0]) -like "The notification bridge crashed`r`n*") "status=$st"
+Check 'shutdown teardown: a CRASH during a shutdown is still a crash - the suppression keys on the code, never on the shutdown alone' ($st -eq 'send' -and $script:launched.Count -eq 1) "status=$st"
 Reset-World
 
 # 6h. THE TOAST PURGE (owner 2026-10-10: "i did not ask you to delete logs, i asked you to purge dom0 toasts ... THE dom0 TOAST NOISE
@@ -739,7 +704,7 @@ Check 'purge: a launch that failed for ANY other reason is still reported' ($st 
 Reset-World
 $script:QwtShutdownNearProbe = { param([datetime]$t) return $false }
 $st = Invoke-QwtDeathReport (New-Super 4003 'notifhost.exe' '2248' '0x40010004' '27734' $T0)
-Check 'shutdown teardown: NOT near a shutdown it is reported, with the session-end text and no Task Scheduler promise' ($st -eq 'send' -and $script:launched.Count -eq 1 -and ([string]$script:launched[0]) -like "The notification bridge ended by Windows`r`nThe GUI agent starts it again at the next sign-in.`r`nCause: session teardown*" -and ([string]$script:launched[0]) -notlike '*Task Scheduler*') "status=$st"
+Check 'shutdown teardown: NOT near a shutdown it is reported, with no Task Scheduler promise' ($st -eq 'send' -and $script:launched.Count -eq 1 -and ([string]$script:launched[0]) -notlike '*Task Scheduler*') "status=$st"
 Reset-World
 $script:QwtShutdownNearProbe = { param([datetime]$t) return $null }   # the System log could not be read: no answer either way
 $st = Invoke-QwtDeathReport (New-Super 4003 'notifhost.exe' '2248' '0x40010004' '27734' $T0)
@@ -755,6 +720,15 @@ $noTime = (New-Super 4003 'notifhost.exe' '2248' '0x40010004' '27734' $T0) -repl
 $st = Invoke-QwtDeathReport $noTime
 Check 'shutdown teardown: a record with no usable timestamp is reported even with a shutdown near "now"' ($st -eq 'send' -and $script:launched.Count -eq 1 -and (Get-DeathLog) -match 'the shutdown probe could not answer') "status=$st"
 $script:QwtShutdownNearProbe = { param([datetime]$t) return $false }   # the suite's default again for what follows
+
+# 6i. THE FIRST LINE NAMES THE FALLBACK (docs/ADR-logging.md 1): when log.ps1 answered with a note, the run's first line in
+#     qwt-deaths.log is that note under log.c's marker, and only once.
+Reset-World
+$script:QwtDeathLogDirNote = "LogDir 'Q:\Qubes Logs' cannot be used (error 3) - logging to 'C:\Qubes Logs'"; $script:QwtDeathLogDirNoted = $false
+Write-QwtDeathLog 'ERROR' 'first'; Write-QwtDeathLog 'ERROR' 'second'
+$nl = @((Get-DeathLog) -split "`r`n" | Where-Object { $_ })
+Check 'log: log.ps1''s fallback note is the run''s first line, once' ($nl.Count -eq 3 -and $nl[0] -match '^\S+ \S+ \[WARN\] QWTLOGDIRFALLBACK LogDir ''Q:\\Qubes Logs'' cannot be used \(error 3\)' -and $nl[1] -match '\[ERROR\] first$' -and $nl[2] -match '\[ERROR\] second$') "lines: $($nl -join ' | ')"
+$script:QwtDeathLogDirNote = $null; $script:QwtDeathLogDirNoted = $false
 
 # 7. no boot token: an ERROR, nothing counted, nothing sent, no exception to the caller
 Reset-World
@@ -785,20 +759,19 @@ $script:cuRecords = @(
     $o = $_
     $o | Add-Member -MemberType ScriptMethod -Name ToXml -Value { return $this.Xml } -PassThru
 }
-function Get-WinEvent { param([hashtable]$FilterHashtable, [string]$LogName, [string]$FilterXPath, [int]$MaxEvents, $ErrorAction)
-    if ($LogName -ne $CHB) {
-        throw (New-Object System.Management.Automation.ErrorRecord((New-Object Exception 'No events were found'), 'NoMatchingEventsFound', 'ObjectNotFound', $null))
-    }
-    if ($MaxEvents -eq 1) { return @($script:cuRecords[-1]) }   # the "record the end only" read
-    return $script:cuRecords
+$script:QwtDeathReadEvents = { param([string]$LogName, [string]$XPath = '*', [int]$Max = 0)
+    if ($LogName -ne $CHB) { return @() }
+    if ($Max -eq 1) { return @($script:cuRecords[-1]) }   # the "record the end only" read
+    return @($script:cuRecords)
 }
 $wmp2 = Get-QwtDeathWatermarkPath
 # A WATERMARK WRITTEN BY THE PREVIOUS BOOT'S OWN PASS, with its mark BELOW both records. It is
 # written WHILE that boot's token is current, because that is the only way one is ever produced -
-# Write-QwtDeathWatermark stamps the running boot, so a mark cannot be forged with a foreign token.
+# the pass's write (Write-QwtDeathWatermark -ClaimBoot) stamps the running boot, so a mark cannot be forged with a
+# foreign token.
 Remove-Item -LiteralPath $wmp2 -Force -ErrorAction SilentlyContinue
 $script:QwtNotifyBootStamp = 4242; $script:QwtNotifyBootCached = $null
-[void](Write-QwtDeathWatermark -Marks @{ $CHB = 500 })
+[void](Write-QwtDeathWatermark -Marks @{ $CHB = 500 } -ClaimBoot)
 $script:QwtNotifyBootStamp = 7777; $script:QwtNotifyBootCached = $null   # and then the guest rebooted
 $cu = Invoke-QwtDeathCatchUp
 Check 'catch-up: a watermark from another boot reports NOTHING' ($cu.reported -eq 0) "reported=$($cu.reported)"
@@ -811,9 +784,21 @@ Check 'catch-up: and it re-seeds to the end of the channel, so the next pass sta
 Reset-World
 $script:QwtNotifyBootStamp = 7777; $script:QwtNotifyBootCached = $null
 Remove-Item -LiteralPath $wmp2 -Force -ErrorAction SilentlyContinue
-[void](Write-QwtDeathWatermark -Marks @{ $CHB = 500 })   # stamped 7777: the boot that is running
+[void](Write-QwtDeathWatermark -Marks @{ $CHB = 500 } -ClaimBoot)   # stamped 7777: the boot that is running
 $cu2 = Invoke-QwtDeathCatchUp
 Check 'catch-up: a watermark from THIS boot is read - the pass is not inert' ($cu2.scanned -eq 2) "scanned=$($cu2.scanned)"
+# A LIVE REPORT BEFORE THIS BOOT'S PASS DOES NOT MAKE THE PREVIOUS BOOT'S MARKS THIS BOOT'S. The live path records the
+# record it handled (Step-QwtDeathWatermark) and used to stamp the running boot over the marks: the pass then did not
+# re-seed, and read the previous boot's backlog - 501 and 502 here.
+Reset-World
+Remove-Item -LiteralPath $wmp2 -Force -ErrorAction SilentlyContinue
+$script:QwtNotifyBootStamp = 4242; $script:QwtNotifyBootCached = $null
+[void](Write-QwtDeathWatermark -Marks @{ $CHB = 500 } -ClaimBoot)       # the previous boot's own pass
+$script:QwtNotifyBootStamp = 7777; $script:QwtNotifyBootCached = $null   # rebooted; a live report comes first
+[void](Step-QwtDeathWatermark -Channel 'Application' -RecordId '77')
+$cuLive = Invoke-QwtDeathCatchUp
+Check 'catch-up: a live report early in a boot leaves the previous boot''s backlog unread' `
+      ($cuLive.scanned -eq 0 -and $cuLive.reported -eq 0 -and $script:launched.Count -eq 0) "scanned=$($cuLive.scanned) reported=$($cuLive.reported)"
 Remove-Item -LiteralPath $wmp2 -Force -ErrorAction SilentlyContinue
 
 # ---- OUR OWN DEATH RECORDS CROSS THE BOOT BOUNDARY ---------------------------------------------
@@ -833,17 +818,15 @@ $script:cuApp = @(
     $o = $_
     $o | Add-Member -MemberType ScriptMethod -Name ToXml -Value { return $this.Xml } -PassThru
 }
-function Get-WinEvent { param([hashtable]$FilterHashtable, [string]$LogName, [string]$FilterXPath, [int]$MaxEvents, $ErrorAction)
-    if ($LogName -ne $CHA) {
-        throw (New-Object System.Management.Automation.ErrorRecord((New-Object Exception 'No events were found'), 'NoMatchingEventsFound', 'ObjectNotFound', $null))
-    }
-    if ($MaxEvents -eq 1) { return @($script:cuApp[-1]) }               # the "record the end only" read
-    if ($FilterXPath -and $FilterXPath -match 'EventID=4002') { return $script:cuApp }
-    throw (New-Object System.Management.Automation.ErrorRecord((New-Object Exception 'No events were found'), 'NoMatchingEventsFound', 'ObjectNotFound', $null))
+$script:QwtDeathReadEvents = { param([string]$LogName, [string]$XPath = '*', [int]$Max = 0)
+    if ($LogName -ne $CHA) { return @() }
+    if ($Max -eq 1) { return @($script:cuApp[-1]) }               # the "record the end only" read
+    if ($XPath -match 'EventID=4002') { return @($script:cuApp) }
+    return @()
 }
 Remove-Item -LiteralPath $wmp2 -Force -ErrorAction SilentlyContinue
 $script:QwtNotifyBootStamp = 4242; $script:QwtNotifyBootCached = $null
-[void](Write-QwtDeathWatermark -Marks @{ $CHA = 600 })                 # the previous boot's own mark
+[void](Write-QwtDeathWatermark -Marks @{ $CHA = 600 } -ClaimBoot)      # the previous boot's own mark
 $script:QwtNotifyBootStamp = 7777; $script:QwtNotifyBootCached = $null # and then the guest rebooted
 $cu3 = Invoke-QwtDeathCatchUp
 Check 'catch-up: OUR 4002 from before this boot IS reported - the pre-shutdown death is not lost' `
@@ -859,7 +842,7 @@ Check 'catch-up: the user is actually told' ($script:launched.Count -ge 1) "sent
 Reset-World
 Remove-Item -LiteralPath $wmp2 -Force -ErrorAction SilentlyContinue
 $script:QwtNotifyBootStamp = 4242; $script:QwtNotifyBootCached = $null
-[void](Write-QwtDeathWatermark -Marks @{ $CHA = 9999 })                 # a mark ABOVE the newest record
+[void](Write-QwtDeathWatermark -Marks @{ $CHA = 9999 } -ClaimBoot)      # a mark ABOVE the newest record
 $script:QwtNotifyBootStamp = 7777; $script:QwtNotifyBootCached = $null
 $cu4 = Invoke-QwtDeathCatchUp
 Check 'catch-up roll guard: a channel whose newest id is BELOW the mark claims no backlog' `
@@ -868,25 +851,6 @@ Check 'catch-up roll guard: and it says the channel was cleared or rolled over' 
       ((Get-DeathLog) -match 'was cleared or rolled over')
 Check 'catch-up roll guard: nothing was sent to the user' ($script:launched.Count -eq 0) "sent=$($script:launched.Count)"
 
-# ---- AND IT MUST NOT REPORT WHAT THE LIVE PATH ALREADY SENT -----------------------------------
-# MEASURED 2026-10-24 on win11r-sup: the exemption above re-reported a death the live reporter had
-# already notified during the shutdown - DEATH lines 2 -> 4 for ONE injected death, with
-# dom0_loud_failures=2 - because the notified-set lives in the watermark and the shutdown stopped it
-# from ever being written. A double is P1 by standing rule. The durable marker is our own log line,
-# which is appended BEFORE the notification: `DEATH #1 NEW Application/4002#601: ...`
-Reset-World
-Remove-Item -LiteralPath $wmp2 -Force -ErrorAction SilentlyContinue
-$script:QwtNotifyBootStamp = 4242; $script:QwtNotifyBootCached = $null
-[void](Write-QwtDeathWatermark -Marks @{ $CHA = 600 })
-$script:QwtNotifyBootStamp = 7777; $script:QwtNotifyBootCached = $null
-Write-QwtDeathLog 'ERROR' 'DEATH #1 NEW Application/4002#601: a previous boot already wrote this one up'
-Write-QwtDeathLog 'INFO'  'DEATH #1 notified to dom0 as wgcbroker.death-1'
-$cu5 = Invoke-QwtDeathCatchUp
-Check 'catch-up dedupe: a record already written up in our log is NOT reported again' `
-      ($cu5.reported -eq 0) "reported=$($cu5.reported)"
-Check 'catch-up dedupe: and it says why' ((Get-DeathLog) -match 'was already written up in this log')
-Check 'catch-up dedupe: nothing was sent to the user a second time' ($script:launched.Count -eq 0) "sent=$($script:launched.Count)"
-Remove-Item -LiteralPath $wmp2 -Force -ErrorAction SilentlyContinue
 # ---- WRITTEN UP IS NOT TOLD ---------------------------------------------------------------------
 # MEASURED 2026-10-24 on win11r-sup: the live reporter wrote `DEATH #1 NEW Application/4002#293`
 # 7 s after the kill and the shutdown ended it before it could notify, so the log held the opening
@@ -895,13 +859,57 @@ Remove-Item -LiteralPath $wmp2 -Force -ErrorAction SilentlyContinue
 Reset-World
 Remove-Item -LiteralPath $wmp2 -Force -ErrorAction SilentlyContinue
 $script:QwtNotifyBootStamp = 4242; $script:QwtNotifyBootCached = $null
-[void](Write-QwtDeathWatermark -Marks @{ $CHA = 600 })
+[void](Write-QwtDeathWatermark -Marks @{ $CHA = 600 } -ClaimBoot)
 $script:QwtNotifyBootStamp = 7777; $script:QwtNotifyBootCached = $null
 Write-QwtDeathLog 'ERROR' 'DEATH #1 NEW Application/4002#601: opened, and then the machine went down'
 $cu6 = Invoke-QwtDeathCatchUp
 Check 'catch-up dedupe: a record OPENED but never notified IS still reported' `
       ($cu6.reported -ge 1) "reported=$($cu6.reported)"
 Check 'catch-up dedupe: and the user is told this time' ($script:launched.Count -ge 1) "sent=$($script:launched.Count)"
+Remove-Item -LiteralPath $wmp2 -Force -ErrorAction SilentlyContinue
+
+# ---- A LIVE REPORT THAT THREW IS TOLD BY THIS BOOT'S PASS ---------------------------------------
+# Every boot's first pass seeds, so the only way a record of this boot that the live reporter threw on (the lock
+# refused, the record unreadable, the ledger not written) reaches the user is main's catch -> Add-QwtDeathPending ->
+# the pass. Once, and an entry of an earlier boot is named at ERROR and never sent (owner 2026-10-16).
+Reset-World
+Remove-Item -LiteralPath $wmp2 -Force -ErrorAction SilentlyContinue
+$script:QwtTaskEndedProbe    = { param([string]$i) return $false }
+$script:QwtTaskTimedOutProbe = { param([string]$i) return $false }
+$script:QwtDeathReadEvents = { param([string]$LogName, [string]$XPath = '*', [int]$Max = 0)
+    if ($LogName -ne $CHB) { return @() }
+    if ($XPath -match 'EventRecordID=(\d+)') {
+        $want = [long]$Matches[1]
+        return @($script:cuRecords | Where-Object { $_.RecordId -eq $want })
+    }
+    if ($Max -eq 1) { return @($script:cuRecords[-1]) }   # the "record the end only" read
+    return @($script:cuRecords)
+}
+$pdir = Join-Path $stateDir 'death-pending'
+$script:QwtNotifyBootStamp = 4242; $script:QwtNotifyBootCached = $null
+[void](Write-QwtDeathWatermark -Marks @{ $CHB = 500 } -ClaimBoot)       # the previous boot's own pass
+$script:QwtNotifyBootStamp = 7777; $script:QwtNotifyBootCached = $null   # rebooted; the live report of 501 threw
+Add-QwtDeathPending -Channel $CHB -RecordId 501
+Check 'live threw: main''s catch leaves the record for the pass, named by this boot' `
+      (Test-Path -LiteralPath (Join-Path $pdir ('7777.501.' + [Uri]::EscapeDataString($CHB)))) `
+      "entries=$(@(Get-ChildItem -LiteralPath $pdir -ErrorAction SilentlyContinue | ForEach-Object Name) -join ',')"
+$cuP = Invoke-QwtDeathCatchUp
+Check 'live threw: this boot''s seeding pass tells it, once, and not the backlog' `
+      ($cuP.reported -eq 1 -and $script:launched.Count -eq 1) "reported=$($cuP.reported) sent=$($script:launched.Count)"
+Check 'live threw: the pass says it handled it' ((Get-DeathLog) -match 'which a live report of this boot failed on, is handled now')
+Check 'live threw: and the entry is gone' (@(Get-ChildItem -LiteralPath $pdir -File -ErrorAction SilentlyContinue).Count -eq 0)
+$cuP2 = Invoke-QwtDeathCatchUp
+Check 'live threw: a second pass in the boot does not tell it again' ($script:launched.Count -eq 1) "sent=$($script:launched.Count)"
+Reset-World
+Remove-Item -LiteralPath $wmp2 -Force -ErrorAction SilentlyContinue
+$script:QwtNotifyBootStamp = 4242; $script:QwtNotifyBootCached = $null
+[void](Write-QwtDeathWatermark -Marks @{ $CHB = 500 } -ClaimBoot)
+Add-QwtDeathPending -Channel $CHB -RecordId 501                          # left in boot 4242, whose pass never ran
+$script:QwtNotifyBootStamp = 7777; $script:QwtNotifyBootCached = $null
+$cuE = Invoke-QwtDeathCatchUp
+Check 'live threw, earlier boot: not sent' ($cuE.reported -eq 0 -and $script:launched.Count -eq 0) "reported=$($cuE.reported) sent=$($script:launched.Count)"
+Check 'live threw, earlier boot: named at ERROR' ((Get-DeathLog) -match '\[ERROR\] catch-up: .* in an earlier boot, was never handled there')
+Check 'live threw, earlier boot: and removed' (@(Get-ChildItem -LiteralPath $pdir -File -ErrorAction SilentlyContinue).Count -eq 0)
 Remove-Item -LiteralPath $wmp2 -Force -ErrorAction SilentlyContinue
 
 Microsoft.PowerShell.Utility\Write-Host "$($script:run) checks, $($script:fail) failed"

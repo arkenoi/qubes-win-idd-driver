@@ -107,11 +107,19 @@ w_state(){ qvm-ls --raw-data --fields state "$1" 2>/dev/null; }
 # photograph the desktop. Its three causes (target missing/untagged, tool discarded the window,
 # genuinely no windows) are diagnosed by checking the target and the tool, never by widening the
 # capture.
+#
+# The per-window tar holds one PNG per window and no desktop, so its largest window is graded as a
+# PNG (winshot.py --png, as screenverdict in the win-guest-e2e skill does). winshot.py's tar mode
+# reads a desktop capture (screen.png + geometry.txt) and refuses this tar with exit 3.
 w_screen(){ # $1=vm $2=tag $3=outdir
-  local vm=$1 tag=$2 dir=$3 out
+  local vm=$1 tag=$2 dir=$3 out="" big="" ex
   QTEST_VM=$vm timeout -k 8 150 ./tools/qtest shot "$dir/$tag.tar" >/dev/null 2>&1
   [ -s "$dir/$tag.tar" ] || { echo NOWINDOW; return; }
-  out=$(python3 tools/winshot.py "$dir/$tag.tar" "$vm" -o "$dir/$tag.png" --classify 2>/dev/null)
+  ex="$dir/$tag.ex"; rm -rf "$ex"
+  mkdir -p "$ex" && tar xf "$dir/$tag.tar" -C "$ex" 2>/dev/null
+  big=$(ls -S "$ex"/*.png 2>/dev/null | head -1)
+  [ -n "$big" ] && cp "$big" "$dir/$tag.png" && out=$(python3 tools/winshot.py --png "$dir/$tag.png" 2>/dev/null)
+  rm -rf "$ex"
   case "$out" in *VERDICT=*) echo "${out##*VERDICT=}" ;; *) echo NOWINDOW ;; esac
 }
 
@@ -160,9 +168,14 @@ w_alive(){ command grep -qa '^QREADY' <<< "$(QTEST_VM=$1 timeout -k 5 "${2:-40}"
 # caller's own deadline passes (2) - and only that last one abandons anything, deliberately, at the
 # point where the run is giving up and preserving the guest as evidence anyway.
 # The pid is $!, never a pattern match.
-w_alive_start(){ # $1=vm $2=outfile -> prints the pid of the single probe
+w_alive_start(){ # $1=vm $2=outfile [$3=hold seconds] -> prints the pid of the single probe
   : > "$2"
-  QTEST_VM=$1 ./tools/qtest run 'cmd /c echo QREADY' > "$2" 2>/dev/null &
+  if [ "${3:-0}" -gt 0 ]; then
+    # The call stays open $3 s after the marker, so its own vchan close comes after that interval.
+    QTEST_VM=$1 ./tools/qtest run "cmd /c \"echo QREADY& ping -n $(( $3 + 1 )) 127.0.0.1 >nul\"" > "$2" 2>/dev/null &
+  else
+    QTEST_VM=$1 ./tools/qtest run 'cmd /c echo QREADY' > "$2" 2>/dev/null &
+  fi
   echo $!
 }
 w_alive_poll(){ # $1=pid $2=outfile -> 0=marker seen 1=call ended without it 2=still running
@@ -188,8 +201,12 @@ w_alive_wait(){ # $1=vm $2=deadline seconds (default 600) $3=optional poll secon
 }
 
 # Wait for a usable session. 0=session 1=terminal 2=deadline
-w_session(){ # $1=vm $2=deadline $3=label $4=outdir $5=logfn
-  local vm=$1 dl=$2 lbl=$3 dir=$4 log=$5 t0 now st shots=0 dark=0 wedgesus=0 cpu
+w_session(){ # $1=vm $2=deadline $3=label $4=outdir $5=logfn [$6=hold seconds]
+  # With a hold, the probe's call stays open that long past the marker and the wait returns only
+  # once the call has ENDED: a vchan close while the session is starting is where a post-install
+  # boot freezes (findings/wedge.md), so neither the probe's own close nor the caller's next call
+  # may land in those seconds.
+  local vm=$1 dl=$2 lbl=$3 dir=$4 log=$5 hold=${6:-0} up= t0 now st shots=0 dark=0 wedgesus=0 cpu
   # LOCAL, so a second wait in the same shell cannot inherit a finished probe's pid.
   local _wa_pid= _wa_out= _wa_rc=
   # The deadline arms below leave the single probe to FINISH on its own rather than killing it: a
@@ -200,6 +217,11 @@ w_session(){ # $1=vm $2=deadline $3=label $4=outdir $5=logfn
   while :; do
     now=$(( $(date +%s) - t0 ))
     if [ "$now" -ge "$dl" ]; then
+      if [ -n "$up" ]; then
+        eval "$_wa_cleanup"
+        $log "  $lbl: [ERROR] DEADLINE ${dl}s - the session was up at t+${up}s but the held probe call never ended (screen=$(w_screen "$vm" "$lbl-dl" "$dir"))"
+        return 2
+      fi
       if [ "$wedgesus" = 1 ]; then
         # Not a bare timeout: the wedge signature was present and persisted to the deadline. Say so,
         # so a caller and a reader see a CLASSIFIED outcome instead of "something did not answer".
@@ -228,16 +250,22 @@ w_session(){ # $1=vm $2=deadline $3=label $4=outdir $5=logfn
     # healthy guest answers on one probe and abandons nothing. A guest that is SLOWER than the bound
     # abandons one request per iteration, and that is what the guest reports as QGAVCHANFAIL.
     if [ -z "${_wa_pid:-}" ]; then
-      _wa_out=$(mktemp); _wa_pid=$(w_alive_start "$vm" "$_wa_out")
+      _wa_out=$(mktemp); _wa_pid=$(w_alive_start "$vm" "$_wa_out" "$hold")
     fi
     w_alive_poll "$_wa_pid" "$_wa_out"; _wa_rc=$?
     if [ "$_wa_rc" = 0 ]; then
-      rm -f "$_wa_out"; $log "  $lbl: session up at t+${now}s"; return 0
+      [ -z "$up" ] && up=$now
+      if [ "$hold" -le 0 ]; then
+        rm -f "$_wa_out"; $log "  $lbl: session up at t+${now}s"; return 0
+      fi
+      if ! kill -0 "$_wa_pid" 2>/dev/null; then
+        rm -f "$_wa_out"; $log "  $lbl: session up at t+${up}s, held probe call ended at t+${now}s"; return 0
+      fi
     fi
     if [ "$_wa_rc" = 1 ]; then
       # The call ENDED without the marker: the channel answered but the session is not up yet. A new
       # call is legitimate here - the previous one is finished, so nothing is left queued.
-      rm -f "$_wa_out"; _wa_out=$(mktemp); _wa_pid=$(w_alive_start "$vm" "$_wa_out")
+      rm -f "$_wa_out"; _wa_out=$(mktemp); _wa_pid=$(w_alive_start "$vm" "$_wa_out" "$hold")
     fi
     if [ $(( now / 60 )) -gt "$shots" ]; then
       shots=$(( now / 60 )); st=$(w_screen "$vm" "$lbl-t${now}" "$dir")
@@ -877,18 +905,20 @@ g_boot_id(){ g_probe "$1" BOOT 'Write-Host ("BOOT=" + (Get-CimInstance Win32_Ope
 # This requires: a boot identity BEFORE, the guest OBSERVED Halted, and a DIFFERENT boot identity
 # after. Any of those missing is a failure, not a retry.
 g_reboot_proven(){ # $1=vm $2=label
-  local vm=$1 label=${2:-reboot} before after i st
+  local vm=$1 label=${2:-reboot} before after i st started
   before=$(g_boot_id "$vm"); [ -n "$before" ] || { echo "$label: no boot id BEFORE" >&2; return 1; }
   QTEST_VM=$vm timeout -k 5 90 ./tools/qtest shutdown >/dev/null 2>&1
   for i in $(seq 1 40); do [ "$(w_state "$vm")" = Halted ] && break; sleep 10; done
   st=$(w_state "$vm")
   [ "$st" = Halted ] || { echo "$label: never reached Halted (state=$st) - it did not reboot" >&2; return 1; }
-  qvm-start "$vm" >/dev/null 2>&1
+  # The start's own output is the only record of WHY a guest stayed Halted: a refused start (the
+  # thin pool's volume-creation threshold, for one) returns at once and the guest logs nothing.
+  started=$(qvm-start "$vm" 2>&1 | tail -n 1 | cut -c1-120) || true
   # The boot bound here too: this loop waits for a START, so a 40 s probe is abandoned mid-queue on
   # the way up and the guest logs a dropped request for each one (see w_alive).
   # 600 s, the same ten minutes the seq-60 loop allowed, in ONE probe instead of sixty.
   w_alive_wait "$vm" 600 10 || true
-  w_alive "$vm" "${W_ALIVE_BOOT_BOUND:-90}" || { echo "$label: no qrexec within 10 min of start - TERMINAL" >&2; return 1; }
+  w_alive "$vm" "${W_ALIVE_BOOT_BOUND:-90}" || { echo "$label: no qrexec within 10 min of start - TERMINAL${started:+ (start: $started)}" >&2; return 1; }
   after=$(g_boot_id "$vm"); [ -n "$after" ] || { echo "$label: no boot id AFTER" >&2; return 1; }
   [ "$after" != "$before" ] || { echo "$label: boot id UNCHANGED ($after) - it did not reboot" >&2; return 1; }
   echo "$before -> $after"

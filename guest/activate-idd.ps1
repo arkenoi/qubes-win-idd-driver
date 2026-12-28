@@ -42,26 +42,21 @@ $script:GuiQuiesced = $false
 # Secondary error route (docs/DESIGN-error-notify.md): ACTION-severity failures below are ALSO sent
 # to dom0 as a notification, in addition to the Log line - never instead of it. The helper ships
 # next to this script; if it is absent this stays a no-op (fail-open), and Send-QwtError itself
-# never throws. Gated by service.notify-errors (default OFF); rides qrexec, so it delivers nothing
+# never throws. Gated by service.notify-errors (default ON; dom0 sets 0 to turn it off); rides qrexec, so it delivers nothing
 # on a guest whose qrexec is down.
 $script:QwtNotifyLog = { param($m) Log "NOTIFYERR $m" 'WARN' }
 if (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'qwt-notify-error.ps1')) { . (Join-Path $PSScriptRoot 'qwt-notify-error.ps1') }
 else { function Send-QwtError { return 'unavailable:helper-absent' } }
 
-# Bring the gui-agent back when THIS run is not rebooting the guest (-NoReboot, or a failure before
-# the reboot line). Without it a quiesced run that exits maps ZERO windows in dom0 - no agent, no
-# watchdog to respawn one - until somebody reboots by hand. On the rebooting path the untouched
-# service start type brings it back with the topology already final, so nothing is restarted there.
-function Restore-Gui {
+# When THIS run is not rebooting the guest (-NoReboot, or a failure before the reboot line), the agent it quiesced
+# stays down: the qube shows windows again at its next start. NOT restarted - owner 2026-12-15: «"restarting" agent
+# makes no sense: it loses dom0 connection and vanishes from the screen forever»; the Start-Service "restore" this
+# replaced wrote gui_restored=true for an agent that never mapped a window. On the rebooting path the untouched
+# service start type brings it up with the topology already final.
+function Write-GuiNextStart {
     if (-not $script:GuiQuiesced) { return }
-    try {
-        Start-Service -Name 'QubesGuiWatchdog' -ErrorAction Stop
-        Log 'gui-agent restarted: this run quiesced it and is NOT rebooting from here'
-        $result['gui_restored'] = $true
-    } catch {
-        Log "could not restart QubesGuiWatchdog: $($_.Exception.Message) - THIS QUBE WILL MAP NO WINDOWS until it is rebooted" 'ERROR'
-        $result['gui_restored'] = "FAILED: $($_.Exception.Message)"
-    }
+    Log 'gui-agent NOT restarted (a restarted agent maps no windows): this qube shows windows again at its next start' 'WARN'
+    $result['gui_restored'] = 'skipped: next start'
 }
 # Re-checked before every device operation (not only once): gui-watchdog.exe respawns the agent
 # within ~1 s if the service stop did not hold, and two 30 s bind waits sit between the driver
@@ -252,7 +247,7 @@ try {
             Log 'stopping QubesGuiWatchdog for the device work (back after the reboot, or restarted if this run does not reboot)'
             $wdStop = Stop-ServiceProcess -Name 'QubesGuiWatchdog' -TimeoutSec 30
             Log "QubesGuiWatchdog: $($wdStop.detail)"
-            $script:GuiQuiesced = [bool]$wdStop.stopped   # the SERVICE reached Stopped (what Restore-Gui restarts)
+            $script:GuiQuiesced = [bool]$wdStop.stopped   # the SERVICE reached Stopped (it stays stopped until the next start)
         } else {
             Log 'QubesGuiWatchdog not running - nothing to quiesce before the device work'
         }
@@ -441,23 +436,21 @@ public static class QiddProbe {
         if ($LASTEXITCODE -ne 0) {
             $result['shutdown_rc'] = $LASTEXITCODE
             Log "shutdown.exe /r was REFUSED (rc '$LASTEXITCODE') - the guest is NOT rebooting on its own; the IDD is activated but will not be primary until this qube is rebooted BY HAND" 'FATAL'
-            # terse by rule (owner 2026-10-10): the driver is activated, just not primary until a reboot; a hand restart
-            # is qvm-shutdown then qvm-start from dom0; shutdown.exe's exit code is in the log named by the technical line
+            # short and precise (owner 2026-11-17; 2026-10-10 "terse"): the driver is activated, just not primary until a
+            # reboot; a hand restart is qvm-shutdown then qvm-start from dom0
             $iddLog = Get-IddLogFile
             [void](Send-QwtError -Component 'activate-idd' -Id 'reboot-refused' -Severity ACTION `
-                -Header 'The display driver needs a reboot that was refused' `
-                -Next 'The new display driver is not primary until this qube is restarted by hand from dom0.' `
-                -Cause 'Cause: Windows refused the reboot request; the log has shutdown.exe''s code.' `
-                -Tech (Format-QwtNotifyTechLine -Subject 'activate-idd.ps1' -Count 'reported once per boot' -Evidence $iddLog))
-            # Same situation as -NoReboot: this run is not rebooting, so the agent it quiesced must
-            # come back or the qube maps no windows until that manual reboot.
-            Restore-Gui
+                -Header 'Display driver reboot refused' `
+                -Next 'The new display driver is not active. Restart the qube from dom0.' `
+                -Tech (Format-QwtNotifyTechLine -Subject 'activate-idd.ps1' -Code "shutdown.exe exit $(if ($null -ne $result['shutdown_rc']) { $result['shutdown_rc'] } else { 'unknown' })" -Evidence (Split-Path -Leaf $iddLog)))
+            # Same situation as -NoReboot: this run is not rebooting; windows come back at the next start.
+            Write-GuiNextStart
             $result.ok = $false
             $result.error = "reboot request refused by shutdown.exe (rc $LASTEXITCODE) - reboot this qube by hand to bring the IDD up primary"
             Emit 1
         }
     }
-    else { Restore-Gui }
+    else { Write-GuiNextStart }
     Emit 0
 } catch {
     $result.error = "$($_.Exception.Message)"
@@ -466,10 +459,9 @@ public static class QiddProbe {
     # user - the previous display configuration stays.
     $iddLog = Get-IddLogFile
     [void](Send-QwtError -Component 'activate-idd' -Id 'activation-failed' -Severity ACTION `
-        -Header 'The display driver could not be activated' `
-        -Next 'The display configuration is unchanged; rerun the activation after reading its log.' `
-        -Cause 'Cause: a step of the activation failed; the log has the error.' `
-        -Tech (Format-QwtNotifyTechLine -Subject 'activate-idd.ps1' -Count 'reported once per boot' -Evidence $iddLog))
-    Restore-Gui
+        -Header 'Display driver activation failed' `
+        -Next 'The display configuration is unchanged. Restart the qube from dom0 to see its windows, then read the log.' `
+        -Tech (Format-QwtNotifyTechLine -Subject 'activate-idd.ps1' -Evidence (Split-Path -Leaf $iddLog)))
+    Write-GuiNextStart
     Emit 1
 }

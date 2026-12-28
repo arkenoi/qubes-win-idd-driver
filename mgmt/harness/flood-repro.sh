@@ -21,11 +21,11 @@
 # The reporter gate is not optional: env-assert.sh must pass before anything is measured, because a
 # reproduction on the wrong image has already cost this project a day (mgmt/harness/env-assert.sh header).
 #
-#   flood-repro.sh --iso <iso> [--subject <vm>] [--golden win11de-qwt] [--boots 3] [--deliver]
+#   flood-repro.sh --iso <iso> [--subject <vm>] [--golden win11dn-qwt] [--boots 3] [--deliver]
 set -uo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"; cd "$ROOT" || exit 2
 
-ISO=""; SUBJ="win11de-flood"; GOLDEN="win11de-qwt"; BOOTS=3; DELIVER=0
+ISO=""; SUBJ="win11de-flood"; GOLDEN="win11dn-qwt"; BOOTS=3; DELIVER=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --iso) ISO="${2:-}"; shift 2 ;;
@@ -49,11 +49,13 @@ R="$OUT/results.log"; : > "$R"
 log(){ echo "$(date -u +%T)Z flood[$SUBJ]: $*" | tee -a "$R"; }
 source mgmt/harness/shutdown-lib.sh
 source mgmt/harness/vmlock.sh; vm_lock "$SUBJ" || { echo "FAIL  the rig lock for $SUBJ is held by a live job" >&2; exit 2; }
+source mgmt/harness/logvol-lib.sh   # logvol_hand_back
 # THE SUBJECT COMES DOWN WHEN THIS STOPS, however it stops. A guest running this measurement keeps
 # forwarding notifications to the OWNER'S dom0 screen: on 2026-10-07 the harness was interrupted and
 # left the subject up, and he watched the flood continue with nothing driving it. SIGTERM/SIGINT and a
 # normal exit all land here.
 _teardown(){ local rc=$?; trap - EXIT INT TERM
+  [ "$rc" = 0 ] && logvol_hand_back "$SUBJ" log   # this run holds the lock, so quick-upgrade left the stick bound
   if [ "$(qvm-ls --raw-data --fields STATE "$SUBJ" 2>/dev/null | tr -d '\n')" != Halted ]; then
     echo "$(date -u +%T)Z flood[$SUBJ]: stopping the subject - it must not keep sending notifications to dom0" | tee -a "$R"
     qwt_shutdown "$SUBJ" 420 >/dev/null 2>&1
@@ -91,7 +93,7 @@ log "env-assert gweck PASSED - this is his environment"
 
 # ---- install QWT, exactly as he did, then watch the FIRST start -----------------------------------------
 log "installing the package under test (his sequence: install QWT, then start the VM)"
-if ! mgmt/harness/quick-upgrade.sh "$ISO" "$SUBJ" win11de > "$OUT/install.out" 2>&1; then
+if ! mgmt/harness/quick-upgrade.sh "$ISO" "$SUBJ" win11dn > "$OUT/install.out" 2>&1; then
   log "NOTE quick-upgrade reported failure: $(grep -aE '^FAIL' "$OUT/install.out" | head -2 | tr '\n' ';' | cut -c1-220)"
   log "     continuing - the flood is measured on the boot AFTER the install, whatever the installer graded"
 fi
@@ -105,9 +107,7 @@ L 'boot' $(if ($boot) { $boot.ToString('HH:mm:ss') } else { 'unreadable' })
 # bridge.log is in the COMMON log directory (qtb_shared.h BLog -> QwtLogDir, 7e349bac), not the
 # bridge's state directory. The constant this replaces meant Get-Content read nothing and every
 # count below came out 0 - a silent zero, which is the worst answer a probe can give.
-$bdir = $null
-try { $bdir = (Get-ItemProperty 'HKLM:\SOFTWARE\Invisible Things Lab\Qubes Tools' -Name LogDir -EA Stop).LogDir } catch { }
-if (-not $bdir) { $bdir = (Join-Path $env:SystemDrive 'Qubes Logs') }
+$bdir = & { . 'C:\Program Files\Qubes Tools\bin\log.ps1'; Get-QwtLogDir }   # the one rule (docs/ADR-logging.md 1), asked of the installed log.ps1
 $b = Join-Path $bdir 'bridge.log'
 L 'bridge_log' $b
 if (-not (Test-Path -LiteralPath $b)) { L 'bridge_log_missing' $b }

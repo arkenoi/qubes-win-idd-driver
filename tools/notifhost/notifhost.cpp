@@ -6,15 +6,18 @@
 //
 // --bridge (DESIGN-toast-bridge.md, Proposal C phase A0): resident notification bridge.
 // Toasts from ALLOWLISTED apps (HKLM gui-agent config, NotifyBridgeAllow REG_MULTI_SZ of
-// AUMIDs) are read via UserNotificationListener and forwarded over ONE long-lived
+// AUMIDs), and every toast classified verdict=bridge, are read via UserNotificationListener
+// and forwarded over ONE long-lived
 // qubes.Notifications connection to the dom0-native notification service; their Windows
 // banner is never mapped into dom0 - the AGENT holds each toast's banner window until this
 // bridge's per-notification record says bridge/window (docs/ADR-toasts.md 10, the --hold
 // IPC in agent/gui-agent/toastident.h; the per-AUMID ShowBanner=0 write is retired,
 // only the sweep that undoes an older version's markers remains). dom0 dismissal is echoed
-// back as RemoveNotification (guest Notification Center stays in sync). Everything else -
-// every non-allowlisted app, and every toast while the bridge is unhealthy or disconnected -
-// takes today's window path untouched: fail-open is the design invariant. Launched and
+// back as RemoveNotification (guest Notification Center stays in sync). The allowlist is a
+// shortcut, not the gate (docs/ADR-toasts.md 2): every toast that is not allowlisted is
+// classified from its own content - verdict=bridge forwards it, verdict=window leaves it on
+// the window path. Every toast while the bridge is unhealthy or disconnected takes today's
+// window path untouched: fail-open is the design invariant. Launched and
 // supervised by the SYSTEM gui-agent via Task Scheduler (/ru user /it, wgcbroker pattern),
 // gated by registry "NotifyBridge" / qubesdb /qubes-service/notify-bridge, default OFF.
 // P3a shadow instrumentation (MEASURE-ONLY, DESIGN-toast-bridge.md 3.4.1): every new toast
@@ -26,11 +29,11 @@
 // signal exists, on an OFF-THREAD worker paced by a WAL file-watch; tier 3: none -> window;
 // see the P3-ETW section) and
 // dry-run classified (CLASSIFY + SUPPAPI lines in bridge.log), and each forward's dom0 ack
-// round-trip is timed (FWD_RTT) to size the Phase-3 deferred-map hold budget. None of this
-// can change which toasts banner or forward - the A0 routing is byte-for-byte unchanged.
-// Toast DETECTION is push-first: UserNotificationListener.NotificationChanged gates the
-// expensive center listing, with a bounded 30 s floor pass as the can-never-lose-a-toast
-// safety net; the loop still wakes every 2 s for the supervisor heartbeat contract.
+// round-trip is timed (FWD_RTT) to size the Phase-3 deferred-map hold budget. The ETW tier
+// only chooses where the row is read from; the content verdict routes (ADR-toasts 2).
+// Toast DETECTION is push-first: NotificationChanged, or the ETW proxy where the subscription
+// throws, gates the expensive center listing; a 2 s listing floor runs only while the bridge
+// has no push source.
 //
 // --relay <pipe> (internal): the qrexec-side end of the bridge's long-lived connection.
 // qrexec-client-vm does NOT wire the caller's stdio to the vchan - it hands a command line
@@ -113,6 +116,7 @@
 #define NOMINMAX
 #include <windows.h>
 #include <sddl.h>       // ConvertSidToStringSidW
+#include <aclapi.h>     // GetSecurityInfo - the pipe-failure record's owner (--stdio --ack-deletes)
 #include <wtsapi32.h>   // WTSQuerySessionInformation - who owns the interactive session
 #pragma comment(lib, "wtsapi32.lib")   // linked here rather than in the vcxproj: the one call site
                                        // is NotifyHandoffToSession, so the dependency stays with it
@@ -166,6 +170,7 @@
 #pragma comment(lib, "advapi32.lib")
 #pragma comment(lib, "tdh.lib")       // in-box Windows SDK (TDH event decoding) - no WDK/nuget
 #pragma comment(lib, "windowsapp.lib")
+#pragma comment(lib, "version.lib")     // GetFileVersionInfoW / VerQueryValueW: BLogBirth's own FILEVERSION
 
 using namespace winrt;
 using namespace winrt::Windows::UI::Notifications;
@@ -174,23 +179,41 @@ using WinUserNotification = winrt::Windows::UI::Notifications::UserNotification;
 
 static HANDLE g_agent = nullptr;
 static DWORD  g_agentPid = 0;
+// The launching agent life's token (--life, main.c QerrLifeToken): the fourth field of every exit-reason record, so the
+// agent's 60 s check takes a record only from a bridge its own life launched (second bridge audit, notifhost-8). 0 when
+// the bridge was started without it.
+static unsigned long long g_agentLife = 0;
 static DWORD  g_mySession = 0;
 // REST-ZERO S4c (docs/DESIGN-rest-zero-capture.md C): the bridge sleeps without a timeout unless something it armed is
 // due. The agent's liveness and our readiness travel by kernel objects the agent creates (main.c NotifIpcEnsure):
 static HANDLE g_agentAlive = nullptr;   // --alive: a mutex the agent's main thread owns for its life - ABANDONED = died
 static HANDLE g_readyEvt = nullptr;     // --ready: set once our pid is published, so the agent takes it on that wake
+// 1 once the heartbeat holds our pid (BridgeMain). Before that the agent has no process to watch, so an end is told
+// by this process itself: a throw by wmain's guard, a crash by BridgeStartCrashFilter (second bridge audit, notifhost-1).
+static volatile LONG g_pidPublished = 0;
+static wchar_t g_crashRecordPath[MAX_PATH] = {};   // the exit-reason file, resolved before any crash can need it
 static HANDLE g_mainWake = nullptr;     // auto-reset: the reader / shadow threads queued work for the main loop
 // THE TOAST-HOLD RECORDS (docs/ADR-toasts.md 10). --hold: a section the SYSTEM agent created and this bridge
 // writes (one record per listed notification: content identity hashes + verdict + arrival tick, toastident.h),
 // and an auto-reset event in the agent's main-loop wait array, set after every write - named <prefix>_hold and
 // <prefix>_verdict from the --alive name <prefix>_alive (or given explicitly: --hold <section> --verdict <event>).
+// <prefix>_claim (or --claim <event>): the auto-reset event the agent sets after every claim it wins for this bridge,
+// in this bridge's main-loop wait - a listing on it forwards the toast the agent claimed.
 // The agent holds each toast's banner window unmapped until its record's verdict - this replaced the per-AUMID
 // ShowBanner=0 write.
 static TH_IPC_HEADER* g_hold = nullptr;          // nullptr: no section this run (older agent) - nothing is published
 static HANDLE g_holdVerdictEvt = nullptr;
+static HANDLE g_holdClaimEvt = nullptr;
+// The name of the section HoldOpen mapped, handed on to this process's --notify-file children (the session handoff's,
+// the deferred drain's): a one-shot reads the agent's going-down copy in that header right before it shows a guest
+// window (E3-F6). Empty: no section, and no child gets one.
+static std::wstring g_holdName;
 // The dom0 connection state. Defined up here (not with the pipe plumbing below) because the shadow worker's verdict
 // consults it: a `bridge` verdict while dom0 is unreachable must not hold a banner that nobody will forward.
 static volatile LONG g_connDead = 1;
+// A verdict thread's word that a toast it routed `bridge` went window only because dom0 is unreachable (Opus audit F3):
+// the main loop takes it as a need for the connection (needConn), woken by g_mainWake.
+static volatile LONG g_needConnX = 0;
 // THE LISTING'S PUSH SOURCES besides NotificationChanged (rest-zero S4c). Measured 2026-10-01 on 26100.1742:
 // NotificationChanged throws for this unpackaged process, and the notification platform does NOT write its database
 // when a toast arrives (wpndatabase.db-wal untouched across 10 toasts), so the WAL watcher never fires for them - while
@@ -214,6 +237,10 @@ static std::vector<uint32_t> g_etwIds;  // ids from ETW records since the main l
 // A wake that asks for a listing (a verdict landed, a dismissal to apply, the push source or the connection changed).
 // The ETW thread's wake does NOT: the main loop decides from the queued ids.
 static volatile LONG g_listWanted = 0;
+// A verdict landed (VerdictStorePut). The main loop sends the toasts that waited for it from what their listing kept,
+// without listing again (owner 2026-12-03: «send it immediately when the verdict arrives»); it lists only when no kept
+// toast has its answer.
+static volatile LONG g_verdictWake = 0;
 
 // Agent-liveness check - a BACKUP only. The agent's shutdown writes the ProgramData stop file
 // (NotifBridgeRequestStop), which the main loop polls every pass; THAT is the primary channel.
@@ -426,9 +453,9 @@ static std::vector<std::wstring> ReadAllowlist()
 // toggle writes; proven sufficient for an unpackaged reader on this guest). An
 // explicit value - crucially "Deny" - is the user's decision and is left untouched: re-seeding
 // Allow over a Deny would (a) override a user who deliberately turned notification access off
-// and (b) defeat the fail-open selftest, since Task Scheduler restarts this process on failure and
-// each launch would re-grant. The authoritative health check is GetAccessStatus afterwards - on Deny
-// the bridge exits WITHOUT having suppressed anything (fail-open).
+// and (b) defeat the fail-open selftest, since the launch itself would re-grant. An explicit Deny is then acted on by
+// BridgeMain's own reading, before the access check (docs/ADR-toasts.md 12): the bridge stands down WITHOUT having
+// suppressed anything (fail-open).
 static void EnsureConsent()
 {
     HKEY k;
@@ -446,6 +473,40 @@ static void EnsureConsent()
     else if (_wcsicmp(cur, L"Allow") != 0)
         BLog(L"consent is '%s' (explicit) - respecting it, not re-seeding", cur);
     RegCloseKey(k);
+}
+
+// WHAT DENIES THE LISTENER, read at the refusal (notifytexts.h: the listener-denied-* rows, one per answer, each
+// naming its fix). The order is the one that decides: a policy - group policy or device management, the same
+// setting, LetAppsAccessNotifications 2 = Force Deny - overrides both consent toggles, and the device toggle
+// overrides the user's. Nothing denying is the refusal no setting explains: a bug to report. `readout` gets every
+// value read ("unset" where there is none) for the FATAL line, so a field log shows what the notice rested on.
+static const char* ListenerDenialReason(std::wstring& readout)
+{
+    static const wchar_t kConsent[] =
+        L"Software\\Microsoft\\Windows\\CurrentVersion\\CapabilityAccessManager\\ConsentStore\\userNotificationListener";
+    auto policy = [](const wchar_t* sub, DWORD* v) {
+        DWORD cb = sizeof(*v);
+        return RegGetValueW(HKEY_LOCAL_MACHINE, sub, L"LetAppsAccessNotifications", RRF_RT_REG_DWORD, nullptr, v,
+                            &cb) == ERROR_SUCCESS;
+    };
+    auto consent = [](HKEY root, wchar_t (&v)[16]) {
+        DWORD cb = sizeof(v);
+        return RegGetValueW(root, kConsent, L"Value", RRF_RT_REG_SZ, nullptr, v, &cb) == ERROR_SUCCESS;
+    };
+    DWORD gpo = 0, mdm = 0;
+    wchar_t dev[16] = { 0 }, usr[16] = { 0 };
+    const bool hasGpo = policy(L"SOFTWARE\\Policies\\Microsoft\\Windows\\AppPrivacy", &gpo);
+    const bool hasMdm = policy(L"SOFTWARE\\Microsoft\\PolicyManager\\current\\device\\Privacy", &mdm);
+    const bool hasDev = consent(HKEY_LOCAL_MACHINE, dev);
+    const bool hasUsr = consent(HKEY_CURRENT_USER, usr);
+    readout = L"policy=" + (hasGpo ? std::to_wstring(gpo) : std::wstring(L"unset")) +
+              L" mdm=" + (hasMdm ? std::to_wstring(mdm) : std::wstring(L"unset")) +
+              L" device=" + (hasDev ? std::wstring(dev) : std::wstring(L"unset")) +
+              L" user=" + (hasUsr ? std::wstring(usr) : std::wstring(L"unset"));
+    if ((hasGpo && gpo == 2) || (hasMdm && mdm == 2)) return "listener-denied-policy";
+    if (hasDev && _wcsicmp(dev, L"Deny") == 0) return "listener-denied-device";
+    if (hasUsr && _wcsicmp(usr, L"Deny") == 0) return "listener-denied-user";
+    return "listener-denied-unknown";
 }
 
 // --- ShowBanner lifecycle: RETIRED (docs/ADR-toasts.md 10, 2026-10-04) ------------------------
@@ -503,15 +564,19 @@ static void HoldOpen(const wchar_t* name)
     if (!base) { BLog(L"HOLD section %s not mapped (%lu)", name, GetLastError()); return; }
     if (!ThIpcValid((TH_IPC_HEADER*)base)) { BLog(L"HOLD section %s carries no valid header (mixed install?) - ignored", name); UnmapViewOfFile(base); return; }
     g_hold = (TH_IPC_HEADER*)base;
+    g_holdName = name;
 }
 
 static void HoldSignal() { if (g_holdVerdictEvt) SetEvent(g_holdVerdictEvt); }
+
+static LONG g_holdSeqFloor = 0;   // the ring's last sequence at HoldStart: records above it are this instance's
 
 // No --hold means an older agent (a mixed install?): nothing is held for this bridge's verdicts.
 static void HoldStart()
 {
     if (!g_hold) { BLog(L"HOLD no --hold section from the agent, banners are not held this run"); return; }
     g_hold->BridgeStartTick = GetTickCount64();
+    g_holdSeqFloor = TI_LOAD32(&g_hold->NextSeq);   // a record at or below it is an earlier instance's (HoldBridgeRecords)
     TI_STORE32(&g_hold->BridgeAlive, 1);
     HoldSignal();
     BLog(L"HOLD records live (%d slots) - the agent holds each toast's banner until its record's verdict", (int)TH_IPC_RECORDS);
@@ -539,21 +604,35 @@ static bool HoldSeamless()
     return !g_hold || TI_LOAD32(&g_hold->Seamless) != 0;
 }
 
-// Any thread - the shadow worker calls it with onlyIfPending (the ring's interlocked ops make it safe).
-// onlyIfPending: the classifier's answer may never override a route the listing settled (WindowOnly app,
-// allowlist, forward outcome); a `false` is the listing's own final word. Returns whether the record was
-// still in the ring; *seqOut (optional) is its sequence, for the agent-mark read-back (ADR-toasts 11).
-static bool HoldVerdictSeq(uint32_t id, LONG verdict, bool onlyIfPending, LONG* seqOut)
+// SEAMLESS MODE, SESSION GOING DOWN (docs/ADR-supervision.md item 2b, by mode): this process starts nothing of its own -
+// no click child, no relay, no deferred drain, no notice. The agent copies its end-session latch into the header because
+// this process runs as the user and cannot open the SYSTEM-only one. Without a section (older agent) it is unknown, and
+// launches go on as before.
+static bool HoldSeamlessGoingDown()
 {
+    return g_hold && TI_LOAD32(&g_hold->Seamless) != 0 && TI_LOAD32(&g_hold->GoingDown) != 0;
+}
+
+// Any thread. onlyIfPending: the bridge's CLAIM pending -> verdict (one compare-exchange, no clock; ADR-toasts 13, "Claim,
+// no timer") - the agent makes the same compare-exchange from its side, and the winner decides. false: the listing's later
+// word on a record it owns (forwarded on dom0's ack, window when the forward is given up). Returns the verdict the record
+// holds after the call - TH_VERDICT_NONE without a section or when the record left the ring. *seqOut (optional): its
+// sequence, for the agent-mark read-back (ADR-toasts 11).
+static LONG HoldVerdictSeq(uint32_t id, LONG verdict, bool onlyIfPending, LONG* seqOut, bool* wroteOut = nullptr)
+{
+    LONG seq = 0, held = TH_VERDICT_NONE;
     if (seqOut) *seqOut = 0;
-    if (!g_hold) return false;
-    if (ThIpcSetVerdictSeq(g_hold, id, verdict, onlyIfPending ? TRUE : FALSE, seqOut))
-    {
-        HoldSignal();
-        BLog(L"HOLD id=%u verdict=%s%s", id, HoldVerdictName(verdict), onlyIfPending ? L" (classifier, was pending)" : L"");
-        return true;
-    }
-    return false;
+    if (wroteOut) *wroteOut = false;
+    if (!g_hold) return TH_VERDICT_NONE;
+    const bool wrote = ThIpcSetVerdictSeq(g_hold, id, verdict, onlyIfPending ? TRUE : FALSE, &seq, &held) != FALSE;
+    if (seqOut) *seqOut = seq;
+    if (wroteOut) *wroteOut = wrote;   // this call made the move
+    if (held == TH_VERDICT_NONE) return TH_VERDICT_NONE;
+    if (wrote) HoldSignal();
+    BLog(L"HOLD id=%u verdict=%s%s", id, HoldVerdictName(held),
+         !onlyIfPending ? L"" : wrote ? L" (claim won by the bridge, was pending)"
+                                      : L" (claim lost: the record was already decided, the winner's verdict stands)");
+    return held;
 }
 
 static void HoldVerdict(uint32_t id, LONG verdict, bool onlyIfPending)
@@ -567,14 +646,113 @@ static LONG HoldAgentState(LONG seq)
     return g_hold ? ThIpcAgentState(g_hold, seq) : TH_AGENT_NONE;
 }
 
+// The records that read `bridge` now: toasts held for dom0 by this bridge's claim or the agent's (Opus audit F2).
+// settle (a cannot-forward end): turn each of them window by its own sequence (a slot republished meanwhile is left
+// alone), so the agent shows any banner still up at once rather than at this process's exit - and every PENDING one
+// too: between this end and the exit (the bounded joins below the loop, seconds) a banner that ends undecided would be
+// claimed for this bridge by the agent and shown nowhere. A record the agent claimed because its banner had ENDED has no
+// banner left to show, and this side cannot tell it from one still up: each `bridge` record settled is named at WARN by
+// id (the end's one ERROR is the cannot-forward line), so a toast shown nowhere can be traced. Returns the `bridge`
+// count read, or the count settled.
+// ONLY THIS INSTANCE'S LIVE RECORDS (Opus audit of 6b680299, N5): HoldStart does not wipe the ring, so a record at or
+// below g_holdSeqFloor is an earlier instance's (the agent reads those as window already), one flagged GONE left the
+// listing, and one past TH_RECORD_TTL_MS outlived any hold - none of them is a toast waiting for this bridge.
+static unsigned HoldBridgeRecords(bool settle)
+{
+    unsigned n = 0;
+    if (!g_hold) return 0;
+    const ULONGLONG now = GetTickCount64();
+    for (int i = 0; i < TH_IPC_RECORDS; i++)
+    {
+        TH_IPC_RECORD r;
+        if (!ThIpcRead(g_hold, i, &r)) continue;
+        if (r.Seq <= g_holdSeqFloor || (r.Flags & TH_REC_FLAG_GONE) ||
+            (r.ArrivalTick <= now && now - r.ArrivalTick >= TH_RECORD_TTL_MS)) continue;
+        if (r.Verdict != TH_VERDICT_BRIDGE && !(settle && r.Verdict == TH_VERDICT_PENDING)) continue;
+        if (!settle) { ++n; continue; }
+        // A lost compare-exchange is the agent's move in between (pending -> bridge at a banner's end): retried once from
+        // the verdict it returned, and said, so no record is left `bridge` unnamed (N6).
+        LONG from = r.Verdict;
+        BOOL won = FALSE;
+        LONG held = ThIpcClaimSeq(g_hold, r.Seq, from, TH_VERDICT_WINDOW, &won);
+        if (!won && held == TH_VERDICT_BRIDGE && from == TH_VERDICT_PENDING)
+        {
+            BLog(L"HOLD id=%u settle lost to the agent's pending->bridge claim - retried from bridge", r.NotifId);
+            from = held;
+            held = ThIpcClaimSeq(g_hold, r.Seq, from, TH_VERDICT_WINDOW, &won);
+        }
+        if (!won)
+        {
+            // window, forwarded or gone: decided, nothing held for dom0. Only a record still `bridge` is unshown here.
+            if (held == TH_VERDICT_BRIDGE)
+                BLogW(L"HOLD id=%u not settled at a cannot-forward end: the record still reads bridge after the retry - "
+                      L"the agent's exit-time rule reads it window, its banner shows if it is still up", r.NotifId);
+            continue;
+        }
+        ++n;
+        if (from == TH_VERDICT_BRIDGE)
+            BLogW(L"HOLD id=%u verdict=window (settled at a cannot-forward end, was bridge: its banner shows if it is still "
+                  L"up; one the agent claimed after its banner ended is shown nowhere)", r.NotifId);
+        else
+            BLog(L"HOLD id=%u verdict=window (settled at a cannot-forward end, was pending: its banner shows)", r.NotifId);
+    }
+    if (n && settle) HoldSignal();
+    return n;
+}
+
+// Listing thread: the verdict the newest record of `id` holds now; TH_VERDICT_NONE: no section, or not in the ring. Read only.
+// *seqOut / *arrivalOut (optional): that record's sequence (0 when none) and listing tick.
+static LONG HoldPeek(uint32_t id, LONG* seqOut = nullptr, ULONGLONG* arrivalOut = nullptr)
+{
+    LONG best = 0, v = TH_VERDICT_NONE;
+    ULONGLONG arrival = 0;
+    TH_IPC_RECORD r;
+    if (g_hold)
+        for (int i = 0; i < TH_IPC_RECORDS; i++)
+            if (ThIpcRead(g_hold, i, &r) && r.NotifId == id && r.Seq > best) { best = r.Seq; v = r.Verdict; arrival = r.ArrivalTick; }
+    if (seqOut) *seqOut = best;
+    if (arrivalOut) *arrivalOut = arrival;
+    return v;
+}
+
+// Listing thread, after a listing that completed: every ring record whose toast is no longer in the Notification Center
+// (dismissed by the user, cleared, removed by its app) is marked gone, once, so the agent's no-banner scan does not claim
+// it for a forward that cannot happen - toast-hold 2026-11-24 S3iii: id=15, cleared while queued at 22:45:39, was
+// claimed at 22:45:42 with an ERROR saying the bridge forwards it, and nothing could be.
+static void HoldMarkUnlisted(std::unordered_set<uint32_t> const& listed)
+{
+    TH_IPC_RECORD r;
+    if (!g_hold) return;
+    for (int i = 0; i < TH_IPC_RECORDS; i++)
+    {
+        if (!ThIpcRead(g_hold, i, &r) || (r.Flags & TH_REC_FLAG_GONE) || listed.count(r.NotifId)) continue;
+        if (!ThIpcMarkGone(g_hold, i, r.Seq)) continue;
+        BLog(L"HOLD id=%u seq=%ld gone from the listing (record %s)%s", r.NotifId, r.Seq, HoldVerdictName(r.Verdict),
+             r.Verdict == TH_VERDICT_BRIDGE ? L": claimed for dom0 but removed before it was forwarded - not forwarded" : L"");
+    }
+}
+
+// The agent's toast hold runs (it published HoldActive): it claims every toast no banner decides - at the banner's end, or
+// by its no-banner scan - so the bridge waits for that word instead of giving a toast up by counting passes (ADR-toasts 13).
+static bool HoldAgentWatches()
+{
+    return g_hold && TI_LOAD32(&g_hold->HoldActive) != 0;
+}
+
 // Listing thread only: once per notification id (a toast left unseen for a retry is listed again).
 static void HoldPublish(WinUserNotification const& un, uint32_t id, std::wstring const& aumid, std::wstring const& app,
                         LONG verdict, UINT32 flags)
 {
     static std::unordered_set<uint32_t> published;   // listing thread only
     if (!g_hold) return;
-    if (published.size() > 2048) published.clear();   // bound; a re-publish after a clear is harmless (newest seq wins)
+    static bool cleared = false;
+    if (published.size() > 2048) { published.clear(); cleared = true; }   // bound
     if (!published.insert(id).second) return;
+    // After a clear, an id whose record is still in the ring is not published again: a new sequence would be one the
+    // agent's banner entry never marks, and its no-banner scan would claim the toast for dom0 beside the banner
+    // (HOLDREPUBLISHDOUBLE). Before any clear this costs nothing and a restarted bridge publishes as it always did.
+    LONG liveSeq = 0;
+    if (cleared) { HoldPeek(id, &liveSeq); if (liveSeq) return; }
     std::wstring title, body;
     RawTexts(un, title, body);
     TOAST_IDENT ident;
@@ -657,6 +835,12 @@ static void BannerRestoreAll(std::vector<std::wstring>* restoredAumids = nullptr
 enum class NotifyKind { Error, Warning, Info };
 static const uint32_t kInfoExpireMs = 20000;
 static const uint32_t kWarningExpireMs = 60000;
+// The kind as the one-shot's own command line spells it - the parse is wmain's `--severity`. Every relaunch that carries a
+// notice to another instance appends it (the handoff's task, the deferral drain): an instance given none sends an error.
+static const wchar_t* KindName(NotifyKind kind)
+{ return kind == NotifyKind::Info ? L"info" : kind == NotifyKind::Warning ? L"warning" : L"error"; }
+static const wchar_t* SeverityArg(NotifyKind kind)
+{ return kind == NotifyKind::Info ? L" --severity info" : kind == NotifyKind::Warning ? L" --severity warning" : L""; }
 
 // Message { id: u64, Notification::V1 { ... } }, framed with a u32 LE length prefix. `actions` is the
 // freedesktop list as alternating key, label (toastactions.h ToastActFlatten); empty = no actions, the
@@ -886,7 +1070,7 @@ struct WpnCorr
 // stale-heartbeat deadline (the AgentGone lesson above). ANY ambiguity biases to window:
 // >1 text match, or >1 candidate row none of which text-matches.
 static WpnCorr WpnCorrelate(std::wstring const& aumid, long long creationFt,
-                            std::wstring const& title, HANDLE walEvt = nullptr)
+                            std::wstring const& title, uint32_t rowId, HANDLE walEvt = nullptr)
 {
     const int       kWpnAttempts = 3;
     const DWORD     kWpnRetrySleepMs = 150;
@@ -933,13 +1117,27 @@ static WpnCorr WpnCorrelate(std::wstring const& aumid, long long creationFt,
         q->bind_int64(st, 2, creationFt - kWpnWindowFt);
         q->bind_int64(st, 3, creationFt + kWpnWindowFt);
         std::vector<std::string> rows;
+        std::vector<long long> rowIds;
         int rc;
         while ((rc = q->step(st)) == WPN_SQLITE_ROW && rows.size() < 16)
+        {
+            rowIds.push_back(q->column_int64(st, 0));
             rows.push_back(WpnColStr(q, st, 5));
+        }
         q->finalize(st);
         q->close_v2(db);
         if (rc != WPN_SQLITE_DONE && rc != WPN_SQLITE_ROW) { r.corr = "db-fail"; continue; }  // busy/IO: retry
         if (rows.empty()) { r.corr = "notfound"; continue; }                                  // -wal lag: retry
+        // A KNOWN ROW ID IS THE ONLY IDENTITY here too (WPNTGTTEXTMISMATCHS3III, Mythos re-audit 2026-12-06): with an
+        // earlier same-app same-title toast's row the only one committed, the title test took it as this toast's. The
+        // listener's id IS this toast's row id; with it known only that row is taken, and its absence is -wal lag.
+        if (rowId != 0)
+        {
+            for (size_t i = 0; i < rows.size(); i++)
+                if (rowIds[i] == (long long)rowId) { r.payload = rows[i]; return done("ok"); }
+            r.corr = "notfound";
+            continue;
+        }
         std::vector<size_t> match;
         for (size_t i = 0; i < rows.size(); i++)
             if (!want.empty() && WpnFirstTextW(WpnPayloadToW(rows[i])) == want) match.push_back(i);
@@ -1016,18 +1214,6 @@ static std::wstring WpnSignalSlug(ToastClass const& k)
 // deque scan (the IPC thread holds that lock for a push_back only, microseconds). No
 // acquisition failure can feed failStreak/FATAL: every fault parks a tier in down/dead and
 // the ladder falls through.
-//
-// MEASURE-ONLY: nothing in this section is reachable from the forward/skip routing; its
-// only bridge-mode consumer is the shadow worker, which logs. Seen-to-fail hooks
-// (autonomy rule 5), compile-time, test builds only:
-//   P3AQ_DEFECT_HOTWAIT - acquisition back on the poll thread + a deliberate 1.5 s stall;
-//                         the harness's heartbeat-cadence detector must then FAIL.
-//   P3AQ_DEFECT_ROUTE   - acquisition state gates the A0 forward/skip routing; the
-//                         routing-invariance detector must then FAIL.
-
-#if defined(P3AQ_DEFECT_HOTWAIT) && defined(P3AQ_DEFECT_ROUTE)
-#error define at most one P3AQ_DEFECT_* switch
-#endif
 
 #define ETW_STATE_OFF      0   // never armed (non-bridge modes)
 #define ETW_STATE_STARTING 1
@@ -1426,6 +1612,24 @@ static bool EtwIpcReadRecord(HANDLE pipe)
              la.empty() ? L"-" : la.c_str(), (ULONGLONG)idn,
              ln.empty() ? L"-" : ln.c_str(), lt.empty() ? L"-" : lt.c_str(),
              lg.empty() ? L"-" : lg.c_str());
+    // THE EVENT'S OWN AGE WHEN A TOAST ID FIRST SIGNALS (findings/issues.md TOASTLATEWINDOW). With NotificationChanged
+    // unavailable the id-bearing signal is the listing's only push, and on 2026-12-03 id=16's first one was logged 10.6 s
+    // after its banner (every other run: within 2 s). ft is the EVENT_RECORD stamp taken at the source, so the age says
+    // which side held it: ~the 1 s flush = the platform emitted it late; ~the delay = our proxy or pipe held it.
+    // Logged when the id differs from the previous id-bearing record's, so once per toast unless ids interleave.
+    if (idn != 0)
+    {
+        static uint64_t lastId = 0;              // this reader thread only
+        if (idn != lastId)
+        {
+            lastId = idn;
+            FILETIME nf; GetSystemTimeAsFileTime(&nf);
+            const long long now = (long long)(((ULONGLONG)nf.dwHighDateTime << 32) | nf.dwLowDateTime);
+            char iso[40]; EtwIso(ft, iso);
+            BLog(L"ETW ID %llu first signal #%ld event=%hs age_ms=%lld", (ULONGLONG)idn, n, iso,
+                 ft > 0 ? (now - ft) / 10000 : -1LL);
+        }
+    }
     return true;
 }
 
@@ -1445,23 +1649,39 @@ static DWORD WINAPI EtwIpcThread(LPVOID)
     try
     {
         static const DWORD bo[] = { 2000, 5000, 15000, 60000 };   // bounded reconnect backoff
+        // How long after this thread starts an absent pipe is still the startup order, not an outage.
+        // Derived from the agent's own launch schedule (agent/gui-agent/etwproxy.c): it launches the
+        // proxy on a poke it throttles to one per ETWPROXY_POKE_MS (5 s), the launch was measured at up
+        // to 16.5 s under a Winlogon secure desktop (GUIDESKTOPLOST), and the proxy is LIVE about 1 s
+        // after it starts - 22.5 s. 30 s is that bound with margin, not a number fitted to one run.
+        static const ULONGLONG kEtwColdStartMs = 30000;
+        const ULONGLONG t0 = GetTickCount64();
         int idx = 0;
-        bool loggedDown = false;
+        bool loggedDown = false, loggedCold = false;
         // THE STARTUP ORDER IS NOT AN OUTAGE. This thread opens the proxy's pipe; the GUI AGENT is
-        // what launches the proxy, so on a cold start we reliably arrive first and ERROR_FILE_NOT_FOUND
-        // is the expected answer for a second or two. MEASURED 2026-11-07 in the acceptance campaign's
+        // what launches the proxy, so on a cold start we often arrive first and ERROR_FILE_NOT_FOUND
+        // is the expected answer. MEASURED 2026-11-07 in the acceptance campaign's
         // log sweep (remainder-a3dfdd79a00a, win11-clean + win11-upgrade + log-sweep all breached
         // fallbacks_fired max=0, P1): every single one of the counted lines is this race -
         //   04:02:22 pipe absent (2) -> 04:02:23 ETWPROXY LIVE -> 04:02:24 ETW IPC connected
         //   04:04:10 pipe absent (2) -> 04:04:12 ETWPROXY LIVE -> 04:04:13 ETW IPC connected
         // and the boots where the proxy happened to come up first (04:01:40, 04:03:16, 04:49:37)
-        // logged nothing at all. The tier was down for about a second, at startup, before any toast
-        // could arrive. The sweep is right to count "DB fallback"/"tier down" as a fired fallback
-        // (project rule: a fallback firing is an anomaly, and it is P1 when it is loud to the client);
-        // what was wrong is calling the cold start one. So the FIRST absence, before the proxy has
-        // ever connected in this process, is reported as what it is - at INFO, in words that are not
-        // a fallback - and it becomes the loud WARNING if it OUTLIVES the first 2 s back-off, or if
-        // the proxy had been live and went away. A real outage is still loud, two seconds later.
+        // logged nothing at all. The sweep is right to count "DB fallback"/"tier down" as a fired
+        // fallback (project rule: a fallback firing is an anomaly); what was wrong is calling the cold
+        // start one. That first fix allowed the cold start ONE 2 s back-off, on the assumption that
+        // the proxy follows within a second or two - which the agent's schedule above does not
+        // promise. MEASURED 2026-11-11 (build 4.3.41.1270, supervision gate, boot 5), one guest:
+        //   21:40:25.270 agent:  proxy armed, launches once a console session exists
+        //   21:40:28     bridge: pipe not up yet (2)
+        //   21:40:30.972 agent:  launched etwproxy.exe
+        //   21:40:31     bridge: pipe absent (2) - tier down, DB fallback   (the second ask, 2 s on)
+        //   21:40:31     proxy:  ETWPROXY LIVE
+        //   21:40:35     bridge: ETW IPC connected   (after the 5 s back-off)
+        // So while the proxy has never connected in this process and kEtwColdStartMs has not passed,
+        // ERROR_FILE_NOT_FOUND - the server does not exist yet - is the startup order: said once at
+        // INFO, in words that are not a fallback, and asked again every 2 s without climbing the
+        // back-off. Any other error, an absence that outlives the window, and the proxy going away
+        // after it was live are the loud WARNING at once.
         bool everLive = false;
         for (;;)
         {
@@ -1470,22 +1690,27 @@ static DWORD WINAPI EtwIpcThread(LPVOID)
                                       OPEN_EXISTING, 0, nullptr);
             if (pipe == INVALID_HANDLE_VALUE)
             {
+                const DWORD err = GetLastError();   // first, before any other call can overwrite it
                 InterlockedExchange(&g_etw.state, ETW_STATE_DOWN);   // the state is the truth either way
-                if (!loggedDown)   // once per outage, not once per attempt
+                if (!everLive && err == ERROR_FILE_NOT_FOUND && GetTickCount64() - t0 < kEtwColdStartMs)
                 {
-                    const DWORD err = GetLastError();
-                    if (!everLive && idx == 0)
-                        // The cold start: not an anomaly, and deliberately worded so the sweep's
-                        // fallback matcher does not read it as one. If the proxy really is not coming,
-                        // the next attempt (2 s) takes the WARNING branch below.
+                    // The cold start: not an anomaly, and deliberately worded so the sweep's
+                    // fallback matcher does not read it as one.
+                    if (!loggedCold)
+                    {
                         BLog(L"ETW IPC proxy pipe not up yet (%lu) - the gui-agent launches it; the listing is "
                              L"served from the notification DB until it connects, retry in %lu ms",
                              err, bo[0]);
-                    else
-                    {
-                        BLogW(L"ETW IPC proxy pipe absent (%lu) - tier down, DB fallback (reconnect pending)", err);
-                        loggedDown = true;
+                        loggedCold = true;
                     }
+                    if (WaitForSingleObject(g_etw.stopEvt, bo[0]) == WAIT_OBJECT_0)
+                        return 0;
+                    continue;
+                }
+                if (!loggedDown)   // once per outage, not once per attempt
+                {
+                    BLogW(L"ETW IPC proxy pipe absent (%lu) - tier down, DB fallback (reconnect pending)", err);
+                    loggedDown = true;
                 }
                 if (WaitForSingleObject(g_etw.stopEvt, bo[idx < 3 ? idx : 3]) == WAIT_OBJECT_0)
                     return 0;
@@ -1782,16 +2007,42 @@ static WpnTarget WpnTargetedRead(uint32_t rowId, std::vector<EtwToastRec> const&
             if (tagIdx) q->bind_text(st, tagIdx, tag8.c_str(), -1, WPN_SQLITE_TRANSIENT);
             if (grpIdx) q->bind_text(st, grpIdx, grp8.c_str(), -1, WPN_SQLITE_TRANSIENT);
             std::vector<std::string> rows;
+            std::vector<long long> rowIds;
             int rc;
             while ((rc = q->step(st)) == WPN_SQLITE_ROW && rows.size() < 16)
+            {
+                rowIds.push_back(q->column_int64(st, 0));
                 rows.push_back(WpnColStr(q, st, 5));
+            }
             q->finalize(st);
             if (rc != WPN_SQLITE_DONE && rc != WPN_SQLITE_ROW) { sawDbFail = true; continue; }
+            // A KNOWN ROW ID IS THE ONLY IDENTITY (WPNTGTTEXTMISMATCHS3III, audit 2026-12-06: title equality was taken as
+            // identity here, and two toasts of one app may share a title). The listener's id IS this toast's row id, so with it
+            // known only the row carrying it is this toast's; the first-text test decides only when no id is known.
+            if (rowId != 0 && !rows.empty())
+            {
+                for (size_t i = 0; i < rows.size(); i++)
+                    if (rowIds[i] == (long long)rowId)
+                    {
+                        q->close_v2(db);
+                        r.payload = std::move(rows[i]);
+                        return done("sig-unique");
+                    }
+                BLog(L"WPNTGT id=%u fallback: none of %u row(s) carries this toast's id - not used", rowId, (UINT)rows.size());
+                continue;                                 // its own row may not be committed yet: the next attempt retries
+            }
             if (rows.size() == 1)
             {
-                q->close_v2(db);
-                r.payload = std::move(rows[0]);
-                return done("sig-unique");
+                // The window is keyed on a signal that can be an earlier toast's of the same app, whose row is then the only
+                // one committed: with no id known, a lone row is this toast's only when it carries the listener's title.
+                if (!want.empty() && WpnFirstTextW(WpnPayloadToW(rows[0])) == want)
+                {
+                    q->close_v2(db);
+                    r.payload = std::move(rows[0]);
+                    return done("sig-unique");
+                }
+                BLog(L"WPNTGT id=%u fallback row %lld is another toast's - not used", rowId, rowIds[0]);
+                continue;                                 // its own row may not be committed yet: the next attempt retries
             }
             if (rows.size() > 1)
             {
@@ -1960,10 +2211,9 @@ static int DumpEtwMain(int seconds)
 // while routing stayed byte-for-byte A0 (allowlist or window path). This is the store that lets a
 // verdict decide the route.
 //
-// Why a store and not a wait: the poll thread must never block on acquisition (the heartbeat
-// contract; P3AQ_DEFECT_HOTWAIT exists to prove a stall there breaks the harness's cadence bound).
-// So the worker records id -> route, and the poll thread decides on a later pass - which costs
-// nothing, because an unforwarded toast is already left unseen and re-examined every 2 s.
+// Why a store and not a wait: the poll thread never blocks on acquisition. The worker records
+// id -> route, and the poll thread decides on a later pass: an unforwarded toast is left unseen,
+// so a later listing examines it again.
 // Jev graded the alternatives 2026-09-23: verdict-map-retry 0.73, stay-in-shadow 0.24,
 // bounded-wait 0.01, per-app-learning 0.00.
 // The actionable-buttons route's impure helpers, defined with the click handling further down (the
@@ -2001,6 +2251,10 @@ static void VerdictInit()
 static void VerdictStorePut(uint32_t id, int route, ToastActPlan const& plan, std::wstring const& clsid, int row)
 {
     if (!g_verdict.init) return;
+    // THE STORE, THEN THE CLAIM, THEN THE WAKE (ADR-toasts 13, "Claim, no timer"). The listing routes on what the RECORD
+    // holds, never on this entry alone, so the entry may be visible first: a listing pass that finds it makes the same
+    // compare-exchange this thread is about to make, and whichever lands, the record says who won. Stored first so a
+    // record that reads bridge with NO entry can only be the agent's claim (the listing then forwards without a plan).
     {
         CsGuard g(&g_verdict.lock);
         if (g_verdict.route.size() > 4096) { g_verdict.route.clear(); g_verdict.passes.clear(); }
@@ -2008,17 +2262,26 @@ static void VerdictStorePut(uint32_t id, int route, ToastActPlan const& plan, st
         e.route = route; e.row = row; e.plan = plan; e.clsid = clsid;
         e.putTick = GetTickCount64();
     }
-    InterlockedExchange(&g_listWanted, 1);
-    if (g_mainWake) SetEvent(g_mainWake);   // a toast may be waiting for this verdict: re-list now, not on a tick
-    // The agent is holding this toast's banner on the record published at listing: give it the verdict NOW,
-    // from this thread, rather than after the re-listing above (the ETW tier answers within the second; the
-    // listing adds its own latency). Only while the record is still pending - a settled route stands - and
-    // never `bridge` while dom0 is unreachable: nobody would forward it, so the banner must show.
-    HoldVerdict(id, (route == ToastRouteBridge && !g_connDead) ? TH_VERDICT_BRIDGE : TH_VERDICT_WINDOW, true);
+    // The agent is holding this toast's banner on the record published at listing: it learns the verdict NOW, from this
+    // thread, not after a re-listing. `bridge` only when the listing would forward it (ToastActListingDecide: route
+    // bridge AND plan ok) and dom0 is reachable - nobody would forward it otherwise, so the banner must show.
+    const bool forDom0 = route == ToastRouteBridge && plan.ok;
+    const bool dead = g_connDead != 0;   // read once: the verdict and the need below follow the same reading
+    bool wrote = false;
+    HoldVerdictSeq(id, (forDom0 && !dead) ? TH_VERDICT_BRIDGE : TH_VERDICT_WINDOW, true, nullptr, &wrote);
+    // A toast the bridge would forward but for the connection is a NEED for one (Opus audit F3): without it a bridge that
+    // lost its connection stays up, disconnected and silent while every classifier-routed toast takes the window path.
+    // Only where forwarding exists (seamless mode: the hold) and only when THIS claim turned the record window for want
+    // of the connection (Opus audit of 6b680299, N4): a record already decided needs nothing from here.
+    if (forDom0 && dead && wrote && HoldSeamless()) InterlockedExchange(&g_needConnX, 1);
+    InterlockedExchange(&g_verdictWake, 1);
+    if (g_mainWake) SetEvent(g_mainWake);   // a toast may be waiting for this verdict: sent now, not on a tick
 }
-// Returns true and fills *out when a verdict exists. Otherwise counts this pass: a toast whose
-// verdict never arrives must NOT be deferred for ever - after kVerdictMaxPasses it takes the
-// window path, which is the fail-open direction (the user sees it as a guest window, as today).
+// Returns true and fills *out when a verdict exists. Otherwise counts this pass. The count decides only where NOBODY
+// ELSE CAN: with the agent's hold running (HoldAgentWatches) a non-allowlisted toast is never given up by it - the agent
+// claims it at its banner's end or by its no-banner scan (ADR-toasts 13). What the count still bounds: an allowlisted
+// toast, whose record is already `bridge` (banner suppressed), waits this many passes for the classifier's buttons and
+// is then forwarded without them; and with no agent hold (older agent, ToastHoldDisable) a toast takes the window path.
 static const int kVerdictMaxPasses = 3;           // ~6 s at the 2 s poll cadence
 // *passes is set to kVerdictMaxPasses when NO VERDICT CAN EVER ARRIVE (the store was never
 // initialised because the shadow worker is not running), so the caller decides immediately instead
@@ -2034,6 +2297,14 @@ static bool VerdictLookup(uint32_t id, VerdictEntry* out, int* passes)
     if (g_verdict.passes.size() > 4096) g_verdict.passes.clear();   // bounded independently of route
     *passes = ++g_verdict.passes[id];
     return false;
+}
+
+// Whether the classifier has answered for `id` - read-only: VerdictLookup counts a pass on a miss.
+static bool VerdictKnown(uint32_t id)
+{
+    if (!g_verdict.init) return false;
+    CsGuard g(&g_verdict.lock);
+    return g_verdict.route.count(id) != 0;
 }
 
 // A decided toast keeps nothing: its id is marked seen by the caller and will never be looked up
@@ -2090,6 +2361,8 @@ struct ShadowJob
     long long creationFt = 0;
     bool packaged = false;   // a packaged (PFN!App) sender: its foreground activation is UWP's, never a COM call we can make
     std::wstring payloadW;   // filled on the worker once a payload is in hand (the action plan reads it as text)
+    ULONGLONG queuedTick = 0;   // enqueued by the listing; CLSWAIT says how long it sat before the worker took it
+    ULONGLONG prepMs = 0;       // ShadowClassify's own WinRT reads on the listing thread, before the enqueue
 };
 
 static struct
@@ -2114,30 +2387,37 @@ static volatile LONG g_walArmed = 0;
 static DWORD WINAPI WalWatchThread(LPVOID)
 {
     NameThisThread(L"notifhost: wal-watch");
+    // A THROW HERE ENDS THIS THREAD, NOT THE BRIDGE (census P10): it had no handler, and a C++ throw on any thread of
+    // this process is std::terminate. The watch is then off, which is the fail-open state above. The loop's buffer is
+    // this frame's own (it was a vector) and the handler's log line is guarded, so the handler cannot throw again.
+    HANDLE h = INVALID_HANDLE_VALUE;
+    try
+    {
     wchar_t la[MAX_PATH] = { 0 };
     if (!GetEnvironmentVariableW(L"LOCALAPPDATA", la, RTL_NUMBER_OF(la))) return 0;
     std::wstring dir = std::wstring(la) + L"\\Microsoft\\Windows\\Notifications";
-    HANDLE h = CreateFileW(dir.c_str(), FILE_LIST_DIRECTORY,
-                           FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
-                           OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+    h = CreateFileW(dir.c_str(), FILE_LIST_DIRECTORY,
+                    FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                    OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr);
     if (h == INVALID_HANDLE_VALUE)
     { BLog(L"WALWATCH unavailable (%lu) - timed-retry fallback", GetLastError()); return 0; }
     BLog(L"WALWATCH armed dir=%s", dir.c_str());
     InterlockedExchange(&g_walArmed, 1);
-    std::vector<BYTE> buf(8192);
+    DWORD buf[8192 / sizeof(DWORD)];   // DWORD-aligned, as ReadDirectoryChangesW requires
+    BYTE* const b0 = (BYTE*)buf;
     for (;;)
     {
         if (WaitForSingleObject(g_shadow.stopEvt, 0) == WAIT_OBJECT_0) break;
         DWORD ret = 0;
-        if (!ReadDirectoryChangesW(h, buf.data(), (DWORD)buf.size(), FALSE,
+        if (!ReadDirectoryChangesW(h, buf, (DWORD)sizeof(buf), FALSE,
                 FILE_NOTIFY_CHANGE_LAST_WRITE | FILE_NOTIFY_CHANGE_SIZE |
                 FILE_NOTIFY_CHANGE_FILE_NAME, &ret, nullptr, nullptr))
             break;                           // cancelled at shutdown / dir gone
         // Any change to wpndatabase.db / -wal / -shm counts; a buffer overflow (ret==0,
         // "changes lost") counts too - over-signaling only wakes a retry early.
         bool hit = (ret == 0);
-        for (BYTE* p = buf.data();
-             !hit && ret && p + sizeof(FILE_NOTIFY_INFORMATION) <= buf.data() + ret; )
+        for (BYTE* p = b0;
+             !hit && ret && p + sizeof(FILE_NOTIFY_INFORMATION) <= b0 + ret; )
         {
             FILE_NOTIFY_INFORMATION* fi = (FILE_NOTIFY_INFORMATION*)p;
             if (fi->FileNameLength >= 14 * sizeof(wchar_t) &&
@@ -2149,12 +2429,13 @@ static DWORD WINAPI WalWatchThread(LPVOID)
         if (hit)
             SetEvent(g_shadow.walEvt);   // NOT the listing's trigger: a listing writes this database too (see g_etwHit)
     }
-    CloseHandle(h);
+    }
+    catch (...) { try { BLogE(L"WALWATCH thread threw - the watch is off, retries take the timed fallback"); } catch (...) {} }
+    if (h != INVALID_HANDLE_VALUE) CloseHandle(h);
     return 0;
 }
 
-// The acquisition ladder for ONE toast + the CLASSIFY line. Runs on the shadow worker
-// (or, under P3AQ_DEFECT_HOTWAIT only, back on the poll thread as the seen-to-fail proof).
+// The acquisition ladder for ONE toast + the CLASSIFY line. Runs on the shadow worker.
 // Defined with the activator cache further down; ShadowClassifyWork reads the cache and starts lookups (C3861 in CI 37553977560).
 static ToastActActivator ActivatorResolveNow(std::wstring const& aumid, std::wstring& clsid, const wchar_t*& src);
 static std::shared_ptr<ToastActLookupHandoff> ShortcutScanHandoff();
@@ -2169,7 +2450,7 @@ static void ShadowClassifyWork(ShadowJob& j)
         // earned only by a clean acquisition + classifier match: corr in {id-ok,
         // sig-unique} on tier 1, corr=ok on tier 2 (design 10.20.2).
         ULONGLONG t0 = GetTickCount64();
-        const char* src = "none";                     // etw-sig|db|none
+        const char* src = "none";                     // etw-sig|listener-id|db|none
         const char* corr = "none";
         const wchar_t* verdict = L"window";           // fail-open default (tier 3)
         std::wstring signals = L"none";
@@ -2213,7 +2494,7 @@ static void ShadowClassifyWork(ShadowJob& j)
                                 // A row-4 toast past its budget: the guest's buttons stay with the user on the window path, and the
                                 // map, once built, serves the next toast.
                                 actSrc = L"budget-exceeded";
-                                BLog(L"ACTIVATOR id=%u aumid=%s: shortcut scan not done within the %llu ms budget, this toast takes the window path",
+                                BLogE(L"ACTIVATOR id=%u aumid=%s: shortcut scan not done within the %llu ms budget, this toast takes the window path",
                                      j.id, j.aumid.c_str(), (ULONGLONG)kToastActRouteLookupBudgetMs);
                             }
                         }
@@ -2231,25 +2512,47 @@ static void ShadowClassifyWork(ShadowJob& j)
                 verdict = L"window";
         };
         const char* etw = EtwTierLookup(j.id, j.aumid, j.creationFt, &sigs);
-        // FlushTimer catch-up (2026-09-06): the agent's session delivers to the proxy on a
-        // 1 s FlushTimer (EtwCtlSessionStart), so a listener/WAL-triggered classify can
-        // outrun the toast's own signal batch (rig p3a T3: com-activator informational
-        // classified src=db in the very second its frames landed). Bounded and
-        // event-paced - sigEvt fires per frame entering the ring - on the WORKER thread
-        // only, so the heartbeat contract holds; worst added cost 2 x 800 ms before the
-        // DB rung serves, comparable to that rung's own WAL retry budget.
-        for (int w = 0; w < 2 && strcmp(etw, "sig-none") == 0 &&
-                        g_etw.state == ETW_STATE_LIVE; w++)
+        // NO WAIT FOR THE SIGNAL. The agent's session delivers to the proxy on a 1 s FlushTimer (etwproxy.c; 1 s is the
+        // platform minimum for a real-time session), so a listener-triggered classify can outrun the toast's own frames:
+        // in today's win11r runs 19 classifications found no signal and the toast's own signal arrived 1-2 s later
+        // (scratchpad/toaststack-1124). The old catch-up (two 800 ms waits on ANY frame) ended within milliseconds on other
+        // apps' trailing frames and handed those toasts to the database correlation. A wait is not the fix (owner
+        // 2026-11-24: "classification errors and timeouts should not happen"; memory no-timeouts-sanctioned-paths-hard-fail:
+        // remove the cause, never bound the wait): the signal only ever supplied the row id, and the listener's own toast
+        // id IS that row id (WinRT; idnum == row_id rig-proven 2026-09-06, and in all 19 cases). So with the tier live and
+        // no signal yet, the same id-keyed targeted read runs on the listener's id (src=listener-id), ownership checked
+        // against the listener aumid as for a signal; its fallback window anchors on the listener's creation time. Both
+        // id and aumid come from WinRT here, so no pipe frame can steer the read.
+        // ANOTHER TOAST'S SIGNAL NEVER ANSWERS FOR THIS ONE (WPNTGTTEXTMISMATCHS3III, measured 2026-12-06 on 4.3.49.1705:
+        // an informational toast and a reminder from one app with one title, listed in the same second - the informational
+        // id=6's candidates held the reminder's signal, id 7, newest first; its row had the same app and the same first text,
+        // so id 6 read corr=id-ok and row 3 from id 7's payload). A signal's id IS a row id and this toast's own row id is
+        // j.id, so a signal naming another id is another toast's: it is dropped. Whenever no survivor carries j.id, the
+        // listener's id is put FIRST (Mythos re-audit 2026-12-06: keyed only when none survived, another toast's id-less
+        // frames left the own row to a fallback narrowed by THAT toast's tag, which excludes it - window, not this row).
+        if (strcmp(etw, "sig-hit") == 0 && j.id != 0)
         {
-            if (g_etw.sigEvt) WaitForSingleObject(g_etw.sigEvt, 800);
-            else Sleep(400);                          // no event: blind but still bounded
-            sigs.clear();
-            etw = EtwTierLookup(j.id, j.aumid, j.creationFt, &sigs);
+            sigs.erase(std::remove_if(sigs.begin(), sigs.end(),
+                                      [&](EtwToastRec const& s) { return s.notifIdNum != 0 && s.notifIdNum != (uint64_t)j.id; }),
+                       sigs.end());
+            if (sigs.empty()) etw = "sig-none";
         }
-        if (strcmp(etw, "sig-hit") == 0)
+        bool listenerKeyed = false;
+        if ((strcmp(etw, "sig-none") == 0 || strcmp(etw, "sig-hit") == 0) && g_etw.state == ETW_STATE_LIVE && j.id != 0 &&
+            std::none_of(sigs.begin(), sigs.end(), [&](EtwToastRec const& s) { return s.notifIdNum == (uint64_t)j.id; }))
         {
-            // A signal EXISTS for this toast: the targeted read answers it - and owns the
-            // outcome. On any non-clean corr (norow, mismatch, ambiguous, db-fail) the
+            if (strcmp(etw, "sig-none") == 0) sigs.clear();
+            EtwToastRec own{};
+            own.aumid = j.aumid;
+            own.notifIdNum = j.id;
+            own.eventFt = j.creationFt;
+            sigs.insert(sigs.begin(), own);
+            listenerKeyed = true;
+        }
+        if (strcmp(etw, "sig-hit") == 0 || listenerKeyed)
+        {
+            // A signal EXISTS for this toast (or the listener's own id stands in for it): the
+            // targeted read answers it - and owns the outcome. On any non-clean corr (norow, mismatch, ambiguous, db-fail) the
             // verdict stays the fail-open window WITHOUT falling to WpnCorrelate: the DB
             // rung is the ETW-DOWN fallback, not a second guess at a row the precise
             // signal-keyed read already failed to pin (rig drill 10.20.5#5 asserts
@@ -2258,7 +2561,7 @@ static void ShadowClassifyWork(ShadowJob& j)
             corr = t.corr;
             if (!t.payload.empty())                   // only on id-ok / sig-unique
             {
-                src = "etw-sig";
+                src = (listenerKeyed && strcmp(etw, "sig-none") == 0) ? "listener-id" : "etw-sig";   // a signal existed: etw-sig
                 j.payloadW = WpnPayloadToW(t.payload);
                 ToastClass k = ClassifyToastXmlBytes(t.payload.data(), t.payload.size());
                 decide(k, strcmp(t.corr, "id-ok") == 0 || strcmp(t.corr, "sig-unique") == 0);
@@ -2266,7 +2569,7 @@ static void ShadowClassifyWork(ShadowJob& j)
         }
         else                                          // no signal (sig-none/down/off): DB rung
         {
-            WpnCorr c = WpnCorrelate(j.aumid, j.creationFt, j.title, g_shadow.walEvt);
+            WpnCorr c = WpnCorrelate(j.aumid, j.creationFt, j.title, j.id, g_shadow.walEvt);
             corr = c.corr;
             if (!c.payload.empty())
             {
@@ -2278,16 +2581,27 @@ static void ShadowClassifyWork(ShadowJob& j)
         }
         // actions=: what the forward will carry ("default:com,b0:protocol"), "none", or "refused:<why>" (then a
         // row-4 toast is window). activator=: where the sender's toast activator came from, when it was asked.
-        BLog(L"CLASSIFY id=%u src=%hs etw=%hs verdict=%s row_latency=%lums signals=%s corr=%hs actions=%s activator=%s%s%s",
+        // ERROR when the classification failed: no clean acquisition, so the toast takes the fail-open window verdict.
+        // That does not happen in normal operation (owner 2026-11-24) - it is a sign of something going wrong.
+        const bool idRead = strcmp(src, "etw-sig") == 0 || strcmp(src, "listener-id") == 0;
+        const bool clean = (idRead && (strcmp(corr, "id-ok") == 0 || strcmp(corr, "sig-unique") == 0)) ||
+                           (strcmp(src, "db") == 0 && strcmp(corr, "ok") == 0);
+        (clean ? BLog : BLogE)(
+             L"CLASSIFY id=%u src=%hs etw=%hs verdict=%s row_latency=%lums signals=%s corr=%hs actions=%s activator=%s%s%s%s",
              j.id, src, etw, verdict, (DWORD)(GetTickCount64() - t0), signals.c_str(), corr, ToastActSlug(plan).c_str(),
-             actSrc, plan.defaultNote ? L" default-not-carried=" : L"", plan.defaultNote ? plan.defaultNote : L"");
+             actSrc, plan.defaultNote ? L" default-not-carried=" : L"", plan.defaultNote ? plan.defaultNote : L"",
+             clean ? L"" : L" - classification FAILED: no clean payload, fail-open window verdict");
         // Record exactly what was logged, so the route a later poll pass takes is the verdict an
         // operator can read in the log - not a second, separately-derived opinion.
         VerdictStorePut(j.id, (wcscmp(verdict, L"bridge") == 0) ? ToastRouteBridge : ToastRouteWindow, plan, actClsid, lastRow);
+        // row_latency starts when the worker takes the job; the listing enqueued it earlier. A NEW line, never a field on
+        // CLASSIFY (its shape is baselined by the log sweep). AFTER the store: logged before it, it delayed the verdict it
+        // times (win11r-fix S2 12-03: CLASSIFY :26, CLSWAIT :27, the agent's no-verdict claim won at :27.833).
+        if (j.queuedTick) BLog(L"CLSWAIT id=%u prep_ms=%llu queued_ms=%llu", j.id, j.prepMs, t0 > j.queuedTick ? t0 - j.queuedTick : 0ULL);
     }
     catch (...)
     {
-        BLog(L"CLASSIFY id=%u src=none etw=probe-threw verdict=window row_latency=0ms signals=none corr=probe-threw actions=none activator=not-asked", j.id);
+        BLogE(L"CLASSIFY id=%u src=none etw=probe-threw verdict=window row_latency=0ms signals=none corr=probe-threw actions=none activator=not-asked", j.id);
     }
 }
 
@@ -2303,14 +2617,21 @@ static DWORD WINAPI ShadowWorkerThread(LPVOID)
         if (WaitForMultipleObjects(2, hs, FALSE, INFINITE) == WAIT_OBJECT_0) return 0;
         for (;;)
         {
-            ShadowJob j;
+            // A THROW COSTS ONE JOB, NOT THE BRIDGE (census P10): the job's move out of the queue sat outside
+            // ShadowClassifyWork's own try. The toast it carried gets no verdict from here, and its listing's bound
+            // publishes `window` for it, as for any verdict that does not come in time.
+            try
             {
-                CsGuard g(&g_shadow.lock);
-                if (g_shadow.q.empty()) break;
-                j = std::move(g_shadow.q.front());
-                g_shadow.q.pop_front();
+                ShadowJob j;
+                {
+                    CsGuard g(&g_shadow.lock);
+                    if (g_shadow.q.empty()) break;
+                    j = std::move(g_shadow.q.front());
+                    g_shadow.q.pop_front();
+                }
+                ShadowClassifyWork(j);
             }
-            ShadowClassifyWork(j);
+            catch (...) { try { BLogE(L"SHADOW worker: a job threw outside its classify guard - dropped, the worker goes on"); } catch (...) {} }
             if (WaitForSingleObject(g_shadow.stopEvt, 0) == WAIT_OBJECT_0) return 0;
         }
     }
@@ -2360,6 +2681,7 @@ static void ShadowClassify(WinUserNotification const& un, uint32_t id, std::wstr
         static std::unordered_set<uint32_t> logged;   // poll-thread only ("exactly one line")
         if (logged.size() > 1000) logged.clear();     // bound; a re-log after clear is harmless
         if (!logged.insert(id).second) return;        // retried (unforwarded) toast: already logged
+        const ULONGLONG enter = GetTickCount64();     // CLSWAIT prep_ms: id=7 (win11r 12-03) listed :58, SUPPAPI :00
         try
         {
             auto bind = un.Notification().Visual().GetBinding(KnownNotificationBindings::ToastGeneric());
@@ -2381,14 +2703,9 @@ static void ShadowClassify(WinUserNotification const& un, uint32_t id, std::wstr
         ShadowJob j;
         j.id = id; j.aumid = aumid; j.title = tb.substr(0, tb.find(L'\x1f')); j.creationFt = creationFt;
         j.packaged = AumidPackaged(un, aumid);   // a cheap WinRT read, like the aumid: the action plan needs it
-#if defined(P3AQ_DEFECT_HOTWAIT)
-        // DEFECT (seen-to-fail, autonomy rule 5): acquisition back on the poll thread plus
-        // a deliberate stall, so a 3-toast burst pushes a pass past the harness's
-        // heartbeat-cadence bound. The detector must FAIL on this build or it is decoration.
-        Sleep(1500);
-        ShadowClassifyWork(j);
-#else
-        if (!g_shadow.armed) return;                  // no worker: shadow tier silent (measure-only)
+        if (!g_shadow.armed) return;                  // no worker: no verdict is stored
+        j.queuedTick = GetTickCount64();
+        j.prepMs = j.queuedTick - enter;
         bool overflow = false;
         {
             CsGuard g(&g_shadow.lock);
@@ -2400,11 +2717,10 @@ static void ShadowClassify(WinUserNotification const& un, uint32_t id, std::wstr
         // user should have seen. Downgraded deliberately rather than left loud on the word "dropped".
         if (overflow) BLogW(L"SHADOWQ overflow - oldest job dropped (measure-only)");
         SetEvent(g_shadow.evt);
-#endif
     }
     catch (...)
     {
-        BLog(L"CLASSIFY id=%u src=none etw=enqueue-threw verdict=window row_latency=0ms signals=none corr=probe-threw", id);
+        BLogE(L"CLASSIFY id=%u src=none etw=enqueue-threw verdict=window row_latency=0ms signals=none corr=probe-threw", id);
     }
 }
 
@@ -2618,15 +2934,29 @@ static DWORD WINAPI ShortcutScanThread(LPVOID)
     if (bg) SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_END);
     if (co) CoUninitialize();
     const size_t senders = entries.size();
+    // THE SWAP AND ITS LINE ARE GUARDED TOO (census P10): both sat after the try, where a throw (the hand-off's publish,
+    // the log line) was std::terminate. A scan that cannot end is aborted, so its waiters are released and a later
+    // miss may scan again.
+    bool ended = false;
+    try
     {
-        ActivatorLockEnsure();
-        CsGuard g(&g_activatorLock);
-        g_shortcutMap.EndScan(std::move(entries), GetTickCount64());
+        {
+            ActivatorLockEnsure();
+            CsGuard g(&g_activatorLock);
+            g_shortcutMap.EndScan(std::move(entries), GetTickCount64());
+            ended = true;
+        }
+        BLog(L"ACTIVATOR scan done: %d shortcut(s) read, %u sender(s) carry an AUMID, %u an activator, ms=%llu (%s%s); refreshed at most "
+             L"once per %u min, on a miss", files, (UINT)senders, withActivator, GetTickCount64() - t0,
+             pol.prio == ToastActScanPrio::Lowest ? L"lowest priority" : L"NORMAL priority", bg ? L", background mode" : L"",
+             (UINT)(kToastActScanTtlMs / 60000));
     }
-    BLog(L"ACTIVATOR scan done: %d shortcut(s) read, %u sender(s) carry an AUMID, %u an activator, ms=%llu (%s%s); refreshed at most "
-         L"once per %u min, on a miss", files, (UINT)senders, withActivator, GetTickCount64() - t0,
-         pol.prio == ToastActScanPrio::Lowest ? L"lowest priority" : L"NORMAL priority", bg ? L", background mode" : L"",
-         (UINT)(kToastActScanTtlMs / 60000));
+    catch (...)
+    {
+        if (!ended) { try { CsGuard g(&g_activatorLock); g_shortcutMap.AbortScan(); } catch (...) {} }
+        try { BLogE(L"ACTIVATOR scan threw at its end (%s)", ended ? L"after the swap: the new map stands"
+                                                                   : L"before the swap: aborted, the old map stands"); } catch (...) {}
+    }
     return 0;
 }
 
@@ -2745,7 +3075,8 @@ static void ActFailQueue(ToastActEntry const& entry, std::string const& key, std
 {
     const uint32_t id = entry.guestId;
     LONG seq = 0;
-    const bool found = HoldVerdictSeq(id, TH_VERDICT_WINDOW, false, &seq);
+    ThIpcMarkNoClaim(g_hold, id);   // the banner is the choice's only way now: no agent claim takes the record back
+    const bool found = HoldVerdictSeq(id, TH_VERDICT_WINDOW, false, &seq) != TH_VERDICT_NONE;
     BLog(L"ACTION id=%u dom0=%u key=%hs %s: %s - record %s (seq %ld), banner reopened or dom0 notified", id, entry.dom0Id,
          key.c_str(), how, detail.c_str(), found ? L"turned window" : L"gone from the ring", seq);
     ActFail f;
@@ -2922,6 +3253,8 @@ static bool ActChildSpawn(uint64_t token, ActClickInfo& info, std::wstring& why)
     const ToastAct* act = nullptr;
     for (auto const& a : info.entry.plan.actions) if (a.key == info.key) act = &a;
     if (!act) { why = L"dom0 invoked an action this toast never carried"; return false; }
+    // A refused click is a failure, and the user is told on the live connection.
+    if (HoldSeamlessGoingDown()) { why = L"the session is going down"; return false; }
     info.file = ActFilePath(token);
     if (!ActFileWrite(info.file, info.entry, *act)) { why = L"the instruction file could not be written"; return false; }
     wchar_t self[MAX_PATH] = { 0 };
@@ -3004,10 +3337,20 @@ static HANDLE g_rdEvt = nullptr, g_wrEvt = nullptr;   // per-direction OVERLAPPE
 static HANDLE g_connStop = nullptr;                   // manual-reset: aborts in-flight pipe i/o
 static HANDLE g_reader = nullptr;
 // g_connDead: defined with the bridge globals near the top (VerdictStorePut reads it).
+// THE CONNECT RUNS OFF THE MAIN THREAD (Opus audit F2): ConnUp waits up to 10 + 15 + 30 + 10 s, and while the main thread
+// sat in it nothing was listed - a toast that arrived then had no record, so the agent held its banner on nothing. The
+// main loop starts ConnectThread, keeps listing, and reads g_connOk when the thread has ended (it sets g_mainWake).
+// While it runs the main loop leaves the pipe, the reader and ConnDown alone; it cancels it with g_connStop.
+static HANDLE g_connThread = nullptr;   // main thread only: the attempt in flight, or nullptr
+static volatile LONG g_connOk = 0;      // the attempt's answer, read once the thread has ended
 
 static HANDLE g_ackEvt = nullptr;                     // auto-reset; sends are sequential
 static volatile ULONGLONG g_awaitSeq = 0;
 static volatile LONG g_awaitOk = 0;                   // 1 acked, 0 failed
+static volatile LONG g_lastServerError = 0;           // the server-error tag (1, 2) answering the frame in flight; 0 none
+// --stdio: qrexec-agent started this process as qubes.Notifications' local end, its stdio on the data vchan (the agent's
+// pipe-failure notice, which cannot use qrexec-client-vm: that is the pipe that failed).
+static bool g_stdio = false;
 
 struct CorrEntry { uint64_t seq; uint32_t guestId; uint32_t dom0Id; ULONGLONG born; };
 static CRITICAL_SECTION g_corrLock;
@@ -3016,7 +3359,82 @@ static std::vector<uint32_t> g_pendingDismiss;        // guest ids queued by the
 
 static void MarkConnDead() { InterlockedExchange(&g_connDead, 1); InterlockedExchange(&g_listWanted, 1); if (g_mainWake) SetEvent(g_mainWake); }
 
-static BOOL PipeXfer(BOOL rd, void* buf, DWORD n, DWORD timeoutMs)
+// THE BRIDGE'S DEPARTURES, HONOURED INSIDE ITS MAIN THREAD'S BLOCKING WAITS (bridge-death census P11). The loop reads the
+// agent's death and the stop file at its top only, and the connect, handshake and send waits below hold that thread for
+// 10-30 s each - past the agent's 3 s wait for a stopping bridge, after which its task delete ends this one. These
+// waits now also wake on the agent's liveness mutex and on the state directory's change notification (BridgeMain
+// sets g_stopWatch to the one its loop waits on). Both are null outside the resident bridge, and the wait is then
+// the one it replaced.
+static HANDLE g_stopWatch = nullptr;   // BridgeMain's FindFirstChangeNotification on the state directory (main thread only)
+
+// Waits for one of `work` (at most 2) for timeoutMs. Returns its index, WAIT_TIMEOUT, or n when the bridge is to
+// depart: the agent's mutex was released or abandoned (this thread then owns it, and the loop top reads it as gone), or
+// the stop file exists. Any other change in the state directory re-arms the watch and waits out the same deadline.
+static DWORD WaitOrDepart(DWORD n, const HANDLE* work, DWORD timeoutMs)
+{
+    HANDLE hs[4]; DWORD m = 0;
+    for (DWORD i = 0; i < n && i < 2; ++i) hs[m++] = work[i];
+    const DWORD iAlive = g_agentAlive ? m : MAXDWORD; if (g_agentAlive) hs[m++] = g_agentAlive;
+    const DWORD iStop = g_stopWatch ? m : MAXDWORD;   if (g_stopWatch) hs[m++] = g_stopWatch;
+    const ULONGLONG until = (timeoutMs == INFINITE) ? 0 : GetTickCount64() + timeoutMs;
+    for (;;)
+    {
+        DWORD left = INFINITE;
+        if (timeoutMs != INFINITE) { const ULONGLONG t = GetTickCount64(); left = (t >= until) ? 0 : (DWORD)(until - t); }
+        const DWORD w = WaitForMultipleObjects(m, hs, FALSE, left);
+        if (w == WAIT_TIMEOUT || w == WAIT_FAILED) return w;   // never matched to an absent handle's sentinel below
+        const DWORD k = (w >= WAIT_ABANDONED_0 && w < WAIT_ABANDONED_0 + m) ? (w - WAIT_ABANDONED_0)
+                      : (w < WAIT_OBJECT_0 + m) ? (w - WAIT_OBJECT_0) : MAXDWORD;
+        if (k < n) return k;
+        if (k == iAlive) { BLog(L"DEPART the agent is gone - a blocking wait ends early"); return n; }
+        if (k == iStop)
+        {
+            FindNextChangeNotification(g_stopWatch);
+            if (GetFileAttributesW((StateDir() + L"\\stop").c_str()) != INVALID_FILE_ATTRIBUTES)
+            {
+                // This wait re-armed the watch the loop's own wait sleeps on, so the loop is woken here: its top reads
+                // the stop file and leaves.
+                BLog(L"DEPART stop requested - a blocking wait ends early");
+                if (g_mainWake) SetEvent(g_mainWake);
+                return n;
+            }
+            continue;
+        }
+        return WAIT_FAILED;
+    }
+}
+
+// THE LISTING, ENDED BY A DEPARTURE (bridge-death census P12/P11). GetNotificationsAsync(...).get() blocked the main
+// thread with no bound and heard no stop: the agent's 3 s wait for a stopping bridge then ended in its task delete.
+// The listing now runs as the async operation it is, its completion sets an event, and the thread waits on that event
+// in WaitOrDepart: a stop or the agent's death cancels the operation and *departed is set (the loop top then leaves on
+// that reason). There is still no bound on a listing that never completes while nobody asks the bridge to go: that is
+// the hang P12 names, and it needs a timer or the owner's call. A failed event falls back to the blocking get().
+static winrt::Windows::Foundation::Collections::IVectorView<WinUserNotification>
+ListToastsOrDepart(UserNotificationListener const& listener, bool* departed)
+{
+    *departed = false;
+    auto op = listener.GetNotificationsAsync(NotificationKinds::Toast);
+    auto done = std::make_shared<winrt::handle>(CreateEventW(nullptr, TRUE, FALSE, nullptr));
+    if (*done)
+    {
+        // Set once, before or after completion (a handler set on a completed operation runs at once). The shared
+        // handle outlives a cancelled wait, so a late completion signals a live event.
+        op.Completed([done](auto const&, winrt::Windows::Foundation::AsyncStatus) { SetEvent(done->get()); });
+        HANDLE h = done->get();
+        if (WaitOrDepart(1, &h, INFINITE) == 1)
+        {
+            try { op.Cancel(); } catch (...) {}
+            *departed = true;
+            return nullptr;
+        }
+    }
+    return op.get();
+}
+
+// mainThread: the caller is the bridge's main thread, so the wait also ends on a departure (WaitOrDepart). The reader
+// thread passes FALSE: the change notification is the main thread's, and the reader ends with the connection.
+static BOOL PipeXfer(BOOL rd, void* buf, DWORD n, DWORD timeoutMs, BOOL mainThread = FALSE)
 {
     BYTE* b = (BYTE*)buf; DWORD done = 0;
     HANDLE evt = rd ? g_rdEvt : g_wrEvt;
@@ -3027,7 +3445,7 @@ static BOOL PipeXfer(BOOL rd, void* buf, DWORD n, DWORD timeoutMs)
                      : WriteFile(g_pipe, b + done, n - done, nullptr, &ov);
         if (!ok && GetLastError() != ERROR_IO_PENDING) return FALSE;
         HANDLE hs[2] = { evt, g_connStop };
-        DWORD w = WaitForMultipleObjects(2, hs, FALSE, timeoutMs);
+        DWORD w = mainThread ? WaitOrDepart(2, hs, timeoutMs) : WaitForMultipleObjects(2, hs, FALSE, timeoutMs);
         if (w != WAIT_OBJECT_0)
         {
             CancelIoEx(g_pipe, &ov);
@@ -3076,6 +3494,7 @@ static DWORD WINAPI ReaderThread(LPVOID)
         else if (tag == 1 || tag == 2)                // DBusError / UnknownError
         {
             BLog(L"reader: server error tag %u", tag);
+            g_lastServerError = (LONG)tag;            // dom0 answered and showed nothing
             g_awaitOk = 0; SetEvent(g_ackEvt);        // sends are sequential: it is ours
         }
         else if (tag == 3 && len >= 12)               // Dismissed{id u32, reason u32}
@@ -3150,7 +3569,28 @@ static void ConnDown()
     MarkConnDead();
 }
 
-static bool ConnUp()
+// --stdio: "<self> --relay <pipe>" on this process's stdin/stdout, which qrexec-agent's wrapper put on the data vchan.
+static bool StdioRelayStart(const wchar_t* pipeName)
+{
+    wchar_t self[MAX_PATH] = { 0 };
+    if (!GetModuleFileNameW(nullptr, self, RTL_NUMBER_OF(self))) { BLogE(L"STDIO own path unreadable (%lu)", GetLastError()); return false; }
+    wchar_t cmd[1024];
+    swprintf(cmd, RTL_NUMBER_OF(cmd), L"\"%s\" --relay %s", self, pipeName);
+    STARTUPINFOW si = { sizeof(si) }; PROCESS_INFORMATION pi = {};
+    si.dwFlags    = STARTF_USESTDHANDLES;
+    si.hStdInput  = GetStdHandle(STD_INPUT_HANDLE);
+    si.hStdOutput = GetStdHandle(STD_OUTPUT_HANDLE);
+    si.hStdError  = GetStdHandle(STD_ERROR_HANDLE);
+    if (!CreateProcessW(nullptr, cmd, nullptr, nullptr, TRUE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi))
+    { BLogE(L"STDIO CreateProcess(relay) failed %lu - the notice is not sent", GetLastError()); return false; }
+    CloseHandle(pi.hThread); CloseHandle(pi.hProcess);   // it ends when the pipe closes (ConnDown)
+    return true;
+}
+
+// onWorker: called on ConnectThread. Its waits then end on g_connStop (the main loop's cancel) instead of WaitOrDepart:
+// the agent's liveness mutex must not be waited on by this thread (an abandoned one would be OWNED here, and the main
+// loop's own test of it would no longer see the death) and the stop watch is the main thread's.
+static bool ConnUp(bool onWorker = false)
 {
     LARGE_INTEGER pc; QueryPerformanceCounter(&pc);
     wchar_t pipeName[128];
@@ -3175,38 +3615,55 @@ static bool ConnUp()
         DWORD x; GetOverlappedResult(g_pipe, &ov, &x, TRUE);
     };
 
-    // qrexec-client-vm hands the relay command line to qrexec-agent (it does NOT wire our
-    // stdio); the agent spawns "<self> --relay <pipe>" in the interactive session with its
-    // stdio on the data vchan. Field-splitting is on RAW '|' - never quote the whole string
-    // (see NotifyClient.cs / qrexec-client-vm-arg-quoting); quotes inside field 4 are fine.
-    wchar_t self[MAX_PATH] = { 0 };
-    GetModuleFileNameW(nullptr, self, RTL_NUMBER_OF(self));
-    std::wstring dir(self);
-    size_t sl = dir.find_last_of(L'\\');
-    std::wstring qcv = (sl == std::wstring::npos ? L"" : dir.substr(0, sl + 1)) + L"qrexec-client-vm.exe";
-    if (GetFileAttributesW(qcv.c_str()) == INVALID_FILE_ATTRIBUTES)
-        qcv = L"C:\\Program Files\\Qubes Tools\\bin\\qrexec-client-vm.exe";
-    wchar_t user[64] = L"user"; DWORD ul = RTL_NUMBER_OF(user);
-    GetUserNameW(user, &ul);
-    wchar_t cmd[1024];
-    swprintf(cmd, RTL_NUMBER_OF(cmd), L"\"%s\" @default|qubes.Notifications|%s|\"%s\" --relay %s",
-             qcv.c_str(), user, self, pipeName);
-    STARTUPINFOW si = { sizeof(si) }; PROCESS_INFORMATION pi = {};
-    if (!CreateProcessW(nullptr, cmd, nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi))
-    { BLog(L"CreateProcess(qrexec-client-vm) failed %lu", GetLastError()); abortConnect(); ConnDown(); return false; }
-    CloseHandle(pi.hThread);
-    WaitForSingleObject(pi.hProcess, 10000);
-    DWORD ec = 1; GetExitCodeProcess(pi.hProcess, &ec);
-    CloseHandle(pi.hProcess);
-    if (ec != 0) { BLog(L"qrexec-client-vm exited %lu", ec); abortConnect(); ConnDown(); return false; }
+    if (g_stdio)
+    {
+        // This process is already the service's local end: the relay is a local child on our own stdio (the data
+        // vchan), so everything below - the connect wait, the handshake, the reader - is the bridge's protocol unchanged.
+        if (!StdioRelayStart(pipeName)) { abortConnect(); ConnDown(); return false; }
+    }
+    else
+    {
+        // qrexec-client-vm hands the relay command line to qrexec-agent (it does NOT wire our
+        // stdio); the agent spawns "<self> --relay <pipe>" in the interactive session with its
+        // stdio on the data vchan. Field-splitting is on RAW '|' - never quote the whole string
+        // (see NotifyClient.cs / qrexec-client-vm-arg-quoting); quotes inside field 4 are fine.
+        wchar_t self[MAX_PATH] = { 0 };
+        GetModuleFileNameW(nullptr, self, RTL_NUMBER_OF(self));
+        std::wstring dir(self);
+        size_t sl = dir.find_last_of(L'\\');
+        std::wstring qcv = (sl == std::wstring::npos ? L"" : dir.substr(0, sl + 1)) + L"qrexec-client-vm.exe";
+        if (GetFileAttributesW(qcv.c_str()) == INVALID_FILE_ATTRIBUTES)
+            qcv = L"C:\\Program Files\\Qubes Tools\\bin\\qrexec-client-vm.exe";
+        wchar_t user[64] = L"user"; DWORD ul = RTL_NUMBER_OF(user);
+        GetUserNameW(user, &ul);
+        wchar_t cmd[1024];
+        swprintf(cmd, RTL_NUMBER_OF(cmd), L"\"%s\" @default|qubes.Notifications|%s|\"%s\" --relay %s",
+                 qcv.c_str(), user, self, pipeName);
+        STARTUPINFOW si = { sizeof(si) }; PROCESS_INFORMATION pi = {};
+        if (!CreateProcessW(nullptr, cmd, nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi))
+        { BLog(L"CreateProcess(qrexec-client-vm) failed %lu", GetLastError()); abortConnect(); ConnDown(); return false; }
+        CloseHandle(pi.hThread);
+        HANDLE qw[2] = { pi.hProcess, g_connStop };
+        const DWORD qr = onWorker ? WaitForMultipleObjects(2, qw, FALSE, 10000) : WaitOrDepart(1, &pi.hProcess, 10000);
+        if (qr == 1)   // the bridge departs (census P11) or the main loop cancels; the client finishes on its own
+        { CloseHandle(pi.hProcess); abortConnect(); ConnDown(); return false; }
+        DWORD ec = 1; GetExitCodeProcess(pi.hProcess, &ec);
+        CloseHandle(pi.hProcess);
+        if (ec != 0) { BLog(L"qrexec-client-vm exited %lu", ec); abortConnect(); ConnDown(); return false; }
+    }
 
     if (ce == ERROR_IO_PENDING)
     {
         // A dom0 policy refusal is invisible here (exit 0 above means "handed to the agent"
         // only) - the relay then never connects and this wait is the failure detector.
         HANDLE hs[2] = { g_rdEvt, g_connStop };
-        if (WaitForMultipleObjects(2, hs, FALSE, 15000) != WAIT_OBJECT_0)
-        { BLog(L"relay never connected (policy refusal? no session?)"); abortConnect(); ConnDown(); return false; }
+        const DWORD cw = onWorker ? WaitForMultipleObjects(2, hs, FALSE, 15000) : WaitOrDepart(2, hs, 15000);
+        if (cw != WAIT_OBJECT_0)
+        {
+            // index 1 is a cancel (g_connStop), 2 a departure: neither is the relay's failure
+            if (cw != 1 && cw != 2) BLog(L"relay never connected (policy refusal? no session?)");
+            abortConnect(); ConnDown(); return false;
+        }
         DWORD x;
         if (!GetOverlappedResult(g_pipe, &ov, &x, FALSE) && GetLastError() != ERROR_PIPE_CONNECTED)
         { BLog(L"pipe connect completion failed %lu", GetLastError()); ConnDown(); return false; }
@@ -3215,17 +3672,34 @@ static bool ConnUp()
     // Handshake: the server speaks first (u32 LE version), we echo major + min(minor, ours=0).
     // wait-for-session can hold this until a dom0 GUI session exists - generous timeout.
     BYTE v[4];
-    if (!PipeXfer(TRUE, v, 4, 30000)) { BLog(L"handshake: no server version"); ConnDown(); return false; }
+    if (!PipeXfer(TRUE, v, 4, 30000, onWorker ? FALSE : TRUE)) { BLog(L"handshake: no server version"); ConnDown(); return false; }
     uint32_t sv = GetU32(v);
     if ((sv >> 16) != 1) { BLog(L"handshake: server major %u (want 1)", sv >> 16); ConnDown(); return false; }
     std::vector<BYTE> rep; PutU32(rep, 1u << 16);
-    if (!PipeXfer(FALSE, rep.data(), 4, 10000)) { BLog(L"handshake: reply write failed"); ConnDown(); return false; }
+    if (!PipeXfer(FALSE, rep.data(), 4, 10000, onWorker ? FALSE : TRUE)) { BLog(L"handshake: reply write failed"); ConnDown(); return false; }
 
-    InterlockedExchange(&g_connDead, 0);
-    g_reader = CreateThread(nullptr, 0, ReaderThread, nullptr, 0, nullptr);
+    // The reader exists BEFORE the connection reads as up: with the connect on its own thread, the main loop may forward
+    // the moment g_connDead is 0, and its ack wait waits on g_reader. Started suspended so a reader that fails at once
+    // cannot mark the connection dead before it is marked up.
+    g_reader = CreateThread(nullptr, 0, ReaderThread, nullptr, CREATE_SUSPENDED, nullptr);
     if (!g_reader) { ConnDown(); return false; }
+    InterlockedExchange(&g_connDead, 0);
+    ResumeThread(g_reader);
     BLog(L"connected (server version %u.%u)", sv >> 16, sv & 0xFFFF);
     return true;
+}
+
+static DWORD WINAPI ConnectThread(LPVOID)
+{
+    NameThisThread(L"notifhost: connect");
+    bool ok = false;
+    try { ok = ConnUp(true); }
+    // A throw may come after the connection read as up, while the main thread forwards on the pipe: this thread only
+    // marks it dead, and the main thread's reap closes it (Opus audit of 6b680299, N8).
+    catch (...) { try { MarkConnDead(); BLogE(L"CONNECT thread threw - this attempt failed"); } catch (...) {} }
+    InterlockedExchange(&g_connOk, ok ? 1 : 0);
+    if (g_mainWake) SetEvent(g_mainWake);   // a failure set it too (ConnDown -> MarkConnDead); success says so here
+    return 0;
 }
 
 static uint64_t g_seq = 0;
@@ -3263,10 +3737,31 @@ static bool ForwardText(std::wstring const& title, std::wstring const& body, uin
     }
 
     auto frame = EncodeNotifyFrame(seq, Utf8(title.empty() ? L"Notification" : title), Utf8(body), kind, actions);
-    g_awaitSeq = seq; g_awaitOk = 0; ResetEvent(g_ackEvt);
+    g_awaitSeq = seq; g_awaitOk = 0; g_lastServerError = 0; ResetEvent(g_ackEvt);
+    // THE SEND IS NOT CUT BY A STOP (Opus audit of c29428dc, item B). A frame being written, or written and awaiting its
+    // ack, may already be on dom0's screen; cutting the wait on a stop counted it not forwarded, its record read `window`
+    // once the bridge was down, and the live agent showed the banner too - a double. So a stop does not end these
+    // waits (FWD_RTT measured p50 9 ms, max 184 ms); the loop top takes it right after. What ends the ack wait when no
+    // ack comes is an EVENT for each way it cannot come, not a clock:
+    //   - the connection is dead (dom0's side closed, the relay ended, a pipe error): the reader thread exits on it
+    //     (MarkConnDead) and its handle is signalled - the next pass then says "cannot forward" and shuts down;
+    //   - the agent is gone: its liveness mutex is abandoned. No agent maps a banner then, so no double is possible,
+    //     and the loop top leaves on it.
+    // The 15 s bound stays only for the one case neither event covers: dom0 alive, connection open, and no answer.
+    // It is the failure detector that was there before c29428dc, not a fix for any path here.
     if (!PipeXfer(FALSE, frame.data(), (DWORD)frame.size(), 15000)) { rtt(-1); MarkConnDead(); return false; }
-    if (WaitForSingleObject(g_ackEvt, 15000) != WAIT_OBJECT_0)
-    { rtt(-2); BLog(L"send seq=%llu: ack timeout", (ULONGLONG)seq); MarkConnDead(); return false; }
+    HANDLE ackHs[3]; DWORD ackN = 0;
+    ackHs[ackN++] = g_ackEvt;
+    if (g_reader) ackHs[ackN++] = g_reader;
+    if (g_agentAlive) ackHs[ackN++] = g_agentAlive;
+    const DWORD ackW = WaitForMultipleObjects(ackN, ackHs, FALSE, 15000);
+    if (ackW != WAIT_OBJECT_0)
+    {
+        rtt(-2);
+        BLog(ackW == WAIT_TIMEOUT ? L"send seq=%llu: ack timeout"
+                                  : L"send seq=%llu: no ack - the connection's reader ended or the agent is gone", (ULONGLONG)seq);
+        MarkConnDead(); return false;
+    }
     rtt(g_awaitOk == 1 ? 1 : 0);
     return g_awaitOk == 1;
 }
@@ -3500,7 +3995,8 @@ static bool ReadNotifyFile(std::wstring const& path, std::wstring& summary, std:
 // whitespace, which really does fail with "Invalid argument/option - 'Files\Qubes'".
 // Defined further down (with the NOTIFYERR self-reporting code); declared here because the handoff
 // writes its notify file before that point in the file.
-static bool WriteSmallA(std::wstring const& path, const void* data, DWORD len, SECURITY_ATTRIBUTES* sa = nullptr);
+static bool WriteSmallA(std::wstring const& path, const void* data, DWORD len, SECURITY_ATTRIBUTES* sa = nullptr,
+                        DWORD disposition = CREATE_ALWAYS);
 
 // A FILE THE INTERACTIVE USER MUST DELETE GETS THAT RIGHT WHEN IT IS CREATED.
 // The handoff file and the deferred queue are both "the reader deletes it" protocols across two principals: this
@@ -3517,18 +4013,112 @@ static bool WriteSmallA(std::wstring const& path, const void* data, DWORD len, S
 // Administrators full, INTERACTIVE read + delete, and nobody else has any access. INTERACTIVE and not Users on
 // purpose: the ETW proxy's account is denied interactive logon by the installer and can never hold that SID, where a
 // grant to Users would hand it the delete (the directory's DENY for it is not inherited by a file created this way).
-static bool WriteSmallForSession(std::wstring const& path, const void* data, DWORD len)
+// disposition: CREATE_ALWAYS for a state file; CREATE_NEW to CLAIM a marker, which fails with ERROR_FILE_EXISTS when
+// another process holds it (E3-F8). On false, GetLastError() is the failure's own code.
+static bool WriteSmallForSession(std::wstring const& path, const void* data, DWORD len, DWORD disposition = CREATE_ALWAYS)
 {
     SECURITY_ATTRIBUTES sa = { sizeof(sa) };
     if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(L"D:(A;;FA;;;SY)(A;;FA;;;BA)(A;;FRSD;;;IU)",
                                                               SDDL_REVISION_1, &sa.lpSecurityDescriptor, nullptr))
     {
-        BLogE(L"NOTIFY state file: SDDL conversion failed (%lu), %s not written", GetLastError(), path.c_str());
+        const DWORD e = GetLastError();
+        BLogE(L"NOTIFY state file: SDDL conversion failed (%lu), %s not written", e, path.c_str());
+        SetLastError(e);
         return false;
     }
-    const bool ok = WriteSmallA(path, data, len, &sa);
+    const bool ok = WriteSmallA(path, data, len, &sa, disposition);
+    const DWORD e = GetLastError();
     LocalFree(sa.lpSecurityDescriptor);
+    SetLastError(e);
     return ok;
+}
+
+// THE ROW A NOTICE IS, CARRIED IN FILE NAMES (E3, the bridge-stopped notice's delivery). The agent names its notify file
+// out-<n>@<component>.<id>@<utc>@<life>.txt (notifyerr.c): the report's wall-clock seconds (UTC, shown only: the guest
+// clock steps) and the token of the agent life that reported it (E3-F2). Each hop of the one-shot writes the same tag
+// into the name of the file it hands on - the handoff's, and every deferral's - so a copy queued for later keeps the life
+// and time it was reported in. The kind suffix stays last, so DeferredKind and the names from before the tag read as
+// they did. Anything that does not parse, to the character, is no tag: what every notice was before.
+struct NotifyTag
+{
+    std::string component, id;
+    unsigned long long utc = 0, life = 0;   // 0 = a tag without them (@<component>.<id> alone)
+    bool ok = false;
+};
+
+static NotifyTag NotifyTagOf(std::wstring const& path)
+{
+    NotifyTag t;
+    // The handoff hands its child the 8.3 short path, which has no tag in it.
+    std::wstring p = path;
+    wchar_t longp[MAX_PATH * 2];
+    const DWORD ln = GetLongPathNameW(path.c_str(), longp, RTL_NUMBER_OF(longp));
+    if (ln && ln < RTL_NUMBER_OF(longp)) p = longp;
+    const size_t sl = p.find_last_of(L"\\/");
+    std::wstring name = (sl == std::wstring::npos) ? p : p.substr(sl + 1);
+    const size_t at = name.find(L'@');
+    if (at == std::wstring::npos) return t;
+    std::wstring rest = name.substr(at + 1);
+    const size_t dot = rest.find_last_of(L'.');   // the extension
+    if (dot == std::wstring::npos) return t;
+    rest = rest.substr(0, dot);
+    // A deferral's name ends -<kind> after the tag: cut it.
+    const size_t lastAt = rest.find_last_of(L'@');
+    const size_t dash = rest.find_last_of(L'-');
+    if (dash != std::wstring::npos && (lastAt == std::wstring::npos || dash > lastAt))
+    {
+        const std::wstring k = rest.substr(dash + 1);
+        if (k == L"error" || k == L"warning" || k == L"info") rest = rest.substr(0, dash);
+    }
+    std::vector<std::wstring> f;
+    for (size_t s = 0;;)
+    {
+        const size_t e = rest.find(L'@', s);
+        f.push_back(rest.substr(s, e == std::wstring::npos ? std::wstring::npos : e - s));
+        if (e == std::wstring::npos) break;
+        s = e + 1;
+    }
+    if (f.size() != 1 && f.size() != 3) return t;
+    const size_t cd = f[0].find(L'.');
+    if (cd == std::wstring::npos || cd == 0 || cd + 1 >= f[0].size()) return t;
+    auto nameOk = [](std::wstring const& s) {
+        if (s.empty() || s.size() > QERR_MAX_ID) return false;
+        for (wchar_t c : s) if (!((c >= L'a' && c <= L'z') || (c >= L'0' && c <= L'9') || c == L'-')) return false;
+        return true;
+    };
+    auto numOf = [](std::wstring const& s, unsigned long long* out) {
+        if (s.empty() || s.size() > 20) return false;
+        unsigned long long v = 0;
+        for (wchar_t c : s) { if (c < L'0' || c > L'9') return false; v = v * 10 + (unsigned)(c - L'0'); }
+        *out = v; return v != 0;
+    };
+    const std::wstring c = f[0].substr(0, cd), i = f[0].substr(cd + 1);
+    if (!nameOk(c) || !nameOk(i)) return t;
+    if (f.size() == 3 && (!numOf(f[1], &t.utc) || !numOf(f[2], &t.life))) return t;
+    t.component = Utf8(c); t.id = Utf8(i); t.ok = true;
+    return t;
+}
+
+// "@<component>.<id>[@<utc>@<life>]", or "" for no tag.
+static std::wstring NotifyTagName(NotifyTag const& t)
+{
+    if (!t.ok) return L"";
+    std::wstring s = L"@" + std::wstring(t.component.begin(), t.component.end()) + L"." + std::wstring(t.id.begin(), t.id.end());
+    if (t.utc && t.life) s += L"@" + std::to_wstring(t.utc) + L"@" + std::to_wstring(t.life);
+    return s;
+}
+
+// The RUNNING agent life's token (QERR_LIFE_VALUE in QERR_BOOT_KEY), READ ONLY: every agent start writes it (notifyerr.c
+// QerrInit), and this process may be the interactive user, who cannot. 0 = unreadable: the caller may not guess which
+// life is running.
+static unsigned long long LifeTokenRead()
+{
+    HKEY key = nullptr;
+    if (RegOpenKeyExA(HKEY_LOCAL_MACHINE, QERR_BOOT_KEY, 0, KEY_READ | KEY_WOW64_64KEY, &key) != ERROR_SUCCESS) return 0;
+    ULONGLONG v = 0; DWORD type = 0, cb = sizeof(v);
+    const LONG r = RegQueryValueExA(key, QERR_LIFE_VALUE, nullptr, &type, (LPBYTE)&v, &cb);
+    RegCloseKey(key);
+    return (r == ERROR_SUCCESS && type == REG_QWORD && cb == sizeof(v)) ? (unsigned long long)v : 0;
 }
 
 // THE CONSOLE USER HOLDS TWO TOKENS WHILE UAC IS ON, AND THE RELAY IS STARTED ON THE FILTERED ONE.
@@ -3561,17 +4151,25 @@ static bool TokenIsElevatedHalf()
     return type == TokenElevationTypeFull;
 }
 
-static bool NotifyHandoffToSession(std::wstring const& summary, std::wstring const& body, NotifyKind kind)
+// *why: on every false return, the reason this process did not hand the notice off - the deferral line quotes it, so a
+// deferred notice says which of these left it without a route rather than assuming the first.
+static bool NotifyHandoffToSession(std::wstring const& summary, std::wstring const& body, NotifyKind kind,
+                                   const wchar_t** why, NotifyTag const& tag = NotifyTag())
 {
     DWORD mySession = 0;
     ProcessIdToSessionId(GetCurrentProcessId(), &mySession);
     DWORD active = WTSGetActiveConsoleSessionId();
-    if (active == 0xFFFFFFFF) { BLogW(L"NOTIFY handoff: no active console session - this message reaches nobody"); return false; }
+    if (active == 0xFFFFFFFF)
+    { BLogW(L"NOTIFY handoff: no active console session - this message reaches nobody"); *why = L"no active console session"; return false; }
 
     wchar_t* user = nullptr; DWORD userLen = 0;
     if (!WTSQuerySessionInformationW(WTS_CURRENT_SERVER_HANDLE, active, WTSUserName, &user, &userLen)
         || !user || !*user)
-    { if (user) WTSFreeMemory(user); BLogW(L"NOTIFY handoff: no user in session %lu - this message reaches nobody", active); return false; }
+    {
+        if (user) WTSFreeMemory(user);
+        BLogW(L"NOTIFY handoff: no user in session %lu - this message reaches nobody", active);
+        *why = L"no user in the console session"; return false;
+    }
     std::wstring who(user); WTSFreeMemory(user);
 
     // THE TEST IS THE ACCOUNT, NOT THE SESSION - and getting that wrong is why the first version of
@@ -3589,9 +4187,10 @@ static bool NotifyHandoffToSession(std::wstring const& summary, std::wstring con
     // So: hand off whenever this process is not already running AS the console user, whatever
     // session it is in.
     wchar_t me[256] = { 0 }; DWORD meLen = RTL_NUMBER_OF(me);
-    if (!GetUserNameW(me, &meLen)) { BLogE(L"NOTIFY handoff: cannot read own user (%lu) - handoff abandoned", GetLastError()); return false; }
+    if (!GetUserNameW(me, &meLen))
+    { BLogE(L"NOTIFY handoff: cannot read own user (%lu) - handoff abandoned", GetLastError()); *why = L"own user unreadable"; return false; }
     if (_wcsicmp(me, who.c_str()) == 0 && active == mySession && !TokenIsElevatedHalf())
-        return false;                                 // the console user, on the token the relay gets: send inline
+    { *why = L"this process is the console user, so it sends inline"; return false; }   // on the token the relay gets
 
     // Same UTF-16LE + BOM notify file the inline path reads; deleted by the reader.
     // THE PID IS PART OF THE NAME, as it already is for the sibling deferred- queue
@@ -3603,12 +4202,12 @@ static bool NotifyHandoffToSession(std::wstring const& summary, std::wstring con
     // the pid separates them. The delivery verdict below is only as sound as this name.
     std::wstring dir = StateDir();
     std::wstring file = dir + L"\\handoff-" + std::to_wstring(GetTickCount64())
-                      + L"-" + std::to_wstring(GetCurrentProcessId()) + L".txt";
+                      + L"-" + std::to_wstring(GetCurrentProcessId()) + NotifyTagName(tag) + L".txt";   // the row rides on (E3)
     std::wstring text = summary; if (!body.empty()) { text += L"\n"; text += body; }
     std::vector<BYTE> raw; raw.push_back(0xFF); raw.push_back(0xFE);
     raw.insert(raw.end(), (const BYTE*)text.data(), (const BYTE*)text.data() + text.size() * sizeof(wchar_t));
     if (!WriteSmallForSession(file, raw.data(), (DWORD)raw.size()))
-    { BLogE(L"NOTIFY handoff: cannot write %s", file.c_str()); return false; }
+    { BLogE(L"NOTIFY handoff: cannot write %s", file.c_str()); *why = L"the handoff file was not written"; return false; }
 
     wchar_t self[MAX_PATH] = { 0 };
     GetModuleFileNameW(nullptr, self, RTL_NUMBER_OF(self));
@@ -3624,22 +4223,29 @@ static bool NotifyHandoffToSession(std::wstring const& summary, std::wstring con
                       + L"-" + std::to_wstring(GetCurrentProcessId());
     wchar_t cmd[MAX_PATH * 3 + 256];
     // THE KIND TRAVELS WITH THE MESSAGE. The relaunched instance reads its kind from its own command line, and one
-    // that is given none sends an error, which stays on the user's screen until dismissed.
-    const wchar_t* sev = kind == NotifyKind::Info ? L" --severity info"
-                       : kind == NotifyKind::Warning ? L" --severity warning" : L"";
+    // that is given none sends an error, which stays on the user's screen until dismissed. So does the hold section
+    // (E3-F6): the instance may put up a guest window, and reads the going-down copy in that header first. A nonce'd
+    // section name is at most 45 characters, so the /tr stays far inside Task Scheduler's 261 with 8.3 paths.
+    const std::wstring holdArg = g_holdName.empty() ? std::wstring() : L" --hold " + g_holdName;
     swprintf(cmd, RTL_NUMBER_OF(cmd),
-             L"schtasks.exe /create /tn %s /tr \"%s --notify-file %s%s\" /sc once /st 00:00 /ru %s /it /f",
-             task.c_str(), shortSelf, shortFile, sev, who.c_str());
+             L"schtasks.exe /create /tn %s /tr \"%s --notify-file %s%s%s\" /sc once /st 00:00 /ru %s /it /f",
+             task.c_str(), shortSelf, shortFile, SeverityArg(kind), holdArg.c_str(), who.c_str());
     STARTUPINFOW si = { sizeof(si) }; PROCESS_INFORMATION pi = {};
     if (!CreateProcessW(nullptr, cmd, nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi))
-    { BLogE(L"NOTIFY handoff: schtasks /create failed %lu - this message reaches nobody", GetLastError()); return false; }
+    {
+        BLogE(L"NOTIFY handoff: schtasks /create failed %lu - this message reaches nobody", GetLastError());
+        *why = L"schtasks /create did not start"; return false;
+    }
     WaitForSingleObject(pi.hProcess, 15000);
     CloseHandle(pi.hThread); CloseHandle(pi.hProcess);
 
     swprintf(cmd, RTL_NUMBER_OF(cmd), L"schtasks.exe /run /tn %s", task.c_str());
     STARTUPINFOW si2 = { sizeof(si2) }; PROCESS_INFORMATION pi2 = {};
     if (!CreateProcessW(nullptr, cmd, nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si2, &pi2))
-    { BLogE(L"NOTIFY handoff: schtasks /run failed %lu - this message reaches nobody", GetLastError()); return false; }
+    {
+        BLogE(L"NOTIFY handoff: schtasks /run failed %lu - this message reaches nobody", GetLastError());
+        *why = L"schtasks /run did not start"; return false;
+    }
     WaitForSingleObject(pi2.hProcess, 15000);
     CloseHandle(pi2.hThread); CloseHandle(pi2.hProcess);
 
@@ -3710,6 +4316,7 @@ static bool NotifyHandoffToSession(std::wstring const& summary, std::wstring con
               L"nobody. file=%s attr=0x%lx short=%s ran-as=%s session=%lu self=%s summary=%s",
               file.c_str(), attr, shortFile, who.c_str(), active, shortSelf, summary.c_str());
         DeleteFileW(file.c_str());   // the reader did not take it; do not leave it to accumulate
+        *why = L"the relaunched instance never read the handoff";
         return false;
     }
 
@@ -3741,60 +4348,120 @@ static bool NotifyHandoffToSession(std::wstring const& summary, std::wstring con
 // `self --notify-file <f>`, the same proven one-shot the handoff and the NotifyErr route use. The
 // reader deletes the file, so a deferred message is sent exactly ONCE - deferral cannot become a
 // double, which would be the same P1 from the other side.
-static bool NotifyDeferWrite(std::wstring const& summary, std::wstring const& body)
+// THE KIND RIDES IN THE NAME (deferred-<tick>-<pid>-<kind>.txt), because the drain relaunches the one-shot from the name
+// alone and the file's text is ReadNotifyFile's summary/body shape, which has no room for it. A name from before the
+// suffix existed drains as an error, which is what it was sent as then.
+static bool NotifyDeferWrite(std::wstring const& summary, std::wstring const& body, NotifyKind kind, const wchar_t* why,
+                             NotifyTag const& tag = NotifyTag())
 {
+    // The row, and for a row with a past-tense line its failure's time and boot, ride in the name (NotifyTagOf, E3).
     std::wstring file = StateDir() + L"\\deferred-" + std::to_wstring(GetTickCount64())
-                      + L"-" + std::to_wstring(GetCurrentProcessId()) + L".txt";
+                      + L"-" + std::to_wstring(GetCurrentProcessId()) + NotifyTagName(tag) + L"-" + KindName(kind) + L".txt";
     std::wstring text = summary; if (!body.empty()) { text += L"\n"; text += body; }
     std::vector<BYTE> raw; raw.push_back(0xFF); raw.push_back(0xFE);
     raw.insert(raw.end(), (const BYTE*)text.data(), (const BYTE*)text.data() + text.size() * sizeof(wchar_t));
     if (!WriteSmallForSession(file, raw.data(), (DWORD)raw.size()))
     { BLogE(L"NOTIFY defer: cannot write %s - notification LOST summary=%s", file.c_str(), summary.c_str()); return false; }
-    BLogW(L"NOTIFY deferred: no route yet (no console session, and this process is not the console user) - "
-          L"queued as %s, the session bridge sends it summary=%s", file.c_str(), summary.c_str());
+    BLogW(L"NOTIFY deferred: no route yet (not handed off: %s; no dom0 connection from this process) - "
+          L"queued as %s, the session bridge sends it summary=%s", why, file.c_str(), summary.c_str());
     return true;
 }
+
+// The kind a deferred file's name carries, read with the writer's own KindName so the two cannot drift; no suffix is an error.
+static NotifyKind DeferredKind(std::wstring const& name)
+{
+    for (NotifyKind k : { NotifyKind::Info, NotifyKind::Warning })
+    {
+        const std::wstring tail = std::wstring(L"-") + KindName(k) + L".txt";
+        if (name.size() >= tail.size() && _wcsicmp(name.c_str() + name.size() - tail.size(), tail.c_str()) == 0) return k;
+    }
+    return NotifyKind::Error;
+}
+
+// Set by the main loop when the bridge leaves because it cannot forward (Opus audit F2): the agent sees the bridge down
+// only at this process's exit, and the scope join on the drain held that exit up to 30 s per queued notice while the
+// agent kept holding every new banner on a record nobody would publish. The drain then starts no further child and
+// stops waiting for the one in flight, which finishes on its own; what it had not reached stays queued.
+static HANDLE g_drainStop = nullptr;
 
 // Called by the session-resident bridge at startup - the one place that reliably HAS a route.
 static void NotifyDeferDrain()
 {
+    if (HoldSeamlessGoingDown())
+    {
+        BLog(L"NOTIFY deferred notices not drained: the session is going down (seamless mode) - they stay queued "
+             L"for the next bridge start");
+        return;
+    }
     std::wstring pat = StateDir() + L"\\deferred-*.txt";
-    WIN32_FIND_DATAW fd = {};
-    HANDLE h = FindFirstFileW(pat.c_str(), &fd);
-    if (h == INVALID_HANDLE_VALUE) return;
+    // THE QUEUE AS IT STOOD AT THIS START, listed once. A child that cannot send takes its file and re-queues it under a
+    // NEW name (a later tick), and an enumeration still open can return that name in the same pass: the child is
+    // spawned again on its own re-deferral, for as long as it keeps failing. A connect failure took ~25 s per lap; the
+    // one-shot's instant re-deferrals (an unreadable boot token, E3) would spin. What is re-queued waits for the next start.
+    std::vector<std::wstring> queued;
+    {
+        WIN32_FIND_DATAW fd = {};
+        HANDLE h = FindFirstFileW(pat.c_str(), &fd);
+        if (h == INVALID_HANDLE_VALUE) return;
+        do { if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) queued.push_back(fd.cFileName); } while (FindNextFileW(h, &fd));
+        FindClose(h);
+    }
     wchar_t self[MAX_PATH] = { 0 };
     GetModuleFileNameW(nullptr, self, RTL_NUMBER_OF(self));
+    // Each child gets this bridge's hold section, as the handoff's does (E3-F6): one that puts up a guest window reads the
+    // going-down copy in that header first.
+    const std::wstring holdArg = g_holdName.empty() ? std::wstring() : L" --hold " + g_holdName;
     int n = 0;
-    do {
-        if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
-        std::wstring f = StateDir() + L"\\" + fd.cFileName;
-        wchar_t cmd[MAX_PATH * 2 + 64];
-        swprintf(cmd, RTL_NUMBER_OF(cmd), L"\"%s\" --notify-file \"%s\"", self, f.c_str());
+    for (std::wstring const& name : queued) {
+        if (g_drainStop && WaitForSingleObject(g_drainStop, 0) == WAIT_OBJECT_0)
+        {
+            BLog(L"NOTIFY defer-drain: stopped with the bridge's end - %s and any after it stay queued for the next bridge start", name.c_str());
+            break;
+        }
+        std::wstring f = StateDir() + L"\\" + name.c_str();
+        wchar_t cmd[MAX_PATH * 2 + 160];
+        swprintf(cmd, RTL_NUMBER_OF(cmd), L"\"%s\" --notify-file \"%s\"%s%s", self, f.c_str(), SeverityArg(DeferredKind(name.c_str())),
+                 holdArg.c_str());
         STARTUPINFOW si = { sizeof(si) }; PROCESS_INFORMATION pi = {};
         if (CreateProcessW(nullptr, cmd, nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi))
         {
-            WaitForSingleObject(pi.hProcess, 30000);
+            HANDLE dw[2] = { pi.hProcess, g_drainStop };
+            if (WaitForMultipleObjects(g_drainStop ? 2 : 1, dw, FALSE, 30000) == WAIT_OBJECT_0 + 1)
+            {
+                CloseHandle(pi.hThread); CloseHandle(pi.hProcess);
+                BLog(L"NOTIFY defer-drain: stopped with the bridge's end while %s was being sent - its own child finishes it "
+                     L"(and deletes it once sent); any after it stay queued for the next bridge start", name.c_str());
+                ++n;
+                break;
+            }
             DWORD rc = 1; GetExitCodeProcess(pi.hProcess, &rc);
             CloseHandle(pi.hThread); CloseHandle(pi.hProcess);
             // THE READER DELETES THE FILE ON A SUCCESSFUL SEND. A file still here after a non-zero
             // exit is left alone deliberately: the next bridge start tries it again, which is the
             // whole point of deferring. It is said out loud either way - a queue that drains
             // silently is indistinguishable from one that loses.
-            BLog(L"NOTIFY defer-drain: %s sent rc=%lu%s", fd.cFileName, rc,
+            BLog(L"NOTIFY defer-drain: %s sent rc=%lu%s", name.c_str(), rc,
                  rc == 0 ? L"" : L" - left queued for the next bridge start");
         }
-        else BLogE(L"NOTIFY defer-drain: CreateProcess for %s failed %lu - still queued", fd.cFileName, GetLastError());
+        else BLogE(L"NOTIFY defer-drain: CreateProcess for %s failed %lu - still queued", name.c_str(), GetLastError());
         ++n;
-    } while (FindNextFileW(h, &fd));
-    FindClose(h);
+    }
     if (n) BLogW(L"NOTIFY defer-drain: %d deferred notification(s) found at bridge start", n);
 }
 
-static int NotifyOnceMain(std::wstring const& summary, std::wstring const& body, NotifyKind kind)
+// The bridge's drain, on a thread of its own (census P13): a throw in it ends this thread, never the bridge.
+static DWORD WINAPI DeferDrainThread(LPVOID)
 {
-    // SESSION 0 CANNOT DELIVER. Hand off to the interactive session rather than failing there.
-    if (NotifyHandoffToSession(summary, body, kind)) return 0;
+    NameThisThread(L"notifhost: defer-drain");
+    try { NotifyDeferDrain(); }
+    catch (...) { try { BLogE(L"NOTIFY defer-drain threw - what it had not sent stays queued for the next bridge start"); } catch (...) {} }
+    return 0;
+}
 
+// tag: the row this notice is, read from its file's name (NotifyTagOf); none for a notice given on the command line.
+// The events and locks one send over one connection needs (NotifyOnceMain, NotifyStdioMain).
+static bool OneShotInit()
+{
     ProcessIdToSessionId(GetCurrentProcessId(), &g_mySession);
     InitializeCriticalSection(&g_corrLock);
     InitializeCriticalSection(&g_actLock);   // the reader thread touches the actions table on Dismissed
@@ -3802,7 +4469,31 @@ static int NotifyOnceMain(std::wstring const& summary, std::wstring const& body,
     g_wrEvt    = CreateEventW(nullptr, TRUE,  FALSE, nullptr);
     g_connStop = CreateEventW(nullptr, TRUE,  FALSE, nullptr);
     g_ackEvt   = CreateEventW(nullptr, FALSE, FALSE, nullptr);
-    if (!g_rdEvt || !g_wrEvt || !g_connStop || !g_ackEvt) return 3;
+    return g_rdEvt && g_wrEvt && g_connStop && g_ackEvt;
+}
+
+static int NotifyOnceMain(std::wstring const& summaryIn, std::wstring const& bodyIn, NotifyKind kind,
+                          NotifyTag const& tag = NotifyTag())
+{
+    std::wstring summary = summaryIn, body = bodyIn;
+    // A ROW WHOSE NOTICE IS FALSE ONCE ITS AGENT LIFE HAS ENDED (E3, the bridge-stopped notice; owner's choice of delivery:
+    // both a guest window at once and a later copy re-worded). The next agent life launches a new bridge, so the LIFE
+    // decides, not the boot (E3-F2): with the boot, an agent restart had the next bridge's drain send "show as windows.
+    // Restart the qube." while that bridge forwarded. Only a row with a past-tense line (notifytexts.h `past`) whose tag
+    // carries its life reads the running one; every other notice is sent as written, as before.
+    // THE RUNNING LIFE IS READ WHERE IT IS USED (second bridge audit, notifhost-2): right before the guest window and right
+    // before the send, below. It was read once here, and the connect attempts between take up to ~55 s: a life that ended
+    // inside them still had its window shown, or its line 1 sent to dom0 as written, while the next life's bridge
+    // forwarded. A session handoff carries the notice as it came, and the instance it starts decides the same way.
+    const QerrText* past = (tag.ok && tag.life) ? QerrTextPastFind(tag.component.c_str(), tag.id.c_str()) : nullptr;
+    const std::wstring rowName = past ? std::wstring(tag.component.begin(), tag.component.end()) + L"." +
+                                        std::wstring(tag.id.begin(), tag.id.end()) : std::wstring();
+
+    // SESSION 0 CANNOT DELIVER. Hand off to the interactive session rather than failing there.
+    const wchar_t* why = L"no reason recorded";
+    if (NotifyHandoffToSession(summary, body, kind, &why, tag)) return 0;
+
+    if (!OneShotInit()) return 3;
     // NAME WHAT WAS LOST. Every other outcome on this path carries the summary - "sent ok=1
     // summary=%s", "sent ok=0 summary=%s - notification LOST" - and this one, the only total
     // failure, carried none. MEASURED on win10-reinstall, acceptance run 38826875627: the bridge
@@ -3815,11 +4506,124 @@ static int NotifyOnceMain(std::wstring const& summary, std::wstring const& body,
     // ERROR line stays for the case where even the queue cannot be written, because that IS a loss.
     if (!ConnUp())
     {
-        if (NotifyDeferWrite(summary, body)) return 5;   // queued; the session bridge will send it
+        // Queued AS IT CAME: its tag carries the life and time it was reported in, so a later start re-decides the tense.
+        const bool queued = NotifyDeferWrite(summaryIn, bodyIn, kind, why, tag);
+        // THE GUEST WINDOW NOW, for a notice of the running life that dom0 cannot be told: once per row and life. A notice of
+        // an ended life shows none - line 1 would be false, and the window is for what is true now. Which life runs is read
+        // here, after the connect attempts (notifhost-2).
+        const unsigned long long lifeAtWindow = past ? LifeTokenRead() : 0;
+        if (past && !lifeAtWindow)
+            // Which life is running cannot be told: line 1 may be false, the past-tense line holds either way (E3-F3).
+            BLogW(L"NOTIFY one-shot: %s of agent life %llu - the running life's token (QERR_BOOT_KEY %S) is unreadable, "
+                  L"so it is sent in the past tense, which holds either way, and shows no guest window",
+                  rowName.c_str(), tag.life, QERR_LIFE_VALUE);
+        else if (past && lifeAtWindow != tag.life)
+            BLog(L"QGAERRBOX %s not shown: agent life %llu has ended (running life %llu) - the notice is queued",
+                 rowName.c_str(), tag.life, lifeAtWindow);
+        else if (past)
+        {
+            // SEAMLESS MODE, SESSION GOING DOWN (docs/ADR-supervision.md item 2b, by mode; E3-F6), read from the agent's
+            // hold header (--hold) RIGHT BEFORE the window: the connect attempts above take up to ~55 s, and an end can
+            // start inside them. No window and no marker; the copy is queued above. No section: unknown, shown as before.
+            if (HoldSeamlessGoingDown())
+                BLog(L"QGAERRBOX %s not shown: seamless mode and the session is going down - the notice is queued", rowName.c_str());
+            else
+            {
+                // CLAIMED, NOT CHECKED (E3-F8): CREATE_NEW, so two one-shots of one life cannot both pass. GIVEN BACK when
+                // the box does not show, so the marker stands only for a window that did (E3-F6). One that cannot be
+                // written shows the window anyway (E3-F7): a window more is better than none.
+                const std::wstring boxMarker = StateDir() + L"\\errbox-" + rowName + L"." + std::to_wstring(tag.life);
+                const bool claimed = WriteSmallForSession(boxMarker, "1", 1, CREATE_NEW);
+                const DWORD claimErr = claimed ? ERROR_SUCCESS : GetLastError();
+                if (!claimed && claimErr == ERROR_FILE_EXISTS)
+                    BLog(L"QGAERRBOX %s was shown as an error window in this agent life already - not again", rowName.c_str());
+                else
+                {
+                    if (!claimed)
+                        BLogW(L"QGAERRBOX %s window marker not written (error %lu) - the window is shown anyway, and another "
+                              L"copy of this agent life could show one too", rowName.c_str(), claimErr);
+                    DWORD err = 0;
+                    // The box's text is the whole notice, header first, as the agent's and ReportErrorSelf's are.
+                    if (QerrShowErrorBox(Utf8(summary).c_str(), Utf8(summary + L"\r\n" + body).c_str(), &err))
+                        BLog(L"QGAERRBOX %s shown as an error window on the console session (dom0 unreachable, the notice is queued)", rowName.c_str());
+                    else
+                    {
+                        // Given back only if this process claimed it (second bridge audit, notifhost-5): a claim that
+                        // failed may have met another process's marker, and a short write's file is gone already
+                        // (WriteSmallA).
+                        if (claimed) DeleteFileW(boxMarker.c_str());
+                        BLogW(L"QGAERRBOX %s could NOT be shown as an error window (error %lu); the notice is queued", rowName.c_str(), err);
+                    }
+                }
+            }
+        }
+        if (queued) return 5;   // queued; the session bridge will send it
         BLogE(L"NOTIFY one-shot: no connection to dom0 (policy refusal? no dom0 session?) - notification LOST summary=%s", summary.c_str());
         return 3;
     }
+    // WHICH LIFE RUNS, READ RIGHT BEFORE THE SEND (notifhost-2): a notice of the running life is sent as written; one of an
+    // ended life, or of a life that cannot be told, is re-worded to its past-tense line and claims its marker below.
+    std::wstring pastMarker;   // of an ended life: claimed right before the send (below)
+    if (past)
+    {
+        const unsigned long long lifeNow = LifeTokenRead();
+        // Which life is running cannot be told: line 1 may be false, the past-tense line holds either way (E3-F3).
+        if (!lifeNow)
+            BLogW(L"NOTIFY one-shot: %s of agent life %llu - the running life's token (QERR_BOOT_KEY %S) is unreadable, "
+                  L"so it is sent in the past tense, which holds either way, and shows no guest window",
+                  rowName.c_str(), tag.life, QERR_LIFE_VALUE);
+        if (!(lifeNow != 0 && lifeNow == tag.life))
+        {
+            // ONE PAST-TENSE COPY PER ENDED LIFE: a marker per row and life.
+            pastMarker = StateDir() + L"\\past-" + rowName + L"." + std::to_wstring(tag.life);
+            // The report's time, for the reader only (UTC; the guest clock steps, so it decides nothing).
+            char when[48] = "an unknown time";
+            ULARGE_INTEGER u; u.QuadPart = (tag.utc + 11644473600ULL) * 10000000ULL;
+            FILETIME ft; ft.dwLowDateTime = u.LowPart; ft.dwHighDateTime = u.HighPart;
+            SYSTEMTIME st;
+            if (FileTimeToSystemTime(&ft, &st))
+                _snprintf_s(when, sizeof(when), _TRUNCATE, "%04u-%02u-%02u %02u:%02u UTC",
+                            st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute);
+            char line[QERR_MAX_TEXT];
+            if (!QerrFormatHeader(line, sizeof(line), past->past, when))
+            {
+                BLogE(L"NOTIFY one-shot: %s past-tense line did not render - left queued", rowName.c_str());
+                ConnDown();
+                return NotifyDeferWrite(summaryIn, bodyIn, kind, L"the past-tense line did not render", tag) ? 5 : 3;
+            }
+            std::wstring wline;
+            const int wn = MultiByteToWideChar(CP_UTF8, 0, line, -1, nullptr, 0);
+            if (wn > 1) { wline.resize(wn - 1); MultiByteToWideChar(CP_UTF8, 0, line, -1, &wline[0], wn); }
+            // Line 1 (the effect and the action) was that life's; the technical line stays: the pid and build of then.
+            std::wstring rest = bodyIn;
+            while (!rest.empty() && (rest.back() == L'\r' || rest.back() == L'\n')) rest.pop_back();
+            const size_t nl = rest.find_last_of(L"\r\n");
+            body = wline + (nl == std::wstring::npos ? std::wstring() : L"\r\n" + rest.substr(nl + 1));
+            BLog(L"NOTIFY one-shot: %s of agent life %llu is sent in the past tense (running life %llu)",
+                 rowName.c_str(), tag.life, lifeNow);
+        }
+    }
+    // ONE PAST-TENSE COPY PER ENDED LIFE, CLAIMED RIGHT BEFORE THE SEND (E3-F8): CREATE_NEW, so two copies of one life - a
+    // SYSTEM parent and its slow child both deferring, or the agent's per-boot record lost to a token mint race - cannot
+    // both pass a check-then-write. Given back when the send fails, so a later copy may still be sent.
+    bool pastClaimed = false;
+    if (!pastMarker.empty())
+    {
+        pastClaimed = WriteSmallForSession(pastMarker, "1", 1, CREATE_NEW);
+        const DWORD claimErr = pastClaimed ? ERROR_SUCCESS : GetLastError();
+        if (!pastClaimed && claimErr == ERROR_FILE_EXISTS)
+        {
+            BLog(L"NOTIFY one-shot: %s of agent life %llu was already sent in the past tense - this copy is dropped",
+                 rowName.c_str(), tag.life);
+            ConnDown();
+            return 0;
+        }
+        if (!pastClaimed)
+            BLogW(L"NOTIFY one-shot: %s past-tense marker not written (error %lu) - sent anyway; a second copy of that agent "
+                  L"life could be sent too", rowName.c_str(), claimErr);
+    }
     bool ok = ForwardText(summary, body, 0, kind);   // an error stays until dismissed; --severity warning/info expire
+    if (!ok && pastClaimed) DeleteFileW(pastMarker.c_str());   // given back, and only by its claimant (notifhost-5)
     // A DELIVERED LINE DECLARES WHAT IT DELIVERED, not whether the send worked. This logged INFO for
     // every successful send, including the ones that put a FAILURE in front of the user - so
     // `[INFO] NOTIFY one-shot: sent ok=1 summary=The PV NIC setup task failed` was, to any
@@ -3846,13 +4650,13 @@ static int NotifyOnceMain(std::wstring const& summary, std::wstring const& body,
 
 // --- secondary error route: this helper's OWN faults (notifyerr.h) ------------------------
 //
-// The bridge has two FATAL exits that recur for the life of the guest (Task Scheduler restarts it
-// on failure, up to its count, and it dies the same way each time): listener access DENIED for this
-// user, and listener init throwing. Each is logged here in bridge.log and as QGANOTIFBRIDGEEXIT in
+// The bridge has two FATAL exits that recur at every agent start for the life of the guest (nothing
+// restarts it in between - Task Scheduler restarts nothing that ran, measured 2026-11-13 - and it dies
+// the same way each time): listener access DENIED, and listener init throwing. Each is logged here in bridge.log and as QGANOTIFBRIDGEEXIT in
 // the agent log, and nothing else ever tells a human that the bridge they turned on is doing nothing.
 // So each is also reported through the same one-shot `--notify-file` path the agent uses, with
 // the SAME per-boot marker files (state dir shared with notifyerr.c), so the once-per-boot rule
-// holds across the restarts and across the two binaries.
+// holds across agent restarts within a boot and across the two binaries.
 //
 // Gate: --notify-errors N on the command line, resolved by the agent (the single reader of the
 // service.notify-errors gate); absent = off. Fail-open: nothing here can affect the exit path
@@ -3889,15 +4693,22 @@ static bool ReadSmallA(std::wstring const& path, std::string& out)
     out.assign(buf, rd);
     return true;
 }
-static bool WriteSmallA(std::wstring const& path, const void* data, DWORD len, SECURITY_ATTRIBUTES* sa)
+static bool WriteSmallA(std::wstring const& path, const void* data, DWORD len, SECURITY_ATTRIBUTES* sa, DWORD disposition)
 {
-    HANDLE h = CreateFileW(path.c_str(), GENERIC_WRITE, FILE_SHARE_READ, sa, CREATE_ALWAYS,
+    HANDLE h = CreateFileW(path.c_str(), GENERIC_WRITE, FILE_SHARE_READ, sa, disposition,
                            FILE_ATTRIBUTE_NORMAL, nullptr);
     if (h == INVALID_HANDLE_VALUE) return false;
     DWORD wr = 0;
     BOOL ok = WriteFile(h, data, len, &wr, nullptr);
+    const DWORD e = ok ? ERROR_WRITE_FAULT : GetLastError();   // a short write sets no code of its own
     CloseHandle(h);
-    return ok && wr == len;
+    if (ok && wr == len) return true;
+    // A CLAIM THAT DID NOT COMPLETE IS GIVEN BACK BY ITS CLAIMANT (second bridge audit, notifhost-5): the file CREATE_NEW
+    // made is this process's, and left behind it would read as claimed to every later one-shot. The caller deletes only
+    // a marker it claimed, so nobody else may delete this one.
+    if (disposition == CREATE_NEW) DeleteFileW(path.c_str());
+    SetLastError(e);
+    return false;
 }
 
 // key = a row of notifytexts.h ("listener-denied", "listener-init"): the text is rendered the way
@@ -3914,6 +4725,13 @@ static void ReportErrorSelf(const char* key)
     if (!QerrRenderText(text, sizeof(text), t, nullptr, (unsigned long)GetCurrentProcessId(), build) ||
         !QerrFormatHeader(header, sizeof(header), t->header, nullptr))
     { BLogE(L"NOTIFYERR notifhost.%S not sent: the text did not render", id); return; }
+    // Dropped after the render and before anything is written, as the agent's route drops it (notifyerr.c).
+    if (HoldSeamlessGoingDown())
+    {
+        BLog(L"NOTIFYERR notifhost.%S not sent: %S (seamless mode, the session is going down)", id,
+             QerrDecisionName(QERR_DROPPED_GOINGDOWN));
+        return;
+    }
 
     wchar_t pd[MAX_PATH];
     if (!GetEnvironmentVariableW(L"ProgramData", pd, RTL_NUMBER_OF(pd))) wcscpy_s(pd, L"C:\\ProgramData");
@@ -3987,10 +4805,11 @@ static void ReportErrorSelf(const char* key)
 
 // --- bridge main --------------------------------------------------------------------------
 
-// RECORD A DEPARTURE WE ASKED FOR (qtb_shared.h). "<pid> <reason>", written next to the bridge's
+// RECORD A DEPARTURE WE ASKED FOR (qtb_shared.h). "<pid> <reason> <tick>", written next to the bridge's
 // other control surfaces, in a file this process creates and therefore owns. The PID is what makes it evidence:
 // the agent accepts the reason only from the instance that just exited, so a file from an earlier
-// bridge cannot excuse a later real death. Best-effort by design - if the write fails the agent
+// bridge cannot excuse a later real death. A stand-down before any pid is published has only the tick: the agent
+// accepts it when it is no earlier than the launch it awaits. Best-effort by design - if the write fails the agent
 // simply sees no reason and reports the exit as before, which is the safe direction: a death
 // wrongly reported is noise, a death silently swallowed is the failure this project refuses.
 static void WriteExitReason(const wchar_t* reason)
@@ -4000,18 +4819,58 @@ static void WriteExitReason(const wchar_t* reason)
                            CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (h == INVALID_HANDLE_VALUE) { BLog(L"exit-reason: cannot write %s (%lu)", path.c_str(), GetLastError()); return; }
     char line[128];
-    const int n = _snprintf_s(line, sizeof(line), _TRUNCATE, "%lu %ls\n",
-                              GetCurrentProcessId(), reason);
+    const int n = _snprintf_s(line, sizeof(line), _TRUNCATE, "%lu %ls %llu %llx\n",
+                              GetCurrentProcessId(), reason, (unsigned long long)GetTickCount64(), g_agentLife);
     DWORD wr = 0;
     if (n > 0) WriteFile(h, line, (DWORD)n, &wr, nullptr);
     CloseHandle(h);
-    BLog(L"exit-reason recorded: %s (pid %lu) - an intended departure, not a death", reason, GetCurrentProcessId());
+    // WHAT WAS RECORDED, NOT WHAT IT IS (second bridge audit, notifhost-6): this said "an intended departure, not a
+    // death" for every record, and a listener that threw at start (wmain, listener-init) or a stand-down row is the
+    // end of the bridge. The agent decides what a record excuses.
+    BLog(L"exit-reason recorded: %s (pid %lu)", reason, GetCurrentProcessId());
+}
+
+// A CRASH BEFORE THE PID IS PUBLISHED IS RECORDED, because nothing else can see it (second bridge audit, notifhost-1).
+// The agent watches a bridge's exit only from the pid it publishes. Before that, a crash left bridge.log's CRASH line
+// and nothing the agent reads: its 60 s check took it for a bridge that never published, and dom0 heard nothing. The
+// record is crash-<code> (qtb_shared.h). It is written before the CRASH line, from the path BridgeMain resolved at its
+// start and a buffer on the stack. Once the pid is published nothing is written here: the agent sees that exit, with
+// this code, and reports it as any death. A fail-fast (__fastfail, a heap-corruption stop) bypasses every filter, and
+// for it the 60 s ERROR is still the only report.
+static LONG WINAPI BridgeStartCrashFilter(EXCEPTION_POINTERS* ep)
+{
+    if (!g_pidPublished && g_crashRecordPath[0] && ep && ep->ExceptionRecord)
+    {
+        HANDLE h = CreateFileW(g_crashRecordPath, GENERIC_WRITE, FILE_SHARE_READ, nullptr, CREATE_ALWAYS,
+                               FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (h != INVALID_HANDLE_VALUE)
+        {
+            char line[96];
+            const int n = _snprintf_s(line, sizeof(line), _TRUNCATE, "%lu %ls%08lx %llu %llx\n", GetCurrentProcessId(),
+                                      QTB_REASON_CRASH_PREFIX, (unsigned long)ep->ExceptionRecord->ExceptionCode,
+                                      (unsigned long long)GetTickCount64(), g_agentLife);
+            DWORD wr = 0;
+            if (n > 0) WriteFile(h, line, (DWORD)n, &wr, nullptr);
+            CloseHandle(h);
+        }
+    }
+    return BridgeCrashFilter(ep);
 }
 
 static int BridgeMain()
 {
     NameThisThread(L"notifhost: bridge-main");
-    SetUnhandledExceptionFilter(BridgeCrashFilter);   // crash breadcrumb (see BridgeCrashFilter)
+    SetUnhandledExceptionFilter(BridgeStartCrashFilter);   // crash breadcrumb (BridgeCrashFilter), recorded until the pid is published
+    // THE APARTMENT FIRST (bridge-death census P9): init_apartment throws when this thread already has a different
+    // one, and it ran after the deferred drain and the first BLog had loaded other libraries into this process. Here it
+    // is the first thing the thread does. A throw is caught by wmain's guard around BridgeMain.
+    init_apartment(apartment_type::multi_threaded);
+    {
+        // The crash record's path, resolved once so BridgeStartCrashFilter builds none. A path that does not fit leaves
+        // it empty, and a crash then writes no record.
+        const std::wstring rp = StateDir() + QTB_EXITREASON_FILE;
+        if (rp.size() < RTL_NUMBER_OF(g_crashRecordPath)) wcscpy_s(g_crashRecordPath, rp.c_str());
+    }
     // ALREADY RUNNING IS NOT "FINISHED". Returning 0 here made a second instance indistinguishable
     // from one that did its work and exited, and the GUI agent reports an unasked clean exit as a
     // death: FIELD-REPORTED by GWeck on 4.3.35 (forum 42717 post 175, screenshot) - "a lot of
@@ -4023,26 +4882,120 @@ static int BridgeMain()
     // QTB_EXIT_ALREADY_RUNNING is its own code so the supervisor can tell "I am already running"
     // from "I finished", and main.c treats it as proof the bridge is alive rather than as a death. The mutex
     // is Local\\QubesToastBridgeSingleton; the holder is the running bridge, and exiting on it is NOT a death.
+    // A HELD SINGLETON IS THE PREVIOUS AGENT LIFE'S BRIDGE STILL LEAVING: WAIT FOR IT, ON EVENTS (Opus audit F4). 522f507d
+    // (census P15) took a holder for a hand-started --bridge, on the premise that the agent's /delete ends the task's
+    // earlier instance before this one is created, and exited "cannot forward" - a whole agent life with no bridge. The
+    // measured refusals contradict the premise: 5 in 4 runs (win-iso/logvol/archive 20261023T040828Z-win11de-tup,
+    // 20261024T020021Z-win11de-tup, 20261030T021012Z-win11de-uc, 20261024T163952Z-win11r-sup x2), four of them on the
+    // product's own reconnect exit (VCHANWEDGE or no gui-daemon client, exit 0x20514704, the watchdog's QGAWDRECONNECT
+    // respawn within a second), and where the holder is named it is the predecessor's task instance ("bridge pid 4656
+    // did not stop within 3 s, ending it by task delete"); in the tup runs it went on logging 13-16 s after its stop
+    // file. So this instance waits - no timer - for the first of:
+    //   - the singleton itself: released, or ABANDONED when the holder ends; this thread then owns it and goes on;
+    //   - this agent's liveness mutex (--alive): the agent left, so does this instance (agent-gone, exit 0);
+    //   - a stop file written for THIS instance: one that appears after the file was seen absent. The one there when
+    //     the wait starts is the predecessor's (its agent's stop request; the predecessor deletes it as it leaves).
+    // It publishes no pid meanwhile, so a holder that never leaves is still the agent's 60 s QGANOTIFNOTREADY ERROR, the
+    // right report for it; and the agent's task delete ends this instance like any other.
     HANDLE mtx = CreateMutexW(nullptr, FALSE, L"Local\\QubesToastBridgeSingleton");
     if (mtx) { DWORD w = WaitForSingleObject(mtx, 0); if (w != WAIT_OBJECT_0 && w != WAIT_ABANDONED) {
-        BLog(L"SINGLETON another bridge instance already holds the singleton, exiting %u",
-             (unsigned)QTB_EXIT_ALREADY_RUNNING);
-        return QTB_EXIT_ALREADY_RUNNING; } }
+        // "already holds the singleton" is the phrase tools/reported-error-diff.py counts (EXERCISE bridge-death).
+        BLog(L"SINGLETON another bridge instance already holds the singleton - waiting for it to leave%s, or for a stop "
+             L"file written for this one", g_agentAlive ? L" or for this agent to" : L" (no --alive: the agent's task delete ends this wait)");
+        const std::wstring stopw = StateDir() + L"\\stop";
+        HANDLE chg = FindFirstChangeNotificationW(StateDir().c_str(), FALSE, FILE_NOTIFY_CHANGE_FILE_NAME);
+        if (chg == INVALID_HANDLE_VALUE)
+        {
+            chg = nullptr;
+            BLogW(L"SINGLETON stop-dir watch failed %lu - a stop file for this instance is not seen while it waits (the "
+                  L"agent's task delete still ends it)", GetLastError());
+        }
+        bool stopSeenAbsent = GetFileAttributesW(stopw.c_str()) == INVALID_FILE_ATTRIBUTES;
+        const ULONGLONG waitFrom = GetTickCount64();
+        for (;;)
+        {
+            // THE AGENT FIRST (connect audit E3): WaitForMultipleObjects reports the lowest signalled index, so when the
+            // agent ends as the holder leaves, this instance leaves as agent-gone instead of taking the singleton and
+            // publishing a fresh pid that the next agent life could adopt.
+            HANDLE hs[3]; DWORD m = 0;
+            const DWORD iAlive = g_agentAlive ? m : MAXDWORD; if (g_agentAlive) hs[m++] = g_agentAlive;
+            const DWORD iMtx = m;                             hs[m++] = mtx;
+            const DWORD iStop = chg ? m : MAXDWORD;           if (chg) hs[m++] = chg;
+            w = WaitForMultipleObjects(m, hs, FALSE, INFINITE);
+            const DWORD k = (w >= WAIT_ABANDONED_0 && w < WAIT_ABANDONED_0 + m) ? (w - WAIT_ABANDONED_0)
+                          : (w < WAIT_OBJECT_0 + m) ? (w - WAIT_OBJECT_0) : MAXDWORD;
+            if (k == iMtx)
+            {
+                // No instance calls ReleaseMutex, so every end of the holder abandons the singleton: a clean exit, a
+                // crash and a kill read alike here (connect audit E1).
+                BLog(L"SINGLETON taken after %llu ms - its holder ended", (unsigned long long)(GetTickCount64() - waitFrom));
+                break;
+            }
+            if (k == iAlive)
+            {
+                if (chg) FindCloseChangeNotification(chg);
+                BLog(L"SINGLETON the agent left while this instance waited, exiting");
+                WriteExitReason(QTB_REASON_AGENT_GONE);
+                return 0;
+            }
+            if (k == iStop)
+            {
+                FindNextChangeNotification(chg);
+                if (GetFileAttributesW(stopw.c_str()) == INVALID_FILE_ATTRIBUTES) { stopSeenAbsent = true; continue; }
+                if (!stopSeenAbsent) continue;   // still the predecessor's
+                FindCloseChangeNotification(chg);
+                BLog(L"SINGLETON stop requested while this instance waited, exiting");
+                WriteExitReason(QTB_REASON_STOP_REQUESTED);
+                return 0;
+            }
+            if (chg) FindCloseChangeNotification(chg);
+            BLogE(L"SINGLETON the wait for the previous instance failed (%lu, %lu) - this one cannot forward, exiting %u",
+                  w, GetLastError(), (unsigned)QTB_EXIT_ALREADY_RUNNING);
+            return QTB_EXIT_ALREADY_RUNNING;
+        }
+        if (chg) FindCloseChangeNotification(chg);
+    } }
     ProcessIdToSessionId(GetCurrentProcessId(), &g_mySession);
-
     InitializeCriticalSection(&g_corrLock);
     InitializeCriticalSection(&g_actLock);
     g_rdEvt = CreateEventW(nullptr, TRUE, FALSE, nullptr);
     g_wrEvt = CreateEventW(nullptr, TRUE, FALSE, nullptr);
     g_connStop = CreateEventW(nullptr, TRUE, FALSE, nullptr);
     g_ackEvt = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+    g_drainStop = CreateEventW(nullptr, TRUE, FALSE, nullptr);   // set only by a cannot-forward end (main loop)
 
-    // DRAIN ANY DEFERRED NOTIFICATION FIRST. This process is the session-resident bridge, so it is
-    // the one place with a route when the one-shot path had none (NOTIFYLOSTINSESSIONGAP): a message
-    // raised in the gap between a bridge stopping and a session existing is queued by
-    // NotifyDeferWrite and sent here. Before the stop file is cleared and before any polling, so a
-    // queued user-facing message is not held behind this instance's own startup.
-    NotifyDeferDrain();
+    // DRAIN ANY DEFERRED NOTIFICATION FIRST, ON ITS OWN THREAD (census P13; Opus audit of c29428dc, items A and J). This
+    // process is the session-resident bridge, so it is the one place with a route when the one-shot path had none
+    // (NOTIFYLOSTINSESSIONGAP): a message raised in the gap between a bridge stopping and a session existing is queued by
+    // NotifyDeferWrite and sent here, by a `--notify-file` child per file, each waited on up to 30 s.
+    // - STARTED HERE, before every start-time exit below (a stand-down, a refusal, a pid not published), so a bridge
+    //   that does not arm still sends what is queued - c29428dc started it after the pid and lost those notices.
+    // - ON A THREAD, so the pid below is not held behind the children (the P13 death: two slow ones passed 60 s).
+    // - JOINED ON EVERY RETURN (DeferDrainJoin, a scope object), so this process does not end while a child it started is
+    //   still sending: the next bridge's drain would find that file still queued and send it again. The wait is the
+    //   drain's own (30 s per child), not a new one.
+    struct DeferDrainJoin
+    {
+        HANDLE h = nullptr;
+        ~DeferDrainJoin() { if (h) { WaitForSingleObject(h, INFINITE); CloseHandle(h); } }
+    } drainJoin;
+    drainJoin.h = CreateThread(nullptr, 0, DeferDrainThread, nullptr, 0, nullptr);
+    if (!drainJoin.h)
+    {
+        BLog(L"NOTIFY defer-drain thread not started (%lu) - draining on the bridge's main thread", GetLastError());
+        NotifyDeferDrain();
+    }
+
+    // NO HOLD, NO FORWARDING (owner 2026-11-28, quoted at the connection block: a bridge that cannot forward says so
+    // and shuts down). Without the agent's hold section the agent maps every banner, so each toast this bridge
+    // forwarded would show twice. It leaves before it publishes a pid: the agent's one ERROR is its 60 s
+    // QGANOTIFNOTREADY (this tree's agent never launches it without the section: QGANOTIFNOTLAUNCHED).
+    if (!g_hold)
+    {
+        BLogE(L"BRIDGE cannot forward: no toast-hold section from the agent (--hold missing or not opened, see HOLD above) "
+              L"- every forwarded toast would show twice; not armed, exiting");
+        return 0;
+    }
 
     std::wstring stopf = StateDir() + L"\\stop";
     DeleteFileW(stopf.c_str());       // a stale stop request must not kill a fresh start
@@ -4060,23 +5013,69 @@ static int BridgeMain()
     std::vector<std::wstring> gapAumids;
     BannerRestoreAll(&gapAumids);
 
-    init_apartment(apartment_type::multi_threaded);
     EnsureConsent();
+    // AN EXPLICIT DENY STOPS THIS BRIDGE BY ITS OWN READING (docs/ADR-toasts.md 12), whatever the access check would
+    // answer: on 25H2 Windows granted access over a user or device Deny. It sends that setting's notice, records the
+    // stand-down for the agent and leaves before any pid is published. A policy refusal is left to the check, which
+    // the policy does govern, and the reader names a policy first.
+    {
+        std::wstring readout;
+        const char* key = ListenerDenialReason(readout);
+        if (strcmp(key, "listener-denied-device") == 0 || strcmp(key, "listener-denied-user") == 0)
+        {
+            BLog(L"FATAL access=deny %s -> %S - an explicit Deny, read before the access check: standing down, "
+                 L"window path preserved, exiting", readout.c_str(), key);
+            ReportErrorSelf(key);   // notifytexts.h: that reason's listener-denied-* row; "exit code 2" is this return
+            const std::wstring wkey(key, key + strlen(key));
+            WriteExitReason(wkey.c_str());
+            return 2;
+        }
+    }
     UserNotificationListener listener{ nullptr };
     try {
         listener = UserNotificationListener::Current();
         auto st = listener.RequestAccessAsync().get();
         if (st != UserNotificationListenerAccessStatus::Allowed)
         {
-            BLog(L"FATAL access=%d - window path preserved, exiting", (int)st);
-            ReportErrorSelf("listener-denied");   // notifytexts.h: "exit code 2" is this return
+            std::wstring readout;
+            const char* key = ListenerDenialReason(readout);
+            BLog(L"FATAL access=%d %s -> %S - window path preserved, exiting", (int)st, readout.c_str(), key);
+            ReportErrorSelf(key);   // notifytexts.h: that reason's listener-denied-* row; "exit code 2" is this return
+            // RECORDED LIKE THE DENY ABOVE (E3-F1): this exit is before any pid is published too, and without the record
+            // the agent's 60 s check took it for a bridge that never published (QGANOTIFNOTREADY) and sent dom0 its own
+            // "bridge stopped" beside the notice just sent, at every boot. The agent excuses any key of a row of ours.
+            const std::wstring wkey(key, key + strlen(key));
+            WriteExitReason(wkey.c_str());
             return 2;
         }
     } catch (...) {
         BLog(L"FATAL listener init threw");
         ReportErrorSelf("listener-init");         // notifytexts.h: "exit code 3" is this return
+        WriteExitReason(L"listener-init");        // the row's key, as above: the agent excuses its 60 s report by it
         return 3;
     }
+
+    // SLOT RELEASE (docs/ADR-toasts.md 13, the banner slot; owner 2026-12-03: «narrow down the case by releasing the
+    // slot immediately after the banner was sent to dom0», «the slot is freed if it occupant went out the dom0 way,
+    // and thats it»). A forwarded toast's
+    // guest banner is never mapped, yet it holds the shell's banner slot: a toast fired behind it waits until that
+    // hidden banner leaves - 95-132 s on Win11 runs, minutes on Win10 (findings/issues.md TOASTNOBANNERCLAIMSQUEUED).
+    // Once dom0 has acknowledged the toast, its guest copy is removed. dom0 keeps the notification (the bridge sends
+    // dom0 no close for a toast that leaves the listing) and its carried buttons run from the bridge's own action
+    // table (ADR-toasts 11), never through the guest banner. Stored runs (Win11 n=8, History.Clear by app) showed the
+    // queued banner 0-7 s after the first toast's removal.
+    // EVERY dom0-routed toast, blind ones too (owner 2026-12-03: «we just dismiss everything dom0 routed early»): a
+    // toast forwarded without its plan (the agent's claim, the allowlist shortcut) or without its body click
+    // (default-not-carried) loses what dom0 did not get. Kept, it would later take the slot as a hidden banner anyway.
+    // A WINDOW-path toast is not touched: «let it wait just like windows does» - it waits in the one slot as on Windows.
+    auto releaseSlot = [&listener](uint32_t id) {
+        // ms=: the call runs on the listing thread, inside the pass that sent the toast (passes 3.9-5.0 s with it, 0.7-8.2 s
+        // without it, win11r 12-03 - whole-second stamps cannot say what it adds).
+        const ULONGLONG t0 = GetTickCount64();
+        try { listener.RemoveNotification(id); BLog(L"SLOT id=%u released: removed from the guest after the dom0 ack ms=%llu", id, GetTickCount64() - t0); }
+        catch (winrt::hresult_error const& e) { BLogE(L"SLOT id=%u not released: RemoveNotification threw 0x%08lX", id, (unsigned long)e.code().value); }
+        catch (...) { BLogE(L"SLOT id=%u not released: RemoveNotification threw", id); }
+    };
 
     auto allow = ReadAllowlist();
     {
@@ -4100,13 +5099,8 @@ static int BridgeMain()
     ShadowWorkerStart();
 
     // PUSH over POLL (owner directive): toast DETECTION is event-driven. NotificationChanged
-    // fires on every center change; the expensive GetNotificationsAsync listing then runs
-    // only when signaled - plus a bounded 30 s FLOOR pass so a missed/dropped event can
-    // never LOSE a toast (the push source is unproven per-build; the floor is the safety
-    // net, not the mechanism - "retire the tight poll, not fail-open"). The loop still
-    // WAKES every 2 s regardless: that cadence is the supervisor-heartbeat contract (15 s
-    // stale deadline) plus the stop-file/dismissal/reconnect duties, all fixed-cost. What
-    // is retired is the per-2s WinRT listing, not the wake.
+    // fires on every center change, and the expensive GetNotificationsAsync listing runs only
+    // when signaled; THE LISTING FLOOR below applies only while no push source is armed.
     HANDLE toastEvt = CreateEventW(nullptr, FALSE, TRUE, nullptr);   // auto-reset; starts
                                                                      // signaled so the first
                                                                      // pass lists (baseline/prime)
@@ -4172,9 +5166,17 @@ static int BridgeMain()
     // fail-open retry path stays unlimited. At the cap the id is given up: marked seen + logged
     // (its guest Notification Center record remains the surviving copy).
     std::unordered_map<uint32_t, int> fwdFails;
+    std::unordered_set<uint32_t> owned;   // listing thread only: ids whose record this thread has read as bridge and not yet forwarded (ADR-toasts 13)
+    std::unordered_set<uint32_t> givenBack;   // listing thread only: allowlisted ids whose bridge-born record this thread turned window (once)
+    std::unordered_set<uint32_t> writtenOff;  // listing thread only: ids the burst write-off turned window; `bridge` on one is the agent's claim
     const int kFwdFailCap = 5;
-    int failStreak = 0, backoff = 0;
+    int failStreak = 0;
     ULONGLONG nextReconnect = 0;
+    bool reconnectHeld = false;   // "not re-established, going down" said once per end
+    bool everConnected = false;   // a connection was up once: after its loss, one is made only on need
+    bool needConn = false;        // the listing has a toast that must reach dom0 while there is no connection
+    bool connFailed = false;      // the start attempt failed with no toast waiting: only a need starts the next (Opus audit F1)
+    bool attemptForNeed = false;  // the attempt in flight was started by a toast that needs dom0 (needConn)
     int rc = 0;
 
     // ---- REST-ZERO S4c wake sources (docs/DESIGN-rest-zero-capture.md C) -----------------------------------------
@@ -4206,9 +5208,20 @@ static int BridgeMain()
             CloseHandle(f);
         }
         else pubErr = GetLastError();
+        // NOT PUBLISHED, NOT ARMED (owner 2026-11-28: a bridge that cannot forward shuts down). The agent, reading no
+        // pid, never tells its hold the bridge is up, so it maps every banner - each toast forwarded from here would
+        // show twice. It leaves instead; the agent's one ERROR is its 60 s QGANOTIFNOTREADY.
         if (!published)
-            BLogE(L"BRIDGE pid not published: %s not written (%lu) - the agent finds no bridge here, reports none ready "
-                  L"and holds no toast window back", hbf.c_str(), pubErr);
+        {
+            BLogE(L"BRIDGE cannot forward: pid not published, %s not written (%lu) - the agent cannot hold its toasts, "
+                  L"so a forwarded one would show twice; not armed, exiting", hbf.c_str(), pubErr);
+            if (pushArmed) { try { listener.NotificationChanged(changedTok); } catch (...) {} }
+            if (toastEvt) CloseHandle(toastEvt);
+            ShadowWorkerStop();
+            EtwTierStop();
+            return 0;
+        }
+        InterlockedExchange(&g_pidPublished, 1);   // from here the agent watches this pid, and an end is its to report
         if (g_readyEvt) SetEvent(g_readyEvt);
         else BLog(L"BRIDGE no --ready from the agent (mixed install?) - it will find our pid only on its own wakes");
     }
@@ -4219,6 +5232,7 @@ static int BridgeMain()
     g_mainWake = CreateEventW(nullptr, FALSE, FALSE, nullptr);
     HANDLE stopChg = FindFirstChangeNotificationW(StateDir().c_str(), FALSE, FILE_NOTIFY_CHANGE_FILE_NAME);
     if (stopChg == INVALID_HANDLE_VALUE) { stopChg = nullptr; BLog(L"BRIDGE stop-dir watch failed %lu - the stop file is seen on the next wake only", GetLastError()); }
+    g_stopWatch = stopChg;   // the connect, handshake and send waits of this thread end on a stop too (WaitOrDepart)
     HANDLE consentEvt = CreateEventW(nullptr, FALSE, FALSE, nullptr);
     HKEY consentKeys[2] = { nullptr, nullptr };
     static const wchar_t* kConsentPath =
@@ -4240,11 +5254,31 @@ static int BridgeMain()
         RegisterClassExW(&wc);
         msgWnd = CreateWindowExW(0, L"QubesToastBridgeMsg", L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr,
                                  GetModuleHandleW(nullptr), nullptr);
-        if (!msgWnd || !WTSRegisterSessionNotification(msgWnd, NOTIFY_FOR_THIS_SESSION))
+        // EVERY SESSION, not this one only (census P7): a console that leaves this session and attaches to another sends
+        // that other session's connect, which NOTIFY_FOR_THIS_SESSION does not deliver here.
+        if (msgWnd && !WTSRegisterSessionNotification(msgWnd, NOTIFY_FOR_ALL_SESSIONS))
+        {
+            BLog(L"BRIDGE session notification for every session refused (%lu) - this session's only: a console attached "
+                 L"elsewhere is seen on the next wake", GetLastError());
+            if (!WTSRegisterSessionNotification(msgWnd, NOTIFY_FOR_THIS_SESSION))
+                BLog(L"BRIDGE session notification unavailable (%lu) - a console change is seen on the next wake only", GetLastError());
+        }
+        else if (!msgWnd)
             BLog(L"BRIDGE session notification unavailable (%lu) - a console change is seen on the next wake only", GetLastError());
     }
     bool consentChanged = true;   // checked once at entry, then on every change of its keys
     bool retryPending = false;    // the last listing left a toast UNSEEN for a retry (verdict pending / forward failed)
+    // A toast listed while its verdict was pending, as its listing read it: the verdict's wake routes and sends it from
+    // here (no fetch, no per-toast reads). Erased when routed; a listing drops the ids that left the center.
+    struct ListedToast { uint32_t id; std::wstring aumid, app, title, body; bool listed, windowOnly; };
+    std::unordered_map<uint32_t, ListedToast> awaited;
+    bool verdictWoke = false;
+    // Answered: the classifier's verdict is stored, or - not allowlisted - its record left pending (the agent's claim).
+    // An allowlisted record is BORN bridge, so its record says nothing: taken on every verdict pass, it would count a
+    // pass each time and, at kVerdictMaxPasses, go to dom0 without a plan (ToastActListingDecide's ForwardBlind).
+    auto AwaitAnswered = [](ListedToast const& t) {
+        return VerdictKnown(t.id) || (!t.listed && g_hold && HoldPeek(t.id) != TH_VERDICT_PENDING);
+    };
     ULONGLONG lastListTick = 0;
 
     for (;;)
@@ -4266,7 +5300,14 @@ static int BridgeMain()
             if (aw == WAIT_ABANDONED || aw == WAIT_OBJECT_0) { BLog(L"agent gone (its liveness mutex was released)"); WriteExitReason(QTB_REASON_AGENT_GONE); break; }
         }
         else if (AgentGone()) { BLog(L"agent gone"); WriteExitReason(QTB_REASON_AGENT_GONE); break; }
-        if (WTSGetActiveConsoleSessionId() != g_mySession) { BLog(L"session changed"); WriteExitReason(QTB_REASON_SESSION_CHANGED); break; }
+        // 0xFFFFFFFF IS NOT A CHANGE (census P7): Windows answers it while the console is being attached or detached,
+        // and it names no other session. The attach that ends it is a WM_WTSSESSION_CHANGE this window is registered for
+        // in every session, so a real change is read on that wake. A real change keeps the owner's decided exit
+        // (2026-10-08, quoted in the agent's main.c: "now we make sure session stays" - and loud).
+        {
+            const DWORD console = WTSGetActiveConsoleSessionId();
+            if (console != 0xFFFFFFFF && console != g_mySession) { BLog(L"session changed (%lu -> %lu)", g_mySession, console); WriteExitReason(QTB_REASON_SESSION_CHANGED); break; }
+        }
         if (GetFileAttributesW(stopf.c_str()) != INVALID_FILE_ATTRIBUTES) { BLog(L"stop requested"); WriteExitReason(QTB_REASON_STOP_REQUESTED); break; }
 
         // connection maintenance. Down => toasts stay on the window path (fail-open: the listing below
@@ -4281,30 +5322,111 @@ static int BridgeMain()
         // it cannot be (dom0 unreachable, server rejection cap, no verdict in time). The per-AUMID
         // ShowBanner=0 write that used to live here is retired - it doubled the first toast of every
         // classifier-routed app and hid later interactive ones.
-        if (g_connDead)
+        // THE ATTEMPT IN FLIGHT ENDED (ConnectThread set g_mainWake). Read here, before the block below, on this thread.
+        if (InterlockedExchange(&g_needConnX, 0)) needConn = true;   // a verdict thread's need (Opus audit F3)
+        if (g_connThread && WaitForSingleObject(g_connThread, 0) == WAIT_OBJECT_0)
         {
-            ConnDown();   // reap the reader/pipe of a connection that died mid-flight
+            CloseHandle(g_connThread); g_connThread = nullptr;
+            if (InterlockedExchange(&g_connOk, 0) && !g_connDead)
+            {
+                connected = true; everConnected = true; toastSignaled = true; needConn = false;
+                connFailed = false;   // a failure before this connection is not "the attempt before" one after its loss
+                BLog(L"connection up - %u allowlisted app(s)", (UINT)allow.size());
+            }
+            else
+            {
+                // A departure that cut the connect short is the loop top's to take on the next pass, so it is not called
+                // a fault here.
+                const bool departing = (g_agentAlive && WaitForSingleObject(g_agentAlive, 0) != WAIT_TIMEOUT) ||
+                                       GetFileAttributesW(stopf.c_str()) != INVALID_FILE_ATTRIBUTES ||
+                                       (g_hold && TI_LOAD32(&g_hold->GoingDown) != 0);
+                // A TOAST WAITING FOR DOM0: the attempt was started for one (needConn), or a record reads `bridge` (this
+                // bridge's claim or the agent's: only dom0 can show it). With none - the start attempt, made before any
+                // toast asked - a failed attempt is not "cannot forward" (Opus audit F1; measured over the 1530 bridge.log
+                // copies on this qube, copies overlapping: 23 of 4671 runs failed their first connect and 11 of those
+                // connected on the old retry): the next need's attempt decides, and no clock re-tries it.
+                const unsigned waiting = HoldBridgeRecords(false) + (unsigned)owned.size();
+                // A need raised while this attempt ran is a toast that needed it too (N3): not "no toast waits".
+                if (!departing && (attemptForNeed || needConn || waiting))
+                {
+                    BLogE(L"BRIDGE cannot forward: the dom0 connection could not be %s (bridge.log above names the step; %s) "
+                          L"- shutting down, guest toasts take the window path", everConnected ? L"re-made" : L"made",
+                          waiting ? L"a toast was waiting for dom0" : L"a toast needed dom0 before or while it was tried");
+                    // F2: every record held for dom0 is the agent's to show from here, and it learns it now, not at exit.
+                    HoldBridgeRecords(true);
+                    WriteExitReason(QTB_REASON_CANNOT_FORWARD);
+                    if (g_drainStop) SetEvent(g_drainStop);   // the exit is the agent's bridge-down signal: not held by the drain
+                    break;
+                }
+                if (!departing)
+                {
+                    connFailed = true;
+                    BLogW(L"BRIDGE the dom0 connection could not be %s (bridge.log above names the step) and no toast waits "
+                          L"for it - toasts take the window path; the next toast that needs dom0 decides",
+                          everConnected ? L"re-made" : L"made");
+                }
+            }
+        }
+        if (g_connDead && !g_connThread)
+        {
+            // Reap the reader/pipe of a connection that died mid-flight - only when one is there: ConnDown ends in
+            // MarkConnDead, which wakes this loop, so a reap of nothing on every pass was a listing busy loop for as long
+            // as no attempt is wanted (Opus audit of 6b680299, N1: 32 "LIST trig=wake" in one second, measured).
+            if (g_reader || g_pipe != INVALID_HANDLE_VALUE) ConnDown();
+            // A BRIDGE THAT CANNOT FORWARD SHUTS DOWN. Owner 2026-11-28: «if bridge cannot forward, it shold emit an error
+            // and shut down, then we go for normal guest toasts indeed.» The connection used to be re-made on a backoff
+            // (5 s .. 5 min, forever) while toasts took the window path. Now:
+            //   - it is made at the bridge's first pass (forwarding is what it starts for), and after a loss or a failed
+            //     attempt only once a toast must be forwarded (needConn, set by the listing below and by the verdict
+            //     thread). One attempt per need, on that event - no backoff, no clock;
+            //   - it runs on ConnectThread, so the listing keeps publishing every toast's record meanwhile (routed window
+            //     while g_connDead, as before);
+            //   - an attempt that fails while a toast waits for dom0 (it was started for one, or a record reads `bridge`)
+            //     is "cannot forward": ERROR above, the reason recorded (the agent's one ERROR, QGANOTIFCANNOTFORWARD), and the bridge leaves,
+            //     so the agent's hold shows every toast.
+            // WHY NOT AT THE LOSS ITSELF: measured over 1530 bridge.log copies on this qube (scratchpad, win-iso/logvol,
+            // qwt-accept, qwt-quick-upgrade), every one of ~1675 "connection down" lines was followed by a stop request
+            // and none by "connection up": a loss is the session ending (qvm-shutdown, logoff), often before the agent's
+            // GoingDown is set. An ERROR there would be one on that ordinary path. A toast that needs dom0 is what
+            // tells a dead route from an ending session.
+            // A session going down, in either display mode (the agent's GoingDown): no connect at all.
+            const bool goingDown = g_hold && TI_LOAD32(&g_hold->GoingDown) != 0;
             if (connected)
             {
                 connected = false;
+                // The text is the one mgmt/harness/log-sweep-baseline.json carries; "until it is back" now means: until a
+                // toast needs dom0 (above).
                 BLog(L"connection down - toasts take the window path until it is back");
             }
-            if (!allow.empty() && now >= nextReconnect)
+            static const DWORD bo[] = { 5000, 15000, 60000, 300000 };
+            const bool want = needConn || (!everConnected && !connFailed && (!allow.empty() || !owned.empty()));
+            if (want && now >= nextReconnect && goingDown)
             {
-                // A fresh connection must trigger an immediate listing pass: toasts left
-                // deliberately unseen while disconnected (fail-open retry) forward NOW,
-                // not at the next NotificationChanged / 30 s floor. Banners are held per toast by the agent (ADR-toasts
-                // 10): no ShowBanner writes from here.
-                if (ConnUp())
+                // No relay is started while the session is going down - in either display mode now (it was seamless mode
+                // only, the ADR-supervision 2b latch). The header wakes nothing on a cancelled end, so the next look is the
+                // first backoff step.
+                nextReconnect = GetTickCount64() + bo[0];
+                if (!reconnectHeld)
                 {
-                    backoff = 0; connected = true; toastSignaled = true;
-                    BLog(L"connection up - %u allowlisted app(s)", (UINT)allow.size());
+                    reconnectHeld = true;
+                    BLog(L"connection not re-established: the session is going down");
                 }
-                else
+            }
+            else if (want && now >= nextReconnect)
+            {
+                reconnectHeld = false;
+                attemptForNeed = needConn;
+                needConn = false;
+                // The answer is read at the top of a later pass (ConnectThread sets g_mainWake). A fresh connection then
+                // triggers an immediate listing pass: toasts left deliberately unseen while disconnected forward NOW.
+                // Banners are held per toast by the agent (ADR-toasts 10): no ShowBanner writes from here.
+                InterlockedExchange(&g_connOk, 0);
+                g_connThread = CreateThread(nullptr, 0, ConnectThread, nullptr, 0, nullptr);
+                if (!g_connThread)
                 {
-                    static const DWORD bo[] = { 5000, 15000, 60000, 300000 };
-                    nextReconnect = GetTickCount64() + bo[backoff < 3 ? backoff : 3];
-                    backoff++;
+                    // No thread, no attempt: said, and taken like a failed one with nothing waiting - the next need decides.
+                    BLogW(L"BRIDGE connect thread not started (%lu) - no attempt; the next toast that needs dom0 decides", GetLastError());
+                    connFailed = true;
                 }
             }
         }
@@ -4318,7 +5440,26 @@ static int BridgeMain()
             armConsent();   // one-shot notifications: re-arm before reading, so no change between is lost
             try {
                 if (listener.GetAccessStatus() != UserNotificationListenerAccessStatus::Allowed)
-                { BLog(L"FATAL consent revoked - restoring banners, exiting"); rc = 2; break; }
+                {
+                    // AN EXPLICIT DENY WHILE IT RUNS IS THE STAND-DOWN THE START TAKES (docs/ADR-toasts.md 12; census P5):
+                    // that setting's notice ("exit code 2 (... access off)", notifytexts.h), the reason recorded, exit 2.
+                    // The agent reads a recorded listener-denied-* reason at exit 2 from the bridge it adopted, so this
+                    // is not reported as a death. A policy refusal or a reading that names neither records nothing and
+                    // keeps the FATAL: a death, as before.
+                    std::wstring readout;
+                    const char* key = ListenerDenialReason(readout);
+                    if (strcmp(key, "listener-denied-device") == 0 || strcmp(key, "listener-denied-user") == 0)
+                    {
+                        BLog(L"consent revoked: an explicit Deny %s -> %S - standing down, restoring banners, exiting",
+                             readout.c_str(), key);
+                        ReportErrorSelf(key);   // notifytexts.h: that reason's listener-denied-* row, as at the start
+                        const std::wstring wkey(key, key + strlen(key));
+                        WriteExitReason(wkey.c_str());
+                        rc = 2; break;
+                    }
+                    BLogE(L"FATAL consent revoked %s -> %S - cannot forward, restoring banners, exiting (the agent reports "
+                          L"this exit)", readout.c_str(), key); rc = 2; break;
+                }
             } catch (...) {}
         }
 
@@ -4347,24 +5488,49 @@ static int BridgeMain()
         const bool walRetryDue = (walRetryAt != 0 && now >= walRetryAt);
         const bool walTriggered = pushHit || walRetryDue;
         bool sawNew = false;
-        bool doList = !anyPush || toastSignaled || walRetryDue;
+        // A VERDICT LANDED: the toasts kept in `awaited` that now have one are routed and sent from what their listing read
+        // - no fetch, no per-toast reads - unless something else asked for a listing, which routes them too. A verdict for
+        // a toast no listing has kept yet (it landed before the listing reached it) needs nothing: that listing routes it.
+        bool fastVerdict = false;
+        if (verdictWoke)
+        {
+            verdictWoke = false;
+            bool any = false;
+            for (auto const& kv : awaited)
+                if (AwaitAnswered(kv.second)) { any = true; break; }
+            fastVerdict = any && primed && !toastSignaled && !walRetryDue;
+        }
+        bool doList = !anyPush || toastSignaled || walRetryDue || fastVerdict;
         // What asked for this listing (rest-zero M1: in the ~90 s after a toast burst a system thread in this process woke
         // ~80/s; the LIST lines say how many listings ran then and why). One line per listing - none at rest.
-        const wchar_t* listTrig = pushHit ? L"etw" : walRetryDue ? L"retry" : toastSignaled ? L"wake" : L"floor";
+        const wchar_t* listTrig = fastVerdict ? L"verdict" : pushHit ? L"etw" : walRetryDue ? L"retry" : toastSignaled ? L"wake" : L"floor";
         UINT listN = 0;
         const ULONGLONG listT0 = GetTickCount64();
+        ULONGLONG listFetchAt = 0, listItemsAt = 0;   // LISTCOST: the pass in parts - fetch, per-toast work, send
         if (doList)
         {
-        nextFloorList = now + kFloorMs;
-        toastSignaled = false;
-        retryPending = false;
-        lastListTick = now;
-        walRetryAt = 0;
+        // A verdict pass routes only the kept toasts that have an answer: the listing's schedule - the floor, the 2 s
+        // retry every other unseen toast rests on, the WAL retry - stays the last listing's.
+        if (!fastVerdict)
+        {
+            nextFloorList = now + kFloorMs;
+            toastSignaled = false;
+            retryPending = false;
+            lastListTick = now;
+            walRetryAt = 0;
+        }
         try
         {
-            auto list = listener.GetNotificationsAsync(NotificationKinds::Toast).get();
-            listN = list.Size();
-            failStreak = 0;
+            bool departed = false;
+            winrt::Windows::Foundation::Collections::IVectorView<WinUserNotification> list{ nullptr };   // null on a verdict pass
+            if (!fastVerdict)
+            {
+                list = ListToastsOrDepart(listener, &departed);
+                if (departed) continue;   // the loop top reads the stop file or the agent's mutex and leaves
+                listN = list.Size();
+                failStreak = 0;   // a good listing ends a streak; a verdict pass lists nothing
+            }
+            listFetchAt = GetTickCount64();
             // First good poll after a failed baseline: seed `seen` with the whole current center
             // and forward NOTHING this pass (the backlog predates us). This is the legacy `primed`
             // guard, mirrored, so a failed baseline can never replay the backlog to dom0.
@@ -4388,6 +5554,7 @@ static int BridgeMain()
                     std::wstring clsid;       // the sender's toast activator, when any action is a COM activation
                     int row = 0;              // the classifier's row (0 = no verdict: an allowlisted toast forwarded blind)
                     bool allowlisted = false;
+                    bool claimed = false;     // the agent's claim: always its own dom0 row, never coalesced (owner 2026-12-06, C)
                     ULONGLONG verdictTick = 0;   // VerdictEntry::putTick, for FWDWAIT (0 = forwarded blind)
                 };
                 std::vector<NewToast> fresh;
@@ -4406,7 +5573,25 @@ static int BridgeMain()
                                       : L"MODE non-seamless - every toast takes the window path");
                     }
                 }
-                for (auto const& un : list)
+                // TWO STAGES: reading a listed toast (once per listing), then routing it. A verdict pass skips the first: it
+                // routes the kept toasts whose answer landed, from what their listing read.
+                std::vector<ListedToast> cands;
+                if (fastVerdict)
+                {
+                    std::vector<uint32_t> gone;
+                    for (auto const& kv : awaited)
+                        if (!seen.count(kv.first) && AwaitAnswered(kv.second))
+                        {
+                            // Only while the guest still holds it: a toast its app withdrew after the listing is not sent (the
+                            // re-listing this pass replaces would not have found it).
+                            bool held = false;
+                            try { held = listener.GetNotification(kv.first) != nullptr; } catch (...) {}
+                            if (held) cands.push_back(kv.second);
+                            else { gone.push_back(kv.first); BLog(L"await id=%u: no longer in the guest's center when its verdict landed - not sent", kv.first); }
+                        }
+                    for (uint32_t id : gone) awaited.erase(id);
+                }
+                else for (auto const& un : list)
                 {
                     uint32_t id = un.Id();
                     if (seen.count(id)) continue;
@@ -4434,17 +5619,22 @@ static int BridgeMain()
                     // BEFORE the classifier is asked, so its verdict always finds the record. The agent is holding
                     // this toast's banner on it.
                     // `bridge` only for a toast that WILL be forwarded now: an allowlisted toast listed while dom0 is
-                    // unreachable is left unseen for the retry, and its banner must show meanwhile (window); when the
-                    // connection returns and it forwards, the record turns `forwarded` (a late second copy is the
-                    // accepted price of never losing one).
+                    // unreachable is published window - the agent maps its banner and the bridge never forwards it (the
+                    // record decides, ADR-toasts 13). A republish keeps an id this thread owns bridge.
                     HoldPublish(un, id, aumid, app,
-                                (windowOnly || !seamless) ? TH_VERDICT_WINDOW
+                                owned.count(id) ? TH_VERDICT_BRIDGE : (windowOnly || !seamless) ? TH_VERDICT_WINDOW
                                     : listed ? (g_connDead ? TH_VERDICT_WINDOW : TH_VERDICT_BRIDGE) : TH_VERDICT_PENDING,
                                 (listed ? TH_REC_FLAG_ALLOWLISTED : 0u) | (windowOnly ? TH_REC_FLAG_WINDOWONLY : 0u) |
                                 (app.empty() ? TH_REC_FLAG_NO_SENDER : 0u));
+                    // An allowlisted toast published window only because there is no connection (none yet, one lost, or an
+                    // attempt still in flight): the bridge needs one now (the connection block starts an attempt on the next
+                    // pass). This toast is shown in the guest either way.
+                    if (listed && g_connDead && !windowOnly && seamless && !owned.count(id)) needConn = true;
                     ShadowClassify(un, id, aumid);
-                    // A window-only app: its click is its action, so the banner stays in the guest and nothing is forwarded.
-                    if (windowOnly)
+                    // A window-only app: its click is its action, so the banner stays in the guest and nothing is forwarded. While
+                    // the agent watches, its record waits below like any window record: a banner marks it shown, or the agent's
+                    // no-banner scan claims it for dom0 (ADR-toasts 13: never dropped).
+                    if (windowOnly && !HoldAgentWatches())
                     {
                         seen.insert(id); VerdictForget(id);
                         BLog(L"skip id=%u aumid=%s title='%s' (window path; window-only app)", id, aumid.c_str(), title.c_str());
@@ -4452,22 +5642,26 @@ static int BridgeMain()
                     }
                     if (!seamless)
                     {
-                        seen.insert(id); VerdictForget(id);
+                        seen.insert(id); VerdictForget(id); owned.erase(id); givenBack.erase(id); writtenOff.erase(id);
                         // A toast listed earlier in seamless mode (record pending/bridge, left unseen for a retry)
                         // is settled here too, or its stale record would pre-empt banners once seamless returns.
                         HoldVerdict(id, TH_VERDICT_WINDOW, false);
                         BLog(L"skip id=%u aumid=%s title='%s' (window path; non-seamless mode)", id, aumid.c_str(), title.c_str());
                         continue;
                     }
-#if defined(P3AQ_DEFECT_ROUTE)
-                    // DEFECT (seen-to-fail, autonomy rule 5): acquisition state gates the
-                    // A0 routing. The routing-invariance detector (identical SENT/skip
-                    // sequences for the same fixtures with the proxy up vs absent) must
-                    // FAIL on this build or it is decoration.
-                    if (g_etw.state != ETW_STATE_LIVE) listed = false;
-#endif
+                    cands.push_back({ id, aumid, app, title, (sep == std::wstring::npos) ? std::wstring() : tb.substr(sep + 1), listed, windowOnly });
+                }
+                for (auto const& c : cands)
+                {
+                    const uint32_t id = c.id;
+                    const std::wstring& aumid = c.aumid;
+                    const std::wstring& app = c.app;
+                    const std::wstring& title = c.title;
+                    const bool listed = c.listed, windowOnly = c.windowOnly;
+                    const bool wasAwaited = awaited.erase(id) != 0;   // put back below while its verdict is still pending
                     VerdictEntry ve;          // the classifier's verdict + action plan, when it has one (else window, no actions)
                     bool blind = false;       // an allowlisted toast forwarded without a verdict (the shortcut's contract, loud)
+                    bool claimedByAgent = false;
                     {
                         // THE ROUTE (toastactions.h ToastActListingDecide), allowlisted or not. An allowlisted toast is NO LONGER
                         // forwarded blind by the shortcut when the classifier has answered (guest finding 2026-10-07: a row-4
@@ -4479,65 +5673,138 @@ static int BridgeMain()
                         // Every rung fails OPEN to the window path.
                         int passes = 0;
                         const bool known = VerdictLookup(id, &ve, &passes);
-                        const ToastActListingRoute lr = ToastActListingDecide(listed, known, ve.route == ToastRouteBridge, ve.plan, passes, kVerdictMaxPasses);
-                        if (lr == ToastActListingRoute::Window)
+                        ToastActListingRoute lr = ToastActListingDecide(listed, known, ve.route == ToastRouteBridge, ve.plan, passes, kVerdictMaxPasses);
+                        // NO PASS COUNTING while the agent watches (ADR-toasts 13, owner 2026-11-24 «fuck fallbacks»): a toast the
+                        // classifier has not answered is never given up as window after kVerdictMaxPasses - that rung fired before
+                        // the agent's banner end and, with no banner, showed the toast nowhere. The record stays pending until a
+                        // claim: the classifier's, or the agent's at its banner's end or by its no-banner scan.
+                        const bool agentWatches = HoldAgentWatches();
+                        if (agentWatches && !listed && !known && lr == ToastActListingRoute::Window) lr = ToastActListingRoute::AwaitVerdict;
+                        // THE RECORD DECIDES (ADR-toasts 13, "Claim, no timer"): a toast is forwarded only when its record reads
+                        // `bridge` - this thread's compare-exchange from pending, the classifier's (VerdictStorePut), the allowlist
+                        // at publish, or the AGENT's claim - and never when it reads `window`: the agent mapped, or will map, that
+                        // banner. No tick is compared here.
+                        LONG held;
+                        if (!g_hold)                                   // no section (older agent): routed as before
+                            held = lr == ToastActListingRoute::Window ? TH_VERDICT_WINDOW
+                                 : lr == ToastActListingRoute::AwaitVerdict ? TH_VERDICT_PENDING : TH_VERDICT_BRIDGE;
+                        else if (owned.count(id))                      // read as bridge on an earlier pass (failed forward, dom0 unreachable)
+                            held = TH_VERDICT_BRIDGE;
+                        else if (windowOnly || writtenOff.count(id) || lr == ToastActListingRoute::AwaitVerdict)
+                            held = HoldPeek(id);                       // window-only or written off: window, turned bridge only by the agent
+                        else if (listed && lr == ToastActListingRoute::Window)
+                        {   // an allowlisted record was born bridge and the classifier refused it: the bridge gives its own record
+                            // back ONCE - written again, it would undo the agent's later no-banner claim every pass
+                            if (givenBack.insert(id).second) HoldVerdict(id, TH_VERDICT_WINDOW, false);
+                            held = HoldPeek(id);
+                        }
+                        else
                         {
-                            seen.insert(id); VerdictForget(id);
-                            HoldVerdict(id, TH_VERDICT_WINDOW, false);   // the listing's final word (reopens an allowlisted toast's held banner)
-                            if (known)
+                            // Routed to dom0 but for the connection: the toast takes the window path, and the bridge needs a
+                            // connection now (Opus audit F3) - or a bridge that lost its own stays up silent.
+                            if (lr != ToastActListingRoute::Window && g_connDead) needConn = true;
+                            held = HoldVerdictSeq(id, (lr == ToastActListingRoute::Window || g_connDead) ? TH_VERDICT_WINDOW : TH_VERDICT_BRIDGE, true, nullptr);
+                        }
+                        // Bridge with no plan this thread could carry: the agent's claim (a window-only app's record, one the
+                        // classifier or the bridge made window, or a pending one).
+                        const bool agentClaimed = g_hold && held == TH_VERDICT_BRIDGE &&
+                            (windowOnly || writtenOff.count(id) ||
+                             (listed ? lr == ToastActListingRoute::Window : lr != ToastActListingRoute::ForwardWithPlan));
+                        if (held == TH_VERDICT_PENDING || (held == TH_VERDICT_BRIDGE && listed && lr == ToastActListingRoute::AwaitVerdict && !agentClaimed))
+                        {
+                            // No verdict yet. Leave it UNSEEN so the next pass reconsiders it; this is the same retry that
+                            // already stops a failed forward from dropping a toast. Nothing blocks and nothing is lost.
+                            // KEPT: its verdict's wake sends it from here. Said once, at the listing that first kept it.
+                            awaited[id] = c;
+                            if (wasAwaited) { retryPending = true; continue; }
+                            if (agentWatches && !listed)
+                                BLog(L"await id=%u aumid=%s (verdict pending: the classifier's answer or the agent's claim decides it)", id, aumid.c_str());
+                            else
+                                BLog(L"await id=%u aumid=%s (%sverdict pending, pass %d/%d)", id, aumid.c_str(), listed ? L"allowlisted; " : L"", passes, kVerdictMaxPasses);
+                            retryPending = true;   // re-listed when the verdict lands (g_mainWake) or on the retry deadline
+                            continue;
+                        }
+                        if (held == TH_VERDICT_WINDOW && agentWatches)
+                        {
+                            // A WINDOW record is done only when a banner showed it - the agent's shown mark. Until then the agent may
+                            // still claim it for dom0 (its no-banner scan), so it stays UNSEEN. Past the record's TTL nobody will act
+                            // on it any more (the scan stops there too): said as an error, and settled.
+                            // The agent's new mark sets the claim event, so the listing that settles it runs then: under ETW push the
+                            // retry below wakes this loop and does not list.
+                            LONG seq = 0;
+                            ULONGLONG arrival = 0;
+                            HoldPeek(id, &seq, &arrival);
+                            if (seq != 0 && HoldAgentState(seq) != TH_AGENT_SHOWN)
+                            {
+                                if (GetTickCount64() - arrival < TH_RECORD_TTL_MS)
+                                {
+                                    BLog(L"await id=%u aumid=%s (window: no banner has shown it yet - a banner marks it shown, or the agent claims it for dom0)", id, aumid.c_str());
+                                    retryPending = true;
+                                    continue;
+                                }
+                                BLogE(L"CLAIM id=%u aumid=%s title='%s': window record, no banner showed it and the agent did not claim it within %u ms - shown NOWHERE",
+                                      id, aumid.c_str(), title.c_str(), (unsigned)TH_RECORD_TTL_MS);
+                            }
+                        }
+                        if (held != TH_VERDICT_BRIDGE)
+                        {
+                            seen.insert(id); VerdictForget(id); owned.erase(id); givenBack.erase(id); writtenOff.erase(id);
+                            if (held == TH_VERDICT_NONE)
+                                BLogE(L"CLAIM id=%u aumid=%s title='%s': its record left the ring before it was claimed - NOT forwarded", id, aumid.c_str(), title.c_str());
+                            else if (windowOnly)
+                                BLog(L"skip id=%u aumid=%s title='%s' (window path; window-only app%s)", id, aumid.c_str(), title.c_str(), agentWatches ? L", its banner shown" : L"");
+                            else if (lr != ToastActListingRoute::Window)
+                                BLog(L"skip id=%u aumid=%s title='%s' (window path; claim lost: the record read %s first)", id, aumid.c_str(), title.c_str(), HoldVerdictName(held));
+                            else if (known)
                                 BLog(L"skip id=%u aumid=%s title='%s' (window path; %s verdict%s%s)", id, aumid.c_str(), title.c_str(),
                                      listed ? L"allowlisted sender, but the classifier's" : L"classifier",
                                      ve.plan.ok ? L"" : L"; actions ", ve.plan.ok ? L"" : ToastActSlug(ve.plan).c_str());
                             else
-                                BLog(L"skip id=%u aumid=%s title='%s' (window path; no verdict after %d passes)", id, aumid.c_str(), title.c_str(), kVerdictMaxPasses);
+                                BLogE(L"skip id=%u aumid=%s title='%s' (window path; no verdict after %d passes)", id, aumid.c_str(), title.c_str(), kVerdictMaxPasses);
                             continue;
                         }
-                        if (lr == ToastActListingRoute::AwaitVerdict)
+                        owned.insert(id);
+                        if (agentClaimed)
                         {
-                            // No verdict yet. Leave it UNSEEN so the next pass reconsiders it; this is the same retry that
-                            // already stops a failed forward from dropping a toast. Nothing blocks and nothing is lost.
-                            BLog(L"await id=%u aumid=%s (%sverdict pending, pass %d/%d)", id, aumid.c_str(), listed ? L"allowlisted; " : L"", passes, kVerdictMaxPasses);
-                            retryPending = true;   // re-listed when the verdict lands (g_mainWake) or on the retry deadline
-                            continue;
+                            // WITH ITS PLAN when the classifier had already routed it to dom0 (owner 2026-12-06, option C): a toast
+                            // with actions written off in a burst kept its verdict, so its click and buttons ride with the claim.
+                            // Any other claim - a window-only app's included - is forwarded without a plan, as before.
+                            claimedByAgent = true;
+                            const bool withPlan = writtenOff.count(id) && !windowOnly && known && ve.route == ToastRouteBridge && ve.plan.ok;
+                            blind = !withPlan;
+                            BLogE(L"CLAIM id=%u aumid=%s title='%s': the AGENT claimed this record for dom0 (its banner ended undecided, or no banner showed it): "
+                                  L"forwarded to dom0 %s%s", id, aumid.c_str(), title.c_str(),
+                                  withPlan ? L"WITH its plan, actions=" : L"WITHOUT a plan",
+                                  withPlan ? ToastActSlug(ve.plan).c_str() : known ? L"; the classifier's later answer is not applied" : L"");
                         }
-                        if (lr == ToastActListingRoute::ForwardBlind)
+                        else if (lr == ToastActListingRoute::ForwardBlind)
                         {
                             blind = true;
-                            BLog(L"ALLOWLIST id=%u aumid=%s title='%s' forwarded WITHOUT a verdict after %d passes (the classifier did not answer): "
+                            BLogE(L"ALLOWLIST id=%u aumid=%s title='%s' forwarded WITHOUT a verdict after %d passes (the classifier did not answer): "
                                  L"if this toast carries buttons they are LOST in dom0 - the allowlist is for informational senders only",
                                  id, aumid.c_str(), title.c_str(), kVerdictMaxPasses);
                         }
                         else
-                            // The bridge route WITH a verdict (the ForwardBlind rung above is the allowlisted shortcut without
-                            // one): the classifier decided, the sender may also be allowlisted, and the plan's actions ride
-                            // with the toast. Facts only on the line; who decided is the verdict= value.
+                            // The bridge route WITH a verdict: the classifier decided, the sender may also be allowlisted, and the
+                            // plan's actions ride with the toast. Facts only on the line; who decided is the verdict= value.
                             BLog(L"route id=%u aumid=%s bridge verdict=%s actions=%s", id, aumid.c_str(), listed ? L"classifier+allowlisted" : L"classifier",
                                  ToastActSlug(ve.plan).c_str());
-                        if (!listed)
-                        {
-                            // The verdict is kept in the store until the forward SUCCEEDS (or is given up): forgetting it
-                            // here made a failed forward's retry find no verdict, wait out its passes and end as
-                            // "window" without ever forwarding - every forward failure was a loss (review #2).
-                            // `bridge` only over a live connection: disconnected, the forward path below leaves the
-                            // toast on the window path, and flipping its record bridge->window every pass would
-                            // churn the agent's hold (review N4).
-                            HoldVerdict(id, g_connDead ? TH_VERDICT_WINDOW : TH_VERDICT_BRIDGE, false);
-                        }
                     }
                     // DEFER marking seen until a forward succeeds, so a failed/absent forward is retried and never
                     // silently drops a toast (P.2 fail-open invariant). The plan goes with the toast - an allowlisted one's
                     // too (its default click only if the activator was already cached: the plan never waited for it).
                     NewToast nt;
                     nt.id = id; nt.aumid = aumid; nt.app = app; nt.title = title;
-                    nt.body = (sep == std::wstring::npos) ? L"" : tb.substr(sep + 1);
+                    nt.body = c.body;
                     nt.allowlisted = listed;
+                    nt.claimed = claimedByAgent;
                     nt.verdictTick = ve.putTick;   // 0 when VerdictLookup missed (blind): ve keeps its initialiser
                     if (!blind) { nt.row = ve.row; if (ve.route == ToastRouteBridge && ve.plan.ok) { nt.plan = ve.plan; nt.clsid = ve.clsid; } }
                     fresh.push_back(std::move(nt));
                 }
                 // prune failure counters for ids no longer pending (forwarded, given up, or gone
                 // from the center) - keeps `fwdFails` no larger than `fresh` across polls
-                if (!fwdFails.empty())
+                if (!fwdFails.empty() && !fastVerdict)   // a verdict pass's `fresh` is not every pending toast
                 {
                     std::unordered_set<uint32_t> pending;
                     for (auto const& e : fresh) pending.insert(e.id);
@@ -4550,64 +5817,18 @@ static int BridgeMain()
                     if (g_connDead) return;   // transient path: unlimited fail-open retry
                     if (++fwdFails[id] >= kFwdFailCap)
                     {
-                        seen.insert(id); fwdFails.erase(id); VerdictForget(id);
-                        // Nobody will ever forward it: the banner is the toast's only way to the user.
+                        seen.insert(id); fwdFails.erase(id); VerdictForget(id); owned.erase(id); givenBack.erase(id); writtenOff.erase(id);
+                        // Nobody will ever forward it: the banner is the toast's only way to the user, so no agent claim
+                        // takes the record back (marked before it turns window).
+                        ThIpcMarkNoClaim(g_hold, id);
                         HoldVerdict(id, TH_VERDICT_WINDOW, false);
                         BLog(L"GIVE UP id=%u after %d server rejections - not resent (guest center record kept)",
                              id, kFwdFailCap);
                     }
                 };
-                if (fresh.empty() || g_connDead)
-                {
-                    if (!fresh.empty())
-                    {
-                        BLog(L"%u allowlisted toast(s) while disconnected - left on the window path (unseen, retried)", (UINT)fresh.size());
-                        // The banner is shown for each (window): a toast forwarded later, when the connection
-                        // returns, may then reach dom0 a second time - the accepted price of never losing one.
-                        for (auto const& e : fresh) HoldVerdict(e.id, TH_VERDICT_WINDOW, false);
-                    }
-                    // leave `fresh` UNSEEN so they forward once the connection returns
-                }
-                else if (fresh.size() > 3)
-                {
-                    // coalesce a burst into one dom0 notification (politeness rule). guestId 0 =>
-                    // no dismiss-sync for coalesced items (documented A0 limit).
-                    // A toast WITH actions cannot be coalesced (one dom0 notification cannot carry four toasts'
-                    // buttons) and must not be forwarded half-way (rule 4): in a burst it takes the window path,
-                    // where its buttons work - the politeness bound stays exactly what it was.
-                    std::vector<NewToast> plain;
-                    for (auto& e : fresh)
-                    {
-                        if (e.plan.ok && !e.plan.actions.empty())
-                        {
-                            seen.insert(e.id); fwdFails.erase(e.id); VerdictForget(e.id);
-                            HoldVerdict(e.id, TH_VERDICT_WINDOW, false);
-                            BLog(L"skip id=%u aumid=%s title='%s' (window path; a toast with actions inside a burst of %u is not coalesced)",
-                                 e.id, e.aumid.c_str(), e.title.c_str(), (UINT)fresh.size());
-                        }
-                        else plain.push_back(std::move(e));
-                    }
-                    if (!plain.empty())
-                    {
-                        std::wstring lines;
-                        for (auto const& e : plain) { if (!lines.empty()) lines += L"\n"; lines += e.title + L": " + e.body; }
-                        wchar_t sum[256];
-                        swprintf(sum, RTL_NUMBER_OF(sum), L"%u notifications (%s)", (UINT)plain.size(), plain[0].app.c_str());
-                        const ULONGLONG tSend = GetTickCount64();
-                        bool ok = ForwardText(sum, lines, 0);
-                        const ULONGLONG tAck = GetTickCount64();
-                        // Acknowledged by dom0: the record turns `forwarded` - the agent's suppression now stands even if
-                        // this bridge dies (a `bridge` without the ack is reopened on bridge death: nobody knows whether
-                        // dom0 has it). The classifier's verdict is forgotten only now that the toast is done.
-                        // One FWDWAIT per id: the batch shares a send, but each toast's verdict was stored at its own tick.
-                        if (ok) for (auto const& e : plain) { seen.insert(e.id); fwdFails.erase(e.id); VerdictForget(e.id); HoldVerdict(e.id, TH_VERDICT_FORWARDED, false); FwdWaitLog(e.id, e.verdictTick, tSend, tAck); }
-                        else { for (auto const& e : plain) capFailed(e.id); retryPending = true; }
-                        BLog(L"SENT coalesced x%u: %s%s", (UINT)plain.size(), ok ? L"OK" : L"FAIL",
-                             ok ? L"" : L" (unseen, retried)");
-                    }
-                }
-                else for (auto const& e : fresh)
-                {
+                // ONE TOAST, ONE dom0 ROW, with its plan's actions when it has any: every toast outside a burst, and inside one
+                // every toast the agent claimed (owner 2026-12-06, option C: a claim is never coalesced).
+                auto sendOne = [&](NewToast const& e) {
                     // WITH ITS ACTIONS (ADR-toasts 11) when the plan carries any: dom0 renders them if its daemon does
                     // (the guest cannot know - Jev 0.76; the stock Linux client advertises them unconditionally too).
                     const bool withActions = e.plan.ok && !e.plan.actions.empty();
@@ -4632,7 +5853,7 @@ static int BridgeMain()
                     bool ok = ForwardText(e.title, e.body.empty() ? e.app : e.body, e.id, NotifyKind::Info, actions, &seq);
                     const ULONGLONG tAck = GetTickCount64();
                     uint32_t dom0Id = 0;
-                    if (ok) { seen.insert(e.id); fwdFails.erase(e.id); VerdictForget(e.id); HoldVerdict(e.id, TH_VERDICT_FORWARDED, false); FwdWaitLog(e.id, e.verdictTick, tSend, tAck); }
+                    if (ok) { seen.insert(e.id); fwdFails.erase(e.id); VerdictForget(e.id); owned.erase(e.id); givenBack.erase(e.id); writtenOff.erase(e.id); HoldVerdict(e.id, TH_VERDICT_FORWARDED, false); FwdWaitLog(e.id, e.verdictTick, tSend, tAck); releaseSlot(e.id); }
                     else { capFailed(e.id); retryPending = true; }
                     if (withActions)
                     {
@@ -4661,14 +5882,87 @@ static int BridgeMain()
                     // by the hold, so the choice is lost in dom0.
                     if (ok && ToastActSentAnomaly(e.row, actions.size() / 2))
                         BLog(L"ANOMALY id=%u: a toast with choice buttons went to dom0 without them, the choice is lost", e.id);
+                };
+                listItemsAt = GetTickCount64();
+                if (fresh.empty() || g_connDead)
+                {
+                    if (!fresh.empty())
+                    {
+                        // Every record here reads bridge and stays the bridge's: the agent never maps it, so forwarding it when
+                        // the connection returns cannot double it. Nothing is turned window (ADR-toasts 13).
+                        // THE NEED THAT MAKES THE CONNECTION (owner 2026-11-28, quoted at the connection block): the next pass
+                        // connects once; if it cannot, the bridge says so at ERROR and shuts down, and the agent then shows
+                        // these banners. So this line is INFO - that ERROR is this end's one.
+                        needConn = true;
+                        BLog(L"%u toast(s) claimed for dom0 while dom0 is unreachable - held unforwarded (unseen); the connection "
+                             L"is made on the next pass, or the bridge shuts down", (UINT)fresh.size());
+                    }
+                    // leave `fresh` UNSEEN so they forward once the connection returns
                 }
+                else if (fresh.size() > 3)
+                {
+                    // coalesce a burst into one dom0 notification (politeness rule). guestId 0 =>
+                    // no dismiss-sync for coalesced items (documented A0 limit).
+                    // A toast WITH actions cannot be coalesced (one dom0 notification cannot carry four toasts'
+                    // buttons) and must not be forwarded half-way (rule 4): in a burst it takes the window path,
+                    // where its buttons work - the politeness bound stays exactly what it was.
+                    std::vector<NewToast> plain;
+                    for (auto& e : fresh)
+                    {
+                        // The agent's claim: its own row, with its plan when it kept one - never coalesced, and never sent back to
+                        // the window path, where no banner showed it (owner 2026-12-06, option C).
+                        if (e.claimed) { sendOne(e); continue; }
+                        if (e.plan.ok && !e.plan.actions.empty())
+                        {
+                            // While the agent watches it stays UNSEEN: the listing waits for a banner's shown mark, and an
+                            // agent claim (no banner showed it) is forwarded with the plan kept here - ADR-toasts 13, never
+                            // dropped. The written-off mark makes that claim (the classifier answers an id once, so it would
+                            // otherwise wait for passes only listings count - Mythos audit 2026-12-06), and the verdict is kept
+                            // for it: forgotten when a banner shows it or the forward is acknowledged.
+                            if (HoldAgentWatches()) { retryPending = true; writtenOff.insert(e.id); }
+                            else { seen.insert(e.id); VerdictForget(e.id); }
+                            fwdFails.erase(e.id); owned.erase(e.id); givenBack.erase(e.id);
+                            HoldVerdict(e.id, TH_VERDICT_WINDOW, false);
+                            BLog(L"skip id=%u aumid=%s title='%s' (window path; a toast with actions inside a burst of %u is not coalesced)",
+                                 e.id, e.aumid.c_str(), e.title.c_str(), (UINT)fresh.size());
+                        }
+                        else plain.push_back(std::move(e));
+                    }
+                    if (!plain.empty())
+                    {
+                        std::wstring lines;
+                        for (auto const& e : plain) { if (!lines.empty()) lines += L"\n"; lines += e.title + L": " + e.body; }
+                        wchar_t sum[256];
+                        swprintf(sum, RTL_NUMBER_OF(sum), L"%u notifications (%s)", (UINT)plain.size(), plain[0].app.c_str());
+                        const ULONGLONG tSend = GetTickCount64();
+                        bool ok = ForwardText(sum, lines, 0);
+                        const ULONGLONG tAck = GetTickCount64();
+                        // Acknowledged by dom0: the record turns `forwarded` - the agent's suppression now stands even if
+                        // this bridge dies (a `bridge` without the ack is reopened on bridge death: nobody knows whether
+                        // dom0 has it). The classifier's verdict is forgotten only now that the toast is done.
+                        // One FWDWAIT per id: the batch shares a send, but each toast's verdict was stored at its own tick.
+                        if (ok) for (auto const& e : plain) { seen.insert(e.id); fwdFails.erase(e.id); VerdictForget(e.id); owned.erase(e.id); givenBack.erase(e.id); writtenOff.erase(e.id); HoldVerdict(e.id, TH_VERDICT_FORWARDED, false); FwdWaitLog(e.id, e.verdictTick, tSend, tAck); releaseSlot(e.id); }
+                        else { for (auto const& e : plain) capFailed(e.id); retryPending = true; }
+                        BLog(L"SENT coalesced x%u: %s%s", (UINT)plain.size(), ok ? L"OK" : L"FAIL",
+                             ok ? L"" : L" (unseen, retried)");
+                    }
+                }
+                else for (auto const& e : fresh) sendOne(e);
+            }
+            if (!fastVerdict)   // a verdict pass fetched nothing: what left the center is read by the next listing
+            {
+                std::unordered_set<uint32_t> listed;
+                for (auto const& un : list) listed.insert(un.Id());
+                HoldMarkUnlisted(listed);
+                for (auto it = awaited.begin(); it != awaited.end(); )
+                { if (listed.count(it->first)) ++it; else it = awaited.erase(it); }
             }
             // bound the seen-set: INTERSECT with what is still in the center. A plain rebuild
             // from the center would re-mark ids deliberately left unseen for the fail-open
             // retry (silently cancelling it); intersection only ever DROPS ids that left the
             // center, so retry candidates stay unseen and the bound still holds (the result
             // is no larger than the center listing).
-            if (seen.size() > 500)
+            if (seen.size() > 500 && !fastVerdict)
             {
                 std::unordered_set<uint32_t> keep;
                 for (auto const& un : list)
@@ -4680,9 +5974,45 @@ static int BridgeMain()
         {
             failStreak++;
             BLog(L"poll error (%d)", failStreak);
-            if (failStreak >= 30) { BLog(L"FATAL 30 consecutive poll errors"); rc = 3; break; }
+            if (failStreak >= 30) { BLogE(L"FATAL 30 consecutive poll errors - cannot forward, exiting (the agent reports this exit)"); rc = 3; break; }
+            // THE LISTENER IS TAKEN AGAIN AFTER A FAILED LISTING (census P4). This bridge held the one it took at its
+            // start for its life, so a notification platform that restarted left every later listing throwing on a
+            // dead proxy until the 30th ended the bridge. Now the listing that fails takes Current() again and moves
+            // the NotificationChanged subscription onto it. The first failure of a streak also asks for one listing on
+            // the fresh listener (its event, not a timer); later ones list on the push sources' signals as before. The
+            // 30th failure in a row still exits: a bridge that stays up and cannot list would have the agent hold every
+            // banner it never records - lost, where its exit makes the agent show them.
+            try
+            {
+                auto fresh = UserNotificationListener::Current();
+                if (pushArmed) { try { listener.NotificationChanged(changedTok); } catch (...) {} pushArmed = false; }
+                listener = fresh;
+                if (toastEvt)
+                {
+                    try
+                    {
+                        changedTok = listener.NotificationChanged(
+                            [toastEvt](UserNotificationListener const&, auto const&) { SetEvent(toastEvt); });
+                        pushArmed = true;
+                    }
+                    catch (...) {}
+                }
+                BLog(L"LISTENER taken again after poll error %d - NotificationChanged %s", failStreak,
+                     pushArmed ? L"re-armed" : L"not armed (the ETW proxy's signal or the floor drives the listing)");
+                if (failStreak == 1 && toastEvt) SetEvent(toastEvt);
+            }
+            catch (...) { BLog(L"LISTENER could not be taken again after poll error %d - the one held stays", failStreak); }
         }
         BLog(L"LIST trig=%s n=%u new=%d ms=%llu", listTrig, listN, sawNew ? 1 : 0, GetTickCount64() - listT0);
+        // THE PASS IN PARTS, for a pass that listed something new: a dom0-routed toast is sent, and its banner slot
+        // released, only from a pass (ADR-toasts 13), and one such pass took 2141 ms for one toast (win11r 12-03). A NEW
+        // line, never fields on LIST: the log sweep baselines LIST's shape.
+        if (sawNew && listFetchAt && listItemsAt)
+        {
+            const ULONGLONG end = GetTickCount64();
+            BLog(L"LISTCOST fetch_ms=%llu items_ms=%llu send_ms=%llu", listFetchAt - listT0, listItemsAt - listFetchAt,
+                 end - listItemsAt);
+        }
         // A WAL-triggered listing that found nothing new may have run before its toast became listable: retry it, twice
         // at most, then rest (see walRetries).
         if (walTriggered)
@@ -4722,25 +6052,37 @@ static int BridgeMain()
                 const DWORD d = (at > t) ? (DWORD)((at - t) < 0x7FFFFFFFull ? (at - t) : 0x7FFFFFFFull) : 0;
                 if (timeout == INFINITE || d < timeout) timeout = d;
             };
-            if (g_connDead && !allow.empty()) dueAt(nextReconnect);
-            if (retryPending) dueAt(lastListTick + 2000);
+            // Only while a connection is wanted and none is in flight (the first one, or one a toast needs): the next pass
+            // starts it at once (nextReconnect is in the past unless the session is going down). A lost one is not re-made
+            // on a clock; an attempt in flight wakes the loop itself when it ends.
+            if (g_connDead && !g_connThread &&
+                (needConn || (!everConnected && !connFailed && (!allow.empty() || !owned.empty())))) dueAt(nextReconnect);
+            // A retry deadline already passed is not armed: a push-driven listing does not run on it, and a zero timeout
+            // would spin this loop until the next push.
+            if (retryPending && lastListTick + 2000 > t) dueAt(lastListTick + 2000);
             if (!(pushArmed || g_etw.state == ETW_STATE_LIVE)) dueAt(nextFloorList);
             if (walRetryAt) dueAt(walRetryAt);
             if (actDue) dueAt(actDue);
-            HANDLE hs[5 + kToastActInflightMax]; DWORD n = 0;
+            HANDLE hs[7 + kToastActInflightMax]; DWORD n = 0;
             const DWORD iToast = n; if (toastEvt) hs[n++] = toastEvt;
             const DWORD iWake = n;  if (g_mainWake) hs[n++] = g_mainWake;
+            const DWORD iClaim = n; if (g_holdClaimEvt) hs[n++] = g_holdClaimEvt;   // the agent claimed a record for dom0, or marked a window record shown
             const DWORD iStop = n;  if (stopChg) hs[n++] = stopChg;
             const DWORD iCons = n;  if (consentEvt) hs[n++] = consentEvt;
             if (g_agentAlive) hs[n++] = g_agentAlive;   // abandoned = the agent died; checked at the loop top
+            // The attempt in flight ENDING, read at the loop top (Opus audit of 6b680299, N2): its g_mainWake comes
+            // before its exit, so a pass that ran on that wake could find the handle not yet signalled and sleep on.
+            // Closed and cleared by the pass it wakes, so it never wakes a second one.
+            if (g_connThread) hs[n++] = g_connThread;
             n += ActChildHandles(hs + n, kToastActInflightMax);   // a click's child exiting wakes the loop (ActPump reaps it)
             const DWORD w = n ? MsgWaitForMultipleObjects(n, hs, FALSE, timeout, QS_ALLINPUT)
                               : (Sleep(timeout == INFINITE ? 2000 : timeout), WAIT_TIMEOUT);
             const DWORD k = (w >= WAIT_ABANDONED_0 && w < WAIT_ABANDONED_0 + n) ? (w - WAIT_ABANDONED_0)
                           : (w >= WAIT_OBJECT_0 && w < WAIT_OBJECT_0 + n) ? (w - WAIT_OBJECT_0) : n;
-            // A push, or queued work that asked for a listing (g_listWanted). The ETW thread's wake alone does not: the
-            // queued ids decide at the top of the next pass.
-            toastSignaled = (k == iToast && toastEvt) || (InterlockedExchange(&g_listWanted, 0) != 0);
+            // A push, the agent's claim, or queued work that asked for a listing (g_listWanted). The ETW thread's wake
+            // alone does not: the queued ids decide at the top of the next pass.
+            toastSignaled = (k == iToast && toastEvt) || (k == iClaim && g_holdClaimEvt) || (InterlockedExchange(&g_listWanted, 0) != 0);
+            if (InterlockedExchange(&g_verdictWake, 0) != 0) verdictWoke = true;
             if (k == iStop && stopChg) FindNextChangeNotification(stopChg);           // the stop file is read at the top
             if (k == iCons && consentEvt) consentChanged = true;
             MSG msg;
@@ -4755,11 +6097,20 @@ static int BridgeMain()
         }
     }
 
+    // An attempt still in flight is cancelled (its waits end on g_connStop) and joined before the pipe is torn down: the
+    // thread owns the pipe and the reader until it returns.
+    if (g_connThread)
+    {
+        SetEvent(g_connStop);
+        WaitForSingleObject(g_connThread, INFINITE);
+        CloseHandle(g_connThread); g_connThread = nullptr;
+    }
     if (pushArmed) { try { listener.NotificationChanged(changedTok); } catch (...) {} }
     if (toastEvt) CloseHandle(toastEvt);
     if (msgWnd) { WTSUnRegisterSessionNotification(msgWnd); DestroyWindow(msgWnd); }
     for (HKEY k : consentKeys) if (k) RegCloseKey(k);
     if (consentEvt) CloseHandle(consentEvt);
+    g_stopWatch = nullptr;
     if (stopChg) FindCloseChangeNotification(stopChg);
     ShadowWorkerStop();   // bounded joins (worker + WAL watcher)
     EtwTierStop();        // bounded join of the IPC client; no kernel session to reap -
@@ -4816,6 +6167,186 @@ static DWORD WINAPI RelayPump(LPVOID p)
             off += wr;
         }
     }
+}
+
+// ---- --stdio: the qrexec agent's pipe-failure notice (core-agent hardfail design §9) ---------------------------------
+// The per-boot key, its values and the sender lock are a contract with core-agent qrexec-agent.h/.c.
+#define QREXEC_HELLO_BOOT_KEY     L"SOFTWARE\\Invisible Things Lab\\Qubes Tools\\QrexecHelloThisBoot"
+#define PIPE_FAILURE_STATE_DIR    L"Q:\\Qubes State"
+#define PIPE_FAILURE_RECORD       L"Q:\\Qubes State\\qrexec-pipe-failure.txt"
+#define PIPE_FAILURE_SENDER_MUTEX L"Global\\QubesQrexecPipeFailureSender"
+
+// A QWORD into the per-boot key, which the agent made. OPENED, never created: a volatile create of the full path makes
+// every missing key on it volatile, the Qubes Tools configuration key included (build-4.3.48.1657's clean installs).
+static bool HelloKeyWriteQword(const wchar_t* name, uint64_t value)
+{
+    HKEY k = nullptr;
+    LSTATUS s = RegOpenKeyExW(HKEY_LOCAL_MACHINE, QREXEC_HELLO_BOOT_KEY, 0, KEY_SET_VALUE | KEY_WOW64_64KEY, &k);
+    if (s == ERROR_SUCCESS)
+    {
+        s = RegSetValueExW(k, name, 0, REG_QWORD, reinterpret_cast<const BYTE*>(&value), sizeof(value));
+        RegCloseKey(k);
+    }
+    if (s != ERROR_SUCCESS) BLogE(L"STDIO per-boot key: %s not written (%ld)", name, s);
+    return s == ERROR_SUCCESS;
+}
+
+// Positive evidence that nothing was shown: the send's attempt value (Attempt for a kept send, AttemptUnkept for an unkept
+// one) goes, but only while it is still this attempt's. With `drop`, that value's companion goes with it (Unkept, O1).
+static void HelloKeyAttemptRelease(const wchar_t* name, uint64_t attempt, const wchar_t* drop = nullptr)
+{
+    HKEY k = nullptr;
+    LSTATUS s = RegOpenKeyExW(HKEY_LOCAL_MACHINE, QREXEC_HELLO_BOOT_KEY, 0, KEY_QUERY_VALUE | KEY_SET_VALUE | KEY_WOW64_64KEY, &k);
+    if (s == ERROR_SUCCESS)
+    {
+        uint64_t v = 0; DWORD type = 0, size = sizeof(v);
+        s = RegQueryValueExW(k, name, nullptr, &type, reinterpret_cast<BYTE*>(&v), &size);
+        if (s == ERROR_SUCCESS && type == REG_QWORD && size == sizeof(v) && v == attempt)
+        {
+            if (drop) { s = RegDeleteValueW(k, drop); if (s == ERROR_FILE_NOT_FOUND) s = ERROR_SUCCESS; }
+            if (s == ERROR_SUCCESS) s = RegDeleteValueW(k, name);
+        }
+        else if (s == ERROR_SUCCESS || s == ERROR_FILE_NOT_FOUND)
+            s = ERROR_SUCCESS;   // another attempt's, or none: not ours to delete
+        RegCloseKey(k);
+    }
+    if (s != ERROR_SUCCESS) BLogE(L"STDIO per-boot key: %s not released (%ld) - read as may have been shown", name, s);
+}
+
+static bool OwnedByLocalSystem(HANDLE h)
+{
+    PSID owner = nullptr; PSECURITY_DESCRIPTOR sd = nullptr;
+    const bool ok = GetSecurityInfo(h, SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION, &owner, nullptr, nullptr, nullptr, &sd) == ERROR_SUCCESS &&
+                    owner && IsWellKnownSid(owner, WinLocalSystemSid);
+    if (sd) LocalFree(sd);
+    return ok;
+}
+
+// The state directory, held for the whole send (§28.2/28.4): an access that takes part in sharing, without
+// FILE_SHARE_DELETE, so it cannot be renamed while held; then a directory, not a reparse point, owned by LocalSystem.
+static HANDLE PipeFailureStateDirHold()
+{
+    HANDLE d = CreateFileW(PIPE_FAILURE_STATE_DIR, FILE_LIST_DIRECTORY | FILE_TRAVERSE | FILE_READ_ATTRIBUTES | READ_CONTROL,
+                           FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING,
+                           FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+    if (d == INVALID_HANDLE_VALUE) { BLogE(L"STDIO state directory not held (%lu) - sent without the record's delete", GetLastError()); return d; }
+    BY_HANDLE_FILE_INFORMATION fi = {};
+    if (!GetFileInformationByHandle(d, &fi) || !(fi.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) ||
+        (fi.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) || !OwnedByLocalSystem(d))
+    {
+        BLogE(L"STDIO state directory is not a LocalSystem-owned directory - sent without the record's delete");
+        CloseHandle(d);
+        return INVALID_HANDLE_VALUE;
+    }
+    return d;
+}
+
+// The record, opened only to be deleted, by its fixed name inside the held directory: a plain file owned by LocalSystem.
+// *gone: the directory is ours and the record is not in it - another sender delivered it (§28.4).
+static HANDLE PipeFailureRecordOpen(const wchar_t* path, bool* gone)
+{
+    *gone = false;
+    if (_wcsicmp(path, PIPE_FAILURE_RECORD) != 0)
+    { BLogE(L"STDIO --ack-deletes %s is not the record's name - nothing is deleted", path); return INVALID_HANDLE_VALUE; }
+    HANDLE h = CreateFileW(path, DELETE | FILE_READ_ATTRIBUTES | READ_CONTROL,
+                           FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+                           FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+    if (h == INVALID_HANDLE_VALUE)
+    {
+        const DWORD e = GetLastError();
+        if (e == ERROR_FILE_NOT_FOUND) { *gone = true; return h; }
+        BLogE(L"STDIO record not opened (%lu) - nothing is deleted", e);
+        return h;
+    }
+    BY_HANDLE_FILE_INFORMATION fi = {};
+    if (!GetFileInformationByHandle(h, &fi) || (fi.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) ||
+        !OwnedByLocalSystem(h))
+    { BLogE(L"STDIO record is not a plain file owned by LocalSystem - nothing is deleted"); CloseHandle(h); return INVALID_HANDLE_VALUE; }
+    return h;
+}
+
+static int NotifyStdioMain(std::wstring const& summary, std::wstring const& body, NotifyKind kind,
+                           const wchar_t* ackDeletes, bool ackVolatile, const wchar_t* attemptArg)
+{
+    // A kept send (--ack-deletes) is marked by Attempt; every other send by AttemptUnkept (design §26.1).
+    const wchar_t* attemptName = ackDeletes ? L"Attempt" : L"AttemptUnkept";
+    uint64_t attempt = 0;
+    bool attemptOk = attemptArg && wcslen(attemptArg) == 16;
+    for (size_t i = 0; attemptOk && i < 16; i++)
+        attemptOk = iswxdigit(attemptArg[i]) != 0;
+    if (attemptOk) attempt = wcstoull(attemptArg, nullptr, 16);
+    else BLogE(L"STDIO --attempt missing or not 16 hex - the per-boot key is not written");
+
+    HANDLE lock = nullptr, dir = INVALID_HANDLE_VALUE, record = INVALID_HANDLE_VALUE;
+    if (ackDeletes)
+    {
+        lock = CreateMutexW(nullptr, FALSE, PIPE_FAILURE_SENDER_MUTEX);
+        const DWORD w = lock ? WaitForSingleObject(lock, 0) : WAIT_FAILED;
+        if (w == WAIT_TIMEOUT)
+        {
+            BLog(L"STDIO another sender holds the record; not sent");
+            CloseHandle(lock);
+            return 0;
+        }
+        if (w == WAIT_OBJECT_0 || w == WAIT_ABANDONED)
+        {
+            dir = PipeFailureStateDirHold();
+            bool gone = false;
+            if (dir != INVALID_HANDLE_VALUE)
+                record = PipeFailureRecordOpen(ackDeletes, &gone);
+            if (gone)
+            {
+                BLog(L"STDIO the record is gone - another sender delivered it; not sent");
+                CloseHandle(dir);
+                CloseHandle(lock);
+                return 0;
+            }
+        }
+        else
+            BLogE(L"STDIO sender lock failed (%lu) - sent without the record's delete", GetLastError());
+    }
+
+    int rc = 1;
+    if (!OneShotInit()) BLogE(L"STDIO events not created - the notice is not sent");
+    else if (!ConnUp())
+    {
+        BLogE(L"STDIO no connection to dom0 - the notice is not sent, summary=%s", summary.c_str());
+        if (attemptOk) HelloKeyAttemptRelease(attemptName, attempt);   // nothing was written to dom0
+    }
+    else
+    {
+        const bool ok = ForwardText(summary, body, 0, kind);
+        if (ok)
+        {
+            rc = 0;
+            FILE_DISPOSITION_INFO del = { TRUE };
+            const bool deleted = record != INVALID_HANDLE_VALUE &&
+                                 SetFileInformationByHandle(record, FileDispositionInfo, &del, sizeof(del));
+            if (ackVolatile && attemptOk)
+                HelloKeyAttemptRelease(L"AttemptUnkept", attempt, L"Unkept");   // O1: the memory-only copy was delivered
+            if (ackDeletes && !deleted)
+            {
+                BLogE(L"STDIO dom0 acknowledged the notice and the record was not deleted (%lu) - marked acked for the agent",
+                      record != INVALID_HANDLE_VALUE ? GetLastError() : ERROR_INVALID_HANDLE);
+                if (attemptOk) HelloKeyWriteQword(L"Acked", attempt);
+            }
+            // The level follows the notice's own kind, as NotifyOnceMain's delivered line does.
+            if (kind == NotifyKind::Error)        BLogE(L"NOTIFY stdio: sent ok=1 summary=%s", summary.c_str());
+            else if (kind == NotifyKind::Warning) BLogW(L"NOTIFY stdio: sent ok=1 summary=%s", summary.c_str());
+            else                                  BLog (L"NOTIFY stdio: sent ok=1 summary=%s", summary.c_str());
+        }
+        else if (g_lastServerError)
+        {
+            BLogE(L"STDIO dom0 answered error %ld and showed nothing - summary=%s", (long)g_lastServerError, summary.c_str());
+            if (attemptOk) HelloKeyAttemptRelease(attemptName, attempt);
+        }
+        else
+            BLogE(L"STDIO no acknowledgement - the notice may have been shown, summary=%s", summary.c_str());
+        ConnDown();
+    }
+    if (record != INVALID_HANDLE_VALUE) CloseHandle(record);
+    if (dir != INVALID_HANDLE_VALUE) CloseHandle(dir);
+    return rc;   // the sender lock goes with the process
 }
 
 static int RelayMain(const wchar_t* pipeName)
@@ -4912,6 +6443,33 @@ static int ProbePushMain(int secs, bool sub)
     return 0;
 }
 
+// THE BRIDGE LOG'S BIRTH LINE (register BRIDGELOGHASNOVERSION). bridge.log declared no build, so the sweep could never
+// bill one of its lines to the predecessor on an upgrade. One line per process start, in the shape windows-utils
+// LogInit writes for our C programs (QWTBIRTH module= ver= pid=); tools/log-sweep.py parse_blog turns it into the init
+// record that dates the lines after it. The version is this exe's own FILEVERSION (packaging/version-stamp). One it
+// cannot read is written ver=0.0.0.0, which the sweep reads as "could not read", never as a version.
+static void BLogBirth(const wchar_t* mode)
+{
+    wchar_t self[MAX_PATH] = { 0 };
+    unsigned a = 0, b = 0, c = 0, d = 0;
+    const DWORD n = GetModuleFileNameW(nullptr, self, RTL_NUMBER_OF(self));
+    DWORD handle = 0;
+    const DWORD size = (n && n < RTL_NUMBER_OF(self)) ? GetFileVersionInfoSizeW(self, &handle) : 0;
+    if (size)
+    {
+        std::vector<BYTE> buf(size);
+        VS_FIXEDFILEINFO* fi = nullptr;
+        UINT fl = 0;
+        if (GetFileVersionInfoW(self, 0, size, buf.data()) && VerQueryValueW(buf.data(), L"\\", (void**)&fi, &fl)
+            && fi && fl >= sizeof(*fi))
+        {
+            a = HIWORD(fi->dwFileVersionMS); b = LOWORD(fi->dwFileVersionMS);
+            c = HIWORD(fi->dwFileVersionLS); d = LOWORD(fi->dwFileVersionLS);
+        }
+    }
+    BLog(L"QWTBIRTH module=notifhost ver=%u.%u.%u.%u pid=%lu mode=%s", a, b, c, d, GetCurrentProcessId(), mode);
+}
+
 // ==========================================================================================
 
 int wmain(int argc, wchar_t** argv)
@@ -4923,6 +6481,9 @@ int wmain(int argc, wchar_t** argv)
     int dumpdbN = 20, dumpEtwSecs = 30, probeSecs = 30;
     std::wstring notifySummary, notifyBody;
     const wchar_t* notifyFile = nullptr;
+    const wchar_t* ackDeletes = nullptr;   // --stdio: the record dom0's ack deletes
+    const wchar_t* attemptArg = nullptr;   // --stdio: the attempt id, 16 hex
+    bool ackVolatile = false;              // --stdio: the ack deletes the memory-only copy Unkept (O1)
     NotifyKind notifyKind = NotifyKind::Error;   // --severity: the one-shot notice's kind (absent = an error, as before)
     const wchar_t* aliveName = nullptr;   // remembered for a bare --hold (names derived from it)
     bool holdDerive = false;
@@ -4939,6 +6500,7 @@ int wmain(int argc, wchar_t** argv)
             // for AgentGone()'s snapshot fallback either way.
             if (pid) { g_agentPid = pid; g_agent = OpenProcess(SYNCHRONIZE, FALSE, pid); }
         }
+        else if (_wcsicmp(argv[i], L"--life") == 0 && i + 1 < argc) g_agentLife = wcstoull(argv[++i], nullptr, 16);
         else if (_wcsicmp(argv[i], L"--relay") == 0 && i + 1 < argc) relayPipe = argv[++i];
         else if (_wcsicmp(argv[i], L"--bridge") == 0) bridge = true;
         else if (_wcsicmp(argv[i], L"--bridge-stop") == 0) stop = true;
@@ -4957,6 +6519,10 @@ int wmain(int argc, wchar_t** argv)
                 dumpEtwSecs = _wtoi(argv[++i]);
         }
         else if (_wcsicmp(argv[i], L"--notify-file") == 0 && i + 1 < argc) notifyFile = argv[++i];
+        else if (_wcsicmp(argv[i], L"--stdio") == 0) g_stdio = true;
+        else if (_wcsicmp(argv[i], L"--ack-deletes") == 0 && i + 1 < argc) ackDeletes = argv[++i];
+        else if (_wcsicmp(argv[i], L"--attempt") == 0 && i + 1 < argc) attemptArg = argv[++i];
+        else if (_wcsicmp(argv[i], L"--ack-deletes-volatile") == 0) ackVolatile = true;
         else if (_wcsicmp(argv[i], L"--severity") == 0 && i + 1 < argc)
         {
             const wchar_t* sv = argv[++i];
@@ -4996,6 +6562,8 @@ int wmain(int argc, wchar_t** argv)
         }
         else if (_wcsicmp(argv[i], L"--verdict") == 0 && i + 1 < argc)
             g_holdVerdictEvt = OpenEventW(EVENT_MODIFY_STATE, FALSE, argv[++i]);
+        else if (_wcsicmp(argv[i], L"--claim") == 0 && i + 1 < argc)
+            g_holdClaimEvt = OpenEventW(SYNCHRONIZE, FALSE, argv[++i]);
         else if (_wcsicmp(argv[i], L"--notify-errors") == 0 && i + 1 < argc) g_notifyErrorsGate = (_wtoi(argv[++i]) != 0);
         else if (_wcsicmp(argv[i], L"--client-sid") == 0 && i + 1 < argc) i++;   // consumed by etwproxy.exe
         else if (_wcsicmp(argv[i], L"--act-exec") == 0 && i + 1 < argc) actExecFile = argv[++i];
@@ -5006,6 +6574,10 @@ int wmain(int argc, wchar_t** argv)
             if (i + 1 < argc && wcsncmp(argv[i + 1], L"--", 2) != 0) invokeArgs = argv[++i];
         }
     }
+    BLogBirth(bridge ? L"bridge" : relayPipe ? L"relay" : g_stdio ? L"stdio" : notifyFile ? L"notify-file"
+              : !notifySummary.empty() ? L"notify" : actExecFile ? L"act-exec" : resolveAumid ? L"resolve-activator"
+              : invokeAumid ? L"invoke-activator" : etwproxy ? L"etw-proxy" : stop ? L"stop" : restore ? L"restore-banners"
+              : probePush ? L"probe-push" : (dump || dumpdb || dumpetw) ? L"dump" : L"other");
     if (actExecFile) return ActExecMain(actExecFile);
     if (resolveAumid) return ResolveActivatorMain(resolveAumid);
     if (invokeAumid) return InvokeActivatorMain(invokeAumid, invokeArgs);
@@ -5020,6 +6592,10 @@ int wmain(int argc, wchar_t** argv)
             HoldOpen((prefix + L"_hold").c_str());
             g_holdVerdictEvt = OpenEventW(EVENT_MODIFY_STATE, FALSE, (prefix + L"_verdict").c_str());
             if (!g_holdVerdictEvt) BLog(L"HOLD verdict event %s_verdict not opened (%lu)", prefix.c_str(), GetLastError());
+            g_holdClaimEvt = OpenEventW(SYNCHRONIZE, FALSE, (prefix + L"_claim").c_str());
+            if (!g_holdClaimEvt)
+                BLogE(L"HOLD claim event %s_claim not opened (%lu) - a toast the agent claims for dom0 waits for the next listing",
+                      prefix.c_str(), GetLastError());
         }
         else
             BLog(L"HOLD a bare --hold needs an --alive name ending in _alive, no records published");
@@ -5039,12 +6615,19 @@ int wmain(int argc, wchar_t** argv)
         return 9;
     }
     if (relayPipe) return RelayMain(relayPipe);
+    if (g_stdio)
+    {
+        if (notifySummary.empty()) { BLogE(L"STDIO without --notify - nothing to send"); return 2; }
+        return NotifyStdioMain(notifySummary, notifyBody, notifyKind, ackDeletes, ackVolatile, attemptArg);
+    }
     if (notifyFile)
     {
         std::wstring fs, fb;
+        // The tag first: a read deletes the file, and the handoff's 8.3 short name resolves to the tagged one only while it exists.
+        const NotifyTag tag = NotifyTagOf(notifyFile);
         if (!ReadNotifyFile(notifyFile, fs, fb))
         { BLogE(L"NOTIFY one-shot: unreadable/empty %s - notification LOST", notifyFile); return 3; }
-        return NotifyOnceMain(fs, fb, notifyKind);
+        return NotifyOnceMain(fs, fb, notifyKind, tag);
     }
     if (!notifySummary.empty()) return NotifyOnceMain(notifySummary, notifyBody, notifyKind);
     if (dumpdb) return DumpWpnDbMain(dumpdbN);
@@ -5072,7 +6655,24 @@ int wmain(int argc, wchar_t** argv)
     }
     if (dump) return DumpMain();
     if (probePush) return ProbePushMain(probeSecs, probeSub);
-    if (bridge) return BridgeMain();
+    // THE PROLOGUE'S THROW IS SAID (census P9): BridgeMain's loop has its own guard, and nothing caught a C++ throw
+    // before it (the apartment, a container's bad_alloc) or after it - std::terminate, exit 3, no line. It still
+    // leaves, with exit 3 as the listener-init failure does. AFTER the pid is published the agent sees that exit and
+    // reports it as any death. BEFORE it, the agent has no process to watch (second bridge audit, notifhost-1), so this
+    // process tells dom0 itself, as the listener's own throw does: the listener-init row ("exit code 3" is this
+    // return) and that row's key recorded, which the agent's 60 s check reads as this bridge's word and excuses.
+    if (bridge)
+    {
+        try { return BridgeMain(); }
+        catch (winrt::hresult_error const& e) { try { BLogE(L"FATAL bridge outside its loop threw 0x%08lX - exiting 3", (unsigned long)e.code().value); } catch (...) {} }
+        catch (...) { try { BLogE(L"FATAL bridge outside its loop threw (not an HRESULT) - exiting 3"); } catch (...) {} }
+        if (!g_pidPublished)
+        {
+            try { ReportErrorSelf("listener-init"); } catch (...) {}
+            try { WriteExitReason(L"listener-init"); } catch (...) {}
+        }
+        return 3;
+    }
 
     // ---- legacy in-guest toast interceptor (default mode) ----
     // single instance per session

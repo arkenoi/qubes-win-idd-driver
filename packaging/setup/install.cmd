@@ -5,7 +5,21 @@ REM  Run this ELEVATED on a clean Windows guest. It self-elevates if you
 REM  double-click it.
 REM
 REM  Usage:
-REM     install.cmd              two stages, you restart the qube between them
+REM     install.cmd              two stages, you restart the qube between them. Opens the SETUP WINDOW
+REM                              (Setup-Gui.ps1): the options, then each step explained with its progress.
+REM                              With switches (other than /auto) the window opens straight on the progress.
+REM     install.cmd /console     the same install in this console window, without the setup window
+REM     install.cmd /nodefender  switch Microsoft Defender's real-time protection off, verified by effect.
+REM                              Refused (before anything changes) while Tamper Protection is on - Windows
+REM                              ignores the change then. Nothing to do where Defender is not running (tiny11sc).
+REM     Every install switches DiagTrack (telemetry) off, blocks the Start menu's and Search's network,
+REM     and switches the touch keyboard, handwriting and voice typing off.
+REM     install.cmd /telemetry   keep DiagTrack, the uploaders and the usage-reporting tasks as Windows has them.
+REM     install.cmd /startmenuweb  leave Start and Search their network and their web (Bing) results.
+REM     install.cmd /disablestartmenu  switch the Start menu off and publish no Start entry to dom0.
+REM     install.cmd /inputpanel  keep the touch keyboard, handwriting and voice typing.
+REM     These four are recorded and hold for later installs that do not repeat them.
+REM     install.cmd /defaultprivacy  forget the recorded ones: only the switches of this run apply.
 REM     install.cmd /auto        unattended: at each stage transition the guest POWERS OFF (not
 REM                              reboots) and the caller starts the qube again to continue. On
 REM                              Qubes a guest-initiated restart destroys the domain anyway
@@ -116,6 +130,12 @@ set "SELF=%~f0"
 set "PSARGS="
 set "AUTO="
 set "IDDONLY="
+set "CONSOLE="
+set "GUIRAN="
+REM No switches at all = a person started this (double-click, or the bootstrap exe without /passive): the setup
+REM window shows its options page first. Read before the parse loop consumes the arguments.
+set "NOARGS="
+if "%~1"=="" set "NOARGS=1"
 
 :parse
 if "%~1"=="" goto parsed
@@ -128,6 +148,13 @@ if /i "%~1"=="/nodisk" ( set "PSARGS=!PSARGS! -NoPvDisk"         & shift & goto 
 if /i "%~1"=="/acceptpvdiskupgrade" ( set "PSARGS=!PSARGS! -AcceptPvDiskUpgrade" & shift & goto parse )
 if /i "%~1"=="/noapptweaks" ( set "PSARGS=!PSARGS! -NoAppTweaks" & shift & goto parse )
 if /i "%~1"=="/noupdates" ( set "PSARGS=!PSARGS! -NoUpdaterAgent" & shift & goto parse )
+if /i "%~1"=="/nodefender" ( set "PSARGS=!PSARGS! -DisableDefender" & shift & goto parse )
+if /i "%~1"=="/telemetry" ( set "PSARGS=!PSARGS! -KeepTelemetry" & shift & goto parse )
+if /i "%~1"=="/startmenuweb" ( set "PSARGS=!PSARGS! -StartMenuWeb" & shift & goto parse )
+if /i "%~1"=="/disablestartmenu" ( set "PSARGS=!PSARGS! -DisableStartMenu" & shift & goto parse )
+if /i "%~1"=="/inputpanel" ( set "PSARGS=!PSARGS! -KeepInputPanel" & shift & goto parse )
+if /i "%~1"=="/defaultprivacy" ( set "PSARGS=!PSARGS! -ClearPrivacyChoices" & shift & goto parse )
+if /i "%~1"=="/console" ( set "CONSOLE=1" & shift & goto parse )
 if /i "%~1"=="/iddonly" ( set "IDDONLY=1" & shift & goto parse )
 if /i "%~1"=="/iddoff" ( set "IDDOFF=1" & shift & goto parse )
 if /i "%~1"=="/updatesonly" ( set "UPDATESONLY=1" & shift & goto parse )
@@ -160,7 +187,7 @@ if /i "!ARG:~0,11!"=="/autologon:" (
 )
 if /i "%~1"=="/autologon" ( shift & goto parse )
 echo Unknown option: %~1
-echo Valid options: /auto /idd /noidd /reboot /iddonly /iddoff /updatesonly /noupdates /nonet /nodisk /acceptpvdiskupgrade /noapptweaks /autologon[:pw] /noautologon
+echo Valid options: /auto /console /idd /noidd /reboot /iddonly /iddoff /updatesonly /noupdates /nodefender /telemetry /startmenuweb /disablestartmenu /inputpanel /defaultprivacy /nonet /nodisk /acceptpvdiskupgrade /noapptweaks /autologon[:pw] /noautologon
 exit /b 87
 :parsed
 
@@ -251,20 +278,59 @@ if defined IDDONLY (
   powershell -NoProfile -ExecutionPolicy Bypass -File "%HERE%install-updater-agent.ps1" -SetupRoot "%HEREQ%" -BinDir "C:\Program Files\Qubes Tools\bin"
 ) else (
   call :needfile "%HERE%Install-QwtImproved.ps1" "the installer" || exit /b 66
-  powershell -NoProfile -ExecutionPolicy Bypass -File "%HERE%Install-QwtImproved.ps1"%PSARGS%
+  call :fullinstall
 )
 set RC=%errorlevel%
 echo.
+if %RC%==259 echo The setup window was closed; setup continues in the background - see C:\qwt-improved-install.log
+if %RC%==1223 echo Setup was cancelled before it started. Nothing was changed.
 if %RC%==0  echo Done. Restart the qube if the script asked you to.
 if %RC%==10 echo Stage complete - RESTART THE QUBE NOW (a guest restart under Qubes halts it;
 if %RC%==10 echo start it again from the Qube Manager), then run install.cmd again.
 REM NEQ, not GTR 10: every Fail/catch in Install-QwtImproved.ps1 exits 1, which the old `GTR 10`
 REM never matched - a failed install ended in a blank line and `pause` with no verdict at all.
-if %RC% NEQ 0 if %RC% NEQ 10 echo FAILED with %RC% - see C:\qwt-improved-install.log
+if %RC% NEQ 0 if %RC% NEQ 10 if %RC% NEQ 259 if %RC% NEQ 1223 echo FAILED with %RC% - see C:\qwt-improved-install.log
 REM Keep the window open so a double-click user can read the outcome. With /auto the
-REM machine is rebooting on a timer, so pausing there would be actively unhelpful.
-if not defined AUTO pause
+REM machine is rebooting on a timer, so pausing there would be actively unhelpful. The setup window has
+REM its own finish page, and this console is hidden behind it, so there is nothing to pause for either.
+if not defined AUTO if not defined GUIRAN pause
 exit /b %RC%
+
+REM --- the full install: the setup window, or this console -----------------------------------------
+REM The window (Setup-Gui.ps1) is a front end: it runs Install-QwtImproved.ps1 itself, hidden, with the switches
+REM parsed above (QWT_ENGINE_ARGS - an environment variable, because PSARGS may carry a quoted empty password
+REM argument that a command line would mangle) and returns the installer's own exit code. Never for /auto: an
+REM unattended caller gets exactly the console run it always got, with a read-only progress window beside it (:fullauto). Exit 200 = the window could not open in
+REM this session (no desktop, Windows Forms unavailable) and NOTHING was started - the console run follows.
+:fullinstall
+if defined AUTO goto fullauto
+if defined CONSOLE goto fullconsole
+if not exist "%HERE%Setup-Gui.ps1" goto fullconsole
+set "QWT_ENGINE_ARGS=%PSARGS%"
+set "GUIARG="
+if defined NOARGS set "GUIARG=-Choose"
+echo Opening the setup window...
+powershell -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "%HERE%Setup-Gui.ps1" -Root "%HEREQ%" %GUIARG%
+set "GRC=%errorlevel%"
+set "QWT_ENGINE_ARGS="
+if "%GRC%"=="200" (
+  echo The setup window could not open in this session - running setup in this console instead.
+  goto fullconsole
+)
+set "GUIRAN=1"
+exit /b %GRC%
+REM /auto still SHOWS THE PROGRESS (owner 2026-12-14: «it should still show the progress, even if there are no
+REM controls»): Setup-Gui.ps1 -Watch, started beside the console run and not waited on, only reads the install log -
+REM it starts nothing, has no button, and closing it changes nothing. conhost --headless: no console window flashes.
+REM With no desktop (session 0) it exits 200 at once. Later stages run as SYSTEM at boot; their window comes from the
+REM sign-in (Set-BootResume's Run value). Start-Process, NOT cmd's start: start hands the viewer this script's
+REM standard handles, and a viewer left open would then hold the pipe of a qrexec caller waiting for our exit code.
+REM Start-Process goes through ShellExecute and the viewer inherits none; this short powershell exits at once.
+:fullauto
+if exist "%HERE%Setup-Gui.ps1" powershell -NoProfile -ExecutionPolicy Bypass -Command "Start-Process -FilePath '%SystemRoot%\System32\conhost.exe' -ArgumentList '--headless powershell.exe -NoProfile -ExecutionPolicy Bypass -File \"%HEREQ%\Setup-Gui.ps1\" -Root \"%HEREQ%\" -Watch'" >nul 2>&1
+:fullconsole
+powershell -NoProfile -ExecutionPolicy Bypass -File "%HERE%Install-QwtImproved.ps1"%PSARGS%
+exit /b %errorlevel%
 
 REM --- helpers ---------------------------------------------------------------
 REM :needfile <path> <what-needs-it>  -> 0 if present, 1 (after an explanation) if not.

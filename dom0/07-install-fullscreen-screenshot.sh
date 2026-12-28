@@ -74,6 +74,19 @@ done
 [ -n "$XA" ] || { echo "ERROR: no usable X session for $DOMUSER on $DISP" >&2; exit 2; }
 X=(sudo -u "$DOMUSER" env DISPLAY="$DISP" XAUTHORITY="$XA")
 
+# No desktop leaves dom0 unless dom0/20's guard says every notification that can be on screen came
+# from a qube tagged win-idd-testbed; a guard that is missing or cannot tell refuses the capture.
+BUS=""
+for p in $(pgrep -u "$DOMUSER" -x xfce4-session); do
+    BUS=$(tr '\0' '\n' < "/proc/$p/environ" 2>/dev/null | sed -n 's/^DBUS_SESSION_BUS_ADDRESS=//p' | head -1)
+    [ -n "$BUS" ] && break
+done
+[ -n "$BUS" ] || BUS="unix:path=/run/user/$(id -u "$DOMUSER")/bus"
+[ -x /usr/local/libexec/win-idd-notify-guard ] || {
+    echo "refused: no notification guard (install dom0/20-install-notify-log-service.sh)" >&2; exit 4; }
+why=$(sudo -u "$DOMUSER" env DBUS_SESSION_BUS_ADDRESS="$BUS" /usr/local/libexec/win-idd-notify-guard 2>&1) || {
+    echo "refused: $why" >&2; exit 4; }
+
 TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
 # The service runs as root, so mktemp -d gives a 0700 root-owned directory - but the capture
 # runs as the desktop user through `sudo -u`, which then cannot write into it. This is what
@@ -115,6 +128,9 @@ if [ -z "$captured" ]; then
     exit 3
 fi
 echo "capture method: $captured" >&2
+# Asked again after the grab: a non-testbed notification that arrived meanwhile refuses it.
+why=$(sudo -u "$DOMUSER" env DBUS_SESSION_BUS_ADDRESS="$BUS" /usr/local/libexec/win-idd-notify-guard 2>&1) || {
+    echo "refused after the grab: $why" >&2; exit 4; }
 
 # Geometry is best effort and must never abort the capture: the PNG is the point. It also
 # requires xwininfo, which dom0 may not have - absence is not an error.

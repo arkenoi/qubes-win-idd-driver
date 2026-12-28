@@ -106,6 +106,26 @@
             Package = 'msi-image/PFiles64/Qubes Tools/qubes-rpc-services/VMExec.ps1'
         }
         @{
+            # qubes.ResizeDisk: dom0 calls it after extending a volume; the boot guard runs the
+            # same handler. Overlay channel only - not in the MSI's wxs.
+            Source  = 'guest/resize-disk.ps1'
+            Package = 'rpc/qubes-rpc-services/resize-disk.ps1'
+        }
+        @{
+            Source  = 'guest/qubes.ResizeDisk'
+            Package = 'rpc/qubes-rpc/qubes.ResizeDisk'
+        }
+        @{
+            # qubes.SetMonitorLayout: dom0 sends its monitor layout; the handler stores it for the gui
+            # agent. Overlay channel only - not in the MSI's wxs (same as qubes.ResizeDisk).
+            Source  = 'guest/set-monitor-layout.ps1'
+            Package = 'rpc/qubes-rpc-services/set-monitor-layout.ps1'
+        }
+        @{
+            Source  = 'guest/qubes.SetMonitorLayout'
+            Package = 'rpc/qubes-rpc/qubes.SetMonitorLayout'
+        }
+        @{
             # ETW-proxy account provisioning (DESIGN-p3-classifier-impl.md sec 10.14):
             # Install-QwtImproved.ps1 stage 2 runs it from the payload root. Listed so CI
             # FAILS the moment make-setup.ps1 stops staging it - a provisioning script that
@@ -179,6 +199,8 @@
         # the signed xeniface/xenbus driver packages - permanently stock).
         @{ Package = 'msi-image/System64/relocate-dir.exe';    Stock = 'relocate-dir.exe';    Required = $true }
         @{ Package = 'msi-image/PFiles64/Qubes Tools/bin/advertise-tools.exe'; Stock = 'advertise-tools.exe'; Required = $true }
+        # qubes.WaitForSession's handler; ships from the fork since 2026-11-17 (GWeck row 54).
+        @{ Package = 'msi-image/PFiles64/Qubes Tools/qubes-rpc-services/wait-for-logon.exe'; Stock = 'wait-for-logon.exe'; Required = $true }
         @{ Package = 'msi-image/System64/windows-utils.dll';   Stock = 'windows-utils.dll';   Required = $true }
         @{ Package = 'msi-image/System64/libvchan.dll';        Stock = 'libvchan.dll';        Required = $true }
         @{ Package = 'msi-image/System64/libxenvchan.dll';     Stock = 'libxenvchan.dll';     Required = $true }
@@ -281,6 +303,13 @@
             # 'advertise-tools.exe 1', and CreateProcess searches the calling process's own
             # directory first - which is the only way that launch resolves today.
             'src/advertise-tools'  = 'msi-image/PFiles64/Qubes Tools/bin/advertise-tools.exe'
+            # qubes.WaitForSession holds the bare command 'wait-for-logon.exe'; the MSI substitution
+            # (stage-qwt-repo.ps1) replaces every wxs ref of that leaf, so no stock copy remains.
+            'src/qubes-rpc-services/wait-for-logon' = 'msi-image/PFiles64/Qubes Tools/qubes-rpc-services/wait-for-logon.exe'
+            # The default-user mismatch notice: compiled into qrexec-wrapper.exe and wait-for-logon.exe (both
+            # vcxproj name it), both staged from our build. DirBinaries is 1:1, so it maps to qrexec-wrapper.exe as
+            # the representative, the io.c reasoning above; wait-for-logon.exe is covered by its own row.
+            'src/qubes-rpc-services/common' = 'msi-image/PFiles64/Qubes Tools/bin/qrexec-wrapper.exe'
             # SHARED version resource (packaging/version-stamp): included by every core-agent
             # project so each exe carries FILEVERSION == the release. It is not a per-binary
             # directory like the entries above, so DirBinaries - which is 1:1 by construction -

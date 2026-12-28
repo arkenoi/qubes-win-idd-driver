@@ -16,7 +16,9 @@ nothing lost; an occasional ~3 s delay on a first toast is fine, a flash is not)
   DOUBLE       delivered AND the banner was mapped at any time while this toast's content was displayed - a
                full double or a flash (mapped when the content arrived in place, unmapped afterwards).
   LOST         neither delivered nor mapped, with evidence that a banner existed (the agent examined one for this
-               toast, or the harness saw the shell's banner window visible in the guest during the scenario).
+               toast, or the harness saw the shell's banner window visible in the guest during the scenario). A toast
+               the agent logged queued behind another's banner is LOST only when the harness's owed-banner wait expired
+               with it undecided (waits.jsonl owed_rc=2); queued and cleared earlier stays NO-BANNER.
   NO-BANNER    neither delivered nor mapped and NO evidence a banner ever existed: the stimulus produced no
                banner (banners off for that app, do-not-disturb, an unsuitable AUMID). Ungraded, never a PASS.
   Non-seamless (the agent publishes Seamless=0; the bridge forwards nothing): OK-WINDOW-NS when the bridge took the
@@ -94,7 +96,7 @@ EXPECT = {
     1: {  # the hold build (candidate): everything must be OK
         "S0": "OK-BRIDGED", "S1a": "OK-BRIDGED", "S1b": "OK-BRIDGED", "S2": "OK-WINDOW",
         "S3i-1": "OK-BRIDGED", "S3i-2": "OK-WINDOW", "S3ii-1": "OK-WINDOW", "S3ii-2": "OK-BRIDGED",
-        "S3iii-1": "OK-WINDOW", "S3iii-2": "OK-WINDOW",
+        "S3iii-1": "OK-WINDOW", "S3iii-2": "OK-WINDOW", "S3iv-1": "OK-WINDOW", "S3iv-2": "OK-BRIDGED",
         "S4": "OK-BRIDGED", "S5a": "OK-WINDOW-NS", "S5c": "OK-BRIDGED",
     },
     0: {  # the pre-hold build (control): what the defect predicts; these rows are the detectors' seen-to-fail proof
@@ -328,8 +330,11 @@ def parse_agent(lines: List[str], offset: dt.timedelta, tz: Optional[dt.tzinfo] 
         t = dt.datetime(int(y), int(mo), int(d), int(hh), int(mm), int(ss), int(ms) * 1000, tzinfo=tz) - offset
         kind, hwnd, kv = None, None, {}
         mm_ = re.search(r"QGAPROTO,msg=(CREATE|MAP|DESTROY),hwnd=" + HEX_RE, msg)
+        mc_ = None if mm_ else re.search(r"QGAPROTO,msg=CONFIGURE,hwnd=" + HEX_RE + r",.*?,h=(\d+)", msg)
         if mm_:
             kind, hwnd = mm_.group(1), mm_.group(2).lower()
+        elif mc_:
+            kind, hwnd, kv = "CONFIGURE", mc_.group(1).lower(), {"h": mc_.group(2)}
         elif re.search(r"Unmapping window " + HEX_RE, msg):
             kind = "UNMAP"; hwnd = re.search(r"Unmapping window " + HEX_RE, msg).group(1).lower()
         elif "QGATOASTHOLDLATE hwnd=" in msg:
@@ -402,6 +407,17 @@ def parse_agent(lines: List[str], offset: dt.timedelta, tz: Optional[dt.tzinfo] 
             kind = "CARD"; hwnd = re.search(HEX_RE + r": toast card in", msg).group(1).lower()
         elif "Seamless mode changed to" in msg:
             kind = "MODE"; kv["seamless"] = re.search(r"Seamless mode changed to (\d)", msg).group(1)
+        elif "QGATOASTCARDS hwnd=" in msg:
+            # A stacked banner's cards (agent 40c8abf+): which toast ids it keeps OUT of the window's crop.
+            # A card kept out is not on dom0's copy of the window whatever the window's frames do.
+            kind = "CARDS"; hwnd = re.search(r"QGATOASTCARDS hwnd=" + HEX_RE, msg).group(1).lower()
+            kv = {"out": " ".join(re.findall(r"card\d+=id(\d+)/[^/ ]+/out", msg)),
+                  "shown": " ".join(re.findall(r"card\d+=id(\d+)/[^/ ]+/shown", msg))}
+        elif "QGATOASTQUEUED hwnd=" in msg:
+            mq = re.search(r"QGATOASTQUEUED hwnd=" + HEX_RE + r" destroyed with id=(\d+) still queued behind id=(\d+)", msg)
+            if not mq:
+                continue
+            kind = "QUEUED"; hwnd = mq.group(1).lower(); kv = {"id": mq.group(2), "behind": mq.group(3)}
         elif re.search(r"RESREQ (\d+)x(\d+)|New resolution: (\d+) x (\d+)", msg):
             kind = "RES"; mr = re.search(r"RESREQ (\d+)x(\d+)|New resolution: (\d+) x (\d+)", msg)
             kv["w"] = mr.group(1) or mr.group(3); kv["h"] = mr.group(2) or mr.group(4)
@@ -706,6 +722,10 @@ class Grader:
                 gated = e.kv.get("what") == "gated"
             else:
                 state = e.kind == "MAP"
+                # The agent evicts a window's gate with the window (ToastHoldEvict), and Windows reuses
+                # a banner's handle value for the next banner: a new life starts ungated.
+                if e.kind == "DESTROY":
+                    gated = False
         return state and not gated
 
     def repaint_paid(self, hwnd: str, after: Tuple, until: Tuple) -> bool:
@@ -862,6 +882,24 @@ class Grader:
             return True
         return False
 
+    def _grew_while_shown(self, f, a: dt.datetime, b: dt.datetime) -> Optional["Ev"]:
+        """A banner window dom0 is ALREADY showing, told to grow in [a, b] while this was the only toast fired since its
+        previous size: the shell stacked this toast's card into it (ADR-toasts 13), so dom0 shows that card in the window.
+
+        A forwarded toast's banner is never a NEW map in that case - the window was mapped for the toast already in it -
+        so the new-map test alone graded run 45316076853 S3iv-2 OK-BRIDGED while the guest's banner, mapped since
+        05:34:02.709 for the reminder, was configured 157 -> 169 -> 278 high at 05:34:05.130-.148 with S3iv-2 in it."""
+        others = [parse_ts(g["t0"], self.guest_tz) for g in self.fires if g is not f and g.get("fired")]
+        for hwnd in self.banner_hwnds():
+            prev = None
+            for e in sorted([e for e in self.agent if e.kind == "CONFIGURE" and e.hwnd == hwnd], key=Ev.key):
+                h = int(e.kv["h"])
+                if (prev is not None and h > int(prev.kv["h"]) and a <= e.t <= b and self.mapped_at(hwnd, e.t, e.idx)
+                        and not any(prev.t <= o <= e.t for o in others)):
+                    return e
+                prev = e
+        return None
+
     @staticmethod
     def _held_start(e: "Ev") -> Tuple:
         """Where the agent's hold of the content a line names began, as an event key. ThCoreStartHold sets HoldSince on a hold
@@ -948,7 +986,18 @@ class Grader:
                 segunmaps = [e for e in self.agent if e.hwnd == p.hwnd and is_unmap(e) and p.key() < e.key() < end]
                 remaps = [e for e in self.agent if e.hwnd == p.hwnd and e.kind == "MAP" and p.key() < e.key() < end
                           and any(u.key() < e.key() for u in segunmaps)]
-                shown = [r for r in resumes if self.repaint_paid(p.hwnd, r.key(), end)] + remaps
+                # A STACKED card kept out of the window's crop is not on dom0's copy of the window, so a resume
+                # does not show it: run 45368490875 S3iv-2 was graded DOUBLE on a resume at 16:02:56.262 while
+                # every dom0 cut of the window was 364x157 at 4740,1222 - the reminder's card alone, read in the
+                # pixels. Judged on the hwnd's latest cards line that NAMES this toast at or before the resume
+                # (same millisecond counts: the agent writes it at the end of the pass that resumed): a card
+                # kept out stays out until a line says it is shown, and once it leaves the stack it cannot come
+                # back - the resume that run counted, 16:03:00.787, came after "n=1", the toast already gone.
+                def kept_out(r):
+                    named = [e for e in self.agent if e.hwnd == p.hwnd and e.kind == "CARDS" and e.t <= r.t
+                             and (nid in e.kv.get("out", "").split() or nid in e.kv.get("shown", "").split())]
+                    return bool(named) and nid in max(named, key=Ev.key).kv.get("out", "").split()
+                shown = [r for r in resumes if self.repaint_paid(p.hwnd, r.key(), end) and not kept_out(r)] + remaps
                 detail = (f"queued behind the displayed banner in hwnd=0x{p.hwnd}, frames gated "
                           f"{p.t.strftime('%H:%M:%S.%f')[:-3]}; gate resumes before another toast takes the window "
                           f"or it ends: {len(resumes)}, re-maps after an unmap: {len(remaps)}, reached dom0: {len(shown)}")
@@ -961,6 +1010,11 @@ class Grader:
             # hold did not own)? Did the guest show a banner at all?
             mapped_any = self._any_banner_map(t0, t0 + dt.timedelta(seconds=CONTROL_BANNER_WINDOW_S), nid, th)
             seen = self.guest_banner_seen(label)
+            grew = self._grew_while_shown(f, t0, t0 + dt.timedelta(seconds=CONTROL_BANNER_WINDOW_S)) if deliv and not mapped_any else None
+            if grew:
+                return "DOUBLE", (f"forwarded, and its card stacked into hwnd=0x{grew.hwnd}, already shown in dom0: configured to "
+                                  f"h={grew.kv['h']} at {grew.t.strftime('%H:%M:%S.%f')[:-3]} with no other toast fired since its "
+                                  f"previous size double=stacked-into-shown")
             if deliv and not mapped_any:
                 return "OK-BRIDGED", "no banner examined by the hold, no banner window mapped" + (" (guest showed a banner)" if seen else "")
             if deliv and mapped_any:
@@ -968,6 +1022,21 @@ class Grader:
             if mapped_any:
                 return "OK-WINDOW", "mapped without a hold decision (bound not measurable)"
             if seen:
+                # The probe's flag is per SCENARIO: the banner it saw may be the other toast's. When the agent recorded
+                # this toast still queued behind that banner as it was destroyed, nothing shows a banner for THIS one.
+                q = next((e for e in self.agent if e.kind == "QUEUED" and e.kv.get("id") == nid
+                          and e.t >= t0 - dt.timedelta(seconds=RECORD_SLACK_S)), None)
+                # Queued is ungraded only while the harness may have cleared it before the shell's turn: when the owed-banner
+                # wait ran to its deadline with this id undecided, the toast had its chance before the clear and got no banner.
+                w = next((w for w in self.waits if label in (w.get("labels") or []) and "owed_rc" in w), None)
+                if q and w and w["owed_rc"] == 2 and str(nid) in [str(x) for x in w.get("owed_undecided") or []]:
+                    return "LOST", (f"queued behind id={q.kv['behind']} when that banner (hwnd={q.hwnd}) was destroyed "
+                                    f"(QGATOASTQUEUED), and still without a banner decision when the harness's owed-banner wait "
+                                    f"reached its deadline, before the history was cleared (waits.jsonl owed_rc=2)")
+                if q:
+                    return "NO-BANNER", (f"never painted: the agent logged id={nid} still queued behind id={q.kv['behind']} when "
+                                         f"that banner (hwnd={q.hwnd}) was destroyed (QGATOASTQUEUED) - the banner the probe saw "
+                                         f"was id={q.kv['behind']}'s")
                 return "LOST", "the guest showed a banner (harness probe) but the agent never examined or mapped one"
             return "NO-BANNER", "no hold lines, no banner MAP, no banner seen in the guest"
         h = hwnds.pop()
@@ -1175,6 +1244,7 @@ class Grader:
         self.bridge = parse_bridge(self.bridge_lines, self.ref_now, self.guest_tz)
         self.run_level()
         summary = []
+        prev_banner = None   # the last earlier toast with a banner: "show" or "suppressed" (ADR-toasts 13 residue split)
         for f in self.fires:
             label = f["label"]
             cls, text = self.grade_fire(f) if clock_ok else ("INSTRUMENT", "clock not tied - see CLOCK")
@@ -1182,6 +1252,23 @@ class Grader:
             gating = label in GATING[self.hold_build]
             if cls in ("INSTRUMENT", "UNLISTED", "NO-BANNER", "AMBIGUOUS"):
                 self.row(label, f"INSTRUMENT {text}")
+            elif (gating and cls == "OK-BRIDGED" and exp == "OK-WINDOW"
+                  and (mid := re.search(r"\bid=(\d+)\b", text))
+                  and any(f"QGATOASTNOBANNER id={mid.group(1)} " in l and "claim bound 115500 ms" in l and "claim window->bridge WON by the agent" in l
+                          for l in self.agent_lines)):
+                # The toast Windows never showed, claimed for dom0 at the no-banner cap (QGATOASTNOBANNER). Measured: every FAIL of
+                # win10-thold-46888209700-20261202-145727 at the 115.5 s cap (S3i-2, S3ii-1, S3iii-2, S3iv-1) is this line plus
+                # OK-BRIDGED. Only the cap: S2 there was claimed at its 4.5 s bound with nothing ahead - not this record, a FAIL.
+                # The id is the bridge's notification id, unique within one run.
+                # ADR-toasts 13, the banner slot (owner 2026-12-03): behind a banner SHOWN in a guest window the toast waits,
+                # as on Windows - the accepted residue, a row that does not gate. Behind a suppressed banner (a toast that
+                # went to dom0) it is a FAIL: the bridge removes a forwarded toast from the guest on dom0's ack, which frees
+                # the slot. The slot's occupant is the last earlier toast that HAD a banner, not the one fired just before:
+                # on win10-thold-46888209700 the shown S3iii-1 held the slot 5.6 min, past S3iii-2 and S3iv-1, both claimed.
+                if prev_banner == "show":
+                    self.row(label, f"RESIDUE ADR-toasts 13 (owner 2026-12-03): queued behind a shown banner, claimed for dom0 at the no-banner cap - {text}")
+                else:
+                    self.row(label, f"FAIL queued behind a {prev_banner or 'missing'} banner, a slot ADR-toasts 13 frees on dom0's ack, yet claimed for dom0 at the no-banner cap - {text} (expected {exp})")
             elif gating:
                 if exp is None:
                     self.row(label, f"INSTRUMENT no expectation for label {label} on hold_build={self.hold_build}: {text}")
@@ -1192,6 +1279,8 @@ class Grader:
             else:
                 self.row(label, f"INFO {text} (hint {CONTROL_INFO_HINT.get(label, '-')})")
             summary.append(f"{label}={cls}")
+            if (dm := re.search(r"\bdecisions=(\S+)", text)) and "hwnd=" in text:
+                prev_banner = "show" if "show" in dm.group(1) else "suppressed"
         if self.hold_build == 0:
             missing = [l for l in GATING[0] if l not in {f['label'] for f in self.fires}]
             bad = [l for (l, t) in self.rows if l in GATING[0] and not t.startswith("PASS")]
@@ -1572,8 +1661,10 @@ def selftest() -> int:
     g, r, cls = hold_case("S3ii-2", "OK-BRIDGED", preempt_ok)
     check("hold pre-emption before the swap -> OK-BRIDGED", cls == "OK-BRIDGED" and r.startswith("PASS"), r[:140])
 
-    # THE SHARED BANNER WINDOW (measured 2026-10-04 and in run 37499041570, 2026-10-06): the shell shows queued banners one at
-    # a time, FIFO, in ONE window; a second toast arrives in place ~6.8 s after the first. Each toast is graded on its own
+    # THE SHARED BANNER WINDOW (measured 2026-10-04 and in run 37499041570, 2026-10-06): in those runs the shell showed queued
+    # banners one at a time, FIFO, in ONE window; a second toast arrived in place ~6.8 s after the first. Not the norm: toasts
+    # also STACK as several cards in the window, normal and required (owner 2026-11-24, docs/ADR-toasts.md 13), and a stack
+    # is never graded as a swap or a queue. This fixture models the queued case only. Each toast is graded on its own
     # time in the window - from its own held start (decision time minus held_ms) to the next toast's arrival.
     def shared_bridge_then_window(fx):
         s1 = fx.fire("S3i-1", 0)

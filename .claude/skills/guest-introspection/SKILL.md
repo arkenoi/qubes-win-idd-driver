@@ -1,6 +1,7 @@
 ---
 name: guest-introspection
-description: Determine what a Windows test guest is ACTUALLY doing mid-flight - processes, phase, progress rate - instead of inferring it from silence. Use whenever a long guest operation (DISM/CBS servicing, a large download, a feature update, a benchmark) is running and you are tempted to say "it is probably still working" or "it seems stuck". ALSO the binding procedure for the PV console (tools/qcon): read it BEFORE attaching, closing or re-attaching a guest console, and before reading anything into a console transcript.
+description: >-
+  Determine what a Windows test guest is ACTUALLY doing mid-flight - processes, phase, progress rate - instead of inferring it from silence; and READ a guest whose qrexec AGENT is dead over the PV console (tools/qcon diag) - the console has NEVER answered on a stalled (wedged) guest, 4 of 4, so a stall's evidence is host-side. Use whenever a long guest operation (DISM/CBS servicing, a large download, a feature update, a benchmark) is running and you are tempted to say "it is probably still working" or "it seems stuck". ALSO the binding procedure for the PV console (tools/qcon): read it BEFORE attaching, closing or re-attaching a guest console, and before reading anything into a console transcript.
 ---
 
 # Introspect the guest, do not guess
@@ -77,39 +78,64 @@ Phase names worth recognising in the CBS tail:
 6. **Big logs: analyse in-guest.** Streaming CBS.log out over qrexec
    costs more than the analysis; run the aggregation in the guest and return a digest.
 
-## The PV console: one attach, and you do not get it back
+## The PV console (tools/qcon) - what it does, measured, and the procedure
 
-`tools/qcon` is the out-of-band channel for "guest alive, qrexec dead".
+**Read this whole section before any attach.** Every line below is backed by a kept transcript (register row
+CONSOLENEVERREADASTALLEDGUEST, evidence paths there).
 
-**There are TWO console transports and qcon only speaks one of them.**
+| guest state | what the console does |
+|---|---|
+| healthy | logs in; `diag` 10/10 sections in 60-75 s; `open` / `run` / `close` answer; re-attach answers |
+| qrexec agent dead, Windows alive (its process suspended, qrexec unanswered) | the same: login, `diag` 10/10, ad hoc commands; qrexec answers again within seconds of the agent resuming |
+| **STALLED** (qrexec dead AND ACPI shutdown ignored - the wedge class) | **has never answered: 4 of 4**, the last with the correct credentials. You get the boot backlog `[ATTACHED]` + `<HOST> login:` and then no echo of the user name, no `Password:` |
 
-| transport | reaches | available to this qube |
-|---|---|---|
-| `admin.vm.Console` (what `qcon` uses) | libvirt's `<console>` tty, verbatim (`/domain/devices/console/@tty`) | yes |
-| `xl console -t pv` / `qvm-console` | the guest's own Xen PV console ring, the one `xencons_tty` terminates | **no - dom0 only** |
+So the console reads a guest whose qrexec agent died. It has never read a stalled guest - never present it as the
+evidence path for a stall. A stall's evidence is host-side: the log volume (mtools, `mgmt/harness/logvol-lib.sh`)
+and the dom0 bundle.
 
-`dom0/11-wedge-forensics.sh:204` and README "Known limitations" both say this. They are not the
-same pty. If the one you can reach is the wrong one, no amount of retrying fixes it.
+Path: `tools/qcon` -> `qrexec-client-vm <vm> admin.vm.Console` (THIS qube's qrexec to dom0) -> the guest's PV
+console -> xencons_monitor -> xencons_tty -> a cmd.exe login. The guest's qrexec agent is not on it.
 
-**Banner + one login prompt + silence is NOT a health signal, in either direction.**
-A fresh attach is blank until you send a CR (a pty has no scrollback), so the prompt is just the
-wake answer.
+```bash
+QCON_BUDGET=300 tools/qcon diag <vm> --out <dir>    # read-only: identity, sessions, memory, services, top CPU,
+                                                     # agent threads, process tree, this boot's System/Application
+                                                     # events and QWT logs; detaches when done
+tools/qcon open <vm>; tools/qcon run <vm> '<cmd>'; tools/qcon close <vm> --logout   # ad hoc
+```
 
-Never write "the guest wrote it live, so it is not dead" from a prompt, and never write "the
-console is dead" from the silence after it. Neither claim is carried by those bytes.
+### Procedure: a guest stopped answering qrexec
 
-**Do not use an old transcript as the baseline.** A healthy guest shows ONE login prompt; an older
-transcript may show two, and comparing against that shape inverts the conclusion.
+1. Host side first - the log volume and the dom0 bundle. Neither asks the guest anything.
+2. If the harness ran `wedge_collect` (`mgmt/harness/wedge-gates-lib.sh`, before any kill), it ALREADY attached
+   once: read `<record>/console-diag.log`, `<record>/console-diag/` and `/home/user/tmp/qcon-<vm>.closed.log`. Do
+   not attach again.
+3. Otherwise ONE `QCON_BUDGET=300 tools/qcon diag <vm> --out <dir>`.
+4. Record verbatim: rc, phase, and the transcript (`cat -A /home/user/tmp/qcon-<vm>.closed.log`).
+5. No echo of the user name: write `console: backlog only, no echo of the user name (rc=<rc> phase=<phase>)` and
+   STOP. No second attach, no other console route, no request to the owner, no conclusion about the guest. Whether
+   it is a wedge is Jev's call, on the host-side evidence.
+6. It answered: the `diag` files are the evidence.
 
-**`close` does not recover a console - it spends it.** After a close, the next attach returns zero
-bytes - not even dom0's `[ATTACHED]` - with `rc` 2, not 200/126 (dom0 grants the flock). Closing
-makes the channel strictly worse and there is no way back from this qube.
+### Hard rules
 
-**When the attach is silent, the remaining moves are all dom0** (`sudo xl console -t pv <vm>`,
-`qvm-console <vm>`, or reading `/var/log/xen/console/guest-<vm>.log`, the retroactive transcript
-xenconsoled writes with no guest cooperation). Those are owner escalations, not something to retry
-around. A wedge bundle's `console-pv.txt` reading `Unable to attach console` is an **instrument
-failure, not a guest fact** - do not quote it as evidence the console was dead.
+- **Liveness is the echo of the typed user name followed by `Password:`.** The backlog is not: a stalled guest
+  delivers it too.
+- **One attach per specimen.**
+- **Never wrap qcon in `timeout`.** `QCON_BUDGET` bounds each invocation; a run's own deadline bounds a command.
+- **Credentials:** the default is the rig account `user`/`qubes`. Any other account needs `QCON_USER` AND
+  `QCON_PASS`; qcon refuses a user without a password before attaching. gerd-test's password (the win11de goldens)
+  is not on the rig: there you get liveness only (echo, `Password:`), no shell.
+- **Never type into a console by hand** (`qvm-console`, raw `admin.vm.Console`): on QWT before build 4.3.46.1399 -
+  both goldens - about 1 KB of input in one login blocks xencons_monitor until it is restarted (a18808d9 fixed it
+  from that build). qcon counts input and re-logs in before that on every build.
+- **Never use or propose plain `xl console`** (no stub-domain serial console exists) **or the dom0 kit's
+  `xl console -t pv`** (it returned nothing in 37 of 37 captures, healthy guests included). Never propose any
+  console route without its healthy control run on the same path first.
+- **A command that outlives its run deadline is still running in the guest**; the next re-login would type into
+  it. Do not start another command after a deadline exit - close and record.
+- **A result on a healthy guest is not a result for the case of use.** A console change is proven only by the
+  battery: healthy `diag` + `open`/`run`/`close`, then the same with QrexecAgent's process suspended and qrexec
+  confirmed dead.
 
 ## Related
 

@@ -1,0 +1,14 @@
+<Configuration>
+  <Add OfficeClientEdition="64" Channel="Current">
+    <Product ID="O365ProPlusRetail">
+      <Language ID="en-us" />
+      <ExcludeApp ID="Groove" /><ExcludeApp ID="Lync" /><ExcludeApp ID="OneDrive" />
+      <ExcludeApp ID="Teams" /><ExcludeApp ID="OneNote" /><ExcludeApp ID="Publisher" />
+      <ExcludeApp ID="Access" /><ExcludeApp ID="Bing" />
+    </Product>
+  </Add>
+  <Updates Enabled="FALSE" />
+  <Display Level="None" AcceptEULA="TRUE" />
+  <Property Name="AUTOACTIVATE" Value="0" />
+  <RemoveMSI />
+</Configuration>

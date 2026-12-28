@@ -59,6 +59,7 @@ import argparse
 import base64
 import datetime as dt
 import hashlib
+import heapq
 import json
 import os
 import re
@@ -76,7 +77,7 @@ OUR_EXES_RE = re.compile(
     r"(?i)\b(gui-agent|gui-watchdog|wgcbroker|notifhost|etwproxy|qrexec-agent|qrexec-wrapper|qrexec-client-vm|"
     r"qubesdb-daemon|qwtng-netsetup|network-setup|relocate-dir|set-gui-mode|file-receiver|qubes-updates-relay|"
     r"disable-autosleep|toastfire|winid|bind-dirs)(\.exe)?\b")
-OUR_SERVICES_RE = re.compile(r"(?i)(QdbDaemon|QrexecAgent|QubesGuiWatchdog|QgaWatchdog|QwtngNetSetup|Qubes [A-Za-z ]*(DB|qrexec|GUI|PV NIC)|Qubes Windows Tools)")
+OUR_SERVICES_RE = re.compile(r"(?i)(QdbDaemon|QrexecAgent|QubesDB daemon|Qubes RPC agent|QubesGuiWatchdog|QgaWatchdog|QwtngNetSetup|Qubes [A-Za-z ]*(DB|qrexec|GUI|PV NIC)|Qubes Windows Tools)")
 OUR_TASKS_RE = re.compile(r"(?i)\\?(Qwt[A-Za-z]+|Qubes[A-Za-z]+)")
 
 # INFO lines that are always worth a signature (the task's always-suspicious list, plus the words the agent
@@ -149,14 +150,20 @@ IGNORE_LINE_RE = re.compile(r"^(\ufeff?\s*$|Microsoft Windows \[Version|\(c\) Mi
 
 # The event records the sweep keeps (the collector pre-filters the same way; a corpus pull may carry more).
 EV_MARKER_IDS = {1074, 1076, 13, 6005, 6006, 6008, 6009, 6013}
-EV_SERVICE_IDS = {7000, 7009, 7011, 7023, 7024, 7031, 7034, 7036, 7040, 7043, 7045}
+EV_SERVICE_IDS = {7000, 7009, 7011, 7022, 7023, 7024, 7031, 7034, 7036, 7040, 7043, 7045}
 
 
 TASK_RETURN_CODE_RE = re.compile(r"with return code (-?\d+)")
 
 
-def task_record_is_failure(eid, msg):
+def task_record_is_failure(eid, msg, rc=None):
     """Is this TaskScheduler 201/203/329 record for one of our tasks actually a FAILURE?
+
+    THE CODE IS THE RECORD'S ResultCode FIELD (rc=N on the EV line, which the collector writes since
+    2026-11-12); the English "with return code N" is read only from a capture that predates it.
+    MEASURED 2026-11-12 on win11de-os20 (German 25H2): the message is in the guest's language, the one
+    201 in the window was a success with code 0, it matched no English pattern, and it was counted -
+    task_failures 1 on a guest with no failed task.
 
     MEASURED 2026-10-09 on win11-acc. task_failures counted every 201 and 203 for one of our tasks,
     and 201 is "Task Scheduler SUCCESSFULLY COMPLETED task X ... with return code N". Our tasks are
@@ -185,10 +192,13 @@ def task_record_is_failure(eid, msg):
     # so it would reach that branch and be counted for the right reason by accident.
     if eid == 329:
         return True
-    m = TASK_RETURN_CODE_RE.search(msg or "")
-    if not m:
-        return True
-    code = int(m.group(1))
+    if rc is not None:
+        code = rc
+    else:
+        m = TASK_RETURN_CODE_RE.search(msg or "")
+        if not m:
+            return True
+        code = int(m.group(1))
     if code == 0:
         return False
     return not SHUTDOWN_RESULT_CODES_RE.search(str(code))
@@ -255,6 +265,7 @@ SHUTDOWN_RESULT_CODES_RE = re.compile(r"^(?:2147943515|2147943691)$")
 SHUTDOWN_LAUNCH_REFUSAL_RE = re.compile(r"(?i)Error Value:\s*(?:2147943515|2147943691|0x8007045[bB]|0x8007050[bB])\b")
 
 WINUTILS_RE = re.compile(r"^\ufeff?\[(\d{8})\.(\d{6})\.(\d{3})-(\d+)(?::(\d+))?-([IWEDV])\] (?:([A-Za-z0-9_]+): )?(.*)$")
+DUMPWINDOWS_ROW_RE = re.compile(r"^0x[0-9a-f]+: \(")   # gui-agent DumpWindows' LogDebugRaw row (main.c)
 BLOG_RE = re.compile(r"^\ufeff?(\d\d):(\d\d):(\d\d) (.*)$")
 INSTALLER_RE = re.compile(r"^\ufeff?(\d{4})-(\d\d)-(\d\d) (\d\d):(\d\d):(\d\d) \[(INFO|WARN|ERROR|FATAL|DEBUG)\] (.*)$")
 RESULT_RE = re.compile(r"^\ufeff?=== RESULT === (\{.*\})\s*$")
@@ -264,7 +275,8 @@ RESULT_RE = re.compile(r"^\ufeff?=== RESULT === (\{.*\})\s*$")
 CLOCK_SKEW_TOLERANCE_S = 300
 
 MSI_RE = re.compile(r"^\ufeff?MSI \([sc]\) \([0-9A-Fa-f:!]+\) \[(\d\d):(\d\d):(\d\d):(\d{3})\]: ?(.*)$")
-EV_RE = re.compile(r"^EV (\d{4})-(\d\d)-(\d\d) (\d\d):(\d\d):(\d\d)\.(\d{3}) \[([^\]]+)\] id=(\d+) level=(\d+) ([^:]*): ?(.*)$")
+# rc=N: a TaskScheduler 201's ResultCode field, when the collector carried it (see task_record_is_failure)
+EV_RE = re.compile(r"^EV (\d{4})-(\d\d)-(\d\d) (\d\d):(\d\d):(\d\d)\.(\d{3}) \[([^\]]+)\] id=(\d+) level=(\d+)(?: rc=(-?\d+))? ([^:]*): ?(.*)$")
 EV_NONE_RE = re.compile(r"^EV NONE \[([^\]]+)\]")
 EV_ERR_RE = re.compile(r"^EV ERR \[([^\]]+)\] ?(.*)$")
 CONSOLE_RE = re.compile(r"^\[(\d{4})-(\d\d)-(\d\d) (\d\d):(\d\d):(\d\d)\] ?(.*)$")
@@ -277,11 +289,12 @@ QREXEC_DOM0_RE = re.compile(r"^(\d{4})-(\d\d)-(\d\d) (\d\d):(\d\d):(\d\d)\.(\d+)
 # xenbus_monitor, which are the PV drivers' own); gui-agent, gui-watchdog, the qrexec trio and
 # qubesdb-daemon have families of their own below. Ours: the updates relay and its handlers
 # (LogStart/LogInit in guest/qubes-updates-relay.cs), the netsetup service and PowerShell, both named
-# after the process that loaded the library (docs/ADR-logging.md item 4).
+# after the process that loaded the library (docs/ADR-logging.md item 4); the display driver, which loads
+# the library at run time as module qubes-idd (driver/IddSampleDriver/Driver.cpp QubesDiag).
 WINUTILS_MODULES = ("advertise-tools", "autologon", "clipboard-copy", "clipboard-paste", "file-receiver",
                     "file-sender", "get-image-rgba", "network-setup", "open-in-vm", "open-url", "qubesdb-cmd",
                     "set-gui-mode", "vm-file-editor", "wait-for-logon",
-                    "qubes-updates-relay", "relay-handler", "qwtng-netsetup", "powershell")
+                    "qubes-updates-relay", "relay-handler", "qwtng-netsetup", "powershell", "qubes-idd")
 _WU_MOD_RX = "|".join(re.escape(m) for m in WINUTILS_MODULES)
 
 FAMILY_BY_NAME = [
@@ -390,7 +403,6 @@ ACCT_LOGDIR_RULES = [
 ACCT_FIXED_RULES = [
     ("exception", "installer", r"c:\\qwt-improved-install\.log"),
     ("exception", "msi", r"c:\\qwt-(?:un)?install\.log"),
-    ("exception", "plain", r"c:\\programdata\\qubesidd-diag\.log"),
     # stays an "exception" (it writes at C:\, ADR item 6d) but in bind-dirs' family: same NtLog writer
     ("exception", "binddirs", r"c:\\relocate-dir-\d{8}-\d{6}\.log"),
     ("exception", "plain", r"c:\\qubes-win-idd-setup\.log"),
@@ -404,6 +416,8 @@ ACCT_FIXED_RULES = [
     ("oldpath", "blog", r"c:\\programdata\\qubes(?:pvnic|netsetup)\.log"),
     ("oldpath", "blog", r"q:\\qwtng-netsetup\.log"),
     ("oldpath", "blog", r"c:\\qwt-idd-(?:de)?activate\.log"),
+    # the display driver's hand-written append until it logged through windows-utils (qubes-idd-<d>.log)
+    ("oldpath", "plain", r"c:\\programdata\\qubesidd-diag\.log"),
     ("oldpath", "plain", r"c:\\users\\public\\documents\\qubes logs\\reboot-audit\.log"),
 ]
 _ACCT_LOGDIR = [(k, f, re.compile(rx, re.I)) for k, f, rx in ACCT_LOGDIR_RULES]
@@ -513,6 +527,27 @@ def stray_problems(rows, anchor):
                          % (r.get("written") or "?", "" if anchor is None else
                             " and after the install anchor %s" % anchor.isoformat(sep=" "))))
     return problems
+
+
+def predecessor_empties(problems, rows, anchor):
+    """An EMPTY legacy per-process log last written BEFORE THE INSTALL ANCHOR is the predecessor's, by the
+    test stray_problems applies to an old path. Its `empty` entry is taken out of `problems` and returned
+    for the expected-empty list, so the file stays in the report by name. A legacy name carries a start
+    stamp and a pid, but an empty file carries no version, which is the case the anchor exists for. With
+    no anchor (a clean or reinstall cell), or written at or after it, the file stays a data problem."""
+    moved = []
+    if anchor is None:
+        return moved
+    for r in rows or []:
+        w = parse_iso(r["written"]) if r.get("written") else None
+        if r.get("kind") != "legacy" or w is None or w >= anchor:
+            continue
+        name = os.path.basename(r["path"])
+        for p in [p for p in problems if p[0] == "empty" and p[1] == name]:
+            problems.remove(p)
+            moved.append(("empty-expected", name, "a predecessor's per-process log, last written %s, before the build "
+                          "under test first ran (%s)" % (r["written"], anchor.isoformat(sep=" "))))
+    return moved
 STOCK_FAMILIES = {"qubesdb"}
 
 # Structural thresholds: the owner's rules, as numbers, each with the severity its breach is reported at. A baseline
@@ -746,7 +781,7 @@ DEFAULT_THRESHOLDS = {
     "crash_lines": {"max": 0, "severity": "P1", "why": "our own unhandled-exception filter ran: a process of ours died of an unhandled exception, which is not a failed write and must not share a gate with one. Measured 2026-10-26: QDBSTOPUAF reached the gate only as error_lines_undeclared + signatures_unclassified, two P2 counts over the SAME line, and `--declare-error` would have excused both (Jev: declaration_legitimate 0.06). No declaration excuses this metric"},
     "stale_error_lines": {"max": 0, "severity": "P2", "why": "'failed with error 0x0: The operation completed successfully' is a stale error code"},
     "watchdog_fast_death_backoffs": {"max": 0, "severity": "P2", "why": "the agent died within 10 s of launch, or a launch failed"},
-    "service_failures": {"max": 0, "severity": "P1", "why": "System 7023/7024/7031/7034/7043 for one of our services"},
+    "service_failures": {"max": 0, "severity": "P1", "why": "System 7022/7023/7024/7031/7034/7043 for one of our services"},
     "wer_crashes": {"max": 0, "severity": "P1", "why": "Application 1000/1001/1026 for one of our executables"},
     "death_events": {"max": 0, "severity": "P1", "why": "Application 4001-4004 under 'Qubes Windows Tools': a supervisor recorded a death"},
     "death_record_mismatch": {"max": 0, "severity": "P2", "why": "a watchdog death line without its 4001 record, or a 4001 without the line (ADR-supervision 2)"},
@@ -763,7 +798,7 @@ INFORMATIONAL_METRICS = ["error_lines", "modules_unattributable", "warning_lines
                          "deaths_by_exit_code", "broker_events_excused", "fi_records",
                          # what the build filter set aside, so an exclusion is never silent
                          "error_lines_prior_build", "warning_lines_prior_build", "prior_build_mix",
-                         "crash_lines_prior_build",
+                         "crash_lines_prior_build", "failure_records_prior_build",
                          # THE SWEEP EXCLUSION ITSELF, as a figure and a per-module list: the lines
                          # cut_predecessor() took out of the graded view at ingestion. Informational
                          # because it is a property of the CAPTURE (an upgrade cell has two builds
@@ -1228,6 +1263,11 @@ def line_version(lf, l):
     is - the last init with this pid at or before the line - with the earliest occurrence as the
     fallback for a line that precedes every init of its pid (a log whose head was rotated away).
     """
+    return (line_init(lf, l) or {}).get("version")
+
+
+def line_init(lf, l):
+    """The init record that governs this line - line_version()'s resolution, returning the record (None when none does)."""
     pid = str((l.extra or {}).get("pid") or "")
     if pid:
         own = None
@@ -1241,14 +1281,28 @@ def line_version(lf, l):
                     own = i
                     break
         if own is not None:
-            return own.get("version")
+            return own
     gov = None
     for i in lf.inits:
         if i.get("ts") is not None and l.ts is not None and i["ts"] <= l.ts:
             gov = i
         else:
             break
-    return (gov or {}).get("version")
+    return gov
+
+
+def legacy_framework(init):
+    """True when a pre-QWTBIRTH logging framework opened this init: an INFO-level `Log started` banner and no QWTBIRTH line.
+
+    THE WRITER'S LOGGING FRAMEWORK DECIDES WHEN ITS VERSION CANNOT. qubesdb-daemon declares 4.3.1.0 in the predecessor and
+    in the build under test, so on the rel-45823201373 win10-upgrade cell the predecessor's daemon (pid 3480, written before
+    the release's msiexec started) was billed to the candidate and its `QpsWrite: [N] client is disconnected` - a line the
+    candidate's pipe server logs at DEBUG since 0c61f5e7 - breached the cell. Current winutils/src/log.c writes `Log started`
+    at DEBUG (:342) and QWTBIRTH at INFO (:399); 16 clean captures since rel-45079168781 and both reinstall cells of
+    rel-45823201373 hold no INFO `Log started` init, and every such init in that campaign's two upgrade cells is a
+    predecessor process. Birth time cannot decide this: the release's MSI starts its own daemon before the first turned-over
+    module's init, and the upgrade runs a predecessor process after msiexec starts."""
+    return bool(init and init.get("legacy_banner") and not init.get("birth"))
 
 
 def line_boot(lf, l, boots):
@@ -1411,8 +1465,13 @@ def build_scope(files, build):
     # `not declared_unreadable(...)`: the pre-install clause is for sources that STRUCTURALLY carry
     # no version, never for a module that declared 0.0.0.0. Without it this clause billed 12 of our
     # own installer's ERROR lines to the predecessor - measured, see declared_unreadable().
+    # legacy_framework() applies PER MODULE, only to a module that ALSO wrote a QWTBIRTH init in this capture - proof that
+    # this module's build under test writes one. Capture-wide it billed a 4.3.37 candidate's qwtng-netsetup, which still
+    # opened with the legacy banner, to the predecessor (build-attribution-selftest P2, a real 2026-10-23 capture).
+    birth_mods = {f.module for f in files for i in f.inits if i.get("birth")}
     def prior(lf, l):
-        return is_prior_build(lf, l, builds, sup) or (pre_install(l) and not line_version(lf, l) and not declared_unreadable(lf, l))   # GUARD:priorbuild DEFECT: return False
+        return (is_prior_build(lf, l, builds, sup) or (pre_install(l) and not line_version(lf, l) and not declared_unreadable(lf, l))
+                or (lf.module in birth_mods and legacy_framework(line_init(lf, l))))
 
     # THE THIRD CASE, which fell through BOTH clauses above and was therefore billed to the build
     # under test. MEASURED 2026-10-22 on the win10-upgrade cell of acceptance run 39767068509:
@@ -1495,7 +1554,8 @@ def build_scope(files, build):
     # thing it needs beyond version_is_prior() is its module - which comes from its file.
     _mod_by_file = {lf.name: lf.module for lf in files}
     def inst_prior(i):
-        return version_is_prior(_mod_by_file.get(i.get("file")), i.get("version"), builds, sup)
+        return (version_is_prior(_mod_by_file.get(i.get("file")), i.get("version"), builds, sup)
+                or (_mod_by_file.get(i.get("file")) in birth_mods and bool(i.get("legacy"))))
 
     # DID THE BUILD UNDER TEST DECLARE ITSELF IN THIS CAPTURE AT ALL? One answer, carried, because
     # the question had grown two independent list comprehensions - compute_metrics' and
@@ -1635,7 +1695,10 @@ def read_lines(path):
     pieces = text.split("\n")
     if text.endswith("\n"):
         pieces.pop()
-    return [p[:-1] if p.endswith("\r") else p for p in pieces]
+    # A NUL HOLE HAS NO LF, so the line written after it starts with the hole's NULs and no parser
+    # matched it (an agent's QWTBIRTH lost -> its instance billed to another boot). Stripped here; the
+    # count is unchanged and the hole itself is still reported from the raw bytes (nul-hole).
+    return [(p[:-1] if p.endswith("\r") else p).lstrip("\x00") for p in pieces]
 
 
 # ----------------------------------------------------------------------------------------------- parsers
@@ -1649,6 +1712,16 @@ def parse_winutils(lf, raw_lines):
                 lf.ignored += 1
             elif prev is not None and (raw.startswith(" ") or raw.startswith("\t")):
                 prev.msg += " " + raw.strip()      # continuation of a multi-line message
+                lf.continuation += 1
+            elif prev is not None and lf.family == "agent" and DUMPWINDOWS_ROW_RE.match(raw):
+                # gui-agent DumpWindows (main.c) writes one prefixed "### Window dump:" line, then a row per
+                # watched window through LogDebugRaw - no prefix. LogLock is taken PER ROW, inside the loop, so
+                # another thread's line can land between the header and a row: keyed on the row's shape in an
+                # agent log, never on the line before it. At debug level (failproof-gates holds
+                # service.gui-agent-debug) it runs every second; run 1's win11-acc failure package had 1329 such
+                # rows (all of this shape) graded unparsed, and its sweep went DATA. Counted, NOT appended: a row
+                # carries window titles and exe paths, and msg feeds signatures and the Jev wire. Any other
+                # unprefixed line stays unparsed.
                 lf.continuation += 1
             else:
                 lf.unparsed += 1
@@ -1741,6 +1814,7 @@ def parse_winutils(lf, raw_lines):
                        "session": None, "version": None, "module": lf.module}
                 lf.inits.append(rec)
             rec["module"] = rec.get("module") or lf.module
+            rec["birth"] = True   # legacy_framework(): a QWTBIRTH-era logger wrote this init
             if own_ver:
                 rec["version"] = own_ver
             elif kv.get("ver"):
@@ -1795,7 +1869,8 @@ def parse_winutils(lf, raw_lines):
             if mm:
                 lf.module = mm.group(1)
                 lf.inits.append({"ts": ts, "pid": None, "uptime_s": None, "boot_time": None,
-                                 "session": None, "version": None, "module": lf.module})
+                                 "session": None, "version": None, "module": lf.module,
+                                 "legacy_banner": lvl == "I"})   # legacy_framework(): log.c writes it at DEBUG now
             mm = re.match(r"Running as user: .*, process ID: (\d+)", msg)
             if mm:
                 lf.pid = int(mm.group(1))
@@ -1909,10 +1984,17 @@ def blog_level(msg):
 
 
 
-def parse_blog(lf, raw_lines, anchor):
+def parse_blog(lf, raw_lines, anchor, cap=None):
     """HH:MM:SS lines. Dated backwards from `anchor` (the file's LastWriteTime, or the capture time): the last
     line's time of day is <= the anchor's (else it was the day before); every earlier line whose time of day is
-    later than its successor's is a day earlier again. Without an anchor the lines stay undated."""
+    later than its successor's is a day earlier again. Without an anchor the lines stay undated.
+
+    `cap` is the capture time. A LastWriteTime LAGS a file still held open - MEASURED 2026-12-16, win10-upgrade
+    cell of run 49751866145: the resident notifhost's Z:\\...\\bridge.log read LastWriteTime 12:26:52 with its last
+    line at 12:27:16, so "later than the anchor -> the day before" put every 4.3.50.1849 notifhost line on
+    2026-12-15, outside the window, and the sweep reported notifhost's newest build silent (INVALID-SWEEP-DATA). A
+    last line cannot have been written before the file's last recorded write, so a time of day later than the
+    anchor's that still fits on the anchor's day before the capture is that day."""
     items = []
     for i, raw in enumerate(raw_lines):
         lf.scanned += 1
@@ -1927,6 +2009,12 @@ def parse_blog(lf, raw_lines, anchor):
         items.append((i, int(hh), int(mi), int(ss), msg, raw))
     date = anchor.date() if anchor else None
     nxt_tod = anchor.time() if anchor else None
+    if items and anchor and cap:
+        last = dt.datetime.combine(anchor.date(), dt.time(*items[-1][1:4]))
+        # `cap` is the collector's BEGIN time and the pull runs after it: a line notifhost writes during the pull is
+        # later than the cap and still the anchor's day. An hour covers a pull far slower than any measured (~10 s).
+        if anchor < last <= cap + dt.timedelta(hours=1):
+            nxt_tod = None                    # the anchor lagged an open handle: the last line is the anchor's day
     dated = [None] * len(items)
     for j in range(len(items) - 1, -1, -1):
         i, hh, mi, ss, msg, raw = items[j]
@@ -1938,6 +2026,24 @@ def parse_blog(lf, raw_lines, anchor):
             nxt_tod = tod
     for j, (i, hh, mi, ss, msg, raw) in enumerate(items):
         lf.lines.append(Line(lf.family, lf.name, i, dated[j], blog_level(msg), "", msg, raw))
+        # THE BRIDGE LOG'S BIRTH LINE (notifhost BLogBirth, register BRIDGELOGHASNOVERSION): one per notifhost process,
+        # after the level prefix. Bridge lines carry no pid, so line_init() bills each to the last birth at or before it.
+        body = msg.split("] ", 1)[1] if msg.startswith("[") and "] " in msg else msg
+        if body.startswith("QWTBIRTH "):
+            kv = dict(re.findall(r"(\w+)=(\S+)", body))
+            lf.module = kv.get("module") or lf.module
+            try:
+                bpid = int(kv["pid"])
+            except (KeyError, ValueError):
+                bpid = None
+            ver = _declared_version(kv.get("ver"))
+            rec = {"ts": dated[j], "pid": bpid, "uptime_s": None, "boot_time": None, "session": None,
+                   "version": ver, "module": lf.module, "birth": True}
+            if ver:
+                lf.version = ver
+            elif kv.get("ver"):
+                rec["version_unreadable"] = True
+            lf.inits.append(rec)
 
 
 # The LogDir mirror's opening line (packaging/setup/Install-QwtImproved.ps1 Write-MirrorLine, b47325e5):
@@ -2054,14 +2160,15 @@ def parse_events(lf, raw_lines):
         lf.scanned += 1
         m = EV_RE.match(raw)
         if m:
-            y, mo, d, hh, mi, ss, ms, log, eid, lvl, prov, msg = m.groups()
+            y, mo, d, hh, mi, ss, ms, log, eid, lvl, rc, prov, msg = m.groups()
             ts = dt.datetime(int(y), int(mo), int(d), int(hh), int(mi), int(ss), int(ms) * 1000)
             lvl = int(lvl)
             level = "E" if lvl in (1, 2) else ("W" if lvl == 3 else "I")
             if not event_wanted(log, int(eid), prov.strip(), msg):
                 lf.skipped += 1
                 continue
-            lf.lines.append(Line(lf.family, lf.name, i, ts, level, "", msg, raw, {"log": log, "id": int(eid), "provider": prov.strip(), "evlevel": lvl}))
+            lf.lines.append(Line(lf.family, lf.name, i, ts, level, "", msg, raw, {"log": log, "id": int(eid), "provider": prov.strip(), "evlevel": lvl,
+                                                                              "rc": int(rc) if rc is not None else None}))
             continue
         m = EV_NONE_RE.match(raw)
         if m:
@@ -2137,14 +2244,14 @@ def has_m8_records(raw_lines):
     return any(M8_RE.match(l.strip()) for l in raw_lines[:2000])
 
 
-def parse_file(lf, raw_lines, anchor):
+def parse_file(lf, raw_lines, anchor, cap=None):
     fam = lf.family
     if fam == "marker":
         parse_marker(lf, raw_lines)
     elif fam in WINUTILS_FAMILIES:
         parse_winutils(lf, raw_lines)
     elif fam in BLOG_FAMILIES:
-        parse_blog(lf, raw_lines, anchor)
+        parse_blog(lf, raw_lines, anchor, cap)
     elif fam == "installer":
         parse_installer(lf, raw_lines)
     elif fam == "msi":
@@ -2404,7 +2511,7 @@ def load_logs(logsdir, paths=None):
         if anchor is None and lf.family in BLOG_FAMILIES | {"msi"}:
             # corpus mode: date BLog lines from the newest windows-utils line in the same directory, if any
             anchor = None
-        parse_file(lf, raw, anchor)
+        parse_file(lf, raw, anchor, now)
         structured = lf.family in STRUCTURED_FAMILIES and not getattr(lf, "ledger", False)
         kept = len(lf.lines) + lf.skipped
         if structured and kept == 0 and (lf.scanned - lf.ignored) > 0:
@@ -2421,6 +2528,7 @@ def load_logs(logsdir, paths=None):
         if lf.family in BLOG_FAMILIES and lf.lines and all(l.ts is None for l in lf.lines) and newest:
             raw = read_lines(lf.path)
             lf.lines = []
+            lf.inits = []   # the undated pass's birth records: their ts is None, and line_init() stops at the first
             lf.scanned = lf.ignored = lf.unparsed = 0
             parse_blog(lf, raw, newest)
     # THE LEDGER (docs/ADR-logging.md item 7), collector streams only: a corpus directory or a file
@@ -2578,6 +2686,43 @@ def cut_predecessor(files, build=None, since=None, window_trusted=True):
                                   "--host-utc and the collector's nowutc, and no clockskew problem), so "
                                   "no --since window can be trusted - NOTHING was excluded on it and a "
                                   "previous run's lines may still be in the graded view")}
+
+
+def records_follow_the_cut(st):
+    """THE FAILURE RECORDS build_structure() COPIED OUT OF LINES GO WHERE THE CUT PUT THOSE LINES.
+
+    build_structure() runs BEFORE cut_predecessor(), and has to: the boot census and the instance
+    list describe the guest, and need both builds. But it also copies failure records out of the
+    lines - the watchdog's death, going-down and fast-death lines, and the 4001-4004 death records -
+    and compute_metrics() grades those copies, which the cut never reaches. Without this, a crash of
+    the build being REPLACED, mid-install and before the install anchor, breaches
+    agent_unrequested_deaths and death_events for the build under test although the cut has moved
+    every line the records were taken from.
+
+    NOTHING IS ATTRIBUTED HERE. A record goes where cut_predecessor() put the line it was taken
+    from (`swept_out`), so the one decision the cut makes stays the only one. What is set aside is
+    kept in st["prior_records"] and reported as failure_records_prior_build, so the exclusion is a
+    figure, never a silence. A capture the cut refused to cut carries no mark and moves nothing.
+
+    The Event Log's own failure records - a WER crash of one of our executables, a failure of one of
+    our services - are counted from st["events"] in compute_metrics(), which applies the same mark at
+    those two counts. The machine's records stay graded whatever the cut says: a BugCheck and an
+    unclean shutdown are written at the NEXT boot about the previous one, so the anchor cannot place
+    them, and a candidate driver that bugchecks during its install is logged before any part of the
+    candidate has run.
+    """
+    cut = lambda l: l is not None and getattr(l, "swept_out", None) is not None
+    prior = {}
+    for key in ("deaths", "goingdown", "ev_deaths"):
+        prior[key] = [d for d in st[key] if cut(d.get("line"))]
+        st[key] = [d for d in st[key] if not cut(d.get("line"))]
+    prior["fastdeath"] = [l for l in st["fastdeath"] if cut(l)]
+    st["fastdeath"] = [l for l in st["fastdeath"] if not cut(l)]
+    for w in st["windows"]:
+        w["deaths"] = [d for d in w["deaths"] if not cut(d.get("line"))]
+        w["goingdown"] = [d for d in w["goingdown"] if not cut(d.get("line"))]
+    st["prior_records"] = prior
+    return prior
 
 
 # ----------------------------------------------------------------------------------------------- structure
@@ -3307,7 +3452,7 @@ def build_structure(files, boots, declared=None):
         _bid = lf.boot
         if _ibt and boots:
             _bid = min(boots, key=lambda b: abs((b["time"] - _ibt).total_seconds()))["id"]   # GUARD:instboot DEFECT: pass
-        inst = {"pid": _pid, "file": lf.name,
+        inst = {"pid": _pid, "file": lf.name, "legacy": legacy_framework(_init),
                 "boot": _bid,
                 "session": (_init or {}).get("session", lf.session) if _init else lf.session,
                 "version": (_init or {}).get("version", lf.version) if _init else lf.version,
@@ -3399,6 +3544,13 @@ def build_structure(files, boots, declared=None):
 # compiled patterns are not JSON. compute_metrics always runs before compare (the analyze path
 # calls them in that order), and a stale value cannot leak between runs: this is a single-shot CLI.
 _RUN_DECL_RE = []
+# A declaration's "not_in_file": the files whose lines it does not cover (see compute_metrics).
+_RUN_DECL_NOT_IN_FILE = {}
+
+
+def _decl_covers(rx, line):
+    nf = _RUN_DECL_NOT_IN_FILE.get(rx)
+    return bool(rx.search(getattr(line, "raw", "") or "")) and not (nf and nf.search(getattr(line, "file", "") or ""))
 
 
 def compute_metrics(files, boots, st, since, now=None, build=None):
@@ -3619,9 +3771,21 @@ def compute_metrics(files, boots, st, since, now=None, build=None):
         m["agent_ends_unrecorded_prior_build"] = len([i for i in insts if _inst_prior(i) and i["end_kind"] == "unknown" and (now - i["end"]).total_seconds() > 120 and not i["exit_logged"]])
     else:
         m["agent_ends_unrecorded"] = None   # not evaluable without the capture time (corpus mode)
-    _count("service_failures", [l for l in events if l.extra.get("log") == "System" and l.extra.get("id") in (7023, 7024, 7031, 7034, 7043) and OUR_SERVICES_RE.search(l.msg) and sel(l.ts)])
-    _count("wer_crashes", [l for l in events if l.extra.get("log") == "Application" and l.extra.get("id") in (1000, 1001, 1026) and OUR_EXES_RE.search(l.msg) and sel(l.ts)])
+    # Our components' own Event Log failure records follow the cut, as records_follow_the_cut()
+    # explains; `events` is the structure's copy, taken before the cut, so the mark is read here.
+    _svc = [l for l in events if l.extra.get("log") == "System" and l.extra.get("id") in (7022, 7023, 7024, 7031, 7034, 7043) and OUR_SERVICES_RE.search(l.msg) and sel(l.ts)]
+    _wer = [l for l in events if l.extra.get("log") == "Application" and l.extra.get("id") in (1000, 1001, 1026) and OUR_EXES_RE.search(l.msg) and sel(l.ts)]
+    _count("service_failures", [l for l in _svc if not l.swept_out])
+    _count("wer_crashes", [l for l in _wer if not l.swept_out])
     m["death_events"] = len([d for d in st["ev_deaths"] if sel(d["ts"])])
+    _prior_rec = st.get("prior_records") or {}
+    m["failure_records_prior_build"] = {k: n for k, n in (
+        ("deaths", len([d for d in _prior_rec.get("deaths", []) if sel(d["ts"])])),
+        ("going_down_exits", len([d for d in _prior_rec.get("goingdown", []) if sel(d["ts"])])),
+        ("death_events", len([d for d in _prior_rec.get("ev_deaths", []) if sel(d["ts"])])),
+        ("fast_death_backoffs", len([l for l in _prior_rec.get("fastdeath", []) if sel(l.ts)])),
+        ("service_failures", len([l for l in _svc if l.swept_out])),
+        ("wer_crashes", len([l for l in _wer if l.swept_out]))) if n}
     have_wd = bool(st["watchdogs"]) and bool([lf for lf in files if lf.family == "events"])
     mismatch = 0
     if have_wd:
@@ -3643,10 +3807,10 @@ def compute_metrics(files, boots, st, since, now=None, build=None):
     # established at the TOP of this function, because "below this block" was itself the defect.
     m["prior_build_mix"] = {k: v["versions"] for k, v in sorted(_builds.items()) if module_turned_over(v)}
     # TaskScheduler records are Event Log entries with no module version, so only the anchor can
-    # place them. Same one line as before, so the GUARD:taskrc knob stays driveable.
+    # place them.
     _count("task_failures", [l for l in events if "TaskScheduler" in str(l.extra.get("log")) and l.extra.get("id") in (201, 203)
                               and OUR_TASKS_RE.search(l.msg) and sel(l.ts) and not _pre_install(l)
-                              and task_record_is_failure(l.extra.get("id"), l.msg)])   # GUARD:taskrc DEFECT: and True])
+                              and task_record_is_failure(l.extra.get("id"), l.msg, l.extra.get("rc"))])
     m["install_anchor"] = _anchor.isoformat(sep=" ") if _anchor else None
     # ATTRIBUTION THAT COULD NOT RUN MUST FAIL, NOT GRADE GREEN. install_anchor is neither a gated
     # metric nor an informational one, so when it came back None - which it did on win11-upgrade and
@@ -3766,6 +3930,13 @@ def compute_metrics(files, boots, st, since, now=None, build=None):
     # pass. The mechanism modelled only the first kind.
     # A tolerated declaration still has to be USED to suppress, so it cannot hide a line it never
     # matched; what changes is only whether its ABSENCE is counted against the run.
+    # A DECLARATION CAN NAME THE LOG FILES IT DOES NOT COVER ("not_in_file", a regex on the file's name).
+    # The line text alone cannot tell two emitters of one message apart: QioWriteBuffer's "WriteFile
+    # failed with error 0xe8" is netsetup's qubesdb client writing to a closing daemon pipe (the receipt
+    # the empty-netvm tolerance was written for) AND, since core-agent ae68bbe, the qrexec wrapper's one
+    # ERROR line for a failed write to a child's stdin. Tolerated without its file, the wrapper's loss
+    # left no undeclared ERROR at all (Opus audit of ae68bbe, measured on gweck-logs-1027
+    # qrexec-wrapper-20261027.log:171).
     _decl, _tol, _bad = [], [], 0
     for d in (st.get("context") or {}).get("declared_errors", []):
         pat = d.get("pattern") if isinstance(d, dict) else None
@@ -3774,6 +3945,9 @@ def compute_metrics(files, boots, st, since, now=None, build=None):
             continue
         try:
             rx = re.compile(pat)
+            nf = d.get("not_in_file")
+            if nf:
+                _RUN_DECL_NOT_IN_FILE[rx] = re.compile(nf)
         except re.error:
             _bad += 1   # a malformed declaration can match nothing, so it counts as one that never appeared
             continue
@@ -3782,14 +3956,14 @@ def compute_metrics(files, boots, st, since, now=None, build=None):
         if isinstance(d, dict) and d.get("tolerate"):
             _tol.append(rx)
     def _is_declared(line):
-        return any(rx.search(line.raw) for rx in _decl)
+        return any(_decl_covers(rx, line) for rx in _decl)
     _count("error_lines_undeclared", [l for l in errs if not _is_declared(l)])
     # a declaration that matches nothing is itself a finding: the stimulus it names did not happen, so the
     # run proved less than it claims (the same rule as a check that has never been seen to fail) - unless it
     # was declared TOLERATED, which claims no stimulus and whose absence proves nothing was wrong
     m["declared_errors_unmatched"] = _bad + len([1 for rx in _decl
-                                                 if rx not in _tol   # GUARD:tolerate DEFECT: if True
-                                                 and not any(rx.search(l.raw) for l in errs)])
+                                                 if rx not in _tol
+                                                 and not any(_decl_covers(rx, l) for l in errs)])
     m["declared_errors_tolerated"] = len(_tol)
     # EVERY DECLARATION IS AUDITABLE, because the tolerated kind is the one an author will reach for
     # to make a cell pass (Jev, asked which of these six changes is weakest: tolerated-declarations
@@ -3799,7 +3973,7 @@ def compute_metrics(files, boots, st, since, now=None, build=None):
     # this is the field that shows it.
     m["declared_errors_detail"] = [{"pattern": rx.pattern[:120],
                                     "kind": "tolerated" if rx in _tol else "caused",
-                                    "matched": sum(1 for l in errs if rx.search(l.raw))}
+                                    "matched": sum(1 for l in errs if _decl_covers(rx, l))}
                                    for rx in _decl]
     _warns_all = [(lf, l) for lf in files for l in lf.all_lines() if l.level == "W" and sel(l.ts)]   # both halves: see _errs_all
     _warns_unattrib = [l for lf, l in _warns_all if not _prior(lf, l) and _unattrib(lf, l)]
@@ -3827,6 +4001,17 @@ def compute_metrics(files, boots, st, since, now=None, build=None):
 
 
 # ----------------------------------------------------------------------------------------------- signatures
+def signature_level_kept(family, level, func):
+    """Whether a line at this level can become a signature at all - the rule collect_signatures()
+    applies below, in one place, because tools/sweep-preaccount.py imports it: a baseline row for a
+    line this refuses is never consulted, so the preflight must not ask for one."""
+    if level in ("D", "V"):
+        return False
+    if level == "I" and family not in ("events", "guid") and func != "RESULT":
+        return False
+    return True
+
+
 def collect_signatures(files, since, prior=None):
     """`prior` is build_scope()'s predicate. A signature keeps EVERY occurrence and counts them
     both ways, exactly as the fault-injection split does below: suppressing the line would conceal
@@ -3853,9 +4038,7 @@ def collect_signatures(files, since, prior=None):
             # defect to fix at the writer, which is the whole direction of this change.
             # The two exemptions that remain are STRUCTURAL, not textual: the events/guid families
             # carry their level in a field of their own, and a RESULT record is a verdict.
-            if l.level in ("D", "V"):
-                continue
-            if l.level == "I" and lf.family not in ("events", "guid") and l.func != "RESULT":
+            if not signature_level_kept(lf.family, l.level, l.func):
                 continue
             k = l.key()
             s = sigs.get(k)
@@ -4039,8 +4222,7 @@ def compare(sigs, baseline, metrics):
     # written against.
     def _run_declared(_s):
         _l = _s.get("cur_line") or _s.get("line")
-        _raw = getattr(_l, "raw", "") or ""
-        return any(_rx.search(_raw) for _rx in globals().get("_RUN_DECL_RE") or [])
+        return any(_decl_covers(_rx, _l) for _rx in globals().get("_RUN_DECL_RE") or [])
     _unclassified_ew = [_s for _s in (new + unsettled)
                         if (_s.get("level") or "") in ("E", "W") and not _run_declared(_s)]
     metrics["signatures_unclassified"] = len(_unclassified_ew) if (baseline or {}).get("signatures") else None
@@ -4709,13 +4891,14 @@ def cmd_analyze(a):
         with open(a.baseline, encoding="utf-8") as f:
             baseline = json.load(f)
     meta, files, problems, placeholders = load_logs(a.logsdir)
-    # --since is UTC (the wrapper's contract); the guest's logs and event records are in GUEST LOCAL time. The collector
-    # reports the offset (tz=+hh:mm); a guest not pinned to UTC (the German images) is shifted here, never assumed.
-    if since is not None and meta and (meta.get("begin") or {}).get("tz"):
-        m = re.match(r"^([+-])(\d\d):(\d\d)$", meta["begin"]["tz"])
-        if m:
-            off = dt.timedelta(hours=int(m.group(2)), minutes=int(m.group(3)))
-            since = since + off if m.group(1) == "+" else since - off
+    # --since and --host-utc are UTC (the wrapper's contract); the guest's logs and event records are in GUEST LOCAL
+    # time. The collector reports the offset (tz=+hh:mm); both instants are shifted by it here, never assumed.
+    guest_tz = None
+    m = re.match(r"^([+-])(\d\d):(\d\d)$", ((meta or {}).get("begin") or {}).get("tz") or "")
+    if m:
+        guest_tz = dt.timedelta(hours=int(m.group(2)), minutes=int(m.group(3))) * (1 if m.group(1) == "+" else -1)
+    if since is not None and guest_tz is not None:
+        since = since + guest_tz
     # A --since WINDOW IS ONLY AS GOOD AS THE GUEST'S CLOCK. The window arrives in UTC and the logs
     # are in guest-local time, converted above with the offset the collector reports - but if the
     # guest's clock itself is wrong, no conversion saves it. MEASURED 2026-10-08 on win11r-logvol:
@@ -4798,10 +4981,12 @@ def cmd_analyze(a):
     # (mgmt/harness/log-sweep.sh passes --host-utc, recorded on this side as the collector ran); the
     # guest's own `now` is the fallback for a corpus analysed without it, and is itself a guest clock.
     _anchor = parse_iso(a.host_utc.rstrip("Z")) if a.host_utc else None
+    if _anchor is not None and guest_tz is not None:
+        _anchor = _anchor + guest_tz   # the lines it bounds are guest-local, like the window
     if _anchor is None and meta and (meta.get("begin") or {}).get("now"):
         _anchor = parse_iso((meta.get("begin") or {}).get("now"))
     _phase_offset = detect_clock_offset(files)
-    _shifted = normalize_clock_phase(files, _anchor, _phase_offset)   # GUARD:phasenorm DEFECT: _shifted = 0
+    _shifted = normalize_clock_phase(files, _anchor, _phase_offset)
     # REPORTED, NOT a data problem: a data problem sets rc=3 and says the sweep is incomplete, and
     # this is the opposite - the lines are usable now. It goes in the header and the summary, because
     # a correction nobody can see is indistinguishable from a lie.
@@ -4854,7 +5039,9 @@ def cmd_analyze(a):
     _clock_measured = bool(a.host_utc) and bool((meta or {}).get("begin", {}).get("nowutc"))
     _clock_ok = _clock_measured and not any(p[0] == "clockskew" for p in problems)
     _cut_scope, _cut = cut_predecessor(files, getattr(a, "build", None), since, _clock_ok)
+    records_follow_the_cut(st)
     problems.extend(stray_problems((meta or {}).get("ledger"), _cut_scope.anchor))
+    placeholders.extend(predecessor_empties(problems, (meta or {}).get("ledger"), _cut_scope.anchor))
     now = parse_iso((meta.get("begin") or {}).get("now")) if meta and (meta.get("begin") or {}).get("now") else None
     metrics = compute_metrics(files, boots, st, since, now, getattr(a, "build", None))
     # NAMED, NEVER SILENT: what the cut moved, per module and version, is a reported field. An
@@ -4918,24 +5105,19 @@ def cmd_analyze(a):
     # trusted (LOUDNESSUNREADABLE, DOM0LOUDNEVERFIRES), which is worse than it being noisy.
     # DECLARING IS NOT A FREE PASS: declared_errors_unmatched already fails a declaration that
     # matches nothing, so a run that claims a notification it did not fire is itself a finding.
-    _decl_rx = []
-    for _d in (st.get("context") or {}).get("declared_errors", []):
-        _p = _d.get("pattern") if isinstance(_d, dict) else None
-        if _p:
-            try:
-                _decl_rx.append(re.compile(_p))
-            except re.error:
-                pass   # malformed declarations are already counted by declared_errors_unmatched
-    def _declared_line(raw):
-        return any(rx.search(raw) for rx in _decl_rx)
+    # The declarations compute_metrics (above) compiled and scoped, read through _decl_covers as _run_declared reads
+    # them, so one scoped away from a file ("not_in_file") does not cover that file's lines here either.
+    def _declared_line(fname, raw):
+        _ln = argparse.Namespace(file=fname, raw=raw)
+        return any(_decl_covers(_rx, _ln) for _rx in globals().get("_RUN_DECL_RE") or [])
     # THE SAME SCOPE THE METRICS USE. Recomputed rather than threaded through compute_metrics
     # so there is one factory and no second implementation; module_builds is O(lines).
     # COMPUTED BEFORE THE TWO P1 METRICS BELOW, not after. It sat after them until 2026-10-19, which
     # is the whole defect: the signatures were build-scoped and these were not.
     _sig_prior = build_scope(files, getattr(a, "build", None)).prior   # by NAME: see BuildScope
-    _loud = [x for x in dom0_loud(files, _sig_prior) if not _declared_line(x[2])]
+    _loud = [x for x in dom0_loud(files, _sig_prior) if not _declared_line(x[0], x[2])]
     metrics["dom0_loud_failures"] = len(_loud)
-    _lost = [x for x in dom0_lost(files, _sig_prior) if not _declared_line(x[2])]
+    _lost = [x for x in dom0_lost(files, _sig_prior) if not _declared_line(x[0], x[2])]
     metrics["notifications_lost"] = len(_lost)
     # THESE TWO ARE COUNTED HERE, NOT IN compute_metrics, so they need their lines threaded here or
     # they reach the judge as a bare number like the other ten did. Both line lists are already in
@@ -5100,6 +5282,33 @@ def cmd_analyze(a):
 # ----------------------------------------------------------------------------------------------- decode
 PULL_RE = re.compile(r"^PULL name=(\S+) lines=(\d+) bytes=(\d+) sha256=([0-9a-f]{64}) b64lines=(\d+)$")
 PULLEND_RE = re.compile(r"^PULLEND name=(\S+) b64lines=(\d+)$")
+FORK_STAMP_RE = re.compile(r"^\[?(\d{8}\.\d{6}(?:\.\d{3})?|\d{4}-\d\d-\d\d[ T]\d\d:\d\d:\d\d(?:\.\d+)?)")
+
+
+def merge_forked_copy(keep, other):
+    """(text, common_bytes) for two pulled copies of one log that share whole stamped lines and then
+    diverge - the shared lines once, then both tails interleaved by line stamp - or None when they are
+    not provably one history forked by a copy (see the caller)."""
+    for c in (keep, other):
+        fe = c["fe"]
+        if str(fe.get("partial", "0")) == "1" or str(fe.get("total_lines", fe.get("lines"))) != str(fe.get("lines")):
+            return None
+    a, b = keep["text"], other["text"]
+    common = a.rfind("\n", 0, len(os.path.commonprefix([a, b]))) + 1
+    if common == 0 or not FORK_STAMP_RE.match(a):
+        return None
+    tails = []
+    for src, tail in enumerate((a[common:], b[common:])):
+        stamp, rows = None, []
+        for i, line in enumerate(tail.split("\n")):
+            m = FORK_STAMP_RE.match(line)
+            if m:
+                stamp = m.group(1)
+            elif stamp is None:
+                return None
+            rows.append((stamp, src, i, line))
+        tails.append(rows)
+    return a[:common] + "\n".join(r[3] for r in heapq.merge(*tails)), common
 
 
 def cmd_decode(a):
@@ -5253,6 +5462,48 @@ def cmd_decode(a):
                                          "kept_bytes": len(longest["text"])})
             print("DECODE DEDUP %s: dropped %s (%d bytes, %s) - a strict prefix of %s (%d bytes, %s)"
                   % (base, c["local"], len(c["text"]), c["path"], longest["local"], len(longest["text"]), longest["path"]))
+        # A COPY THAT FORKED IS ONE HISTORY, NOT TWO FILES. The guest binder copies the old LogDir
+        # across and points LogDir at the volume, but a module already running keeps its handle on
+        # the OLD file until it exits: what it writes after the copy lands only there, and the next
+        # process start writes only to the new directory. The copies then share every line up to the
+        # copy and diverge after it, neither a prefix of the other, and keeping both counted the
+        # shared part twice.
+        # MEASURED 2026-11-29, win11-clean cell smoke of run 46180326113: gui-agent-20261129.log
+        # shared 265 lines between Z: and Q:, then Q: held pid 4532's last 25 lines (to its stop at
+        # 00:17:54) and Z: the next three boots - agent_instances_per_boot read 2,
+        # agent_instances_per_shutdown 2 and agent_ends_unrecorded 1 on a guest whose agent started
+        # once per boot. 22f602a5 moved the bind after the user session, so it now lands while the
+        # agent writes; before, it landed before the agent started and the old copy was a prefix.
+        # The merge needs whole shared lines starting with a stamped one (two files that were never
+        # one share none - the divergent pair above stays KEPT), two complete pulls, and a stamp on
+        # each tail's first line; anything else keeps both copies, as before.
+        for c in copies:
+            if c is longest or "local" not in c["fe"] or "local" not in longest["fe"]:
+                continue
+            merged = merge_forked_copy(longest, c)
+            if merged is None:
+                continue
+            text, common = merged
+            try:
+                with open(os.path.join(a.out, "files", longest["local"]), "w", encoding="utf-8") as f:
+                    f.write(text + "\n")
+                os.remove(os.path.join(a.out, "files", c["local"]))
+            except OSError as e:
+                print("DECODE DEDUP %s: forked copies could not be merged (%s)" % (base, e)); rc = 1
+                continue
+            n = str(len(text.split("\n")))
+            longest["fe"]["lines"] = n
+            if "total_lines" in longest["fe"]:
+                longest["fe"]["total_lines"] = n
+            c["fe"].pop("local", None)
+            c["fe"]["superseded_by"] = longest["id"]
+            meta["decode_dedup"].append({"dropped": c["local"], "dropped_id": c["id"], "dropped_path": c["path"],
+                                         "dropped_bytes": len(c["text"]), "kept": longest["local"],
+                                         "kept_id": longest["id"], "kept_path": longest["path"],
+                                         "kept_bytes": len(text), "merged_fork_at": common})
+            print("DECODE DEDUP %s: merged %s (%d bytes, %s) into %s (%s) - one history forked after %d shared bytes, both tails kept in stamp order, now %s lines"
+                  % (base, c["local"], len(c["text"]), c["path"], longest["local"], longest["path"], common, n))
+            longest["text"] = text
         # THE SURVIVOR TAKES THE PLAIN NAME. Which copy got `<base>` and which got `<base>.<id>`
         # depends only on the order the collector happened to list the directories, so without this
         # the kept file keeps a `.fNN` suffix whenever the SHORTER copy was pulled first - which is

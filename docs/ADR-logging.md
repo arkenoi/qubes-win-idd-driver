@@ -19,8 +19,12 @@ line in that directory is accounted for by the sweep.** Owner, 2026-11-01: *"fix
 MAKE SURE ALL LINES THERE ARE ACCOUNTED FOR IN SWEEP"*; 2026-10-07: *"NOTHING should write log
 outside"*. The bullet that sat under "Not done" since 2026-10-07 is this decision's reason.
 
-1. **The directory** is log.c's rule, for every writer: registry `LogDir` at the root key, else
-   `<SystemDrive>\Qubes Logs`.
+1. **The directory** is one rule, resolved in one place for every writer: windows-utils' `log.c`, which
+   every other writer asks rather than copies. The registry `LogDir` at the root key; else `Q:\Qubes Logs`
+   on the private volume; else, when that does not exist either, `<SystemDrive>\Qubes Logs`. A step whose
+   directory cannot be created falls through to the next, and the writer's first line in the directory it
+   lands in names the step that failed. Owner, 2026-11-27: *"we should log to private drive as fallback,
+   and if does not exist for whatever reason then system one"*.
 2. **The line** is the windows-utils shape `[yyyyMMdd.HHmmss.fff-PID[:TID]-L] msg`, one file per
    module per day: `<module>-<yyyyMMdd>.log` for native and C# writers, `<script>.ps1-<yyyyMMdd>.log`
    for PowerShell. Kept in their own declared shapes and matched by name: `bridge.log` and
@@ -52,6 +56,7 @@ outside"*. The bullet that sat under "Not done" since 2026-10-07 is this decisio
    | PV NIC per-boot payload (`bin\pvnic-boot.ps1`, written by `pvnic-selfprime.ps1`) | `C:\ProgramData\QubesPvNic.log` | `pvnic-boot.ps1-<d>.log` |
    | netsetup service | `C:\ProgramData\QubesNetSetup.log`, `Q:\qwtng-netsetup.log` | `qwtng-netsetup-<d>.log` |
    | `activate-idd.ps1`, `deactivate-idd.ps1` | `C:\qwt-idd-activate.log`, `C:\qwt-idd-deactivate.log` | `activate-idd.ps1-<d>.log`, `deactivate-idd.ps1-<d>.log` |
+   | display driver (UMDF, `Driver.cpp` QubesDiag) - owner 2026-12-18 «every component should write logs using standard framework» | `C:\ProgramData\QubesIDD-diag.log`, a hand-written append | `qubes-idd-<d>.log`: the directory asked of windows-utils.dll's `LogGetDirectory("qubes-idd")` once and the library FREED at once, the lines written in log.c's shape by the driver, as log.ps1 writes its own. Not `LogInit`/`_LogFormat`: inside WUDFHost.exe that kept the DLL loaded - Restart Manager could not stop the host on the win10-reinstall cell of build 4.3.52.1894 (MSI error 351, event 10010), the DLL waited for a reboot - and `_LogFormat` replaces the whole host's exception filter (Jev shape B 0.94) |
    | reboot-cause recorder | `reboot-audit.log` (second fallback `C:\Users\Public\Documents\Qubes Logs`) | `record-reboot-cause.ps1-<d>.log` |
    | `ensure-autologon.ps1`, `quiet-desktop.ps1` (SYSTEM tasks) | nowhere: console output only | `ensure-autologon.ps1-<d>.log`, `quiet-desktop.ps1-<d>.log` |
 
@@ -64,8 +69,8 @@ outside"*. The bullet that sat under "Not done" since 2026-10-07 is this decisio
 6. **Declared exceptions.** (a) The installer: `C:\qwt-improved-install.log` stays the primary, because
    a clean install's first lines precede the directory, and is mirrored into it from the line it
    exists (b47325e5); msiexec's verbose logs stay `C:\qwt-install.log` / `C:\qwt-uninstall.log`
-   (Jev `msi_to_logdir` **0.30**). (b) `C:\ProgramData\QubesIDD-diag.log`, written by the UMDF
-   display driver as LocalService: a driver-track item, queued (Jev **0.88**). (c) State and
+   (Jev `msi_to_logdir` **0.30**). (b) RETIRED 2026-12-18: the display driver's
+   `C:\ProgramData\QubesIDD-diag.log` moved into the directory (item 4; measured 2026-12-18, findings/issues-closed.md IDDDIAGLOGONC). (c) State and
    instrument records are not logs: `update-status.json`, `update-refusal.json`, `notify-errors\`,
    the PV NIC marker files, the installer's stage flag `C:\qwt-improved-stage1.json`,
    `reboot-dialog-watch.jsonl`.
@@ -105,7 +110,11 @@ outside"*. The bullet that sat under "Not done" since 2026-10-07 is this decisio
      sweep's own "when the build under test first ran" (`install_anchor`); an old path carries no
      version, and on an upgrade cell the predecessor boots inside the window and writes its old
      paths, so a file last written before the anchor is reported as the predecessor's, never as a
-     problem (Jev **0.99**). A declared exception is never `stray`. For a file the ledger checks,
+     problem (Jev **0.99**). The same test answers for an EMPTY legacy per-process log: last written
+     before the anchor it is the predecessor's, listed by name as expected-empty and not graded as
+     missing data (Jev **0.83**; that the rule can hide an empty log of the build under test: 0.30,
+     no verdict); with no anchor, or written at or after it, it stays the data problem `empty`.
+     A declared exception is never `stray`. For a file the ledger checks,
      `unpulled-lines` and `unaccounted-lines` replace the older per-file `partial` and `unparseable`
      (one problem per fact, Jev **1.00**); files outside the scope keep those.
 
@@ -130,6 +139,61 @@ tools/ps-compat-check.ps1 and by PSScriptAnalyzer's compatible-commands and comp
 the Windows 10 / PowerShell 5.1 profile (0 findings each). The guest run - the fixed paths, the old paths and
 `stray` against the anchor - is measured by the full campaign at the final HEAD, whose sweep reads
 every cell's directory.
+
+**Decision (2026-12-02): every ERROR line also goes to the qube's PV console, which dom0 logs outside the
+qube.** Owner, 2026-12-02: *"can we signal via console/stubdomain/whatever logs? the logs that stay inside
+the qube have little diagnostic value"*, *"can we write all our errors to the console log as well?"*, *"power
+off should not wait forever. especially now when we have some kind of persistent log dom0 side"*, and on the
+proposal below, *"implement as proposed, amend ADR"*. The file in the one directory stays the record; the
+console line is a copy of it, and the copy can be lost.
+
+1. **What is copied:** ERROR lines only (the installer's FATAL too). The writers: windows-utils `log.c`
+   (`LogToConsole`, so every native program and both C# writers), `log.ps1` (`QwtConsoleLine`, from
+   `Write-QwtLogLine E`), notifhost and etwproxy (`BLogV` for `[ERROR]`), and the installer's `Write-Log` and
+   the death reporter's `Write-QwtDeathLog`, which ask `log.ps1`'s `QwtConsoleLine` in a child scope. The
+   UMDF driver's WPP tracing is not copied.
+2. **The route:** xencons_monitor serves the PV console as the message pipe
+   `\\.\pipe\ProtectedPrefix\Administrators\xencons\default`, open to SYSTEM and Administrators only; dom0
+   keeps the console in its per-qube console log. A process on a user token cannot open it: notifhost runs as
+   the logged-in user (measured on both OS), so its errors stay in `bridge.log` only.
+3. **The line:** CRLF, `QWT <module> <the line as written to the file>`, CRLF; printable ASCII, CR and LF
+   inside the message turned to spaces, at most 400 characters before the CRLF.
+4. **Never blocking.** Each write is one open attempt (a missing or busy pipe fails at once), `PIPE_NOWAIT`,
+   one write well under the pipe's 1024-byte buffer, close; the copy logs nothing itself, and nothing in it
+   may throw out of a logger. A connection is never held: the monitor writes console input to every
+   connection.
+5. **A line the console did not take** waits, in `log.c`, in a queue of eight per process and goes, oldest
+   first, with the next line that goes through; a line pushed out of a full queue is counted and the count
+   goes as its own line. A send writes the whole queue over ONE connection: a send that reopened the pipe per
+   line delivered one line a call, so a backlog never shrank (measured, 877110f; the second open's error was not
+   read). The PowerShell copies queue nothing: `log.ps1` counts what it could not copy and says
+   so on its next copy.
+6. **Before a power-off.** A process that powers the qube off calls `LogConsoleDrain(<bound>)` after its last
+   ERROR line: retries every 100 ms until the queue is empty or the bound is reached, never longer. The at-boot
+   power-off of the pipe-failure rule is the caller (register HARDFAILATPIPESTART); its bound is set and
+   measured there.
+   Implementation state (2026-12-07): items 5 and 6 ship in v4.3.49 (windows-utils `5e9eef1`, which contains
+   `982d166`). The drain's one caller is core-agent's `QubePowerOff` (`common/qube-fatal.c`, bound 10 s), used by
+   the qrexec agent's pipe-failure power-off and by `QubesDbFatal` (wait-for-logon). The console monitor
+   (item 2's route) is patched from package 4.3.50.1723, not yet released (register CONSOLEPIPEBUSYAFTERQDBKILL).
+7. **Readers.** `tools/qcon` drops these lines from what it matches prompts against and from its silence
+   detection; its transcript keeps them.
+
+Measured 2026-12-02. win11r-con (build 46927628548) and win10-con (build 46930424341), SYSTEM processes: 35 of
+35 expected lines in dom0's console log each - a normal line, a 30-line burst, a line written while the
+monitor process was suspended (delivered after resume), lines after a resume and after a monitor restart, the
+child-scope call; the lines written while the monitor was busy or stopped were dropped and counted. A process's
+run took the same time whether the console took its lines or not (45-80 ms per process on Win10, about 190 ms on
+Win11; a PowerShell copy about 2.5 ms a line, about 60 ms when the monitor is frozen); no run without the copy was
+taken. Boot order on win10-con: QrexecAgent's process
+started 19:11:56.768, xencons_monitor's 19:11:57.576, its pipe later still - the reason for items 5 and 6. With a
+guest logging an error every ~0.4 s, `qcon diag` returned rc=2 (prompt buried) until item 7; after it, 10/10 with
+186 copied lines in the transcript. The queue and the drain, win10-conq (build 46939761229, windows-utils 982d166),
+one SYSTEM process calling the library: three lines written with the console service stopped went, oldest first,
+with the first line after its start; of eleven written with it stopped, the oldest three were dropped and the count
+line said 3; a drain of those nine took 10 ms; a drain with the console stopped returned at its bound (2030 ms for
+2000). The drain on Win11: register CONSOLEPIPEBUSYAFTERQDBKILL. Not yet measured: the queue on Win11, the drain from its real caller, the installer's and the
+reporter's copy on a real error and whether those two carry `log.ps1`'s count, a copy from a process whose own log file cannot be written.
 
 **Decision (2026-10-25): the acceptance log volume's DEVICE SET has one owner and four named
 phases** — `priming` / `graded` / `answer` / `none` — composed whole by
@@ -327,8 +391,6 @@ which is not a contradiction of `LOGVOL_BIND=0` above: the bind is its subject, 
 * Nothing has run on a guest: every file-count claim is a prediction until then.
 * No concurrent-append test on local NTFS — atomicity rests on the documented `FILE_APPEND_DATA`
   contract, not on a measurement of ours.
-* `QubesIDD-diag.log` still writes outside the common directory: the declared driver-track exception of
-  the 2026-11-01 decision. The other writers this bullet named moved with that decision.
 * Within one day a module's file has no size bound, only the age-based purge. Total bytes logged are
   unchanged; the maximum size of one file is what grew.
 

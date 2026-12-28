@@ -13,12 +13,21 @@ cleanly but unexpectedly, is written by its supervisor as a single event in the 
 subscribes to all of those records and sends the one notification, which says what died, the error code and
 its meaning, how long the program had run, how many deaths this boot, and where the evidence is.
 
-Restarts use the operating system's own recovery. Every service we install has recovery actions. Helpers use
-the scheduler's restart settings where its one-minute minimum interval fits, and our own bounded relaunch only
-where a helper must be back within seconds. The GUI agent keeps its small watchdog service, because starting a
+Restarts use the operating system's own recovery. Every service we install has recovery actions. Helpers are
+launched once per agent life through a scheduled task; its restart settings retry only a launch that failed
+(measured 2026-11-13, §4), so a helper that ran and died stays down until the next agent start - nothing of
+ours relaunches it (rule 3 below). The GUI agent keeps its small watchdog service, because starting a
 system-privileged process inside the user's session is the one job nothing in Windows does for us. There are
 no polling loops and no kill loops: a state that must hold is configured at its source. All of this was built
 on 2026-10-03. What remains is to demonstrate the chain on a real guest with a forced crash.
+
+When the guest's session is going down, nothing new of ours starts inside it. In seamless mode that follows
+the Linux way (the owner, 2026-11-13). As with an ACPI shutdown, nothing asks, and what is not yet sent is lost
+if the shutdown is then cancelled. That is rare. dom0's shutdown, as the Windows PV agent carries it, closes
+applications by force. Windows is set never to restart a qube by itself (the updater ADR, section 17).
+What remains is mostly a shutdown the user starts. If a policy makes an automatic restart possible after all, the qube warns loudly. In non-seamless
+mode no notification is lost. Built 2026-11-13. On a guest, an ordinary seamless shutdown showed the bridge
+declining to reconnect into the ending session (4.3.43); no cell yet drives a cancelled end (item 2b).
 
 The whole chain, from a death to the notification in dom0 (§1-§4):
 
@@ -70,7 +79,7 @@ Where the details live:
 | `include/deathevent.h` (agent) | the one Event Log record a supervisor writes per death |
 | `winutils/src/service.c` (until 2026-11-07 `patches/windows-utils-service-exit-code.patch`) | services exit non-zero when their worker fails |
 | `guest/health-check.ps1` (step 2b) | asserts every service's recovery settings |
-| `tools/tests/death-reporter-*`, `svc-exitcode-selftest.sh`, `health-recovery-selftest.sh` | the offline proofs |
+| `tools/tests/death-reporter-*`, `health-recovery-selftest.sh` | the offline proofs (`svc-exitcode-selftest.sh` was dropped 2026-11-23, see §below on `service.c`) |
 | `findings/issues.md` | what is still owed on a guest |
 
 ## 1. Anything of ours that dies unexpectedly is a major ERROR, and it is LOUD
@@ -240,13 +249,11 @@ smooth"*, and - of the other components - *"same of other components."*
    rebooted, which is worse than the defect being fixed. For the same reason `QgaGoingDownHeld` answers three
    values and only `1` refuses: a latch that cannot be READ is not a latch that is held.
 
-   **STILL NOT WIRED:** the other launch sites. There are ~15, not nine as this entry first said
-   (`watchdog.c:296`; `etwproxy.c:880`; `main.c:2754`, `:2825`, `:6745`; `notifyerr.c:468`;
-   `notifhost.cpp` ×7; `qrexec-wrapper.c:387`), and they are not a single decision: `qrexec-wrapper` serves
-   dom0's requests rather than our own supervision, and `notifhost` runs under the **interactive user's** token,
-   not SYSTEM (`main.c:4669` launches it "inside the interactive user session"; `main.c:6558` "uses the SESSION
-   token"), so it cannot open a SYSTEM-only object at all. Widening the DACL is the gate on that scope and it
-   has not been asked for. Until then those sites behave exactly as before.
+   **THE OTHER LAUNCH SITES ARE DECIDED (owner, 2026-11-13):** *"whenever makes sense and if there are no side
+   effects, make them compliant to supervision discipline, if it breaks something, record a exception"*. Each
+   site's outcome is in the table under "THE LAUNCH SITES, ONE BY ONE" below. Later the same day the owner
+   decided the EXCEPTION rows again, by mode. That decision is under "THE EXCEPTIONS ARE RE-DECIDED BY MODE",
+   after the table.
 
    **RUNNER: supervision-e2e L12**, added 2026-11-08, with `L12C` (the control) and `L12R` (the release
    half). `guest/sup-goingdown-latch.ps1` (2026-11-07) is the in-guest half: it publishes the latch from a
@@ -277,54 +284,92 @@ smooth"*, and - of the other components - *"same of other components."*
    Jev `release_must_shorten_the_hold` 0.44, and 0.20 on a licensed re-ask carrying those source arms
    (timer-is-the-only-exit 0.47 against guard-must-reread 0.46). It is neither filed as a defect nor excused,
    and a third ask needs new evidence rather than rewording.
-   **THE REMAINING SITES, AND WHY EXTENDING THIS LATCH IS NOT THE FIX** (measured 2026-11-08 from the
-   sources, not from the issue text). The DACL constrains the READER - the process that opens the latch
-   before launching - never the token the child gets, so the thirteen other sites split 7/7:
+   **THE LAUNCH SITES, ONE BY ONE** (read from the sources 2026-11-13; the owner's rule above decides each).
+   The GUI agent is launched at exactly one site, the watchdog's. Every other site in the agent re-launches the
+   agent's own image or `notifhost.exe` as a helper, and the agent is the process that SETS the latch, so there
+   the writer and the reader are one process and its own record is the mechanism: `HelpersDisarmed()`, set at
+   `WM_QUERYENDSESSION` and at the agent's own exit, cleared by a cancelled end (Jev
+   `local_flag_is_correct_there` 0.80 at conf 0.73). A site is GUARDED where a refusal loses nothing, and an
+   EXCEPTION where a refusal would break something, with what it would break:
 
-   | reader runs as | sites | can it open `D:P(A;;GA;;;SY)`? |
+   | site | launches | outcome |
    |---|---|---|
-   | SYSTEM | `watchdog.c:296`; `gui-agent/etwproxy.c:880`, `notifyerr.c:468`, `main.c:2754`, `:2825`, `:6745`; `qrexec-wrapper.c:387` | yes, today, with no DACL change |
-   | the interactive user | `tools/notifhost/notifhost.cpp` x7 | no |
+   | `watchdog/watchdog.c`, the launch guard | the GUI agent | GUARDED 2026-11-06 by the latch, adopted into `endedSession` with the 90 s recovery behind it |
+   | `gui-agent/etwproxy.c`, `EtwProxyTryLaunchLocked` | etwproxy.exe | GUARDED since 2026-10-07 (agent `33d15de`) by `g_Disarmed`, which `HelpersDisarm` sets. The 2026-11-08 census counted it as unwired; it was not |
+   | `gui-agent/main.c`, the broker and bridge launch blocks | wgcbroker.exe; the notification bridge | GUARDED since 2026-10-07 (agent `33d15de`: `!HelpersDisarmed()` on both) |
+   | `gui-agent/main.c`, `WgcRunSchtasks` | schtasks.exe | COMPLIANT AS IT STANDS: the calls that start a helper (`HelperTaskRegister`, reached only through `WgcLaunch` and `NotifRunInSession`) sit inside the two guarded launch blocks above, and the rest ARE the disarm (R1: `/change /disable`, then `/delete`), which an ending session must still run |
+   | `gui-agent/main.c`, `DaemonSettleSweep`, the shadows retry | the shadows helper | GUARDED 2026-11-13. The pass is skipped while disarmed, so no helper is launched into the ending session, no attempt of its bounded 30 is spent and no 3 s helper wait lands on the main loop during the end; a cancelled end resumes the retry where it stood |
+   | `gui-agent/main.c`, `SpawnHelperAsUser` | a helper under a window owner's token | GUARDED 2026-11-13; nothing calls it today |
+   | `gui-agent/main.c`, `ApplyGuestShadows`, both directions | the shadows helper | EXCEPTION: the restore direction has no retry, and the seamless direction's only retry is the settle sweep, which runs when the main loop's wait times out - a wait that is INFINITE on a quiet desktop. A refusal could leave the shadows wrong after a cancelled end until something times the loop out |
+   | `gui-agent/main.c`, `RestyleGuestCaption` | the caption helper | EXCEPTION: the windows announced during an end include the prompts that can cancel it ("save changes?"). Refused, each would show the guest's own title bar under dom0's, and keep it after a cancelled end, because a caption is stripped only when its window is announced |
+   | `gui-agent/notifyerr.c`, `PlatSpawnNotify` | `notifhost --notify-file` | EXCEPTION: refused, the notice would not reach dom0, and the route reads a spawn that did not happen as a transport failure, so its fallback would put the notice up as an error box in the ending session instead. The process is windowless and delivers outside the session |
+   | `gui-agent/main.c`, QGADIRECTSUPPRESS and QGASTARTDISMISS | `notifhost --notify-file` | EXCEPTION: refused, the notice would never reach dom0, and nothing sends it again |
+   | `core-agent/src/qrexec-wrapper/qrexec-wrapper.c` | the commands of dom0's qrexec calls | EXCEPTION: a dom0 request, not our supervision; a refusal fails the caller's command |
+   | `tools/notifhost/notifhost.cpp`, 9 launches | `qrexec-client-vm`; its own `--act-exec` and `--notify-file` children; in the `--act-exec` child, `ShellExecuteExW` and a local COM server; and `schtasks.exe` x3, run by a one-shot that is not the console user (SYSTEM) to hand a notice to the user's session | EXCEPTION: refused, forwarded toasts, notification clicks and queued notices would be lost. Separately, the long-running bridge runs as the interactive user and cannot open the SYSTEM-only latch (`D:P(A;;GA;;;SY)`) unless its DACL is widened, a security-model change |
 
-   The watchdog duplicates its OWN SYSTEM token and only retargets the session (`:272`-`:296`), which is why
-   every gui-agent site is SYSTEM too - the three `main.c` sites call `CreateProcessAsUser`, but that sets the
-   CHILD's token, not the reader's. qrexec-wrapper is SYSTEM because `WTSQueryUserToken` (`:323`, `:433`)
-   requires SeTcbPrivilege and it runs services as SYSTEM (`:575`). notifhost is a separate exe put into the
-   interactive user session by `HelperTaskRegister` ("the same interactive-user launch as WgcLaunch ... a full
-   user context", `main.c:4670`), so its seven sites are refused by the DACL; widening it has not been asked
-   for and is a separate, isolation-weakening decision.
+   None of the agent's exceptions relaunches anything. Each is a one-shot, windowless child that no
+   supervisor watches, so one that an ending session's teardown kills is never reported as a death, and
+   nothing launches it again. That leaves no relaunch loop and no death record, the two harms this item was
+   written against.
 
-   **The gui-agent is the process that SETS the latch** (`gui-agent/lifecycle.c`, WM_QUERYENDSESSION), so at
-   its five sites the would-be reader IS the writer. Asking a kernel object what this process just recorded
-   buys nothing: the object exists so the fact OUTLIVES the process, a property only another process needs.
-   Jev `writer_reading_its_own_object` = `local_flag_is_correct_there` 0.80 at **conf 0.73 - above floor, and
-   the only verdict in this scoping**. A process-local going-down flag is the mechanism there.
-   `remaining_sites_scope` has **NO verdict** at conf 0.32, but it is not empty: `all_seven_system_side`
-   scored **0.00** and `the_four_helper_sites_only` 0.08, while the two survivors are a dead heat -
-   none-until-a-recovery-exists 0.46 against local-flag-for-the-gui-agent 0.45. Both survivors say the same
-   thing about the latch, and the counter-fact driving them is that **a refusal needs a recovery behind it**:
-   the watchdog's guard is folded into the existing endedSession arm precisely because the 90 s
-   `SESSION_END_NEVER_HAPPENED_MS` timer lives there, and a parallel refusal arm with no timer behind it
-   would strand a guest with no GUI until reboot - worse than the defect. None of the other sites has one.
+   **THE EXCEPTIONS ARE RE-DECIDED BY MODE (owner, 2026-11-13).** **Status:** ACCEPTED (owner; Jev accept
+   0.99); BUILT 2026-11-13 (agent `8225f30`; the bridge in `83b146b3`; the warning in `740a46ef`). Seen on a
+   guest with 4.3.43: the bridge declined to reconnect at an ordinary seamless shutdown, and the warning fired
+   (`docs/ADR-updater.md` §17 Evidence). Two critical ends (lParam `ENDSESSION_CRITICAL`) on a German 25H2
+   guest in seamless mode, `shutdown /s /t 0` from inside it and dom0's shutdown (measured 2026-11-13), did not
+   reach the agent's refusals: within 12 ms of the end reaching the agent the input desktop became Winlogon,
+   where window mapping is suppressed, and the three captioned windows opened 0.12-0.23 s into the ends appear
+   nowhere in its log. A cancelled end sent by hand to the agent's lifecycle window (`WM_QUERYENDSESSION`, then
+   `WM_ENDSESSION(FALSE)`; same guest, same day) leaves the desktop on Default, and there the refusal is seen: a
+   captioned window opened 2.7 s into it got `QGAHELPERREFUSED <window>: caption strip not launched` and kept
+   the guest's own title bar; the cancel re-armed the helpers and withdrew the latch in the same millisecond;
+   a window opened after it was not refused. No end that Windows itself cancels has been driven; no harness of
+   ours cancels one. Outside
+   seamless mode the
+   EXCEPTION rows above stand as written. The owner: *"when
+   Linux acpi shutdown is going down, it does not ask much. It expected to leave unsaved things lost and so on.
+   So when in seamless mode, we follow the Linux way. In non-seamless mode no notification is lost."*. Then
+   *"accept as collateral"*, *"automatic reboots were the problem"*, *"not WU itself, so make correction"*, and
+   *"since WU does not reboot by itself, the blast radius is shorter"*.
+   * **Seamless mode.** Every launch site of ours refuses while the session is going down. If the end is then
+     cancelled, what that loses is accepted collateral: a prompt keeps the guest's title bar, the shadows stay
+     wrong, or a notice or a forwarded toast is not delivered.
+   * **Non-seamless mode.** The notice launches keep launching: `PlatSpawnNotify` and the bridge's queued
+     notices. The bridge forwards no toasts in this mode (ADR-toasts, plain-English part).
+   * **Why it is rare.** dom0's shutdown, as xenagent carries it, never asks. xenagent calls
+     `InitiateSystemShutdownEx(NULL, NULL, 0,
+     TRUE, ...)` (`upstream/ro/qubes-vmm-xen-windows-pvdrivers/xeniface/src/xenagent/xenifacedevice.cpp:298`,
+     `:312`), which closes applications by force. Microsoft adds that such a shutdown "can still be aborted by
+     applications, services, or even the system". The ACPI path is not checked. The ends nobody asked for were
+     automatic reboots, and ADR-updater §17 turns them off. What is left is mostly an end the user starts,
+     plus the gaps §17 names.
+   * **Loud warning when an automatic reboot is possible after all.** This happens when a policy overrides
+     §17's setting (*"so if it does, we detect and warn"*). The warning reads what is in force, never a stand-in,
+     and goes out through the ONE reporter (§3) under its cap and dedupe.
+   * **Per site, as built.** The predicate is seamless mode and the session's end, not the agent's own exit
+     (`SeamlessGoingDown()`; Jev 0.93).
+     - Refused, each logged at INFO as `QGAHELPERREFUSED`: the caption strip; the shadows and caption pass in
+       either direction, where a refused restore keeps its record for the next pass (Jev 0.74);
+       QGADIRECTSUPPRESS and QGASTARTDISMISS. The strip itself returns outside seamless mode (`main.c:7211`),
+       so no other path into the watch can strip a caption there.
+     - The error route drops a notice after compose and before the per-boot stamp, logged at INFO as
+       `NOTIFYERR ... not sent: dropped:going-down`. `PlatSpawnNotify` is never reached, and no marker, cap,
+       count or error box is spent (Jev 0.94).
+     - The bridge cannot open the SYSTEM-only latch. The agent copies the fact into the hold header
+       (`TH_IPC_HEADER.GoingDown`; Jev 0.81), and the bridge refuses its own four launches: the click child,
+       a relay reconnect, the deferred-notice drain, and its own notice. Its children do not check, because it
+       does not start them then.
+     - Kept: dom0's qrexec requests (they are dom0's, not launches of ours) and every launch in non-seamless
+       mode.
 
-   **THE STRANDING OBJECTION DOES NOT REACH THE FIVE, AND THE DECISION IS STILL NOT RIPE.** Read out of the
-   sources afterwards: all five gui-agent sites spawn HELPERS, never the agent - `SpawnHelperAsUser`
-   (`main.c:2732`), `SpawnHelperInSession` (`:2778`), `RestyleGuestCaption` (`:6675`, the caption helper),
-   `notifyerr.c:468` (whose next line reads "fire and forget: no wait, ever") and `etwproxy.c:880`
-   (etwproxy.exe, created suspended and assigned to a job before resume). The three `main.c` sites re-launch
-   the agent's own image with helper arguments, via `GetModuleFileName` on a NULL module; the GUI agent is
-   launched at exactly ONE site, in `watchdog.c`, which is the site already guarded and where the 90 s
-   recovery lives. So refusing any of the five means a helper does not appear during shutdown - the behaviour
-   the P1 asks for - and there is nothing to strand and nothing to recover.
-
-   That fact was missing from the first ask, so it licensed a re-ask on a CHANGED state rather than reshaped
-   wording. `gui_agent_sites_now` came back at conf **0.36 - under floor, so still NO verdict**, and it is
-   again not empty: `implement_at_all_five` scored **0.09** and `helpers_only_not_etwproxy` 0.01, while the
-   survivors are implement-but-prove-on-a-guest-first 0.49 against still-wait 0.35. Both survivors refuse to
-   endorse writing the five refusals unproven. **Two under-floor results on one decision is itself the
-   finding: it is not ripe, nothing is wired on a 0.36, and a third ask needs new evidence rather than new
-   wording.** When it is taken up, the harness cell that exercises a refusal at one of these five belongs in
-   the SAME change as the code - which is how item 2b itself was finally believed.
+   **How far the two new guards are proven.** By construction, outside the disarmed window `HelpersDisarmed()`
+   is FALSE, so both conditions reduce to the ones that were already there and every ordinary pass runs exactly
+   as before. A refusal has NOT been seen on a guest: the shadows retry is pending only after an apply failed -
+   in practice the boot window before the user's profile is loaded - so the stimulus is an end inside that
+   window, and no harness cell drives
+   a session end that is then cancelled (`QGAHELPERSREARM` has no consumer under `mgmt/` or `guest/`).
+   `SpawnHelperAsUser` names its refusal in the log (`QGAHELPERREFUSED`); the sweep, like the broker and
+   bridge guards beside it, skips in silence.
 
    What the harness step owes, so it is built once and not improvised:
    * **It takes the object identity from the header, never a default.** The four mandatory parameters come
@@ -347,7 +392,9 @@ smooth"*, and - of the other components - *"same of other components."*
    * **The control arm is not optional.** Without it a refusal proves nothing, because an agent that fails
      to return for its own reasons reads exactly like a refusal.
 3. **Nothing of ours relaunches anything.** The agent keeps **no** relaunch loop: each helper is launched once
-   per agent life, through its scheduled task, and the task's own `RestartOnFailure` is its only relauncher.
+   per agent life, through its scheduled task, and the task's own `RestartOnFailure` is its only relauncher -
+   which in practice relaunches nothing that ran: it retries only a launch that failed (measured 2026-11-13,
+   §4), so a helper that started and then died stays down until the next agent start.
    An unexpected agent death makes the watchdog **end itself** with a service-specific failure code, so the
    SCM's recovery actions restart the service, which launches a new agent. The one relaunch the service still
    performs is `QGA_EXIT_RECONNECT` - dom0's daemon went away, a protocol event, not a death.
@@ -398,17 +445,18 @@ QubesPvNic/QubesNetSetup sources use. The supervisors write ONE event per death 
 `include/deathevent.h`: ids 4001 gui-agent (written by the watchdog), 4002 wgcbroker, 4003 notifhost, 4004
 etwproxy; strings %2..%6 = exe, pid, exit code, run time, the supervisor's detail. Sites: `watchdog.c` at its
 death line; `main.c` at QGABROKERDIED and QGANOTIFBRIDGEEXIT; `etwproxy.c` in EtwProxyExitCb (every exit that
-reaches it; its three relaunch lines and the park line are ERROR now). Uncompiled on the dev qube (gcc
-`-fsyntax-only` against stubs plus the real windows-utils headers; CI builds it); the record's contract is
-pinned by `gui-agent/deathevent_test.c` via `tools/tests/deathevent-selftest.sh`.
+reaches it; its three relaunch lines and the park line are ERROR now). CI builds it.
+The exit-code field is the raw code, or `unknown` / `hung` - sentinels above 32 bits, so no real exit code can be read as either.
 
 **§2, services visible.** The exit-0 swallow was not in the services but in windows-utils' `SvcMainLoop`:
 `SvcSetState` ignored its exit code, in the wrapper of QrexecAgent and of the qubesdb daemon alike. Fixed in
 `winutils/src/service.c`; until 2026-11-07 that was `patches/windows-utils-service-exit-code.patch`, applied by
 `build.yml` and `qwt-full.yml` like the interactive-logon patch, and the stack is now commit `e25cbc1` of the
-`winutils` submodule (`ADR-upstream` §4). `tools/tests/svc-exitcode-selftest.sh` proves it against
-`winutils/src/service.c` itself and sees the suite fail when the requested-stop exemption is taken out (until
-then it proved it against the exact ref CI cloned, v4.2.2, and saw the unpatched file fail). qrexec-agent.c
+`winutils` submodule (`ADR-upstream` §4). `tools/tests/svc-exitcode-selftest.sh` proved it against
+`winutils/src/service.c` itself and saw the suite fail when the requested-stop exemption was taken out, until
+2026-11-23: winutils 9dfa251 (SVCPIN) added affinity calls its Win32 stub did not model, and a suite that
+needs a quick fix is dropped (CLAUDE.md). What still enforces it: the rig - `mgmt/harness/supervision-e2e.sh`
+requires a 7023 carrying 1460 after a forced WaitForQdb timeout. qrexec-agent.c
 already returned the worker's Win32 code; the qubesdb daemon returns `ERROR_UNIDENTIFIED_ERROR` on a failed
 mainloop. A requested stop stays exit 0.
 
@@ -434,8 +482,13 @@ the live subscription never sees that 201, but the boot catch-up replays every r
 **§4, restarts.** `Set-QubesServiceRecovery` arms QdbDaemon, QrexecAgent and QubesGuiWatchdog;
 `pvnic-selfprime.ps1` arms QwtngNetSetup where it creates it; `health-check.ps1` step 2b asserts all four
 (`tools/tests/health-recovery-selftest.sh`). Task-launched helpers: Task Scheduler's restart-on-failure
-interval is **1 minute at minimum** (`RestartOnFailure/Interval`, PT1M..P31D; count 1..999) and applies to an
-instance that ended with a non-zero result. The broker must be back in ~8 s (the agent's relaunch throttle;
+interval is **1 minute at minimum** (`RestartOnFailure/Interval`, PT1M..P31D; count 1..999). This said it
+"applies to an instance that ended with a non-zero result" - read from the documentation's undefined "if the
+task fails", never measured, and false. **Measured 2026-11-13** (25H2; throwaway tasks carrying the live
+`\Qubes-NotifBridge` definition verbatim, counted by Operational-log event ID): it fires only when the task
+cannot be launched - a missing program was tried 1 + 3 times, a minute apart - while an action that ran and
+exited 2 or 0xC0000005 ran once, and the real bridge refused by a notification policy (exit 2) shows no restart
+attempt in its task history. The broker must be back in ~8 s (the agent's relaunch throttle;
 QGADESLICEDOWN escalates at 30 s), so 60 s does not fit and the agent's bounded relaunch stays. The bridge's
 agent relaunch is already one per 60 s, numerically equal, but it re-validates the gate, restores the banners
 and ENDS any stale instance through `schtasks /create /f`, so a second supervisor would race it. The agent's
@@ -631,12 +684,8 @@ campaign". All four are false as of 2026-10-24: `supervision-gate` is the fifth 
    the call for exactly QDB_WAIT_TIMEOUT_MS, and only a genuinely stuck call is abandoned. A first
    cut also cancelled the stuck I/O so every path reclaimed its allocation; asked whether that was
    overengineered Jev said yes (0.64) and rated the cancel at exactly chance (0.50), so the simpler
-   shape stands (0.43 vs 0.24). PROVEN OFFLINE by `tools/tests/qdbwait-bound-selftest.sh`, which
-   extracts the shipped function on every run and drives it over a pthreads Win32 shim: ANSWERS -> 0
-   with the handle closed, ABSENT -> 1460 after retrying and within the budget, SILENT -> 1460 with
-   "running but not answering" logged, STOPPED -> 1223, stop-while-stuck -> 1223 in 300 ms, and the
-   PRE-FIX function HANGS on SILENT and is killed at 25 s. STILL OWED: one build and a re-run of
-   L10, which must now produce the 7023 naming 1460 it could not produce before. Receipts:
+   shape stands (0.43 vs 0.24). STILL OWED: one build and a re-run of L10, which must now produce
+   the 7023 naming 1460 it could not produce before. Receipts:
    scratchpad/l10-postmortem/, scratchpad/jev-qdb{bound,simple,review*}-out.json.
 4. A clean boot and a clean shutdown produce ZERO notifications and no `DEATH` line (the negative control).
    **RUNNER: supervision-e2e L2**, over N shutdown/boot cycles: one agent per boot, zero deaths at a
@@ -727,7 +776,8 @@ applied two files away. A job would also cover the LIFETIME half better than hol
 on an IO completion port is the exit notification.
 
 **What does NOT cover it**, so the alternatives are not re-litigated later: Task Scheduler session/logon
-triggers (how `notifhost` and `wgcbroker` are launched) give restart-on-failure but no process handle and no
+triggers (how `notifhost` and `wgcbroker` are launched) give restart-on-failure (of a failed launch only, §4)
+but no process handle and no
 per-instance channel, so no identity; `SERVICE_INTERACTIVE_PROCESS` has been dead since Session 0 isolation;
 Restart Manager (`RegisterApplicationRestart`) is WER-driven self-restart for interactive apps and hands the
 supervisor no exit classification, which is the watchdog's main remaining job.
@@ -761,12 +811,18 @@ helpers are disarmed, and a helper stopped on purpose while the session continue
    block is the only place that knows the absence was asked for; everything downstream treats an absent
    helper as a fault.
 3. It clears on an **EVENT**, never on time: a new launch being issued (the owner's "next rearm"), or the
-   helper being seen alive again - because §4's system recovery can bring it back without us asking, and a
+   helper being seen alive again - because §4's system recovery can bring it back without us asking (by
+   retrying a launch that failed; it restarts nothing that ran), and a
    latch left set over a running helper would silence a LATER real outage.
 4. **Time cannot end it.** `QgaDesliceSupervisionHeld` accepts the clock values and deliberately does not
    read them, so a deadline cannot be reintroduced without deleting the lines that say why.
 5. The config flag the health check and acceptance read (`DesliceBrokerDown`) is cleared with the latch. A
    flag left at 1 over a deliberate stop makes a healthy guest read as broken for ever.
+6. **A message about an absence that our own going-down asked for is informational.** Owner, 2026-11-07:
+   *"NEVER complain about anything going down when it is expected to ... all these messages should be
+   degraded to informational when shutdown is in progress already"*. Bound: a death, or a fault the
+   going-down did not ask for, stays loud (§1). Which emitters it governs is decided per site, and
+   `tools/msg-audit.py goingdown --enforce-only` names any decided site the tree neither routes nor degrades.
 
 **Why.** An alert for a condition that was requested is never actionable, and it is not a smaller fault than
 a missed one - it is the fault that reached this project's owner twice. A latch is also the only shape that
@@ -822,6 +878,20 @@ deadline, 120 s later, reports unconditionally, so a start that never finishes i
 restarted (item 3). Measured behind it, in a field tester's logs: ten boots, 16 to 58 s from launch to ready,
 the report sent in six of them, the helper ready by itself 2 to 26 s later in every one. If the owner rules
 that a named object is a search under item 2, the hold goes and the deadline question returns to him.
+
+**Applied to the watchdog's launch path (implementation note, 2026-11-15; Jev 0.96, NOT an owner decision).**
+Before every launch the watchdog service scanned `WTSEnumerateProcesses` for a `gui-agent` image it had not
+started, and waited that process out (QGAWDFOREIGN) - item 2's search, carried from the original watchdog. It
+also spun: a dead agent stays listed while Windows Error Reporting holds its process object. Now the agent
+creates `Global\QGA_AGENT_ALIVE` (`include/qga-lifecycle.h`, SYSTEM only) owned by its main thread as its first
+act and holds it for life; the service opens it before a launch and, if it exists, waits on the mutex, never on
+a process. The kernel abandons it at process rundown, so a listed-but-dead agent no longer counts. Rejected: no
+check at all (an agent left by a crashed service would meet a second one on the vchan) and a kill-on-close job
+object (the kernel would end the agent with its framebuffer grants held).
+The agent's own image-name reads went the same way (agent 52b9275): which secure desktop is up is read from the
+owners of the windows on the input desktop, the stuck-prompt check takes consent's pid from the UAC stand-in
+window, and the lock verdict's shell fact is asked from the Default desktop (`ADR-uac` §5, §7). The one snapshot
+left is `StartReplacementRefresh` - a third-party Start menu, which no system record names.
 
 **STILL OPEN, and it is a decision, not a patch.** `grep -oE 'QERR_SEV_[A-Z]+' agent/gui-agent/notifytexts.h`
 is 10 `ACTION`, 1 `DEGRADED`, 0 informational - nearly every row we send dom0 is phrased as something for the

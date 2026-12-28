@@ -29,22 +29,7 @@ if ($sig.Status -ne 'Valid') { R 'odt_signature=INVALID - refusing to run'; exit
 
 # 2. Configuration: 64-bit current channel, Word+Excel+PowerPoint+Outlook, no updates,
 #    silent. Deliberately minimal - this is a window-behaviour test rig, not a workstation.
-$xml = @'
-<Configuration>
-  <Add OfficeClientEdition="64" Channel="Current">
-    <Product ID="O365ProPlusRetail">
-      <Language ID="en-us" />
-      <ExcludeApp ID="Groove" /><ExcludeApp ID="Lync" /><ExcludeApp ID="OneDrive" />
-      <ExcludeApp ID="Teams" /><ExcludeApp ID="OneNote" /><ExcludeApp ID="Publisher" />
-      <ExcludeApp ID="Access" /><ExcludeApp ID="Bing" />
-    </Product>
-  </Add>
-  <Updates Enabled="FALSE" />
-  <Display Level="None" AcceptEULA="TRUE" />
-  <Property Name="AUTOACTIVATE" Value="0" />
-  <RemoveMSI />
-</Configuration>
-'@
+$xml = (Get-Content -LiteralPath (Join-Path $PSScriptRoot 'install-office-eval.config.xml') -Raw).TrimEnd("`r","`n")
 $cfg = Join-Path $dir 'config.xml'
 Set-Content $cfg -Value $xml -Encoding ascii
 

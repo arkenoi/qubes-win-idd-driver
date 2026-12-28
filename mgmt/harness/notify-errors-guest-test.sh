@@ -14,14 +14,9 @@
 # ZERO notifications. A route that notifies dom0 when nothing is wrong is worse than no route, and
 # that is the one property no offline test can establish.
 #
-# WHAT 'send' MEANS, corrected 2026-09-10. It means notifhost.exe was LAUNCHED - nothing more.
-# Send-QwtError deliberately does not wait, so at that point nothing has heard from dom0. This header
-# used to claim "a 'sent' means accepted-by-dom0", and that claim is exactly why a route which never
-# delivered a single notification reported 10/10 for two consecutive releases: notifhost was failing
-# with "relay never connected" and every check here was blind to it.
-# The run therefore ENDS ON PIXELS - a dom0 render witness that photographs the desktop and requires
-# a bubble-shaped block where the desktop is ambiently quiet. That is the only check in this file
-# that speaks for dom0.
+# WHAT 'send' MEANS: notifhost.exe was LAUNCHED - nothing more. Send-QwtError deliberately does not wait, so at that
+# point nothing has heard from dom0. Leg 7 is the only check in this file that speaks for dom0: the one-shot's own
+# bridge.log record that dom0's notification service acknowledged the route's message.
 # Also untested here: the C call sites in gui-agent (they need a real agent fault to fire); this
 # exercises the PowerShell twin, which is the half the .ps1 call sites use.
 set -uo pipefail
@@ -38,7 +33,7 @@ PKG="${PKG:?set PKG to the release setup tree under test}"
 LOG="${LOG:-/home/user/rel/notify-errors-guest-test-$VM.log}"
 OS_FAMILY="${OS_FAMILY:?set OS_FAMILY (win10|win11) - it selects the golden quick-upgrade.sh upgrades over and there is no default target}"
 say(){ echo "[$(date -u +%H:%M:%S)] $*" | tee -a "$LOG"; }
-pass=0; fail=0
+pass=0; fail=0; inv=0
 ok(){ say "PASS  $*"; pass=$((pass+1)); }
 no(){ say "FAIL  $*"; fail=$((fail+1)); }
 
@@ -57,7 +52,7 @@ boot_id(){ ps_probe BOOT 'Write-Host ("BOOT=" + (Get-CimInstance Win32_Operating
 # refuse (the redact probe) is refused on the header alone.
 send(){
   local k="$1" comp="$2" id="$3" sev="$4" sum="$5"
-  ps_probe "$k" ". '$HELPER'; Write-Host (\"$k=\" + (Send-QwtError -Component '$comp' -Id '$id' -Severity '$sev' -Header '$sum' -Next 'An acceptance probe: nothing in the guest is wrong.' -Tech (Format-QwtNotifyTechLine -Subject 'notify-errors-guest-test.sh' -Count 'reported once per boot' -Evidence 'the acceptance log in dom0')))"
+  ps_probe "$k" ". '$HELPER'; Write-Host (\"$k=\" + (Send-QwtError -Component '$comp' -Id '$id' -Severity '$sev' -Header '$sum' -Next 'An acceptance probe: nothing in the guest is wrong.' -Tech (Format-QwtNotifyTechLine -Subject 'notify-errors-guest-test.sh' -Count 'reported once per boot' -Evidence 'the acceptance log in win-idd-mgmt')))"
 }
 # MARKERS FROM *THIS* BOOT ONLY, and only real ones. Counting every file in the state directory
 # reported "3 marker(s) on an idle healthy guest" on 2026-09-13 when the truth was ONE: the other
@@ -109,7 +104,9 @@ qvm-kill "$VM" >/dev/null 2>&1; sleep 3; qvm-remove -f "$VM" >/dev/null 2>&1
 # explicit-off leg below reported "explicit off did NOT gate (got: send)" on 2026-09-14. Clearing it
 # here, before quick-upgrade's boots, is what makes the registry the deciding source in this run.
 qvm-features --unset "$VM" service.notify-errors >/dev/null 2>&1
-say "quick-upgrade over win11-qwt with $(python3 -c "import json;m=json.load(open('$PKG/MANIFEST.json'));print(m['package_version'],'rev',m['build_rev'])")"
+# The PATH, not only the version: launch-readiness covers a precheck only when its output names the package tree it ran.
+# The golden is quick-upgrade's to name (it logs the one it verified); this line used to say a retired win11-qwt.
+say "quick-upgrade of $PKG ($(python3 -c "import json;m=json.load(open('$PKG/MANIFEST.json'));print(m['package_version'],'rev',m['build_rev'])"))"
 # Tell the stall-repro gate who is calling, so a pass run through THIS test is not mistaken for a
 # bare quick-upgrade - the 2026-09-22 failure happened here, and 16 reproduction attempts that
 # called quick-upgrade directly had already deviated before they started.
@@ -189,10 +186,8 @@ if [ "${m:-x}" = 0 ]; then ok "NEGATIVE CONTROL: gate ON, healthy guest, 0 notif
 
 # --- 3. an ACTION error is sent, exactly once --------------------------------------------------
 v=$(send S1 acceptance probe-one ACTION 'acceptance probe: a human should act')
-# NOT "accepted by dom0" - that wording was wrong and is exactly the over-claim that let a route
-# which never delivered anything report 10/10 for two releases. Send-QwtError returns 'send' as soon
-# as notifhost is LAUNCHED; it deliberately does not wait, and nothing here has heard from dom0. The
-# only check in this file that speaks for dom0 is the render witness at the end.
+# NOT "accepted by dom0": Send-QwtError returns 'send' as soon as notifhost is LAUNCHED; it deliberately does not
+# wait, and nothing here has heard from dom0. The only check in this file that speaks for dom0 is leg 7.
 if [ "$v" = send ]; then ok "ACTION error handed to notifhost (launched, NOT yet delivered): $v"; else no "ACTION error not sent (got: ${v:-<none>})"; fi
 v=$(send S2 acceptance probe-one ACTION 'acceptance probe: a human should act')
 if [ "$v" = 'suppressed:duplicate' ]; then ok "same (component,id) again this boot: $v"; else no "dedupe failed (got: ${v:-<none>})"; fi
@@ -210,64 +205,47 @@ reboot_proven "reboot 2 (once-per-boot)" || { say "=== notify-errors: $pass pass
 v=$(send S3 acceptance probe-one ACTION 'acceptance probe: a human should act')
 if [ "$v" = send ]; then ok "ONCE PER BOOT: the same error sends again after a proven reboot: $v"; else no "once-per-boot failed (got: ${v:-<none>})"; fi
 
-# --- 7. THE ONLY CHECK THAT MATTERS: DID A HUMAN SEE IT? ---------------------------------------
-# Every check above is an ACK. Send-QwtError returns 'send' the moment notifhost is LAUNCHED - it
-# deliberately does not wait - so 'send' means "a process started", not "dom0 drew anything". This
-# suite was fully green for a route that had NEVER delivered a single notification: notifhost's
-# relay needs the interactive session and every caller is SYSTEM in session 0, so it failed with
-# "relay never connected" every time and no check here could see it.
-#
-# So the run now ends on PIXELS. The witness photographs the dom0 desktop around a real send and
-# requires a bubble-shaped block that the same desktop does not produce with no trigger at all.
-# THE SEND MUST *BE* THE WITNESS'S TRIGGER. Sending first and witnessing afterwards would put the
-# bubble on screen before the 'pre' capture, so the delta would be empty and a WORKING route would
-# read as a failure. The trigger takes its parameters from the environment - interpolating them into
-# a heredoc is how this got miswritten the first time.
-TRIG="${TMPDIR:-/tmp}/notify-render-trigger-$$.sh"
-cat >"$TRIG" <<'TRIGEOF'
-#!/bin/bash
-# Fires ONE ACTION error through the shipped helper. NV_ID is unique per run because the route
-# deliberately sends a given (component,id) only once per boot.
-cd "$NV_ROOT" || exit 2
-b64(){ python3 -c "import sys,base64;print(base64.b64encode(sys.argv[1].encode('utf-16-le')).decode())" "$1"; }
-PS=". '$NV_HELPER'; Write-Host ('W=' + (Send-QwtError -Component 'acceptance' -Id '$NV_ID' -Severity ACTION -Header 'Render witness: a human should see this' -Next 'An acceptance probe: nothing in the guest is wrong.' -Tech (Format-QwtNotifyTechLine -Subject 'notify-errors-guest-test.sh' -Count 'reported once per boot' -Evidence 'the acceptance log in dom0')))"
-QTEST_VM="$NV_VM" timeout -k 5 120 ./tools/qtest run \
-  "powershell -NoProfile -ExecutionPolicy Bypass -EncodedCommand $(b64 "$PS")" 2>/dev/null \
-  | tr -d '\r' | grep -aoE '^W=.*'
-TRIGEOF
-chmod +x "$TRIG"
-# THE WITNESS HAS THREE VERDICTS, AND THEY ARE NOT ALL "the product failed".
-# It emits WITNESS=RENDERED, WITNESS=capture-failed(...) or WITNESS=undecidable(...). This used to
-# grep for RENDERED and report EVERYTHING ELSE as "NOT RENDERED: nothing visible appeared", with a
-# hint pointing at the session-0 relay defect. On 2026-09-13 the witness said:
-#   WITNESS=undecidable(no quiet baseline after 10 attempts - grading against a contaminated
-#   control would be worse than no verdict)
-# i.e. it never fired the trigger, because the dom0 desktop would not go quiet (the owner was
-# using it). That was recorded as a product FAIL, and the hint sent me to read bridge.log for a
-# defect that had nothing to do with it. An instrument saying "I cannot tell" must never be
-# graded as "the product is broken" - the same mistake prime-run's settle block produced earlier
-# the same day.
-NV_OUT="$(NV_ROOT="$(pwd)" NV_VM="$VM" NV_HELPER="$HELPER" NV_ID="render$(date -u +%H%M%S)" \
-   ./mgmt/harness/dom0-notify-witness.sh "$VM" notifyerr-acceptance "$TRIG" 2>&1 | tee -a "$LOG")"
-NV_VERDICT="$(printf '%s' "$NV_OUT" | grep -aoE 'WITNESS=[a-z-]+' | tail -1)"
-case "$NV_VERDICT" in
-  WITNESS=undecidable|WITNESS=capture-failed)
-    say "INVALID-INSTRUMENT  render witness could not decide: $(printf '%s' "$NV_OUT" | grep -aoE 'WITNESS=.*' | tail -1)"
-    say "                    This is NOT a product result. The dom0 desktop must be quiet for the"
-    say "                    ambient control; re-run when it is. The route's own legs above still stand."
-    ;;
-esac
-if printf '%s' "$NV_OUT" | grep -q 'WITNESS=RENDERED'; then
-  ok "RENDERED: the notification was PHOTOGRAPHED on the dom0 desktop"
+# --- 7. DELIVERED: dom0's notification service acknowledged the route's message ---------------
+# Send-QwtError returns 'send' once notifhost is LAUNCHED (--notify-file, detached), so legs 3-6 hold the route's rules
+# and none of them is a delivery. The one-shot it launches records its dom0 send in bridge.log:
+#   NOTIFY one-shot: sent ok=1 summary=<line 1>            dom0's qubes.Notifications service acknowledged the message
+#   NOTIFY one-shot: sent ok=0 summary=<line 1> - notification LOST
+#   NOTIFY deferred: no route yet (...) summary=<line 1>    queued for the next bridge start, not delivered now
+# The sender is reliable outside its own regression test, so its acknowledgement is the delivery here (owner 2026-11-30:
+# «we may declare it reliable outside of its own framed regression test; for the rest we take its own logs»); the dom0
+# pixels are dom0-notify-witness.sh's, with notify-render-trigger.sh as its trigger. BLog drops a line when two writers
+# collide (a0-lib.sh, the delivered-toast detectors), so a send that left no line is could-not-measure, never a failure.
+D7='$d = & { . "C:\Program Files\Qubes Tools\bin\log.ps1"; Get-QwtLogDir }; $p = Join-Path $d "bridge.log"; $l = @(); if (Test-Path -LiteralPath $p) { $l = @(Get-Content -LiteralPath $p) }'
+S7='Render witness: a human should see this'   # line 1 of notify-render-trigger.sh's message
+n7=$(ps_probe N7 "$D7"'; Write-Host ("N7=" + $l.Count)')
+if ! [[ "$n7" =~ ^[0-9]+$ ]]; then
+  say "INVALID-INSTRUMENT  bridge.log could not be read before the send (got: '${n7:-<none>}'), so the delivery cannot be measured"
+  inv=$((inv+1))
 else
-  case "$NV_VERDICT" in
-    WITNESS=undecidable|WITNESS=capture-failed)
-      : ;;   # already reported as INVALID-INSTRUMENT above; not counted as a product failure
-    *)
-      no "NOT RENDERED: the witness fired the trigger and NOTHING visible appeared ($NV_VERDICT). Check bridge.log in the guest's Qubes Logs directory (HKLM ... Qubes Tools:LogDir) for 'relay never connected' - that is the session-0 defect" ;;
-  esac
+  w7=$(NV_ROOT="$(pwd)" NV_VM="$VM" NV_HELPER="$HELPER" NV_ID="render$(date -u +%H%M%S)" ./mgmt/harness/notify-render-trigger.sh 2>>"$LOG" | tail -1)
+  # An empty reply is the qrexec run returning nothing - legs 3-6 call the same helper - so it is could-not-measure;
+  # only the helper's own answer other than 'send' is the route's failure.
+  if [ -z "$w7" ]; then
+    say "INVALID-INSTRUMENT  the trigger returned nothing (its qrexec run gave no W= line), so the delivery cannot be measured"
+    inv=$((inv+1))
+  elif [ "$w7" != W=send ]; then
+    no "the route did not hand its message to notifhost (got: $w7)"
+  else
+    r7=""
+    for i in $(seq 1 18); do
+      r7=$(ps_probe R7 "$D7"'; $from = $(if ($l.Count -lt '"$n7"') { 0 } else { '"$n7"' }); $hit = $l | Select-Object -Skip $from | Where-Object { $_ -like "*NOTIFY one-shot: sent ok=* summary='"$S7"'*" -or $_ -like "*NOTIFY defer*summary='"$S7"'*" } | Select-Object -Last 1; Write-Host ("R7=" + $hit)')
+      [ -n "$r7" ] && break
+      sleep 5
+    done
+    case "$r7" in
+      *"sent ok=1 summary="*)  ok "DELIVERED: dom0's notification service acknowledged the route's message (bridge.log: ${r7#*] })" ;;
+      *"notification LOST"*)   no "LOST: the sender recorded the route's message as lost (bridge.log: ${r7#*] })" ;;
+      *"NOTIFY deferred"*)     no "NOT DELIVERED: the sender had no route and queued the message (bridge.log: ${r7#*] })" ;;
+      *) say "INVALID-INSTRUMENT  no outcome line for the route's message in bridge.log after 18 reads - BLog drops a line when two writers collide, so this is could-not-measure"
+         inv=$((inv+1)) ;;
+    esac
+  fi
 fi
-rm -f "$TRIG"
 
 # --- 8. THE DEFERRAL: a message with no route is QUEUED, not dropped ----------------------------
 # THE P1 THIS RELEASE EXISTS TO CLOSE (NOTIFYLOSTINSESSIONGAP). The fix persists a notification that
@@ -331,9 +309,7 @@ if [ "$queued" = 1 ]; then
     else no "the deferred message is STILL queued after a proven reboot (${d2:-<unreadable>} left) - it was persisted and never delivered, so the loss became a stall instead of a drop"; fi
     # CORROBORATION ONLY: BLog opens bridge.log FILE_SHARE_READ and drops a line when two writers
     # collide (a0-lib.sh fwd_count records the measured casualties), so a missing line proves nothing.
-    dl=$(ps_probe DL '$d=$null
-try { $d = (Get-ItemProperty "HKLM:\Software\Invisible Things Lab\Qubes Tools" -Name LogDir -EA Stop).LogDir } catch { }
-if (-not $d) { $d = (Join-Path $env:SystemDrive "Qubes Logs") }
+    dl=$(ps_probe DL '$d = & { . "C:\Program Files\Qubes Tools\bin\log.ps1"; Get-QwtLogDir }   # the one rule (docs/ADR-logging.md 1), asked of the installed log.ps1
 $p = Join-Path $d "bridge.log"
 $n = 0
 if (Test-Path -LiteralPath $p) { $n = @(Select-String -LiteralPath $p -Pattern "defer-drain" -SimpleMatch -EA SilentlyContinue).Count }
@@ -345,7 +321,12 @@ else
   say "deferral: nothing was queued, so the drain is NOT asserted - a drain check over an empty queue passes on 0 -> 0 and proves nothing"
 fi
 
-say "=== notify-errors guest test: $pass passed, $fail failed ==="
+# launch-readiness passes this test on the first form of this line alone, so a run that could not measure prints the second.
+if [ "$inv" -eq 0 ]; then say "=== notify-errors guest test: $pass passed, $fail failed ==="
+else say "=== notify-errors guest test: $pass passed, $fail failed, $inv could not measure ==="; fi
 qvm-features --unset "$VM" service.notify-errors >/dev/null 2>&1
+# This run holds the lock, so quick-upgrade left the stick bound: hand it back on a pass (logvol_hand_back).
+if [ "$fail" -eq 0 ]; then source mgmt/harness/logvol-lib.sh; logvol_hand_back "$VM" say; fi
 vm_unlock "$VM"
 [ "$fail" -eq 0 ] || exit 1
+[ "$inv" -eq 0 ] || exit 2

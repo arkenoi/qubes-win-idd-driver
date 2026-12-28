@@ -20,12 +20,14 @@
   dom0 reporting (qubes.NotifyUpdates + a progress channel) is a thin layer on top of the status
   file - added once the dom0 policy is placed.
 
-.PARAMETER Action  scan | download | install | full
+.PARAMETER Action  scan | download | install | full | hint (an AppVM's report of what Windows' own scan found, ADR-updater 1)
 #>
 [CmdletBinding()]
 param(
-  [ValidateSet('scan','resolve','download','install','full','wuinstall')][string]$Action = 'scan',
+  [ValidateSet('scan','resolve','download','install','full','wuinstall','hint')][string]$Action = 'scan',
   [string]$Proxy      = 'http://127.0.0.1:8082',
+  # Accepted from the callers that still pass it (the scan task's action, the wu-* probes) and not used: the pass starts no relay,
+  # it serves through the template's permanent relay (ADR-updater 12.4 point 3).
   [string]$RelayExe   = 'C:\Program Files\Qubes Tools\bin\qubes-updates-relay.exe',
   [string]$WorkDir    = 'C:\ProgramData\Qubes\wu',
   [string]$StatusFile = 'C:\ProgramData\Qubes\update-status.json',
@@ -60,17 +62,17 @@ $ErrorActionPreference = 'Continue'
 $qwtLogPs1 = Join-Path $PSScriptRoot 'log.ps1'
 try { . $qwtLogPs1 } catch { [Console]::Error.WriteLine("qubes-windows-update.ps1: cannot load $qwtLogPs1 ($($_.Exception.Message)) - no log sink"); exit 1 }
 if (-not (Get-Command Write-QwtLogLine -EA SilentlyContinue)) { [Console]::Error.WriteLine("qubes-windows-update.ps1: $qwtLogPs1 has no Write-QwtLogLine - no log sink"); exit 1 }
-# THE SILENT STARTUP WINDOW, CLOSED. The sink above is loaded and proven callable FROM HERE, but this
-# script's own Log wrapper is not defined for another ~560 lines, so a terminating error before that went
-# only to STDERR - and Task Scheduler DISCARDS stderr. That is why six field occurrences of
-# WUSCANTASKFAILSANDLOGSNOTHING (reporter builds 4.3.37/.38, bundles 2026-10-27) carried a result code
-# and not one line of cause: 0x80070001 is HRESULT_FROM_WIN32(1), which is what powershell.exe returns
-# for an unhandled terminating error, and no Task Scheduler event export could ever have held the
-# statement that raised it. Measured the same day: the task definition, its arguments and this startup
-# path are sound as shipped - win11de-nokb-ctl (German 25H2, the reporter's locale) ran the identical
-# action with LastTaskResult 0x00000000 - so what was missing was never a guard, only the line.
-# `break` keeps today's control flow EXACTLY: the script still terminates and still returns 1. The
-# wording is deliberately NOT "startup" - a trap is script-wide and must be truthful wherever it fires.
+# THE SILENT STARTUP WINDOW, CLOSED. The sink above is loaded and proven callable FROM HERE, before this
+# script's own Log wrapper exists, and a terminating error that reaches no log goes only to STDERR - which
+# Task Scheduler DISCARDS. 0x80070001 is HRESULT_FROM_WIN32(1), what powershell.exe returns for an
+# unhandled terminating error, and no Task Scheduler event export can hold the statement that raised it.
+# The six field occurrences of WUSCANTASKFAILSANDLOGSNOTHING (reporter builds 4.3.37/.38) carried that
+# code and no cause; their bundles held no updater log at all - those builds wrote C:\ProgramData\Qubes\wu\agent.log.
+# `break` ENDS THE PASS on every terminating error the script does not catch itself, a statement-terminating
+# one included - and that one, without a trap, prints to stderr and carries on. Reproduced 2026-11-12 under
+# pwsh 7.6: a parameter-binding error in a function called from script level continued with exit 0 without
+# the trap and ended the script with exit 1 with it. So an uncaught error stops the pass, on the record.
+# The wording is deliberately NOT "startup" - a trap is script-wide and must be truthful wherever it fires.
 # The body cannot fail its host: a sink that throws must not become the error it was reporting.
 trap {
   try {
@@ -94,6 +96,10 @@ if ($Proxy -and -not ([Uri]::IsWellFormedUriString($Proxy, [UriKind]::Absolute))
     Write-Host "       A bare second value binds to -Proxy, which is how this usually happens."
     exit 2
 }
+# The transport every web request of this pass uses: the updates proxy, splatted (@Px). A StandaloneVM with its own internet
+# empties it and sets $script:Direct (see its branch below) - its requests then take the qube's own route.
+$Px = @{ Proxy = $Proxy }
+$script:Direct = $false
 # ---- WU-PROXY-SANE-END
 New-Item -ItemType Directory -Force (Split-Path $StatusFile) | Out-Null
 
@@ -127,6 +133,164 @@ try {
 # file with its own `done`, and the rpc handler tailing that file reported the update finished -
 # with an empty result - while DISM was still installing. The scan's Remove-Proxy also tears down
 # the proxy the other pass is downloading through.
+
+# THE STATUS OBJECT AND Save COME BEFORE THE MUTEX. The ownership record below the mutex writes $script:St and calls Save;
+# until 2026-10-02 both were defined AFTER it, so owner_pid was never recorded (PropertyNotFound + CommandNotFound, swallowed
+# under ErrorActionPreference Continue, seen in a pass's own stderr on GWeck's environment) and the interrupted-pass gate could
+# not tell a running owner from a dead one. Nothing here does work: the previous status is already snapshotted (GUARD:prevstatus).
+# not_actionable is declared here so it always exists and always serialises: it is the DURABLE
+# record of what a previous pass proved the guest cannot action, and it has to survive a scan,
+# which writes an empty result. (GUARD:scanactioned / GUARD:prevstatus.)
+# A DROPPED LOG LINE IS A LOST ERROR, so the drops are COUNTED and reported (log_dropped in the
+# status). Log used to swallow a failed append entirely - see the function below.
+$script:LogDropped = 0
+$script:LogDropFirst = ''
+$script:LogLossReported = $false
+# Log IS DEFINED HERE, before Save and the mutex block, because Save calls it. Until 2026-11-12 it was defined after
+# them, so in the first Save (line "Save" under the mutex block) both of Save's Log calls bound to log.ps1's
+# Log(level,msg), whose [int] level refuses a string. Reproduced in a ten-line script under pwsh 7.6: the clock-jump
+# warning raised an argument-transformation error and the trap above ended the pass with exit 1 - a scan task
+# "failure" whose only cause was a wall-clock correction of 30 s or more early in the pass.
+# Write-Host alone is lost under the scheduled task, which is why every download failure so far
+# had to be reconstructed from DISM's log instead of ours. Tee to a file.
+function Log($m, $lvl){
+  # THE LEVEL WAS SILENTLY THROWN AWAY. This took one parameter while EIGHT call sites passed a
+  # level positionally - `Log "..." 'WARN'` - and PowerShell puts the extra argument in $args and
+  # drops it. MEASURED, not reasoned: `function Log($m){...}; Log "x" "WARN"` prints the message
+  # and `args: [WARN]`.
+  # IT BLINDED THE JUDGE. tools/wu-pass-judge.py reads the writer's declared level and nothing
+  # else - `^(?:\[ERROR\]|ERROR:)` - so `Log "Windows Update fallback failed" 'ERROR'` and
+  # `Log "Sync-Revocation: FAILED ..." 'ERROR'` wrote lines that cannot match, and two real
+  # failures could never be counted as errors. tools/log-sweep.py recorded all eight as undeclared
+  # for the same reason. This is the 2026-10-14 blindness from the other end: that time the writer
+  # changed its prefix and the reader stopped matching; here the writer never emitted one at all.
+  # THE LEVEL IS THE LINE'S PREFIX LETTER NOW, not a "[$lvl] " in its text (docs/ADR-logging.md, Decision 2026-11-01):
+  # E for ERROR/FAILED, W for WARN/WARNING, D for DEBUG, I otherwise - from the level a call site PASSES. The twelve
+  # sites that write "[ERROR] "/"[WARN] " INTO the text with no $lvl keep that text (its declaration lives there on
+  # purpose - QWTUPDDEFCLASSNEW below says why) and take the letter that text declares, by the rule tools/log-sweep.py
+  # applied to this log before the move (BLOG_DECLARED_RE, leading blanks allowed). At I they would vanish from the
+  # sweep, which reads the letter and treats I as not a failure - the pass's own final "[ERROR] " line among them.
+  $L = 'I'
+  if ($lvl -in 'ERROR', 'FAILED') { $L = 'E' } elseif ($lvl -in 'WARN', 'WARNING') { $L = 'W' } elseif ($lvl -eq 'DEBUG') { $L = 'D' }
+  elseif (-not $lvl -and "$m" -match '^\s*\[(ERROR|FATAL|WARN|WARNING)\]\s') { if ($Matches[1] -in 'ERROR', 'FATAL') { $L = 'E' } else { $L = 'W' } }
+  # The console keeps its old shape: whoever runs a pass by hand reads the level in the text.
+  $shown = $m
+  if ($lvl) { $shown = "[$lvl] $m" }
+  Write-Host ((Get-Date -Format 'HH:mm:ss') + ' ' + $shown)
+  # A DROPPED LOG LINE IS A LOST ERROR, AND THIS USED TO DROP THEM IN SILENCE. The old body was
+  #     try { Add-Content ... -EA SilentlyContinue } catch {}
+  # - a suppressed error inside an empty catch, so a failed append left no trace in the file, on the
+  # console, or in the status. MEASURED 2026-10-08 with an unwritable WorkDir: the call does not
+  # throw, writes nothing, and reports nothing.
+  # IT HAPPENED FOR REAL. On WIN11-upgrade and win11de-tup the pass's agent.log was missing
+  # "relay started: pid ..." and "proxy up: ..." although it plainly reached Sync-Revocation, which
+  # runs immediately AFTER Ensure-Proxy and only if Ensure-Proxy returned - and Ensure-Proxy's
+  # success path emits both. Add-Content takes a write lock, and the updater deploy was writing in
+  # that same second. Those two absences then became evidence for a defect that was never there.
+  # Write-Host alone is not a record: under Task Scheduler there is no console to keep it.
+  # THE RETRY IS log.ps1's NOW: Write-QwtLogLine retries a sharing collision 20 x 15 ms and gives up at
+  # once on a missing directory or a refusal, so the five tries and the after-three-drops shortcut that
+  # lived here are gone - a log that is plainly gone already costs one attempt. What stays is the
+  # ACCOUNTING, keyed on its answer.
+  $mod = 'qubes-windows-update.ps1'
+  # THE LOG REPORTS ITS OWN GAPS. A status field can go unread; a line in the log is seen by
+  # whoever reads the log, including tools/log-sweep.py. So the first write that SUCCEEDS after
+  # any loss states how many lines went missing and why - otherwise the only trace of a gap is
+  # the gap, and an absent line would again be mistaken for an event that did not happen.
+  if ($script:LogDropped -gt 0 -and -not $script:LogLossReported) {
+    $notice = "QWTUPDLOGLOST $script:LogDropped line(s) could not be written to this log and are GONE (first reason: $script:LogDropFirst). Anything inferred from a MISSING line in this file is unsafe."
+    # MARKED REPORTED ONLY ONCE IT IS ON DISK. Setting the flag first meant a notice that was
+    # ITSELF dropped counted as delivered, so the gap was never announced - caught by
+    # tools/tests/wu-log-loss-selftest.sh the first time it ran.
+    if (Write-QwtLogLine W $notice -Module $mod) { $script:LogLossReported = $true }
+    else {
+      # The gap is still unannounced, so this line must not land after it as if nothing were missing: it is lost too,
+      # and said on stderr like every other lost line (log.ps1 has only said so for the notice).
+      [Console]::Error.WriteLine("qwt log: line LOST (the QWTUPDLOGLOST notice before it was not written): $m")
+      $script:LogDropped++
+      return
+    }
+  }
+  if (Write-QwtLogLine $L "$m" -Module $mod) { return }
+  # The primitive has already said why on stderr; it returns no reason, so the status names where to look.
+  if (-not $script:LogDropFirst) { $script:LogDropFirst = 'Write-QwtLogLine could not write the line - log.ps1 named the cause on stderr' }
+  # COUNT it. Save reports the count, so an incomplete log is a stated fact rather than a gap someone
+  # has to notice.
+  $script:LogDropped++
+}
+
+function Test-DefenderKept {
+  # Defender is KEPT when its service runs and real-time protection is on - the state /nodefender switches off and verifies.
+  # No WinDefend service, or one not running (tiny11sc ships it disabled): not kept. Running but its state unreadable: kept,
+  # so MRT is dropped only on a Defender proven off. Defined above the hint block, which uses it too.
+  $svc = Get-Service -Name WinDefend -ErrorAction SilentlyContinue
+  if (-not $svc -or $svc.Status -ne [System.ServiceProcess.ServiceControllerStatus]::Running) { return $false }
+  try { return [bool](Get-MpComputerStatus -ErrorAction Stop).RealTimeProtectionEnabled } catch { return $true }
+}
+
+# ---- AN APPVM'S UPDATE HINT (docs/ADR-updater.md section 1). -Action hint is the QubesWindowsUpdateHint task's: Windows Update's
+# own "found N updates" record (WindowsUpdateClient/Operational 26) starts it in every qube made from this root, a template's
+# own searches included. A template and a StandaloneVM report for themselves, so the hint leaves at once there. In an AppVM or
+# a DispVM it runs HERE, read-only, before anything below saves the status, takes the mutex or touches the work directory: it
+# searches nothing (Online=$false reads the result Windows' scan stored - no proxy, no relay, no network of ours), counts that
+# result the way the template's report counts it - a definition update never counts (section 2 point 6), nor an offer the
+# template's last pass recorded satisfied or without a route - and tells dom0 over qubes.NotifyUpdates, as a Linux AppVM does
+# for its template. The functions that rule lives in are defined below the status object, so the few lines of it this needs
+# are repeated here (Get-WuClassifications, Get-OfferRouteKey, Report-Availability). Every outcome exits 0: a result it cannot
+# read is a line in this log, never a failed task.
+if ($Action -eq 'hint') {
+  $hintClass = $null
+  try { . (Join-Path $PSScriptRoot 'qwt-notify-error.ps1'); $hintClass = Get-QwtNotifyQubesDbValue '/type' } catch { $hintClass = $null }
+  if (-not $hintClass) { Log "hint: this qube's class could not be read from qubesdb - nothing is reported" 'WARN'; exit 0 }
+  if (@('AppVM', 'DispVM') -notcontains $hintClass) { exit 0 }
+  try {
+    $hintBoot = (Get-CimInstance Win32_OperatingSystem -EA Stop).LastBootUpTime
+    $hintScan = Get-WinEvent -FilterHashtable @{ LogName = 'Microsoft-Windows-WindowsUpdateClient/Operational'; Id = 26; StartTime = $hintBoot } -MaxEvents 1 -EA SilentlyContinue
+    if (-not $hintScan) {
+      Log "hint: $hintClass - no Windows Update scan has finished in this qube since it started ($($hintBoot.ToString('s'))); nothing is reported"
+      exit 0
+    }
+    $hintSat = @(); $hintUnr = @()
+    if ($script:PrevStatus) {
+      $hintKeys = @($script:PrevStatus.PSObject.Properties.Name)
+      if (($hintKeys -contains 'satisfied') -and ($hintKeys -contains 'satisfied_rule') -and "$($script:PrevStatus.satisfied_rule)" -eq 'installed') {
+        $hintSat = @($script:PrevStatus.satisfied | Where-Object { $_ })
+      }
+      if ($hintKeys -contains 'unroutable') { $hintUnr = @($script:PrevStatus.unroutable | Where-Object { $_ }) }
+    }
+    $hintSe = (New-Object -ComObject Microsoft.Update.Session).CreateUpdateSearcher(); $hintSe.ServerSelection = 2; $hintSe.Online = $false
+    $hintRes = $hintSe.Search('IsInstalled=0 and IsHidden=0')
+    $hintAll = 0; $hintCount = 0
+    $hintMrtOut = -not (Test-DefenderKept)   # MRT follows Defender, as in the template's own count (Select-MrtFollowsDefender)
+    foreach ($u in $hintRes.Updates) {
+      $hintAll++
+      $hintDef = $false
+      try {
+        foreach ($c in $u.Categories) {
+          if ("$($c.Type)" -eq 'UpdateClassification' -and ("$($c.CategoryID)" -replace '[{}]', '').Trim().ToLowerInvariant() -eq 'e0789628-ce08-4437-be74-2495b842f43b') { $hintDef = $true }
+        }
+      } catch { }
+      if ($hintDef) { continue }
+      $hintId = ''; try { $hintId = "$([string]$u.Identity.UpdateID):$([int]$u.Identity.RevisionNumber)" } catch { }
+      if ($hintId -and ($hintSat -contains $hintId)) { continue }
+      $hintKb = @($u.KBArticleIDs) | Select-Object -First 1
+      $hintKey = if ($hintKb) { "KB$hintKb" } else { "$($u.Title)".Trim() }
+      if ($hintKey -and ($hintUnr -contains $hintKey)) { continue }
+      if ($hintMrtOut -and $hintKey -eq 'KB890830') { continue }
+      $hintCount++
+    }
+    # SYSTEM, not 'user': see Report-Availability.
+    & 'C:\Program Files\Qubes Tools\bin\qrexec-client-vm.exe' 'dom0|qubes.NotifyUpdates|SYSTEM|cmd' '/c' 'echo' "$hintCount" 2>&1 | Out-Null
+    Log ("hint: $hintClass - Windows' own scan finished at " + $hintScan.TimeCreated.ToString('s') +
+         "; $hintAll offer(s) in its result, $hintCount reported to dom0 qubes.NotifyUpdates (exit $LASTEXITCODE)")
+  } catch { Log "hint: $hintClass - Windows' own scan result could not be read or reported ($($_.Exception.Message)); nothing is reported" 'WARN' }
+  exit 0
+}
+
+$script:St = [ordered]@{ action=$Action; phase='init'; ts=$null; owner_pid=0; owner_pid_start=''; count=0; available=@();
+                         downloading=$null; installing=$null; result=@(); reboot_needed=$false; error=$null; recovered='';
+                         not_actionable=@(); satisfied=@(); satisfied_rule='installed'; unroutable=@(); route_unknown=@(); esu=$null; notice=$null; purge=$null }
+
 # DEBOUNCE, and only for the automatic scan. The mutex below stops two passes running AT ONCE; it
 # does nothing about one starting the moment another finished. That happens routinely - dom0 drives
 # an install, it completes, and the 6-hourly scan fires minutes later - and each pass costs a full
@@ -140,7 +304,8 @@ try {
 #     cross-path); a pass that failed or is mid-flight does not start the clock.
 #   - QUBES_UPDATES_DEBOUNCE_MIN=0 disables it; the default is 30 minutes against a 6-hourly scan.
 #   - a pass that ended REBOOT-PENDING never debounces the scan that follows it (see inside).
-# The marker lines delimit the region tools/tests/wu-reboot-report-test.ps1 extracts and replays.
+#   - a skip is a line in the pass log. The region sits below Log for that: the scan task runs under
+#     Task Scheduler, which discards Write-Host. Nothing above this point saves or takes the mutex.
 # ---- WU-SCAN-DEBOUNCE-BEGIN
 if ($Scheduled -and $Action -eq 'scan') {
     $debounceMin = 30
@@ -170,8 +335,8 @@ if ($Scheduled -and $Action -eq 'scan') {
                 # A negative age means the stamp is in the future (clock moved) - do not trust it
                 # to skip work; run the pass.
                 if ($age -ge 0 -and $age -lt $debounceMin) {
-                    Write-Host ("skipping this scheduled scan: a {0} pass completed {1:N0} min ago (debounce {2} min)" -f `
-                                $prev.action, $age, $debounceMin)
+                    Log ("skipping this scheduled scan: a {0} pass completed {1:N0} min ago (debounce {2} min)" -f `
+                         $prev.action, $age, $debounceMin)
                     exit 0
                 }
             }
@@ -179,22 +344,6 @@ if ($Scheduled -and $Action -eq 'scan') {
     }
 }
 # ---- WU-SCAN-DEBOUNCE-END
-
-# THE STATUS OBJECT AND Save COME BEFORE THE MUTEX. The ownership record below the mutex writes $script:St and calls Save;
-# until 2026-10-02 both were defined AFTER it, so owner_pid was never recorded (PropertyNotFound + CommandNotFound, swallowed
-# under ErrorActionPreference Continue, seen in a pass's own stderr on GWeck's environment) and the interrupted-pass gate could
-# not tell a running owner from a dead one. Nothing here does work: the previous status is already snapshotted (GUARD:prevstatus).
-# not_actionable is declared here so it always exists and always serialises: it is the DURABLE
-# record of what a previous pass proved the guest cannot action, and it has to survive a scan,
-# which writes an empty result. (GUARD:scanactioned / GUARD:prevstatus.)
-# A DROPPED LOG LINE IS A LOST ERROR, so the drops are COUNTED and reported (log_dropped in the
-# status). Log used to swallow a failed append entirely - see the function below.
-$script:LogDropped = 0
-$script:LogDropFirst = ''
-$script:LogLossReported = $false
-$script:St = [ordered]@{ action=$Action; phase='init'; ts=$null; owner_pid=0; owner_pid_start=''; count=0; available=@();
-                         downloading=$null; installing=$null; result=@(); reboot_needed=$false; error=$null; recovered='';
-                         not_actionable=@(); satisfied=@(); satisfied_rule='installed'; unroutable=@(); route_unknown=@(); esu=$null; notice=$null }
 
 # ---- WU-PASS-CLOCK-BEGIN
 # A PASS DURATION MUST NOT BE READ OFF A CLOCK THAT MOVES UNDER IT. `ts` above is
@@ -312,7 +461,7 @@ function Save {
 # stamp - changes no update state, so a pass killed in it leaves nothing unknown to inherit. dom0's handler still treats it as
 # NOT terminal and waits for the final error (guest/wu-update.ps1 Test-TerminalPhase). Jev review 2026-10-02: without this, a kill in
 # that ~3 s window would make every later pass refuse.
-$WU_TERMINAL_PHASES = @('done','error','diagnosing','skipped-unknown','skipped-standalone','skipped-appvm')
+$WU_TERMINAL_PHASES = @('done','error','diagnosing','skipped-unknown','skipped-standalone','skipped-appvm','skipped-signin')
 
 function Test-WuOwnerAlive([int]$ownerPid, [string]$ownerStart) {
     if ($ownerPid -le 0) { return $false }
@@ -473,9 +622,9 @@ try {
     # abandonment is a real anomaly and is logged as one; what is removed is a user-facing ERROR
     # about a task that did exactly the right thing.
     if ($Scheduled -and $Action -eq 'scan') {
-        Write-Host ("QWTUPDMUTEXABANDONED: a previous update operation was terminated without releasing " +
-                    "Global\QubesWindowsUpdate - the abandonment is cleared and this scheduled scan yields; " +
-                    "a scan only reads, so it has nothing to refuse. The next scheduled scan takes the mutex cleanly.")
+        Log ("QWTUPDMUTEXABANDONED: a previous update operation was terminated without releasing " +
+             "Global\QubesWindowsUpdate - the abandonment is cleared and this scheduled scan yields; " +
+             "a scan only reads, so it has nothing to refuse. The next scheduled scan takes the mutex cleanly.") 'WARN'
         exit 0
     }
     if (Write-Refusal 'mutex-abandoned' ("QWTUPDMUTEXABANDONED: a previous update operation was terminated without releasing " +
@@ -486,7 +635,7 @@ if (-not $script:HaveMutex) {
     if ($Scheduled -and $Action -eq 'scan') {
         # A scheduled scan yields to a running pass - it changes nothing - but the contention is on
         # the record rather than looking like an ordinary skip.
-        Write-Host "QWTUPDMUTEXHELD: another Qubes update operation is in progress - skipping this scheduled scan"
+        Log "QWTUPDMUTEXHELD: another Qubes update operation is in progress - skipping this scheduled scan"
         exit 0
     }
     if (Write-Refusal 'mutex-held' ("QWTUPDMUTEXHELD: another Qubes update operation is in progress - refusing to run this " +
@@ -510,6 +659,22 @@ New-Item -ItemType Directory -Force $WorkDir | Out-Null
 foreach($stale in @(Get-ChildItem (Join-Path $WorkDir '*.msu') -EA SilentlyContinue)) {
     Remove-Item -LiteralPath $stale.FullName -Force -EA SilentlyContinue
 }
+# A STAGED package's download is kept for its restart (the install loop reclaims only what applied at once); after the restart
+# applied it, nothing else frees it - measured 2026-12-15: KB5127648's 4554 MB .msu still in the work dir after its restart,
+# beyond the purge's reach. Dropped here once Windows lists the KB as installed (HotFixID, an identifier) AND no restart is
+# pending: while one is, a staged KB may already be listed, and its download is the one the retry needs.
+$kbDirs = @(Get-ChildItem -LiteralPath $WorkDir -Directory -Filter 'KB*' -EA SilentlyContinue)
+$restartPending = $true
+try { $restartPending = Test-Path -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending' -EA Stop } catch { }
+if ($kbDirs -and -not $restartPending) {
+    $hotfixes = @(Get-HotFix -EA SilentlyContinue | ForEach-Object { [string]$_.HotFixID })
+    foreach($kbDir in $kbDirs) {
+        if ($hotfixes -contains $kbDir.Name) {
+            Remove-Item -LiteralPath $kbDir.FullName -Recurse -Force -EA SilentlyContinue
+            Log "reclaimed the download of $($kbDir.Name): Windows lists it installed"
+        }
+    }
+}
 # WHICH catalog package applies is a property of THIS guest, not a constant. Hardcoding
 # "x64 + 24H2|26100" made KB5120708 unresolvable on 25H2, where the applicable entry is titled
 # "... for Windows 11, version 25H2 for x64" - the scan offered it and nothing could install it.
@@ -526,6 +691,46 @@ $POL='HKLM:\SOFTWARE\Policies\Microsoft\Windows\CurrentVersion\Internet Settings
 # means "last activity" and cannot answer "when did a pass last complete". The scheduled-scan
 # debounce needs exactly that, and reading `ts` instead would let a long download suppress the
 # scan that should follow it. Records WHICH action completed too, so the skip message can say so.
+# ADR-updater 20: every install pass dom0 started ends by removing what Windows keeps to go back, with purge-rollback.ps1 -
+# the ONE implementation; dom0's `qwt-ng purge-rollback` pushes the same file. It runs in its own SYSTEM task, so it is
+# started, then polled to its RESULT. Not while a restart is owed (the pass's own reboot_needed, or the script's refusal on
+# CBS / WU's pending-restart keys): the next pass purges. Returns the result line without "RESULT "; a failed purge is the
+# pass's St.purge, never its updates' outcome (ADR 20, the owner's open point).
+# OWED (ADR 20 point 2, "the next pass purges"): a deferral is remembered in $PurgeOwedFile, beside the status file, because the
+# status file does not carry it - the boot scan after the restart rewrites it - and the next install pass, its restart done,
+# purges FIRST (phase 'purge-owed'). Measured 2026-12-15 (template-update-test, 1795): every pass that staged an update
+# deferred, and dom0 starts a pass only when there are updates, so the end-of-pass purge alone would never have run.
+$PurgeOwedFile = Join-Path (Split-Path -Parent $StatusFile) 'purge-owed'
+function Invoke-RollbackPurge {
+  param([string]$Phase = 'purge')
+  if ($script:St.reboot_needed) { return 'DEFERRED a restart is pending - the next pass purges' }
+  $p = Join-Path $PSScriptRoot 'purge-rollback.ps1'
+  if (-not (Test-Path -LiteralPath $p)) { return "FAILED $p is missing - the updater was deployed without it" }
+  $script:St.phase = $Phase; Save
+  $last = { param($lines) @($lines | Where-Object { $_ -like 'RESULT *' }) | Select-Object -Last 1 }
+  # A CHILD powershell, as qwt-ng runs it: the condition the script was measured under (its own scope, prefs and exit);
+  # the same call shape as the autologon guard's ensure-autologon.ps1 below.
+  try {
+    $out = @(& powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $p 2>&1 | ForEach-Object { "$_" })
+    foreach ($l in $out) { Log "purge: $l" }
+    $r = & $last $out
+    if (-not $r) { return 'FAILED purge-rollback.ps1 printed no RESULT' }
+    if ($r -like 'RESULT REFUSE a restart is pending*') { return 'DEFERRED ' + $r.Substring(14) + ' - the next pass purges' }
+    if ($r -notlike 'RESULT STARTED*') { return $r.Substring(7) }
+    $sw = [Diagnostics.Stopwatch]::StartNew(); $step = ''
+    while ($true) {
+      Start-Sleep -Seconds 15
+      $s = @(& powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $p -Status 2>&1 | ForEach-Object { "$_" })
+      $r = & $last $s
+      if (-not $r) { return 'FAILED purge-rollback.ps1 -Status printed no RESULT' }
+      if ($r -notlike 'RESULT RUNNING*') { foreach ($l in $s) { Log "purge: $l" }; return $r.Substring(7) }
+      if ($r -ne $step) { $step = $r; Log "purge: $r" }
+      # dom0's handler waits two hours for the whole pass (wu-update.ps1): a purge that outlives 90 min is named here, and
+      # the task left running is reported FAILED interrupted by the next pass's purge if the qube is shut down under it.
+      if ($sw.Elapsed.TotalMinutes -ge 90) { return "FAILED still running after 90 min ($($r.Substring(7)))" }
+    }
+  } catch { return "FAILED $($_.Exception.Message)" }
+}
 function Complete-Pass {
     $script:St.done_ts = (Get-Date).ToString('s')
     $script:St.action  = $Action
@@ -604,83 +809,14 @@ function Get-OfferRouteKey($u) {
   return ''
 }
 # ---- WU-ROWKEY-END
-# Write-Host alone is lost under the scheduled task, which is why every download failure so far
-# had to be reconstructed from DISM's log instead of ours. Tee to a file.
-function Log($m, $lvl){
-  # THE LEVEL WAS SILENTLY THROWN AWAY. This took one parameter while EIGHT call sites passed a
-  # level positionally - `Log "..." 'WARN'` - and PowerShell puts the extra argument in $args and
-  # drops it. MEASURED, not reasoned: `function Log($m){...}; Log "x" "WARN"` prints the message
-  # and `args: [WARN]`.
-  # IT BLINDED THE JUDGE. tools/wu-pass-judge.py reads the writer's declared level and nothing
-  # else - `^(?:\[ERROR\]|ERROR:)` - so `Log "Windows Update fallback failed" 'ERROR'` and
-  # `Log "Sync-Revocation: FAILED ..." 'ERROR'` wrote lines that cannot match, and two real
-  # failures could never be counted as errors. tools/log-sweep.py recorded all eight as undeclared
-  # for the same reason. This is the 2026-10-14 blindness from the other end: that time the writer
-  # changed its prefix and the reader stopped matching; here the writer never emitted one at all.
-  # THE LEVEL IS THE LINE'S PREFIX LETTER NOW, not a "[$lvl] " in its text (docs/ADR-logging.md, Decision 2026-11-01):
-  # E for ERROR/FAILED, W for WARN/WARNING, D for DEBUG, I otherwise - from the level a call site PASSES. The twelve
-  # sites that write "[ERROR] "/"[WARN] " INTO the text with no $lvl keep that text (its declaration lives there on
-  # purpose - QWTUPDDEFCLASSNEW below says why) and take the letter that text declares, by the rule tools/log-sweep.py
-  # applied to this log before the move (BLOG_DECLARED_RE, leading blanks allowed). At I they would vanish from the
-  # sweep, which reads the letter and treats I as not a failure - the pass's own final "[ERROR] " line among them.
-  $L = 'I'
-  if ($lvl -in 'ERROR', 'FAILED') { $L = 'E' } elseif ($lvl -in 'WARN', 'WARNING') { $L = 'W' } elseif ($lvl -eq 'DEBUG') { $L = 'D' }
-  elseif (-not $lvl -and "$m" -match '^\s*\[(ERROR|FATAL|WARN|WARNING)\]\s') { if ($Matches[1] -in 'ERROR', 'FATAL') { $L = 'E' } else { $L = 'W' } }
-  # The console keeps its old shape: whoever runs a pass by hand reads the level in the text.
-  $shown = $m
-  if ($lvl) { $shown = "[$lvl] $m" }
-  Write-Host ((Get-Date -Format 'HH:mm:ss') + ' ' + $shown)
-  # A DROPPED LOG LINE IS A LOST ERROR, AND THIS USED TO DROP THEM IN SILENCE. The old body was
-  #     try { Add-Content ... -EA SilentlyContinue } catch {}
-  # - a suppressed error inside an empty catch, so a failed append left no trace in the file, on the
-  # console, or in the status. MEASURED 2026-10-08 with an unwritable WorkDir: the call does not
-  # throw, writes nothing, and reports nothing.
-  # IT HAPPENED FOR REAL. On WIN11-upgrade and win11de-tup the pass's agent.log was missing
-  # "relay started: pid ..." and "proxy up: ..." although it plainly reached Sync-Revocation, which
-  # runs immediately AFTER Ensure-Proxy and only if Ensure-Proxy returned - and Ensure-Proxy's
-  # success path emits both. Add-Content takes a write lock, and the updater deploy was writing in
-  # that same second. Those two absences then became evidence for a defect that was never there.
-  # Write-Host alone is not a record: under Task Scheduler there is no console to keep it.
-  # THE RETRY IS log.ps1's NOW: Write-QwtLogLine retries a sharing collision 20 x 15 ms and gives up at
-  # once on a missing directory or a refusal, so the five tries and the after-three-drops shortcut that
-  # lived here are gone - a log that is plainly gone already costs one attempt. What stays is the
-  # ACCOUNTING, keyed on its answer.
-  $mod = 'qubes-windows-update.ps1'
-  # THE LOG REPORTS ITS OWN GAPS. A status field can go unread; a line in the log is seen by
-  # whoever reads the log, including tools/log-sweep.py. So the first write that SUCCEEDS after
-  # any loss states how many lines went missing and why - otherwise the only trace of a gap is
-  # the gap, and an absent line would again be mistaken for an event that did not happen.
-  if ($script:LogDropped -gt 0 -and -not $script:LogLossReported) {
-    $notice = "QWTUPDLOGLOST $script:LogDropped line(s) could not be written to this log and are GONE (first reason: $script:LogDropFirst). Anything inferred from a MISSING line in this file is unsafe."
-    # MARKED REPORTED ONLY ONCE IT IS ON DISK. Setting the flag first meant a notice that was
-    # ITSELF dropped counted as delivered, so the gap was never announced - caught by
-    # tools/tests/wu-log-loss-selftest.sh the first time it ran.
-    if (Write-QwtLogLine W $notice -Module $mod) { $script:LogLossReported = $true }
-    else {
-      # The gap is still unannounced, so this line must not land after it as if nothing were missing: it is lost too,
-      # and said on stderr like every other lost line (log.ps1 has only said so for the notice).
-      [Console]::Error.WriteLine("qwt log: line LOST (the QWTUPDLOGLOST notice before it was not written): $m")
-      $script:LogDropped++
-      return
-    }
-  }
-  if (Write-QwtLogLine $L "$m" -Module $mod) { return }
-  # The primitive has already said why on stderr; it returns no reason, so the status names where to look.
-  if (-not $script:LogDropFirst) { $script:LogDropFirst = 'Write-QwtLogLine could not write the line - log.ps1 named the cause on stderr' }
-  # COUNT it. Save reports the count, so an incomplete log is a stated fact rather than a gap someone
-  # has to notice.
-  $script:LogDropped++
-}
-# The start gate (WU-PREVPASS-GATE) ran before Log existed; what it decided about a cut-off earlier pass goes on the record here.
+# What the start gate (WU-PREVPASS-GATE) decided about a cut-off earlier pass goes on the record here.
 if ($script:St.recovered) { Log ("PREVPASS " + $script:St.recovered) }
 function SetV($p,$n,$v,$t){ if(-not(Test-Path $p)){New-Item -Path $p -Force|Out-Null}; New-ItemProperty -Path $p -Name $n -Value $v -PropertyType $t -Force|Out-Null }
 
-# The proxy is up ONLY for the duration of a pass. Leaving the system-wide WinHTTP proxy set
-# turns the relay into an always-on escape hatch: every Windows background HTTP client (telemetry,
-# Edge/Defender update checks, NCSI, DO) discovers it and phones home, each connection spawning a
-# qrexec qubes.UpdatesProxy call - measured 147 dom0 policy hits in one afternoon on an "offline"
-# guest, still dripping hours after the last scan. Remove-Proxy in the finally below restores the
-# routeless baseline; update traffic is the only traffic that ever gets a path out.
+# On a template the proxy CONFIGURATION and the RELAY are both permanent (ADR-updater §18, 12.4 point 3): the relay is started
+# at boot by its own task, QubesUpdatesRelay, and this pass only serves through it. The 147 dom0 policy hits in one afternoon once measured with the WinHTTP proxy left set came from before the relay's
+# process gate: a denied caller is now reset at accept, before it is counted as demand, so it never opens a qrexec channel.
+# The gate admits by identity (relay.cs PeerIsUpdate), not by name - measured 2026-11-18 (run26, t79/t80).
 # ---- WU-RELAY-BEGIN   (region markers)
 function Test-RelayListening {
   param([int]$BoundMs = 15000)
@@ -724,16 +860,15 @@ function Test-RelayListening {
     Start-Sleep -Milliseconds 250
   }
 }
-# WHAT THE RELAY ITSELF SAID, for the two failure paths below. The relay writes the file Start-Relay
-# named for it ($script:RelayLogPath, passed as --log-file), including "parent watchdog armed: pid N"
-# and then "listen 127.0.0.1:<port> target=..." immediately before its listener.Start() - so its own
-# log says how far it got. Neither failure path read it, and the harness did not collect it, so the
+# WHAT THE RELAY ITSELF SAID, for the failure paths below. The permanent relay writes the file Get-PermanentRelay derives
+# ($script:RelayLogPath), including its class-gate lines and then "listen 127.0.0.1:<port> target=..."
+# immediately before its listener.Start() - so its own log says how far it got. Neither failure path read it, and the harness did not collect it, so the
 # one artefact that explains the failure was discarded every time. Jev: diagnosis_gap 0.81.
 function Get-RelayDiagnosis {
   $alive = 'liveness unreadable'
   try {
-    $p = $script:OwnRelay
-    if ($p) { $alive = $(if ($p.HasExited) { "exited on its own (code {0})" -f $p.ExitCode } else { 'still running' }) }
+    if ($script:RelayPid) { $alive = $(if (Get-Process -Id $script:RelayPid -EA SilentlyContinue) { 'still running' } else { 'gone' }) }
+    else { $alive = 'not identified' }
   } catch { }
   $tail = ''
   try {
@@ -742,7 +877,7 @@ function Get-RelayDiagnosis {
     else { $tail = "no relay log at $lp - the relay never got as far as writing one" }
   } catch { $tail = "relay log unreadable: $($_.Exception.Message)" }
   return ("relay pid {0} {1} after {2} connect attempt(s); its own log: {3}" -f `
-            $script:OwnRelayPid, $alive, $script:RelayListenAttempts, $tail)
+            $script:RelayPid, $alive, $script:RelayListenAttempts, $tail)
 }
 # Who LISTENS on 127.0.0.1:8082 right now: the owning pid, 0 when nobody does, -1 when the table cannot be read (UNKNOWN IS NOT
 # ZERO). The owner is found by the PORT and identified by its PID - never by a process name (docs/ADR-updater.md 12.4). When the
@@ -756,96 +891,135 @@ function Get-RelayPortOwner {
   foreach ($e in $ev) { if ("$($e.CategoryInfo.Category)" -ne 'ObjectNotFound') { return -1 } }
   return 0
 }
-# The refusal, with the owner NAMED. Passes are serialized by the updater mutex, so nothing else of ours can be serving 8082 while
-# this pass runs: another owner is an anomaly to investigate, never a relay to use. This pass hands its traffic to nothing it did
-# not start, and it does not kill what it did not start either.
+# The refusal, with the owner NAMED. The only process this pass serves through is the template's permanent relay, identified by
+# its record: any other owner of 8082 is an anomaly to investigate, never a relay to use, and it is not killed either.
 function Format-RelayRefusal([int]$owner) {
-  if ($owner -lt 0) { return 'REFUSED: cannot read who listens on 127.0.0.1:8082 (Get-NetTCPConnection failed), so the port cannot be shown free - this pass never adopts a relay it did not start and never serves through an unknown one (ADR-updater 12.4); nothing was started' }
-  if ($owner -eq 0) { return ("REFUSED: nothing listens on 127.0.0.1:8082 right after relay pid {0} accepted a connection - that relay is gone; nothing was adopted and nothing else is started" -f $script:OwnRelayPid) }
+  if ($owner -lt 0) { return 'REFUSED: cannot read who listens on 127.0.0.1:8082 (Get-NetTCPConnection failed), so its owner cannot be identified as the permanent relay - this pass never serves through an unknown listener (ADR-updater 12.4)' }
+  if ($owner -eq 0) { return ("REFUSED: nothing listens on 127.0.0.1:8082 right after relay pid {0} accepted a connection - that relay is gone" -f $script:RelayPid) }
   $who = ''
   try { $op = Get-Process -Id $owner -ErrorAction SilentlyContinue; if ($op) { $who = " ($($op.ProcessName), started $($op.StartTime.ToString('s')))" } } catch { }
-  return "REFUSED: 127.0.0.1:8082 is already served by pid $owner$who, which this pass did not start - the pass never adopts a relay (ADR-updater 12.4), and under the updater mutex another listener on its port is an ANOMALY: find out what pid $owner is before the next pass; it was NOT killed"
+  return "REFUSED: 127.0.0.1:8082 is served by pid $owner$who, which is not the template's recorded permanent relay (HKLM\SOFTWARE\Qubes\UpdatesProxy\RelayThisBoot Relay) - the pass never adopts a listener (ADR-updater 12.4 point 3), and another listener on its port is an ANOMALY: find out what pid $owner is before the next pass; it was NOT killed"
 }
-# Start-Process joins -ArgumentList with bare spaces - Windows PowerShell 5.1 quotes nothing - and the log directory is
-# "<SystemDrive>\Qubes Logs" by default: unquoted, "Logs" reaches the relay as a stray argument and it refuses to start.
-# Quoted by the rules its argument parser applies, a trailing backslash doubled so it cannot escape the closing quote.
-function ConvertTo-RelayArg([string]$s) {
-  if ($s -and $s -notmatch '\s') { return $s }
-  return '"' + ($s -replace '(\\+)$', '$1$1') + '"'
+# The template's permanent relay, when it is the process listening on 127.0.0.1:8082: its record (relay.cs WritePermanentRecord,
+# Relay = "<pid>@<start time, UTC ticks>" in the volatile RelayThisBoot key) checked against the port's owner by pid AND start
+# time, so a reused pid is not it. Returns @{ Pid; Log } or $null; $script:RelayPortOwner is the owner read (Get-RelayPortOwner's
+# values). Log is DERIVED, never recorded (ADR-updater 12.4 point 3): qubes-updates-relay-<yyyyMMdd>.log in the common log
+# directory, dated by the relay's LOCAL start day - log.c names the file once, at LogInit, from GetLocalTime. A start a moment
+# before local midnight whose LogInit lands after it names the next day; that residual is not built around.
+function Get-PermanentRelay {
+  $script:RelayPortOwner = Get-RelayPortOwner
+  if ($script:RelayPortOwner -le 0) { return $null }
+  $v = Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Qubes\UpdatesProxy\RelayThisBoot' -EA SilentlyContinue
+  if (-not $v -or "$($v.Relay)" -notmatch '^(\d+)@(\d+)$') { return $null }
+  if ([int]$Matches[1] -ne $script:RelayPortOwner) { return $null }
+  $ticks = $Matches[2]
+  $p = Get-Process -Id $script:RelayPortOwner -EA SilentlyContinue
+  if (-not $p) { return $null }
+  try { if ("$($p.StartTime.ToUniversalTime().Ticks)" -ne $ticks) { return $null } } catch { return $null }
+  $day = [DateTime]::new([long]$ticks, [DateTimeKind]::Utc).ToLocalTime().ToString('yyyyMMdd', [Globalization.CultureInfo]::InvariantCulture)
+  return @{ Pid = $script:RelayPortOwner; Log = (Join-Path (Get-QwtLogDir) ('qubes-updates-relay-' + $day + '.log')) }
 }
-function Start-Relay {
-  if (-not (Test-Path -LiteralPath $RelayExe)) { throw "relay not found at $RelayExe" }
-  $env:QUBES_UPDATES_MAXCONN='256'
-  # THE RELAY'S LOG IS NAMED HERE, once per pass, in the one log directory (docs/ADR-logging.md, Decision 2026-11-01), and
-  # this pass reads it back (Get-RelayGiveUps, Get-RelayDiagnosis): one variable on both sides, so the reader cannot look at
-  # another day's file than the one the relay writes - it writes this one for its whole life, and a respawn writes it too.
-  # --log is the directory the relay's handlers write their own per-day log into.
-  $relayLogDir = Get-QwtLogDir
-  if (-not $script:RelayLogPath) { $script:RelayLogPath = Join-Path $relayLogDir ('qubes-updates-relay-' + (Get-Date -Format 'yyyyMMdd') + '.log') }
-  # OWNED BY HANDLE (ADR-updater 12.4): -PassThru hands back the Process object of the one relay THIS pass started; that object,
-  # its pid and its start time are the only identity this pass ever stops (Stop-OwnRelay). --parent-pid: the relay exits on its
-  # own when THIS process is gone (measured 2026-09-17: a pass ended hard by the scheduler never reached the Remove-Proxy below,
-  # and the relay served for hours).
-  $p = Start-Process -FilePath $RelayExe -ArgumentList '--listen','8082','--target','@default','--log',(ConvertTo-RelayArg $relayLogDir),'--log-file',(ConvertTo-RelayArg $script:RelayLogPath),'--parent-pid',"$PID" -WindowStyle Hidden -PassThru   # GUARD:relayhandle
-  $script:OwnRelay = $p
-  $script:OwnRelayPid = 0
-  $script:OwnRelayStart = ''
-  if ($p) {
-    $script:OwnRelayPid = [int]$p.Id
-    try { $script:OwnRelayStart = $p.StartTime.ToString('s') } catch { }
+# The relay serves a powershell only when it is a registered update pass (ADR-updater §18 point 2; relay.cs IsRegisteredUpdater):
+# REG_MULTI_SZ UpdaterPids under HKLM\SOFTWARE\Qubes\UpdatesProxy, one "<pid>@<start time, UTC ticks>" per running pass.
+# -Add registers this pass, -Remove unregisters it; both drop the entries of passes that are gone (a killed pass's entry).
+function Update-UpdaterRegistration([switch]$Add, [switch]$Remove) {
+  $key = 'HKLM:\SOFTWARE\Qubes\UpdatesProxy'
+  $me = "$PID@" + [Diagnostics.Process]::GetCurrentProcess().StartTime.ToUniversalTime().Ticks
+  $keep = @()
+  foreach ($e in @((Get-ItemProperty -LiteralPath $key -Name UpdaterPids -EA SilentlyContinue).UpdaterPids)) {
+    if ($e -notmatch '^(\d+)@(\d+)$' -or $e -eq $me) { continue }
+    $p = Get-Process -Id ([int]$Matches[1]) -EA SilentlyContinue
+    if ($p -and "$($p.StartTime.ToUniversalTime().Ticks)" -eq $Matches[2]) { $keep += $e }
   }
-  Log ("relay started: pid {0}, start {1}, parent {2} - owned by handle; this pass stops this one and no other" -f $script:OwnRelayPid, $(if ($script:OwnRelayStart) { $script:OwnRelayStart } else { 'unreadable' }), $PID)
-  Start-Sleep -Seconds 2
+  if ($Add) { $keep += $me }
+  SetV $key 'UpdaterPids' ([string[]]$keep) 'MultiString'
+  Log ("relay registration: " + $(if ($Add) { "this pass $me registered" } else { "this pass $me unregistered" }) + "; $($keep.Count) entr$(if ($keep.Count -eq 1) { 'y' } else { 'ies' }) now")
 }
-# Stops exactly the relay THIS pass started, by the handle Start-Relay kept - never by name, never by port. A handle cannot be
-# fooled by pid reuse. Every outcome is logged; a stop that does not complete is an anomaly, not a retry.
-function Stop-OwnRelay {
-  $p = $script:OwnRelay
-  if (-not $p) { Log 'relay: this pass holds no relay handle - nothing of ours to stop (a relay this pass did not start is never touched)'; return }
-  $script:OwnRelay = $null
-  $id = $script:OwnRelayPid
-  try {
-    if ($p.HasExited) { Log ("relay pid {0} had already exited (exit code {1}) - nothing to stop" -f $id, $p.ExitCode); return }
-    $p.Kill()
-    if ($p.WaitForExit(10000)) { Log ("relay pid {0} stopped by this pass (exit code {1})" -f $id, $p.ExitCode) }
-    else { Log ("ANOMALY: relay pid {0} did not exit within 10 s of being killed by this pass" -f $id) }
-  } catch { Log ("ANOMALY: relay pid {0} NOT stopped: {1}" -f $id, $_.Exception.Message) }
-}
-function Ensure-Proxy {
-  # NEVER ADOPT (ADR-updater 12.4). Until 2026-10-03 this started a relay only if no process NAMED qubes-updates-relay existed and
-  # otherwise served through whatever answered on 8082 - measured that day: the boot scan adopted a relay another process had
-  # started, and its Remove-Proxy then killed it mid-transfer. Now the port's owner is read first, and a port that is not free is
-  # a refusal naming the owner, before any proxy setting is touched.
-  $owner = Get-RelayPortOwner
-  if ($owner -ne 0) { throw (Format-RelayRefusal $owner) }   # GUARD:relayrefuse
-  & netsh winhttp set proxy '127.0.0.1:8082' '<local>' | Out-Null
+# The updates proxy CONFIGURATION alone - no relay, no registration. Ensure-Proxy writes it before starting the relay, and a
+# scheduled scan deferred by Test-ProxyPolicyMissedSignIn writes it so the next sign-in has it. The first four values are
+# install-updater-agent.ps1 step 9b's; ensure-autologon part 7 and QwtngNetSetup remove all six on every class but a template.
+# Defender's cloud hosts bypass it (ADR-updater section 18 point 6): with nothing listening on 8082, Smart App Control's lookup
+# for a never-run binary waited ~8 s on that port before the binary could start (65-75 ms bypassed); the relay refuses it anyway.
+function Set-ProxyConfiguration {
+  $bypass = '<local>;wdcp.microsoft.com;wdcpalt.microsoft.com'
+  & netsh winhttp set proxy '127.0.0.1:8082' $bypass | Out-Null
+  if ($LASTEXITCODE -ne 0) { throw "netsh winhttp set proxy exited $LASTEXITCODE" }
   SetV $POL 'ProxySettingsPerUser' 0 'DWord'; SetV $IS 'ProxyEnable' 1 'DWord'
-  SetV $IS 'ProxyServer' '127.0.0.1:8082' 'String'; SetV $IS 'ProxyOverride' '<local>' 'String'
-  Start-Relay
-  # Serviceability probe: a relay that exists but is not accepting would fail the pass 0x80072EFD. Stop and respawn ONLY the relay
-  # this pass started, by its handle; the port is re-read before the respawn, because a listener that appeared meanwhile is not
-  # ours either.
-  if (-not (Test-RelayListening)) {
-    # SAY WHY BEFORE KILLING IT: Stop-OwnRelay overwrites the only liveness evidence there is, because
-    # its own kill supplies the exit code. Read the relay's account first.
-    Log ("relay pid {0} is not accepting connections on 127.0.0.1:8082 within the readiness bound - {1}" -f $script:OwnRelayPid, (Get-RelayDiagnosis))
-    Log ("relay pid {0}: stopping THAT relay (by its handle) and starting another" -f $script:OwnRelayPid)
-    Stop-OwnRelay   # GUARD:relayrespawnown
-    Start-Sleep -Seconds 1
-    $owner = Get-RelayPortOwner
-    if ($owner -ne 0) { throw (Format-RelayRefusal $owner) }
-    Start-Relay
-    if (-not (Test-RelayListening)) {
-      $why = Get-RelayDiagnosis
-      Log ("relay pid {0} did not serve the port after a respawn either - {1}" -f $script:OwnRelayPid, $why)
-      throw ("relay pid {0} still not accepting connections on 127.0.0.1:8082 after respawn - {1}" -f $script:OwnRelayPid, $why)
+  SetV $IS 'ProxyServer' '127.0.0.1:8082' 'String'; SetV $IS 'ProxyOverride' $bypass 'String'
+  # THE SETTING WINDOWS UPDATE READS: the machine WinINet connection (wininet-machine-proxy.ps1, beside this script); the
+  # legacy values above are not it. After the policy, which routes the call to HKLM. Throws, like netsh above, when not set.
+  . (Join-Path $PSScriptRoot 'wininet-machine-proxy.ps1')
+  Set-MachineConnectionProxy '127.0.0.1:8082' $bypass
+  # Command-line winget (section 18 point 7). With no network adapter CryptoAPI fetches no revocation data, so WinINet's
+  # server-certificate revocation check fails 0x80072f19; the package's integrity is the manifest SHA-256 winget verifies.
+  # Delivery Optimization pauses on "no network" for winget's 60 s progress timeout before the WinINet fallback; a winget
+  # DefaultProxy makes winget use WinINet through the relay from the start.
+  SetV $POL 'CertificateRevocation' 0 'DWord'
+  SetV 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\AppInstaller' 'DefaultProxy' 'http://127.0.0.1:8082' 'String'
+}
+
+# Was the per-machine proxy policy in force when the console user signed in, this boot? Windows Update takes its proxy from
+# that policy as it stood at sign-in (ADR-updater section 12.5 row 1); a value written mid-session is not used before the next
+# sign-in. A template made from a StandaloneVM (its root imported) boots without it, because install-updater-agent step 9b
+# writes it only when QWT is installed inside a template. $true = it was NOT in force: absent now with a user signed in, or an
+# earlier pass this boot found it absent. That earlier finding lives in a VOLATILE key - the kernel discards it at shutdown, so
+# its existence IS this boot (the same device as qwt-notify-error.ps1's boot token), with no clock to compare.
+function Test-ProxyPolicyMissedSignIn {
+  $mk = 'SOFTWARE\Qubes\UpdatesProxy\PolicyMissedSignInThisBoot'
+  $hklm = [Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive]::LocalMachine, [Microsoft.Win32.RegistryView]::Registry64)
+  $k = $hklm.OpenSubKey($mk)
+  if ($null -ne $k) { $k.Close(); return $true }
+  # In force = the policy AND the machine WinINet connection naming the relay: a template installed before that connection was
+  # written (or one whose copy was removed) has the policy alone, and its search goes direct (wininet-machine-proxy.ps1).
+  . (Join-Path $PSScriptRoot 'wininet-machine-proxy.ps1')
+  if ((Get-ItemProperty -LiteralPath $POL -Name ProxySettingsPerUser -EA SilentlyContinue).ProxySettingsPerUser -eq 0 -and
+      (Test-MachineConnectionProxy '127.0.0.1:8082')) { return $false }
+  # Nobody signed in yet: the coming sign-in finds what this pass writes.
+  if (-not (Get-CimInstance Win32_ComputerSystem -EA SilentlyContinue).UserName) { return $false }
+  $k = $hklm.CreateSubKey($mk, [Microsoft.Win32.RegistryKeyPermissionCheck]::ReadWriteSubTree, [Microsoft.Win32.RegistryOptions]::Volatile)
+  if ($null -ne $k) { $k.Close() }
+  return $true
+}
+
+function Ensure-Proxy {
+  # THE PASS SERVES THROUGH THE TEMPLATE'S PERMANENT RELAY AND NOTHING ELSE (ADR-updater 12.4 point 3): it starts no relay of its
+  # own and stops none. The relay is identified by its record, never by name - until 2026-10-03 the pass served through whatever
+  # answered on 8082 and adopted a relay another process had started. The port's owner is identified before any proxy setting is
+  # touched, and any other owner is a refusal naming it.
+  $r = Get-PermanentRelay
+  if (-not $r) {
+    if ($script:RelayPortOwner -ne 0) { throw (Format-RelayRefusal $script:RelayPortOwner) }
+    # Nothing listens. A RUNNING task is a relay still in its class gate (qubesdb) and gets the bound below; anything else is an
+    # ANOMALY - the relay died, or its task never ran - and the task is started once.
+    $ts = 'unreadable'
+    try { $ts = "$((Get-ScheduledTask -TaskName QubesUpdatesRelay -ErrorAction Stop).State)" }
+    catch { if ("$($_.CategoryInfo.Category)" -eq 'ObjectNotFound' -or "$($_.Exception.Message)" -match 'No MSFT_ScheduledTask') { $ts = 'absent' } }
+    if ($ts -eq 'absent') { throw 'REFUSED: the template relay task QubesUpdatesRelay is not registered (install-updater-agent.ps1 registers it) - nothing serves 127.0.0.1:8082' }
+    if ($ts -eq 'Running') { Log 'relay task QubesUpdatesRelay is running and 127.0.0.1:8082 is not served yet - waiting for the relay' }
+    else {
+      Log ("ANOMALY: nothing listens on 127.0.0.1:8082 and the template relay task QubesUpdatesRelay is '{0}' - starting the task" -f $ts) 'WARN'
+      # 2>&1 under 'Stop' makes schtasks' stderr terminating (install-updater-agent.ps1 Set-UpdTaskState); the exit code decides.
+      $prev = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+      try { $out = & schtasks /run /tn QubesUpdatesRelay 2>&1 } finally { $ErrorActionPreference = $prev }
+      if ($LASTEXITCODE -ne 0) { throw ("schtasks /run /tn QubesUpdatesRelay exited {0}: {1}" -f $LASTEXITCODE, (($out | Out-String).Trim())) }
+    }
+    $deadline = [DateTime]::UtcNow.AddSeconds(30)
+    while (-not ($r = Get-PermanentRelay) -and [DateTime]::UtcNow -lt $deadline) { Start-Sleep -Milliseconds 500 }
+    if (-not $r) {
+      if ($script:RelayPortOwner -ne 0) { throw (Format-RelayRefusal $script:RelayPortOwner) }
+      # The file the relay names for today (relay.cs, the one log-directory rule), for the diagnosis.
+      # INVARIANT, like Get-PermanentRelay: the relay names its log from GetLocalTime (Gregorian, winutils log.c), and
+      # the current culture's calendar need not be Gregorian (th-TH formats 2026 as 2569) - RELAYLOGNAMECULTURECALENDAR.
+      $script:RelayLogPath = Join-Path (Get-QwtLogDir) ('qubes-updates-relay-' + (Get-Date).ToString('yyyyMMdd', [Globalization.CultureInfo]::InvariantCulture) + '.log')
+      throw ("the template relay did not serve 127.0.0.1:8082 within 30 s of its task - {0}" -f (Get-RelayDiagnosis))
     }
   }
-  # THE LISTENER MUST BE OURS. Accepting a connection proves that something serves the port, not that it is the relay this pass
-  # started: a listener that won the port between the check above and our start would be adopted by the connect test alone.
-  $owner = Get-RelayPortOwner
-  if ($owner -ne $script:OwnRelayPid) { Stop-OwnRelay; throw (Format-RelayRefusal $owner) }   # GUARD:relayidentity
-  Log ("proxy up: 127.0.0.1:8082 is served by relay pid {0}, started by this pass" -f $script:OwnRelayPid)
+  $script:RelayPid = $r.Pid
+  $script:RelayLogPath = $r.Log
+  Set-ProxyConfiguration
+  Update-UpdaterRegistration -Add
+  if (-not (Test-RelayListening)) { throw ("the template relay pid {0} does not accept connections on 127.0.0.1:8082 - {1}" -f $script:RelayPid, (Get-RelayDiagnosis)) }
+  Log ("proxy up: 127.0.0.1:8082 is served by the template's permanent relay pid {0}, identified by its record; this pass did not start it and does not stop it" -f $script:RelayPid)
 }
 # ---- WU-RELAY-END
 
@@ -929,23 +1103,20 @@ function Sync-Revocation {
   Log "Sync-Revocation: $got/3 CTLs refreshed through the relay, chain cache flushed"
 }
 
-# TEMPORAL GATE - still required, and not superseded by the relay's positional one.
-# The relay now refuses any caller that is not the update process, which closes the leak this
-# comment block describes. That check lives in our code and depends on our own process-identity
-# logic being right; this teardown does not. Keeping both means a mistake in either one is
-# bounded by the other: a wrong allowlist is still limited to the minutes a pass runs, and a
-# pass left open still serves nobody but the update. Do not remove this because the other exists.
+# NO TEMPORAL GATE (ADR-updater §18: the process gate is the only gate). The pass's end unregisters the pass and nothing else.
 # ---- WU-RELAY-TEARDOWN-BEGIN   (region markers)
 function Remove-Proxy {
-  & netsh winhttp reset proxy | Out-Null
-  SetV $IS 'ProxyEnable' 0 'DWord'
-  Remove-ItemProperty -Path $IS -Name 'ProxyServer' -EA SilentlyContinue
-  # ONLY THE RELAY THIS PASS STARTED, by its handle (ADR-updater 12.4). Until 2026-10-03 this line killed every process NAMED
-  # qubes-updates-relay - measured that day: a relay another process had started, TerminateProcess'ed mid-transfer with no log
-  # line and no crash record. A relay this pass did not start is not its to stop; that relay's own --parent-pid watchdog ends it
-  # when ITS pass is gone.
-  Stop-OwnRelay   # GUARD:relayownstop
-  Log 'proxy removed (offline baseline restored)'
+  # THE CONFIGURATION STAYS (ADR-updater §18, owner 2026-11-18). Windows Update takes its proxy from the per-machine policy
+  # present at sign-in (§12.5 row 1), so a proxy written mid-pass and reset at its end was never there for the lookup - and
+  # resetting ProxyEnable/ProxyServer while the policy stayed left every template pointing at NO proxy at the next sign-in.
+  # Other processes are kept out by the relay's process gate, not by time; a qube made from this root clears it at boot
+  # (ensure-autologon.ps1 part 7).
+  # THE RELAY STAYS TOO: it is the template's permanent relay (ADR-updater 12.4 point 3), and no pass stops it. Until 2026-10-03
+  # this line killed every process NAMED qubes-updates-relay - a relay another process had started, TerminateProcess'ed
+  # mid-transfer with no log line and no crash record.
+  if ($script:Direct) { return }   # a direct pass never registered with a relay
+  Update-UpdaterRegistration -Remove
+  Log 'pass unregistered from the relay; the permanent relay and the proxy configuration stay (ADR-updater 12.4 point 3, 18)'
 }
 # ---- WU-RELAY-TEARDOWN-END
 
@@ -969,7 +1140,9 @@ function Report-Availability($count){
   $script:St.count = [int]$count; Save
   $qr='C:\Program Files\Qubes Tools\bin\qrexec-client-vm.exe'
   if(-not(Test-Path $qr)){ Log 'qrexec-client-vm.exe not found - cannot report to dom0'; return }
-  try { & $qr 'dom0|qubes.NotifyUpdates|user|cmd' '/c' 'echo' "$count" 2>&1 | Out-Null
+  # The local program is an echo of the count, so it runs as SYSTEM, as qubes-updates-relay.cs:1167 runs the relay.
+  # A literal 'user' is refused where the account signed in has another name (ADR-windows 0, core-agent 04b6e6c).
+  try { & $qr 'dom0|qubes.NotifyUpdates|SYSTEM|cmd' '/c' 'echo' "$count" 2>&1 | Out-Null
         Log "reported $count update(s) to dom0 qubes.NotifyUpdates (exit $LASTEXITCODE)" }
   catch { Log "qubes.NotifyUpdates report failed: $($_.Exception.Message)" }
 }
@@ -1102,37 +1275,32 @@ function Get-SecurityPlatformState {
 }
 # ---- WU-SECPLATFORM-READ-END
 
-# ---- WU-DEFINITION-CLASS-BEGIN   (tools/tests/wu-definition-class-test.ps1 runs this region)
-# DEFINITION UPDATES ARE IDENTIFIED STRUCTURALLY, NEVER BY TITLE. The field runs a German edition and
-# ADR section 6 forbids title text as an identity - "Definition Update for Microsoft Defender
-# Antivirus" is "Definitionsupdate fuer Microsoft Defender Antivirus" there, and a substring match
-# would silently stop excluding anything the day a locale or a product name changed.
+# ---- WU-DEFINITION-CLASS-BEGIN   (tools/tests/wu-available-test.ps1 loads this region)
+# A DEFENDER DEFINITION UPDATE IS IDENTIFIED BY WINDOWS UPDATE'S CLASSIFICATION, never by title and
+# not by KB number (ADR-updater section 2 point 6). A title is locale-dependent - "Definition Update
+# for Microsoft Defender Antivirus" is "Definitionsupdate fuer Microsoft Defender Antivirus" on a
+# German edition - and a KB number is Microsoft's to change.
 #
 # WU classifies every offer, and "Definition Updates" is a FIXED classification GUID,
 # e0789628-ce08-4437-be74-2495b842f43b, exposed in Categories as a category whose Type is
-# 'UpdateClassification'. It is the same field WU itself groups by, it is locale-independent, and it
-# is structured data straight off the COM object.
+# 'UpdateClassification'. It is the same field WU itself groups by and it is locale-independent.
 #
-# IT SEPARATES THE TWO DEFENDER THINGS, which neither a KB nor a title can: the daily signature
-# definitions carry this classification, while the Defender PLATFORM / antimalware engine updates are
-# classified as ordinary Updates. The engine updates are real servicing work and must keep counting.
+# THE CLASSIFICATION IS WIDER THAN THE SIGNATURES: Windows Update files the Defender antimalware
+# platform update (KB4052623) and the Windows Security platform update (KB5007651) under it too, so
+# they leave the number dom0 is told together with the signatures.
 #
 # UNREADABLE CATEGORIES MEAN "NOT A DEFINITION", deliberately: the failure direction is that an offer
 # still counts. An exclusion that swallows an update it could not classify would hide real servicing
-# work, which is the defect this project keeps paying for.
+# work.
 #
-# THE GUID IS DISCLOSED, NOT ASSERTED. The target value above has never been read off a live
-# IUpdate: the probe that proved this MECHANISM (German 25H2, as SYSTEM) ran against an offline
-# metadata cache that had no definition pending, so it returned Security Updates and Drivers and
-# could not answer the one question. Rather than leave the constant unfalsifiable, the extractor
-# returns the classifications it SAW, every offer row carries them, and the exclusion names them in
-# the log - so the next real pass that is offered KB2267602 settles it as DATA, in evidence dom0
-# already collects, instead of by anyone re-reading this comment. See WUDEFINITIONGUIDUNCONFIRMED.
+# THE GUID IS DISCLOSED, NOT ASSERTED: the extractor returns the classifications it saw, every offer
+# row carries them, and the exclusion names them in the log, so every pass that is offered a
+# definition shows as data what Windows Update returned.
 $script:WU_DEFINITION_CLASS = 'e0789628-ce08-4437-be74-2495b842f43b'
-# THE SIGNATURE OFFERS, BY KB. Used only to WATCH the classification, never to classify: KB is an
-# identifier off the COM object (KBArticleIDs), not title text, so ADR section 6 stands. The
-# platform/engine update is deliberately NOT here - KB4052623 is ordinary servicing and must keep
-# counting, and a watcher that fired on it would cry wolf every month until it was ignored.
+# THE SIGNATURE OFFERS, BY KB. Used only to WATCH the classification, never to classify: the watcher
+# reports a signature offer that arrives without it. Only the signatures are watched - they are the
+# offers republished several times a day, so they are what brings dom0's flag back the day the GUID
+# stops matching.
 $script:WU_SIGNATURE_KBS = @('KB2267602', 'KB2310138')
 function Get-WuClassifications($u){
   $ids=@()
@@ -1158,6 +1326,18 @@ function Test-WuDefinitionUpdate($u){
   return $false
 }
 # ---- WU-DEFINITION-CLASS-END
+
+# A DEFENDER DEFINITION NEVER COUNTS TOWARD dom0's updates-available (ADR-updater section 2 point 6), at all three places dom0
+# is told a number: the scan, the reboot-pending report and the post-install rescan. An offer carries is_definition
+# (Test-WuDefinitionUpdate) and answers for itself: one whose classification could not be read is not a definition, so it
+# counts. A result row carries no is_definition and is matched to this pass's offers by its route key.
+function Test-DefinitionOffer($r){
+  if (-not $r) { return $false }
+  if (Test-RowKey $r 'is_definition') { return [bool]$r.is_definition }
+  $k = Get-OfferRouteKey $r
+  if (-not $k) { return $false }
+  return [bool](@($script:St.available | Where-Object { $_ -and (Test-RowKey $_ 'is_definition') -and $_.is_definition -and ((Get-OfferRouteKey $_) -eq $k) }).Count)
+}
 
 function Get-Available {
   $s=New-Object -ComObject Microsoft.Update.Session
@@ -1187,6 +1367,19 @@ function Get-Available {
     $out += [ordered]@{ kb=$kb; title="$($u.Title)"; size_mb=$(if($null -ne $cls.size.bytes){ [math]::Round($cls.size.bytes/1MB,1) }else{ $null }); size_src=$cls.size.src; bundle_max_mb=[math]::Round($cls.size.bundle_max/1MB,1); downloaded=[bool]$u.IsDownloaded; content_class=$cls.class; direct_urls=@($cls.urls); uid=$uid; rev=$rev; classifications=@(Get-WuClassifications $u); is_definition=(Test-WuDefinitionUpdate $u) }
   }
   return ,$out
+}
+
+function Select-MrtFollowsDefender($rows) {
+  # MRT FOLLOWS DEFENDER (owner 2026-12-13: "whenever we keep defender, we keep MRT"). The Malicious Software Removal Tool
+  # (KB890830) is left out of the scan - not installed, not counted to dom0 - on a guest whose Defender is not kept: a
+  # tiny11sc flavor (WinDefend disabled) or /nodefender (real-time protection off). Named in the log and the status.
+  # Applied by the callers, not inside Get-Available (tools/tests/wu-available-test.ps1 runs that function in isolation).
+  $rows = @($rows)
+  $mrt = @($rows | Where-Object { $_.kb -eq 'KB890830' })
+  if ($mrt.Count -eq 0 -or (Test-DefenderKept)) { return ,$rows }
+  $script:St.mrt_left_out = @($mrt | ForEach-Object { $_.title })
+  Log ("scan: KB890830 (Malicious Software Removal Tool) left out - Defender is not kept on this guest, and MRT follows it")
+  return ,@($rows | Where-Object { $_.kb -ne 'KB890830' })
 }
 
 # WU-NATIVE INSTALL - RETAINED AS A FALLBACK ONLY. Do not restore it as the default.
@@ -1250,7 +1443,7 @@ function Install-ViaWU {
   # offers WU-NOKB has to hand over here (ADR-updater section 2, the point-3 mechanism).
   param([string[]]$OnlyKbs = @(), [bool]$TunePolicies = $true, [string[]]$OnlyUids = @())
   # Delivery Optimization: no peering (99 = simple), and no background throttling. A qube's only
-  # path out is the updates proxy, which is up ONLY during this pass, so there is nothing to be
+  # path out is the updates proxy, which serves update processes and winget only, so there is nothing to be
   # polite to - the usual reason WU downloads slowly in the background does not apply here.
   #
   # These are MACHINE-WIDE POLICY writes and they persist. That was an acceptable price when
@@ -1315,7 +1508,7 @@ function Install-ViaWU {
     # measured bursts every ~3.5 s with idle gaps, while each connection sustained ~840 KB/s.
     try { $downloader.Priority = 3 } catch { Log '  (downloader does not accept Priority)' }
     Log "WU: downloading $($coll.Count) update(s) through the proxy"
-    $dres = $downloader.Download()
+    $dres = Invoke-WuQueued 'the Windows Update download' { $downloader.Download() }
     Log "WU: download ResultCode=$($dres.ResultCode) HResult=$($dres.HResult)"
 
     # Install only what actually downloaded; asking WU to install a missing payload just fails.
@@ -1326,7 +1519,7 @@ function Install-ViaWU {
     $script:St.phase='install'; Save
     $installer = $session.CreateUpdateInstaller(); $installer.Updates = $ready
     Log "WU: installing $($ready.Count) update(s)"
-    $ires = $installer.Install()
+    $ires = Invoke-WuQueued 'the Windows Update install' { $installer.Install() }
     Log "WU: install ResultCode=$($ires.ResultCode) RebootRequired=$($ires.RebootRequired)"
     if ($ires.RebootRequired) { $script:St.reboot_needed = $true }
 
@@ -1449,7 +1642,7 @@ function Resolve-DriverByTitle($title){
   # AN UNANSWERED TITLE SEARCH IS UNRESOLVED, never "no entry" (ADR-updater section 2 point 5): a throw (run 9's refused Catalog
   # ended the whole pass here until 2026-11-02) or a body that is not the Catalog's results page - the GUARD:catalogvalid test of
   # WU-CATALOG-VALID - returns @{ unresolved }, and WU-NOKB leaves the offer outstanding.
-  try { $r = Invoke-WebRequest "https://www.catalog.update.microsoft.com/Search.aspx?q=$q" -Proxy $Proxy -UseBasicParsing -TimeoutSec 60 -Headers $hdr }
+  try { $r = Invoke-WebRequest "https://www.catalog.update.microsoft.com/Search.aspx?q=$q" @Px -UseBasicParsing -TimeoutSec 60 -Headers $hdr }
   catch { Log ("  title resolve: catalog search threw (" + $_.Exception.Message + ") - UNRESOLVED, not 'no entry'"); return @{ unresolved = $true } }
   $body = [string]$r.Content
   if ([string]::IsNullOrWhiteSpace($body) -or ($body -notmatch 'ctl00_catalogBody_(updateMatches|noResult)')) {
@@ -1466,7 +1659,7 @@ function Resolve-DriverByTitle($title){
   $uninspected = 0   # GUARD:dialogunanswered on this route too - a candidate whose dialog or package never arrived, or whose dialog lists no .cab package, was not inspected
   foreach($uid in $cands){
     $json = '[{"size":0,"languages":"","uidInfo":"' + $uid + '","updateID":"' + $uid + '"}]'
-    try { $dl = Invoke-WebRequest 'https://www.catalog.update.microsoft.com/DownloadDialog.aspx' -Method POST -Body @{updateIDs=$json} -Proxy $Proxy -UseBasicParsing -TimeoutSec 60 -Headers $hdr }
+    try { $dl = Invoke-WebRequest 'https://www.catalog.update.microsoft.com/DownloadDialog.aspx' -Method POST -Body @{updateIDs=$json} @Px -UseBasicParsing -TimeoutSec 60 -Headers $hdr }
     catch { $uninspected++; Log ("    $uid : download dialog failed (" + $_.Exception.Message + ") - not inspected"); continue }
     if ([string]::IsNullOrWhiteSpace([string]$dl.Content)) { $uninspected++; Log "    $uid : download dialog returned an empty body - not inspected"; continue }
     $url = @([regex]::Matches($dl.Content, "https?://[^'`"]+\.cab") | ForEach-Object { $_.Value } | Sort-Object -Unique)[0]
@@ -1580,7 +1773,7 @@ function Resolve-CatalogUncached($kb){
   $script:CatalogRows = $null; $script:CatalogRanked = $null   # the valid page's entry counts; Resolve-Catalog keeps them per KB for the reason the row names
   $hdr = @{}
   if ($AcceptLanguage) { $hdr['Accept-Language'] = $AcceptLanguage }
-  $r=Invoke-WebRequest "https://www.catalog.update.microsoft.com/Search.aspx?q=$kb" -Proxy $Proxy -UseBasicParsing -TimeoutSec 60 -Headers $hdr
+  $r=Invoke-WebRequest "https://www.catalog.update.microsoft.com/Search.aspx?q=$kb" @Px -UseBasicParsing -TimeoutSec 60 -Headers $hdr
   # ---- WU-CATALOG-VALID-BEGIN
   # GUARD:catalogvalid - ZERO RESULTS AND A BROKEN RESPONSE LOOK IDENTICAL, and they must not.
   # Everything downstream reads "0 catalog .msu" as "the catalog has no package for this KB", which
@@ -1646,7 +1839,7 @@ function Resolve-CatalogUncached($kb){
   foreach($c in $ranked){
     $json='[{"size":0,"languages":"","uidInfo":"'+$c.guid+'","updateID":"'+$c.guid+'"}]'
     try{
-      $dl=Invoke-WebRequest 'https://www.catalog.update.microsoft.com/DownloadDialog.aspx' -Method POST -Body @{updateIDs=$json} -Proxy $Proxy -UseBasicParsing -TimeoutSec 60 -Headers $hdr
+      $dl=Invoke-WebRequest 'https://www.catalog.update.microsoft.com/DownloadDialog.aspx' -Method POST -Body @{updateIDs=$json} @Px -UseBasicParsing -TimeoutSec 60 -Headers $hdr
     }catch{ $unanswered++; Log ("  candidate unanswered (download dialog failed: " + $_.Exception.Message + "): " + $c.title); continue }
     if ([string]::IsNullOrWhiteSpace([string]$dl.Content)) { $unanswered++; Log ("  candidate unanswered (download dialog returned an empty body): " + $c.title); continue }
     $files=@([regex]::Matches($dl.Content,"url\s*=\s*'(http[^']+)'")|ForEach-Object{$_.Groups[1].Value}|Where-Object{$_ -match '\.msu(\?|$)'}|Sort-Object -Unique)
@@ -1752,7 +1945,7 @@ function Get-UrlSize($url){
   # print that as unknown rather than silently reporting 0, which would read as "free".
   foreach($method in 'HEAD','GET'){
     try{
-      $r=[System.Net.HttpWebRequest]::Create($url); $r.Proxy=New-Object System.Net.WebProxy($Proxy)
+      $r=[System.Net.HttpWebRequest]::Create($url); if($Px.Proxy){ $r.Proxy=New-Object System.Net.WebProxy($Px.Proxy) }
       $r.Timeout=30000; $r.Method=$method
       if($method -eq 'GET'){ $r.AddRange(0,0) }
       $resp=$r.GetResponse()
@@ -1803,7 +1996,7 @@ function Fetch-Msu($url,$dst,$kb){
   for($a=1;$a -le 14;$a++){
     $have=0; if(Test-Path $dst){$have=(Get-Item $dst).Length}; $o=$null; $expect=0
     try{
-      $req=[System.Net.HttpWebRequest]::Create($url); $req.Proxy=New-Object System.Net.WebProxy($Proxy)
+      $req=[System.Net.HttpWebRequest]::Create($url); if($Px.Proxy){ $req.Proxy=New-Object System.Net.WebProxy($Px.Proxy) }
       $req.Timeout=90000; $req.ReadWriteTimeout=180000
       $asked=$false; if($have -gt 0){ $req.AddRange($have); $asked=$true }
       $resp=$req.GetResponse()
@@ -1985,6 +2178,24 @@ function Test-CbsRebootPending {
   try { return [bool](Test-Path -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending' -EA Stop) }
   catch { return $null }
 }
+# IS WINDOWS' OWN SERVICING BUSY, AS FACTS (owner 2026-11-26: «if it is indeed conflicting update process initiated by different
+# sources, how can we resolve»). Our mutex orders OUR passes only; Windows Update can also be driven by its own orchestrator, by
+# Settings or by Defender, and nothing recorded whether it was. One line, each value as read: the agent's installer IsBusy and
+# RebootRequiredBeforeInstallation (wuapi IUpdateInstaller), the CBS restart marker, and which servicing processes run. A value
+# that cannot be read says so; it is never reported as idle.
+function Get-WuBusyState {
+  $busy = 'unreadable'; $rbi = 'unreadable'
+  try {
+    $inst = (New-Object -ComObject Microsoft.Update.Session).CreateUpdateInstaller()
+    $busy = "$([bool]$inst.IsBusy)"; $rbi = "$([bool]$inst.RebootRequiredBeforeInstallation)"
+  } catch { $busy = 'unreadable (' + ("$($_.Exception.Message)" -replace "`r|`n", ' ').Trim() + ')' }
+  $cbs = Test-CbsRebootPending
+  $cbsText = if ($null -eq $cbs) { 'unreadable' } else { "$cbs" }
+  $procs = @(Get-Process -Name TiWorker, TrustedInstaller, MoUsoCoreWorker, usoclient, wuauclt, MusNotification, MpCmdRun -EA SilentlyContinue |
+             ForEach-Object { "$($_.ProcessName)[$($_.Id)]" })
+  $procText = if ($procs.Count) { $procs -join ',' } else { 'none' }
+  return "installer_busy=$busy reboot_before_install=$rbi cbs_reboot_pending=$cbsText servicing_processes=$procText"
+}
 # The package list as PackageName -> PackageState, from the Dism module (Get-WindowsPackage -Online). The state is the module's own
 # enum, whose names are English whatever the system language - `dism /get-packages /format:table` prints its state words LOCALIZED,
 # and the reporter's guest is German, so that output can never be matched here (ADR-updater section 6). $null when the list cannot be
@@ -2001,6 +2212,50 @@ function Get-CbsPackageStates {
   }
 }
 # ---- WU-CBS-READ-END
+# THIS PASS QUEUES BEHIND WINDOWS' OWN UPDATE WORK, then tries once more, before a refusal becomes a failure the user is told
+# (owner 2026-11-27: «make sure WE wait until uso task finishes and we retry before delivering update failure to user»).
+# The agent itself queues SEARCHES - measured on win11de-up 2026-11-27, our scan and Windows' overlapped in both orders and
+# both completed - so the waits sit before an agent download or install and after a refusal. A refusal is named by its
+# HRESULT, never by its localized text: 0x80240009 WU_E_OPERATIONINPROGRESS, 0x80240016 WU_E_INSTALL_NOT_ALLOWED,
+# 0x8024001B WU_E_SELFUPDATE_IN_PROGRESS.
+$script:WuBusyPattern = '8024(0009|0016|001B)'
+# WHAT HOLDS THE AGENT IS AN INSTALL, NEVER A SCAN: Windows' own scan takes 16-31 s and the agent queues ours behind it, and
+# with NoAutoUpdate=1 Windows installs nothing by itself, so only a user's Install in Settings or a Defender definition update
+# can hold the installer. The wait therefore ends on the installer alone (IUpdateInstaller.IsBusy). The orchestrator's worker
+# process is not waited for: it outlives its scan (MoUsoCoreWorker was running when win11de-up's boot pass started at 10:49).
+$script:WuIdleWaitSec = 180    # a definition install; the dom0 call waits up to 2 h for a pass (wu-update.ps1)
+$script:WuBusyRetried = $null  # seconds the last retry waited, for the reason dom0 is given when the retry is refused too
+# Three exits, each logged: free (the agent's installer is not busy); a restart is needed before any install, which waiting
+# cannot clear; the deadline - then the call goes ahead and its own result decides. An installer state that cannot be read is
+# said and not waited on.
+function Wait-WuIdle([string]$why) {
+  $t0 = Get-Date; $said = $false
+  while ($true) {
+    $busy = $null; $rbi = $false
+    try { $i = (New-Object -ComObject Microsoft.Update.Session).CreateUpdateInstaller(); $busy = [bool]$i.IsBusy; $rbi = [bool]$i.RebootRequiredBeforeInstallation }
+    catch { Log "WUWAIT $why`: the installer's state could not be read ($(("$($_.Exception.Message)" -replace "`r|`n", ' ').Trim())) - not waiting" 'WARN'; return 0 }
+    $secs = [int]((Get-Date) - $t0).TotalSeconds
+    if (-not $busy) { if ($said) { Log "WUWAIT $why`: Windows Update is free after $secs s" }; return $secs }
+    if ($rbi) { Log "WUWAIT $why`: Windows needs a restart before any install, which waiting cannot clear: $(Get-WuBusyState)" 'WARN'; return $secs }
+    if ($secs -ge $script:WuIdleWaitSec) { Log "WUWAIT $why`: still held after $secs s, going ahead: $(Get-WuBusyState)" 'WARN'; return $secs }
+    if (-not $said) { Log "WUWAIT $why`: Windows' own update work holds Windows Update, this pass waits for it: $(Get-WuBusyState)"; $said = $true }
+    Start-Sleep -Seconds 3
+  }
+}
+# One agent call (a download or an install), queued: wait while the installer is busy, run it, and on a busy refusal wait for
+# Windows' own update work to finish and run it once more. A second refusal throws to the pass's catch, which names it.
+function Invoke-WuQueued([string]$what, [scriptblock]$op) {
+  [void](Wait-WuIdle $what)
+  try { return (& $op) }
+  catch {
+    # A COM method's failure arrives wrapped (MethodInvocationException, 0x80131604); the agent's HRESULT is the inner one's.
+    $hr = '0x{0:X8}' -f $(if ($_.Exception.InnerException) { $_.Exception.InnerException.HResult } else { $_.Exception.HResult })
+    if ("$hr $($_.Exception.Message)" -notmatch $script:WuBusyPattern) { throw }
+    Log "WUBUSY $what refused with $hr`: another Windows Update operation holds the agent - waiting for it, then once more"
+    $script:WuBusyRetried = Wait-WuIdle $what
+    return (& $op)
+  }
+}
 
 # ---- WU-CUMULATIVE-REGISTERED-BEGIN   (tools/tests/wu-cumulative-order-test.ps1 runs this region)
 # DID WINDOWS REGISTER THE CUMULATIVE DISM ACCEPTED? DISM's rc=3010 is not the answer: measured 2026-10-03/04 on the reporter's German 25H2
@@ -2067,7 +2322,8 @@ function Add-PackageCompat($f){
 }
 
 # Does this guest have a REAL default route (i.e. a netvm)? Loopback/blackhole adapters do not count.
-# Templates have none by design; only netvm-attached standalones do. Used to gate the DO/BITS-based
+# Only a template with a netvm attached has one when this runs: the class dispatch has already sent every
+# other class out, and templates are managed without a netvm. Used to gate the DO/BITS-based
 # Install-ViaWU rung, which fails routeless (measured DO 0x80D03805 / BITS 0x80200010) and must never
 # run on a netvm-free guest where it only produces phantom failures.
 function Test-HasDefaultRoute {
@@ -2539,6 +2795,22 @@ function Install-ViaAgentCache($u){
   foreach($f in $files){ $rows += [ordered]@{ kb=$label; file=$f.file; bytes=$f.bytes; leaf=$f.leaf; rc=$(if($f.rc){ $f.rc } else { $agentRc }); ok=$ok; verified_by_effect=[bool]$eff; probe=$probe; severity=$sev; info_reason=$reason; already_current=[bool]$alreadyCurrent } }
   return [ordered]@{ kb=$label; ok=$ok; state=$state; files=@($rows); rc=$agentRc; hresult=$(if($hr){ $hr } else { $null }); verified_by_effect=[bool]$eff; probe=$probe; already_current=[bool]$alreadyCurrent; severity=$sev; reason=$reason }
 }
+# Install-ViaAgentCache, queued behind Windows' own update work (Wait-WuIdle says why). Its row carries the agent's HRESULT and,
+# when the installer threw, the exception text, so a busy refusal is read off the row; the install is then asked once more and a
+# second refusal says that it waited.
+function Install-ViaAgentCacheQueued($u){
+  $what = "the agent's install of $(if($u.kb){ $u.kb } else { $u.title })"
+  [void](Wait-WuIdle $what)
+  $row = Install-ViaAgentCache $u
+  if($row.ok -or "$($row.hresult) $($row.reason)" -notmatch $script:WuBusyPattern){ return $row }
+  Log "WUBUSY $what refused: another Windows Update operation holds the agent - waiting for it, then once more"
+  $secs = Wait-WuIdle $what
+  $row = Install-ViaAgentCache $u
+  if(-not $row.ok -and "$($row.hresult) $($row.reason)" -match $script:WuBusyPattern){
+    $row.reason = "$($row.reason) - refused again after this pass waited $secs s for Windows' own update work and tried once more"
+  }
+  return $row
+}
 
 # ---- WU-INSTALL-MSUS-BEGIN   (tools/tests/wu-cumulative-order-test.ps1 runs this function with DISM, the settle and the package list stood in)
 function Install-Msus($files){
@@ -2925,8 +3197,13 @@ function Test-ProxyServesWu {
 # an operator ever wants to opt a specific standalone in; we deliberately do not honour it here
 # (the requirement is template-ONLY).
 function Get-QubesDbValue([string]$path) {
+  # WHICH CALL OF INIT A STALLED PASS IS IN, ON THE RECORD (forum 42717 post 246: two passes saved phase 'init' and wrote no line).
+  # The compile below and the qdb_open after it are the only calls of init without a bound, and his logs cannot tell them apart,
+  # so each one is published as its own phase first - dom0's "update did not complete (last phase: ...)" then names it. This
+  # reader is called only in init - by Get-QubesVmClass - and the caller restores the phase after the read.
   try {
     if (-not ('QubesDb' -as [type])) {
+      $script:St.phase = 'init-compile'; Save
       Add-Type @'
 using System; using System.Runtime.InteropServices;
 public static class QubesDb {
@@ -2939,6 +3216,7 @@ public static class QubesDb {
 }
 '@
     }
+    if ($script:St.phase -ne 'init-qubesdb') { $script:St.phase = 'init-qubesdb'; Save }
     $h = [QubesDb]::qdb_open([IntPtr]::Zero)
     if ($h -eq [IntPtr]::Zero) { return $null }
     try {
@@ -2988,7 +3266,35 @@ function Test-DirectInternet {
   }
   return $false
 }
+# ADR-updater 17: what lets Windows Update install an update and restart this guest by itself, read from what is in
+# force and counted wherever it is found - Group Policy ($Au = ...\WindowsUpdate\AU, $Wu = ...\WindowsUpdate) and
+# device management ($Mdm = PolicyManager\current\device\Update). Each argument is the key's Get-ItemProperty object,
+# or $null when the key is absent. Updates are off where NoAutoUpdate=1 or AllowAutoUpdate=5. AUOptions 2 and 3 only
+# notify, and AUOptions=4 with NoAutoRebootWithLoggedOnUsers=1 leaves the restart to the signed-in user. A deadline
+# overrides all of that, so it counts wherever updates are not off. With nothing configured anywhere, Windows installs
+# and restarts by default. The deadline value names are those of the Windows 11 WindowsUpdate.admx.
+# Returns one @{Tag; Detail} per cause: Tag is a fixed phrase for the notice, Detail names the values for the log.
+function Get-WuAutoRestartCause($Au, $Wu, $Mdm) {
+  $nau = $null; $auo = $null; $narw = $null; $aau = $null
+  if ($Au) { $nau = $Au.NoAutoUpdate; $auo = $Au.AUOptions; $narw = $Au.NoAutoRebootWithLoggedOnUsers }
+  if ($Mdm) { $aau = $Mdm.AllowAutoUpdate }
+  $c = @()
+  if (($null -ne $nau -or $null -ne $auo) -and $nau -ne 1) {
+    if ($auo -ne 2 -and $auo -ne 3 -and -not ($auo -eq 4 -and $narw -eq 1)) {
+      $c += @{ Tag = 'group policy'; Detail = "group policy NoAutoUpdate=$(if ($null -eq $nau) { 'unset' } else { $nau }) AUOptions=$(if ($null -eq $auo) { 'unset' } else { $auo }) NoAutoRebootWithLoggedOnUsers=$(if ($null -eq $narw) { 'unset' } else { $narw })" }
+    }
+  } elseif ($null -eq $nau -and $null -eq $auo -and $null -eq $aau) {
+    $c += @{ Tag = 'the Windows default'; Detail = 'no automatic-updates policy is set, and by default Windows installs and restarts' }
+  }
+  if ($aau -ge 1 -and $aau -le 4) { $c += @{ Tag = 'device management'; Detail = "device management AllowAutoUpdate=$aau" } }
+  $dl = @()
+  if ($Wu) { foreach ($n in 'SetComplianceDeadlineForQU', 'SetComplianceDeadlineForFU') { if ($Wu.$n -eq 1) { $dl += "group policy $n=1" } } }
+  if ($Mdm) { foreach ($n in 'ConfigureDeadlineForQualityUpdates', 'ConfigureDeadlineForFeatureUpdates') { if ($null -ne $Mdm.$n) { $dl += "device management $n=$($Mdm.$n)" } } }
+  if ($dl.Count -and $nau -ne 1 -and $aau -ne 5) { $c += @{ Tag = 'a deadline policy'; Detail = ($dl -join ' ') } }
+  return $c
+}
 $vmClassLive = Get-QubesVmClass
+$script:St.phase = 'init'; Save   # the reader's own sub-phases end with the read (Get-QubesDbValue)
 if (-not $vmClassLive) {
   # qubesdb is the authority and is reliably readable (qubesdb-client.dll is in SYSTEM32). If we
   # genuinely cannot classify, REFUSE to proxy rather than guess - never proxy a VM we cannot
@@ -2999,26 +3305,127 @@ if (-not $vmClassLive) {
   exit 0
 }
 Log "VM class (live from qubesdb): $vmClassLive"
-if ($vmClassLive -eq 'TemplateVM') {
-  # the proxy updater's home - fall through to Ensure-Proxy below
-} elseif ($vmClassLive -eq 'StandaloneVM') {
-  if (Test-DirectInternet) {
-    Log 'StandaloneVM with direct internet - it updates ITSELF via Windows Update. The qubes proxy updater is template-only: disabled. Undoing NoAutoUpdate=1.'
-    Remove-ItemProperty -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU' -Name NoAutoUpdate -EA SilentlyContinue
-  } else {
-    Log 'StandaloneVM, offline - the qubes proxy updater is template-only and never runs here; this VM must update itself. Doing nothing.'
+# ADR-updater 17: a StandaloneVM with direct internet updates itself, and Windows Update is set never to restart it by
+# itself - AUOptions=4 with NoAutoRebootWithLoggedOnUsers=1 leaves the restart to the signed-in user. The two values
+# are written before NoAutoUpdate is removed; when they cannot be written, NoAutoUpdate stays.
+$wuAuKey = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU'
+$selfUpdating = ($vmClassLive -eq 'StandaloneVM') -and (Test-DirectInternet)
+if ($selfUpdating) {
+  try {
+    & { $ErrorActionPreference = 'Stop'; SetV $wuAuKey 'AUOptions' 4 'DWord'; SetV $wuAuKey 'NoAutoRebootWithLoggedOnUsers' 1 'DWord' }
+    Log 'StandaloneVM with direct internet - it updates ITSELF via Windows Update, and a restart waits for the signed-in user (AUOptions=4, NoAutoRebootWithLoggedOnUsers=1). The updates proxy is template-only and is not used here. Undoing NoAutoUpdate=1.'
+    Remove-ItemProperty -Path $wuAuKey -Name NoAutoUpdate -EA SilentlyContinue
+  } catch {
+    Log "StandaloneVM with direct internet, but AUOptions=4 and NoAutoRebootWithLoggedOnUsers=1 could not be written ($($_.Exception.Message)) - NoAutoUpdate is left as it is." 'ERROR'
   }
-  $script:St.phase='skipped-standalone'; Save
-  exit 0
+} elseif ($vmClassLive -ne 'StandaloneVM') {
+  # THE OTHER HALF, read from the class at THIS pass (owner 2026-11-19: "we may convert between vm types and it should be picked
+  # up boot time"). The branch above removes NoAutoUpdate on a self-updating StandaloneVM, and nothing else ever wrote it back:
+  # a template made from such a standalone kept Windows' own automatic updating ON, and so did every AppVM and DispVM booted
+  # from it - against dom0 owning every install. On those classes it is the installer's value (install-updater-agent step 9)
+  # and is restored here. An offline StandaloneVM is left as it is: it updates itself when it has a route.
+  # Windows' own SCANS are left to Windows (owner 2026-11-27: «drop the uso disabling work and knob, reliable coexistence
+  # is sufficient»): NoAutoUpdate=1 keeps every install dom0's, and a pass queues behind Windows' own update work
+  # (Wait-WuIdle).
+  if ((Get-ItemProperty -LiteralPath $wuAuKey -Name NoAutoUpdate -EA SilentlyContinue).NoAutoUpdate -ne 1) {
+    try {
+      & { $ErrorActionPreference = 'Stop'; SetV $wuAuKey 'NoAutoUpdate' 1 'DWord' }
+      Log "$vmClassLive - Windows' own automatic updating was ON (NoAutoUpdate absent or 0, left by a self-updating StandaloneVM this qube was made from); NoAutoUpdate=1 restored, dom0 drives updates"
+    } catch {
+      Log "$vmClassLive - Windows' own automatic updating is ON and NoAutoUpdate=1 could not be written: $($_.Exception.Message)" 'ERROR'
+    }
+  }
+}
+# ADR-updater 17 decision 2, on every class: warn when what is in force lets Windows restart this guest by itself. It
+# runs after the write above, so the first pass after an upgrade does not warn about the values it has just set.
+$wuCauses = $null
+try {
+  $wuCauses = @(Get-WuAutoRestartCause -Au (Get-ItemProperty -LiteralPath $wuAuKey -EA SilentlyContinue) `
+      -Wu (Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate' -EA SilentlyContinue) `
+      -Mdm (Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\PolicyManager\current\device\Update' -EA SilentlyContinue))
+} catch { Log "WUAUTORESTART the policy in force could not be read: $($_.Exception.Message)" 'ERROR' }
+if ($null -ne $wuCauses -and $wuCauses.Count -eq 0) { Log 'WUAUTORESTART none: no policy in force lets Windows restart this guest by itself' }
+elseif ($wuCauses) {
+  Log ('WUAUTORESTART possible: ' + (($wuCauses | ForEach-Object { $_.Detail }) -join '; ')) 'ERROR'
+  # The notice carries fixed phrases only; the values are in the line above.
+  $notifyPs1 = Join-Path $PSScriptRoot 'qwt-notify-error.ps1'
+  $sent = 'unavailable:helper-absent'
+  try {
+    if (Test-Path -LiteralPath $notifyPs1) {
+      $script:QwtNotifyLog = { param($m) Log "NOTIFYERR $m" 'WARN' }
+      . $notifyPs1
+      $sent = Send-QwtError -Component 'qubes-windows-update' -Id 'auto-restart-possible' -Severity ACTION `
+        -Header 'Windows may restart this qube by itself' `
+        -Next 'An update can restart it without asking. Unsaved work can be lost.' `
+        -Tech (Format-QwtNotifyTechLine -Subject 'qubes-windows-update.ps1' -Code ('allowed by ' + (($wuCauses | ForEach-Object { $_.Tag } | Select-Object -Unique) -join ', ')) `
+          -Evidence ('qubes-windows-update.ps1-' + (Get-Date -Format 'yyyyMMdd') + '.log'))
+    }
+  } catch { $sent = 'failed:exception'; Log "WUAUTORESTART notice could not be sent: $($_.Exception.Message)" 'WARN' }
+  Log "WUAUTORESTART notice: $sent"
+}
+if ($vmClassLive -eq 'TemplateVM') {
+  # the proxy updater's home - fall through to Ensure-Proxy below, unless this session signed in without the proxy policy
+  # (a template made from a StandaloneVM, first boot): a search now would fail 0x8024402C and dom0 would be told "the Windows
+  # Update scan task failed". The configuration is written, the scheduled scan does not search this boot, and the next boot -
+  # signed in with it - scans. Nothing is reported to dom0 as an answer: a pass that did not search is never "no updates", and
+  # phase skipped-signin is not 'done', so the scan-debounce does not suppress the next boot's scan. A pass dom0 starts in the
+  # same boot is not deferred; it meets the restart remedy (GUARD:proxystateremedy). Jev design defer_scan_this_boot 0.82.
+  if ($Scheduled -and $Action -eq 'scan' -and (Test-ProxyPolicyMissedSignIn)) {
+    $configured = $false
+    try { & { $ErrorActionPreference = 'Stop'; Set-ProxyConfiguration }; $configured = $true }
+    catch { Log "the proxy policy was not in force at this sign-in, and the configuration could not be written ($($_.Exception.Message)) - searching anyway" 'ERROR' }
+    if ($configured) {
+      Log 'TemplateVM signed in without the updates proxy policy (made from a StandaloneVM, or the policy was removed): configuration written now; Windows Update reads it at sign-in, so this scheduled scan does not search this boot and the next boot scans'
+      $script:St.phase='skipped-signin'; Save
+      exit 0
+    }
+  }
+} elseif ($vmClassLive -eq 'StandaloneVM') {
+  # AS A LINUX StandaloneVM (owner 2026-12-14: «check what linux does and do the same»). The updates PROXY is the template's
+  # (on Linux the updates-proxy-setup service runs on templates only); the UPDATER is every updateable qube's. With its own
+  # internet this qube runs this same pass over its own route - dom0's qubes-vm-update drives it as it drives a Linux
+  # StandaloneVM's package manager. Without one it has no update source: nothing is offered, nothing runs, and a pass dom0
+  # started reads as "no updates" (wu-update.ps1), never an error. Until 2026-12-14 this skipped the whole updater on every
+  # StandaloneVM, and dom0 was told "update did not complete" (STANDALONEUPDATEREPORTSERROR).
+  if (-not $selfUpdating) {
+    Log 'StandaloneVM without internet - no update source, so nothing is offered and nothing is installed (the updates proxy is the template''s)'
+    $script:St.phase='skipped-standalone'; Save
+    exit 0
+  }
+  $script:Direct = $true
+  $Px = @{}
+  Log 'StandaloneVM with direct internet - this pass updates it over its own route: no updates proxy, no relay'
 } else {
+  # The hint (-Action hint, above the status object) counts Windows' own scan result against what the template's last pass
+  # recorded satisfied and without a route. This qube started with that record in its status file and this pass has just
+  # written over it, so the two lists are carried into this pass's status for every hint after it.
+  if ($script:PrevStatus) {
+    if ((Test-RowKey $script:PrevStatus 'satisfied') -and (Test-RowKey $script:PrevStatus 'satisfied_rule') -and "$($script:PrevStatus.satisfied_rule)" -eq 'installed') {
+      $script:St.satisfied = @($script:PrevStatus.satisfied | Where-Object { $_ })
+    }
+    if (Test-RowKey $script:PrevStatus 'unroutable') { $script:St.unroutable = @($script:PrevStatus.unroutable | Where-Object { $_ }) }
+  }
   Log "$vmClassLive - not a template; updates are the template's business. Exiting before any proxy activity."
   $script:St.phase='skipped-appvm'; Save
   exit 0
 }
 try {
-  $script:St.phase='ensure-proxy'; Save; Ensure-Proxy
-  $script:St.phase='sync-revocation'; Save; Sync-Revocation
+  # The purge an earlier pass deferred (ADR 20 point 2): run now, before this pass installs, while no restart is owed - this
+  # pass's own end may well defer again. HERE, after the class and sign-in skips: an AppVM's root carries its template's marker,
+  # and purging a root that is thrown away at shutdown would only spend the pass's time. DONE clears the marker; a refusal
+  # leaves it for the pass after.
+  if ($Action -in 'install','full','wuinstall' -and (Test-Path -LiteralPath $PurgeOwedFile)) {
+    $script:St.purge_owed = Invoke-RollbackPurge 'purge-owed'; Save
+    Log "rollback purge owed by the previous pass (ADR-updater 20): $($script:St.purge_owed)" $(if ($script:St.purge_owed -like 'FAILED*') { 'ERROR' } else { $null })
+    if ($script:St.purge_owed -like 'DONE*') { Remove-Item -LiteralPath $PurgeOwedFile -Force -ErrorAction SilentlyContinue }
+  }
+  if (-not $script:Direct) {
+    $script:St.phase='ensure-proxy'; Save; Ensure-Proxy
+    # Through the relay CryptoAPI fetches no revocation data, so it is fetched here; on its own route Windows fetches it itself.
+    $script:St.phase='sync-revocation'; Save; Sync-Revocation
+  }
   $script:St.phase='scan'; Save
+  Log ("WUBUSY at the start of this pass's Windows Update work: " + (Get-WuBusyState))
   # A LOSSY PASS MUST NEVER BE REPORTED AS "NOTHING TO UPDATE".
   # Measured 2026-08-15: five consecutive scans reported 0 updates on a guest that had three.
   # Windows Update was reachable the whole time - what failed were small plain-HTTP metadata
@@ -3028,7 +3435,7 @@ try {
   # So: watch the relay's own log across the scan. If it gave up on any fetch (complete=False)
   # AND the scan found nothing, the result is UNKNOWN, not zero - retry once, then refuse to
   # report a number nobody can stand behind.
-  # The relay writes the file Start-Relay named for it ($script:RelayLogPath, passed as --log-file), and
+  # The relay writes the file Get-PermanentRelay derives ($script:RelayLogPath: the common log directory, its start day; Ensure-Proxy), and
   # this reads that same variable. The path was once hardcoded to the default WorkDir while the relay
   # wrote under the WorkDir it was started with, so any run with a non-default -WorkDir read a file
   # that never grew, counted zero give-ups, and disarmed the guard silently.
@@ -3037,6 +3444,7 @@ try {
   # threw - a check that could not fail, and therefore was not a check. The caller now treats an
   # unknown answer as suspect instead of as a clean bill of health.
   function Get-RelayGiveUps([long]$fromOffset) {
+    if ($script:Direct) { return 0 }   # no relay in this pass's path: there is nothing that could give a fetch up
     if (-not $script:RelayLogPath -or -not (Test-Path $script:RelayLogPath)) { return -1 }
     try {
       $fs = [IO.File]::Open($script:RelayLogPath, 'Open', 'Read', 'ReadWrite')
@@ -3055,7 +3463,10 @@ try {
   }
   $relayOffset = if ($script:RelayLogPath -and (Test-Path $script:RelayLogPath)) { (Get-Item $script:RelayLogPath).Length } else { 0 }
 
-  $avail = Get-Available
+  $avail = Select-MrtFollowsDefender (Get-Available)
+  # A search that returned ends a proxy-state episode: the restart stamp goes, because WU-PROXYSTATE-REMEDY reads a stamp
+  # still present on a later boot as a restart that did not clear the state.
+  try { Remove-ItemProperty -Path 'HKLM:\SOFTWARE\Qubes\Updates' -Name 'ProxyStateRestartAskedBoot', 'ProxyStateRestartUntilSearch' -EA SilentlyContinue } catch { }
   # TEST HOOK, same reasoning as the agent's SoloFaultInject: this guard only fires when a scan
   # finds nothing WHILE the transport was dropping fetches, and once Windows Update has cached
   # its metadata that state cannot be summoned on demand. QUBES_UPDATES_FAKE_EMPTY_SCAN=1 makes
@@ -3076,7 +3487,7 @@ try {
     Log "scan is suspect - relay give-ups: $gu, found $($avail.Count) update(s) - rescanning" 'WARN'
     $relayOffset = if ($script:RelayLogPath -and (Test-Path $script:RelayLogPath)) { (Get-Item $script:RelayLogPath).Length } else { 0 }
     Start-Sleep -Seconds 5
-    $avail = Get-Available
+    $avail = Select-MrtFollowsDefender (Get-Available)
     $giveUps = Get-RelayGiveUps $relayOffset
     $suspect = ($giveUps -gt 0) -or ($giveUps -lt 0 -and $avail.Count -eq 0)
   }
@@ -3094,42 +3505,32 @@ try {
     Log "SCAN PARTIAL: found $($avail.Count) update(s) but the relay gave up on $giveUps fetch(es) - the list may be incomplete; treat the count as a lower bound, not the whole truth." 'WARN'
   }
 
-  # ---- WU-DEFINITION-EXCLUDE-BEGIN   (the marker names what this region CLAIMED from 2026-10-25 to 2026-11-01; it records now)
-  # DEFINITION OFFERS COUNT LIKE EVERY OFFER (ADR-updater section 2 point 2: a classification may narrow what a pass acts on, never
-  # what the guest admits to). Commit 61557095 claimed otherwise - "Defender definitions stopped raising dom0's flag" - and did not:
-  # it narrowed St.count to the non-definition offers while Report-Availability kept sending every offer, so dom0 heard the definition
-  # and the status lied about it (measured 2026-11-01 on win10-tup: "excluded 1 of 8" beside "7 reported", the definition among
-  # them; 22 campaign scans on win11de-tup: "2 of 6" beside "6 reported"). Quieting definitions is WUQUIETDEFINITIONS, the owner's
-  # queued request - an ADR amendment and the owner's go, because on a netvm-free template a dom0-driven pass is the only way a
-  # definition ever installs. Kept: `is_definition` on every offer (WU's own classification, WU-DEFINITION-CLASS) and
-  # `definitions_offered`, how many of the offers are definitions - information for the reader, deciding nothing.
+  # ---- WU-DEFINITION-EXCLUDE-BEGIN
+  # DEFENDER DEFINITION OFFERS ARE NOT COUNTED TO dom0 (ADR-updater section 2 point 6). They are still offered, installed and
+  # recorded; Test-DefinitionOffer leaves them out of every number dom0 is told. `definitions_offered` is how many there were.
   $defs = @($avail | Where-Object { $_.is_definition })
   $script:St.available=$avail
   $script:St.definitions_offered=$defs.Count
   Save
   if ($defs.Count -gt 0) {
-    Log ("{0} of {1} offer(s) are Defender definition updates [{2}] - counted to dom0 like every offer (ADR-updater section 2 point 2); WUQUIETDEFINITIONS is queued, not implemented" -f `
+    Log ("{0} of {1} offer(s) are Defender definition updates [{2}] - left out of the number dom0 is told (ADR-updater section 2 point 6)" -f `
          $defs.Count, $avail.Count, (($defs | ForEach-Object { $_.kb + '[' + (@($_.classifications) -join ' ') + ']' }) -join ','))
   }
 
   # ---- WU-DEFINITION-CLASS-WATCH-BEGIN
   # A WRONG OR CHANGED GUID FAILS IN SILENCE. That is the one weakness of the fail-safe direction:
   # if Microsoft ever classifies signatures under a different GUID, or adds a second one, nothing
-  # matches, is_definition is false and definitions_offered undercounts, and NOTHING IN THE LOG SAYS
-  # WHY - the next reader would be debugging dom0's flag with no idea the classifier had stopped
-  # matching. The constant is also still unconfirmed against a live object
-  # (WUDEFINITIONGUIDUNCONFIRMED), so this watcher is what turns "wrong GUID" from an invisible
-  # no-op into a named line.
+  # matches, nothing is excluded, dom0's flag goes back to rising with every republished signature,
+  # and NOTHING IN THE LOG SAYS WHY - the next reader would be debugging dom0's flag with no idea
+  # the classifier had stopped matching. This watcher turns "wrong GUID" from an invisible no-op
+  # into a named line.
   #
-  # IT DOES NOT CHANGE A DECISION. It only reports; every offer counts regardless (ADR-updater section 2 point 2).
+  # IT DOES NOT CHANGE A DECISION. It only reports: a signature offer that is not classified as a
+  # definition still counts (ADR-updater section 2 point 6).
   #
-  # THE [WARN] IS IN THE MESSAGE, not passed as Log's level, and that is deliberate even though
-  # Log now honours a level (it silently dropped one until the commit that added this watcher).
-  # This exact line is asserted verbatim in two places - the offline suite reads it out of the
-  # shipped region, and tools/wu-pass-judge.py's fixture is that printed text - so its declaration
-  # must not depend on a second mechanism continuing to behave. A line whose level came from
-  # elsewhere is a line that can lose its level somewhere else, which is the defect this same
-  # commit fixes.
+  # THE [WARN] IS IN THE MESSAGE, not passed as Log's level, so the line's declaration does not
+  # depend on a second mechanism continuing to behave: tools/wu-pass-judge.py fails a pass on this
+  # line, and a line whose level came from elsewhere can lose its level somewhere else.
   $anom = @()
   foreach ($r in $avail) {
     if ($script:WU_SIGNATURE_KBS -notcontains $r.kb) { continue }
@@ -3137,9 +3538,9 @@ try {
     $seen = @($r.classifications)
     $anom += ($r.kb + '[' + ($seen -join ' ') + ']')
     if ($seen.Count -eq 0) {
-      Log ("[WARN] QWTUPDDEFCLASSNEW {0} is a signature offer carrying NO readable UpdateClassification, so is_definition is false for it - its categories were absent or threw (every offer counts regardless)." -f $r.kb)
+      Log ("[WARN] QWTUPDDEFCLASSNEW {0} is a signature offer carrying NO readable UpdateClassification, so it is COUNTED and not excluded - its categories were absent or threw." -f $r.kb)
     } else {
-      Log ("[WARN] QWTUPDDEFCLASSNEW {0} is a signature offer but Windows Update classifies it as [{1}], not {2} - is_definition is false for it and definitions_offered undercounts; the classification GUID has changed or there is more than one." -f $r.kb, ($seen -join ' '), $script:WU_DEFINITION_CLASS)
+      Log ("[WARN] QWTUPDDEFCLASSNEW {0} is a signature offer but Windows Update classifies it as [{1}], not {2} - the definition exclusion is NOT applying to it, dom0 will keep seeing it, and the classification GUID has changed or there is more than one." -f $r.kb, ($seen -join ' '), $script:WU_DEFINITION_CLASS)
     }
   }
   $script:St.definition_class_anomalies = @($anom)
@@ -3259,7 +3660,7 @@ try {
   $unroutable = @($script:St.unroutable | Where-Object { $_ })
   $notUnroutable = { param($r) ($unroutable -notcontains (Get-OfferRouteKey $r)) }   # the KB, or the exact title of an offer without one
   $actionableCount = @($avail | Where-Object { (& $notPriorInfo $_) -and (& $notUnroutable $_) }).Count
-  $reportCount = @($avail | Where-Object { (& $notPriorSat $_) -and (& $notUnroutable $_) }).Count   # GUARD:truecount
+  $reportCount = @($avail | Where-Object { (& $notPriorSat $_) -and (& $notUnroutable $_) -and -not (Test-DefinitionOffer $_) }).Count
   # Said only of the offers it is TRUE of: a previous pass's informational KB that THIS pass also verified has no route is left out
   # by point 5, so the line must not call it counted (run 4, 2026-11-01: the line said 'still COUNTED' one line above 'reported 0').
   $priorInfoCounted = @($priorInfo | Where-Object { $unroutable -notcontains "$_" })
@@ -3273,7 +3674,7 @@ try {
   $script:St.actionable = $actionableCount
   # ---- WU-SCAN-COUNT-END
   $script:St.remaining = $actionableCount; Save
-  Log ("scan: $($avail.Count) update(s) offered, $actionableCount actionable, $reportCount reported to dom0" + $(if($unroutable.Count -gt 0){ "; " + $unroutable.Count + " verified no route this pass (" + ($unroutable -join ',') + ") - see notice" }else{ '' }))
+  Log ("scan: $($avail.Count) update(s) offered, $actionableCount actionable, $reportCount reported to dom0" + $(if($unroutable.Count -gt 0){ "; " + $unroutable.Count + " verified no route this pass (" + ($unroutable -join ',') + ") - see notice" }else{ '' }) + $(if([int]$script:St.definitions_offered -gt 0){ "; " + $script:St.definitions_offered + " Defender definition update(s) not counted" }else{ '' }))
   if ($script:St.notice) { Log ("SERVICING NOTICE: " + $script:St.notice) }
   Report-Availability $reportCount    # -> dom0 Qube Manager (default-allowed for TemplateVMs)
 
@@ -3361,7 +3762,7 @@ try {
         $nokbUrls = @(@($u.direct_urls) | Where-Object { $_ })
         if($nokbUrls.Count -gt 0 -and $Action -in 'install','full'){
           Log "no KB but $($nokbUrls.Count) static content URL(s) - installing through the agent's own installer: $nokb"
-          $script:St.result += (Install-ViaAgentCache $u)
+          $script:St.result += (Install-ViaAgentCacheQueued $u)
           Save
           continue
         }
@@ -3507,7 +3908,7 @@ try {
             # ran itself, with '/q', until 2026-10-03.
             Log "$($u.kb): not in the catalog; Windows Update offers it as static content - the agent's installer installs it from content supplied through the proxy (no DO/BITS/NLA)"
             $script:St.phase='install'; Save
-            $arow = Install-ViaAgentCache $u
+            $arow = Install-ViaAgentCacheQueued $u
             $script:St.result += $arow
             Save
             Log "$($u.kb): agent-cache install ok=$($arow.ok) state=$($arow.state)"
@@ -3526,7 +3927,7 @@ try {
             # monolithic package and the shipped resolver picks it. It holds for KB5071959, which is
             # the ESU phantom OOB the owner parked, and that is the class this branch was written
             # around. What actually hid KB5101684 from the reporter was the scan COUNT, not this
-            # branch (GUARD:truecount, above).
+            # branch (WU-SCAN-COUNT, above).
             $script:WuOnlyExpressKbs += $u.kb
             Log "$($u.kb): published only as Delivery-Optimization express/UUP streams and absent from the Catalog - the route gate after the loop decides (the Windows Update installer on a routed guest, an informational row on a routeless one)"
             continue
@@ -3560,7 +3961,7 @@ try {
   # The Windows Update installer (Install-ViaWU) downloads through Delivery Optimization / BITS, which
   # REFUSE on a guest with no route (measured DO 0x80D03805 / BITS 0x80200010) - so on a netvm-free
   # guest this rung only manufactures phantom 0x80240022 failures. canWuNative is the guest's ability to
-  # ever install these: a real default route (netvm-attached standalone) or the explicit override.
+  # ever install these: a real default route (a template with a netvm attached) or the explicit override.
   # ADR-updater section 2 point 5, third fact: a guest WITH a default route has a route for express-only content too - Windows Update's
   # own downloader - so on it those offers are work for the Windows Update installer with the rest of the fallback set, not a ceiling to
   # report. Only a routeless guest reaches the express gate below, where all three facts hold and the row may say so.
@@ -3697,7 +4098,7 @@ try {
       # Measured 2026-09-21 on win11de-ctld, GWeck's environment: KB5129195 came back
       # `ok=true state=staged` with reboot_needed=true and this path reported 0 to dom0, which then
       # showed the template as up to date - the ORIGINAL field report, surviving in a THIRD code
-      # path after GUARD:rowkey fixed it here and GUARD:stagedpending fixed it in the post-install
+      # path after the Test-RowKey predicate fixed it here and GUARD:stagedpending fixed it in the post-install
       # rescan. The oscillation check caught it independently: dom0 '<empty>' after the pass and
       # '1' after the very next scan. (# GUARD:stagedpending, reboot-pending half.)
       # AN INFORMATIONAL ROW STILL COUNTS (ADR-updater section 2 point 2) unless this pass's route proof verified its offer has
@@ -3705,7 +4106,7 @@ try {
       # it was left out here while the next scan counted it.
       $unroutablePass = @($script:St.unroutable | Where-Object { $_ })
       $pendingKbs = @($script:St.result |
-                     Where-Object { (Test-RowKey $_ 'kb') -and -not (Test-RowInstalled $_) -and -not ("$($_.severity)" -eq 'info' -and $unroutablePass -contains (Get-OfferRouteKey $_)) })   # GUARD:rowkey
+                     Where-Object { (Test-RowKey $_ 'kb') -and -not (Test-RowInstalled $_) -and -not ("$($_.severity)" -eq 'info' -and $unroutablePass -contains (Get-OfferRouteKey $_)) -and -not (Test-DefinitionOffer $_) })
       # NO FLOOR. An earlier version of this fix forced at least 1 whenever a reboot was pending,
       # even with nothing staged or deferred - which would pin dom0 at "updates available" forever
       # on a guest carrying a stale CBS RebootPending and nothing to install. That is the inverse
@@ -3726,7 +4127,7 @@ try {
       # 0x80240438 - which used to propagate and mark a pass that had installed everything
       # successfully as phase=error.
       try {
-        $after = Get-Available
+        $after = Select-MrtFollowsDefender (Get-Available)
         # The route proof again, over the RESCAN's offers (WU-ROUTE-PROOF): memoised KBs cost nothing, a newly offered KB is
         # asked now. What this pass verified has no route is left out below; the ESU state is re-read as information.
         $script:St.esu = Get-EsuStatus
@@ -3737,7 +4138,8 @@ try {
         # GUARD:actioned - dom0's count is what the ADMIN still has to do. An offer THIS PASS installed and proved installed
         # (ADR-updater section 2 point 3) drops out of it: measured 2026-09-20 on the German 25H2 guest, after a pass that
         # INSTALLED KB5007651 and found the Defender signatures current, both were still offered and both still counted, so dom0
-        # sat at "updates available" for work already done. Key on kb AND title: a no-KB row is recorded under its TITLE.
+        # sat at "updates available" for work already done. The offer leaves by its own identity; an installed row without one
+        # is joined to the scan's offer on kb AND title (a no-KB row is recorded under its TITLE) in Get-InstalledIdentities.
         # Rows with ok=$false stay counted, which is what keeps a DEFERRED cumulative visible - the control that must never be
         # excluded.
         # ---- WU-INFO-EXCLUDE-BEGIN
@@ -3757,7 +4159,7 @@ try {
         # its opposite. On an already-updated guest this bug is invisible, which is the whole
         # argument for running both controls against one build.
         $installedKeys = @(Get-InstalledKeys)
-        # AND THE OFFER'S OWN IDENTITY DECIDES FIRST, where it has one (GUARD:offeridentity, this end).
+        # AND THE OFFER'S OWN IDENTITY DECIDES (GUARD:offeridentity, this end).
         # The kb/title join alone cannot answer for a no-KB offer: every one of them is labelled
         # '(no KB)' by Get-Available and by Install-ViaWU's rows alike, so the join either matched ALL
         # of them off one install (measured: two offered, one installed, dom0 told ZERO - the guest
@@ -3767,20 +4169,25 @@ try {
         # on the offers, so the identity is already on both sides - the same set this block computes a
         # few lines below for St.satisfied, hoisted so the count can use it instead of guessing.
         $installedIds = @(Get-InstalledIdentities $installedKeys)
+        # ONLY THE OFFER'S OWN IDENTITY TAKES IT OUT (ADR-updater section 2 point 3: "only this may lower the number"), keyed
+        # exactly as the next scan keys it ($notPriorSat, WU-SCAN-COUNT). A kb/title clause stood beside it here and dropped a
+        # re-presented offer - same KB, NEW revision - by the installed row's KB, which the scan never does: dom0 heard N-1 from
+        # this rescan and N from the next scan (WURESCANKEYSBYKBSCANBYIDENTITY, replayed offline 2026-11-28: 1 then 2). The kb/title
+        # join still feeds $installedIds for an installed row with no identity of its own (Get-InstalledIdentities). An offer
+        # with no identity is counted, as the scan counts it: point 3 lets nothing else lower the number.
         $notInstalled = { param($r)
           $rid = $(if ((Test-RowKey $r 'uid') -and $r.uid) { "$($r.uid):$($r.rev)" } else { $null })
-          (-not ($rid -and $installedIds -contains $rid)) -and
-          ($installedKeys -notcontains $r.kb) -and ($installedKeys -notcontains $r.title) }
+          -not ($rid -and $installedIds -contains $rid) }
         # ...and the offers THIS pass verified have no route (St.unroutable, WU-ROUTE-PROOF) - the one measured exception
         # (ADR-updater section 2, point 5); the class-keyed notice branch that stood here is gone.
         $unroutableAfter = @($script:St.unroutable | Where-Object { $_ })
-        $reportCount = @($after | Where-Object { (& $notInstalled $_) -and ($unroutableAfter -notcontains (Get-OfferRouteKey $_)) }).Count
+        $reportCount = @($after | Where-Object { (& $notInstalled $_) -and ($unroutableAfter -notcontains (Get-OfferRouteKey $_)) -and -not (Test-DefinitionOffer $_) }).Count
         # STAGED WORK STILL COUNTS even when Windows has stopped offering it - it is written to the
         # image and not applied until the restart. Counted from the RESULT rows, not from what the
         # rescan still offers. No blanket floor on reboot_needed: forcing >=1 with nothing staged
         # would pin dom0 at "updates available" on a stale CBS RebootPending, which is the inverse
         # defect. (Jev: count-staged 0.97; under-reporting is the worse error at 0.99.)
-        $stagedN = @($script:St.result | Where-Object { (Test-RowKey $_ 'state') -and (@('staged','deferred') -contains [string]$_.state) }).Count
+        $stagedN = @($script:St.result | Where-Object { (Test-RowKey $_ 'state') -and (@('staged','deferred') -contains [string]$_.state) -and -not (Test-DefinitionOffer $_) }).Count
         if ($stagedN -gt $reportCount) { $reportCount = $stagedN }
         # GUARD:offeridentity - record WHICH OFFERS this pass resolved, by the offer's own identity.
         # A later scan may then exclude the very same offer without weakening the rule right above
@@ -3801,6 +4208,14 @@ try {
     }
   }
 
+  if ($Action -in 'install','full','wuinstall') {
+    $script:St.purge = Invoke-RollbackPurge; Save
+    Log "rollback purge (ADR-updater 20): $($script:St.purge)" $(if ($script:St.purge -like 'FAILED*') { 'ERROR' } else { $null })
+    try {
+      if ($script:St.purge -like 'DEFERRED*') { Set-Content -LiteralPath $PurgeOwedFile -Value (Get-Date).ToString('s') -ErrorAction Stop }
+      elseif ($script:St.purge -like 'DONE*') { Remove-Item -LiteralPath $PurgeOwedFile -Force -ErrorAction SilentlyContinue }
+    } catch { Log "rollback purge: the owed marker $PurgeOwedFile could not be written ($($_.Exception.Message)) - the next pass will not know a purge is owed" 'ERROR' }
+  }
   Protect-Autologon
   $script:St.phase='done'; Complete-Pass
   Log 'done'
@@ -3843,7 +4258,7 @@ try {
     if ($stackText) { foreach($l in ($stackText -split "`n" | Select-Object -First 4)) { Log ("ERROR-STACK " + $l.Trim()) } }
   } catch { }
   $msg = $script:ErrMsg
-  $probeResult = if ($msg -match '8024402C') { Test-ProxyServesWu } else { '' }
+  $probeResult = if ($msg -match '8024402C' -and -not $script:Direct) { Test-ProxyServesWu } else { '' }
 # ---- WU-DIAGNOSE-REASON-BEGIN
   # GUARD:reasonmeasured - the decision half. 0x8024402C is WU_E_PT_WINHTTP_NAME_NOT_RESOLVED, and
   # on a routeless guest it has TWO very different causes that dom0 must not be left to guess
@@ -3854,7 +4269,14 @@ try {
   # quarter of an hour; Jev graded a fixed-delay claim at 0.25, so the text says it clears by
   # itself and stops there. And no retry happens here: the next pass searches normally, which is
   # the reporting model, not a loop that hides the state from dom0.
-  if ($msg -match '8024402C') {
+  if ($script:Direct -and $msg -match '8024402C') {
+    # A StandaloneVM on its own route: no updates proxy is involved, so the proxy diagnosis and its restart remedy do not apply.
+    $script:St.error = ("Windows Update failed with 0x8024402C - it could not resolve its service-registration host over this " +
+      "qube's own network (a StandaloneVM updates without the updates proxy). Nothing was searched and no update state was " +
+      "reported to dom0")
+    Save
+    Log $script:St.error
+  } elseif ($msg -match '8024402C') {
     if ($probeResult -match '^reachable status=(\d+)') {
       $httpStatus = $matches[1]
       # ---- WU-PROXYSTATE-REMEDY-BEGIN
@@ -3873,7 +4295,12 @@ try {
       $bootNow = $null
       try { $bootNow = (Get-CimInstance Win32_OperatingSystem -EA Stop).LastBootUpTime.ToUniversalTime().ToString('o') } catch { }
       $askedFor = $null
-      try { $askedFor = (Get-ItemProperty 'HKLM:\SOFTWARE\Qubes\Updates' -EA Stop).ProxyStateRestartAskedBoot } catch { }
+      $untilSearch = $null
+      try {
+        $stamp = Get-ItemProperty 'HKLM:\SOFTWARE\Qubes\Updates' -EA Stop
+        $askedFor = $stamp.ProxyStateRestartAskedBoot
+        $untilSearch = $stamp.ProxyStateRestartUntilSearch
+      } catch { }
       $remedy = ''
       if (-not $bootNow) {
         $remedy = ' A restart clears this state, but this pass could not read the boot time, so it is NOT requesting one.'
@@ -3886,9 +4313,23 @@ try {
         # claimed the remedy had failed when nothing had been tried.)
         $remedy = (' A restart was already requested for this in the current boot and has NOT been performed yet, so this pass ' +
                    'is not asking again - the request stands and the pass after the restart searches normally')
+        # THE STATUS STILL SAYS IT IS OWED. This pass's status replaces the one that asked, and ADR-updater 8 reads a
+        # request from reboot_needed: left false, a standing request vanished - a reader of the status (wu-e2e) notes no
+        # request and restarts nothing (WUSTATUSSECONDPASSDROPSREBOOT, win11r-r26t1). Not a second request: the stamp is
+        # untouched. With it true, Protect-Autologon re-arms autologon for that restart, as for the first request.
+        $script:St.reboot_needed = $true
+      } elseif ($askedFor -and "$untilSearch" -eq '1') {
+        # THE RESTART HAPPENED AND DID NOT CLEAR IT. The stamp names an earlier boot, and a search that returns removes it
+        # (right after Get-Available in the scan), so finding it here means this guest has started again since the request
+        # and no search has succeeded in between. Asking again would be the reboot loop of the branch above, one boot apart.
+        # The stamp stays, so every later boot says this too, until a search succeeds. A stamp without the marker was written
+        # by a build that never removed it, so it proves nothing about a search and takes the request below.
+        $remedy = (' The restart requested for this on an earlier boot has happened and did NOT clear the state on this ' +
+                   'guest, so no further restart is requested')
       } else {
         try {
           if (-not (Test-Path 'HKLM:\SOFTWARE\Qubes\Updates')) { New-Item -Path 'HKLM:\SOFTWARE\Qubes\Updates' -Force | Out-Null }
+          Set-ItemProperty -Path 'HKLM:\SOFTWARE\Qubes\Updates' -Name ProxyStateRestartUntilSearch -Value 1 -Type DWord
           Set-ItemProperty -Path 'HKLM:\SOFTWARE\Qubes\Updates' -Name ProxyStateRestartAskedBoot -Value $bootNow -Type String
           $script:St.reboot_needed = $true
           $remedy = ' A RESTART CLEARS THIS IMMEDIATELY (measured), so this pass requests one; the pass after the restart searches normally'
@@ -3910,6 +4351,19 @@ try {
       $script:St.error = ("Windows Update failed with 0x8024402C and the proxy-reachability probe did not run, so the " +
         "cause is UNMEASURED in this pass. Nothing was searched and no update state was reported to dom0")
     }
+    Save
+    Log $script:St.error
+  } elseif ($msg -match '8024(0009|0016|001B)') {
+    # ANOTHER OPERATION HOLDS WINDOWS UPDATE, said so by name instead of as a bare HRESULT: 0x80240009 WU_E_OPERATIONINPROGRESS,
+    # 0x80240016 WU_E_INSTALL_NOT_ALLOWED (another installation in progress, or a mandatory restart pending), 0x8024001B
+    # WU_E_SELFUPDATE_IN_PROGRESS (Microsoft's WUA error reference). The holder is not ours - our mutex admits one pass - so the
+    # facts read now go with it. A download or install that reaches here was already queued and asked twice (Invoke-WuQueued);
+    # what reaches here otherwise was not an agent call this pass queues.
+    $busyName = switch -Regex ($msg) { '80240009' { 'WU_E_OPERATIONINPROGRESS' } '80240016' { 'WU_E_INSTALL_NOT_ALLOWED' } default { 'WU_E_SELFUPDATE_IN_PROGRESS' } }
+    $busyRetry = if ($null -ne $script:WuBusyRetried) { "This pass waited $($script:WuBusyRetried) s for that operation to finish and tried once more, and was refused again" } else { 'Nothing is retried' }
+    $script:St.error = ("Windows Update refused this pass with ${busyName}: another Windows Update operation holds it (Windows' own " +
+      "orchestrator, Settings or Defender - not this updater, which runs one pass at a time), or Windows needs a restart first. " +
+      "At that moment: " + (Get-WuBusyState) + ". $busyRetry; the next pass dom0 starts reads the state again")
     Save
     Log $script:St.error
   }

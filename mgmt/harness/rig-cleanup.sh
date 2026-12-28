@@ -13,7 +13,7 @@
 #
 #   * every sealed golden            <- mgmt/goldens/*.json           (the seal records on disk)
 #   * every entry fixture            <- campaign-preflight's ENTRY_FIXTURES, parsed from it
-#   * every template                 <- qvm-ls CLASS=TemplateVM
+#   * every template                 <- qvm-ls CLASS=TemplateVM, unless quick-upgrade tagged it win-idd-subject
 #   * the appvm cells' templates     <- matrix.sh's own cell_appvm arguments
 #   * dom0 and this management qube  <- never ours to touch (CLAUDE.md: off-limits)
 #   * anything RUNNING               <- refused, named, and left alone
@@ -27,8 +27,6 @@
 # mgmt/harness/matrix.sh:53 already sanctions `qvm-remove ckpt-<vm>-installed` while its clean cell
 # PARKS A FRESH ONE for the package under test. A checkpoint from an older package is not an asset;
 # it is a stale snapshot that an unpark would silently grade.
-#
-# Self-test: tools/tests/rig-cleanup-selftest.sh (every refusal driven; nothing touches a real qube).
 set -uo pipefail
 cd "$(git rev-parse --show-toplevel 2>/dev/null || echo .)" || exit 2
 
@@ -49,6 +47,7 @@ GOLDENS_DIR="${GOLDENS_DIR:-mgmt/goldens}"
 PREFLIGHT="${PREFLIGHT:-mgmt/harness/campaign-preflight.sh}"
 MATRIX="${MATRIX:-mgmt/harness/matrix.sh}"
 TAG="${TAG:-win-idd-testbed}"
+SUBJECT_TAG=win-idd-subject   # the tag quick-upgrade.sh puts on what it creates
 
 say(){ printf '%s %s\n' "$(date -u '+%H:%M:%S')" "$*"; }
 
@@ -72,9 +71,14 @@ if [ -r "$MATRIX" ]; then
 fi
 for k in $KEEP_EXTRA; do protected="$protected$k "; done
 
-# every TemplateVM on the rig, whatever it is called
+# every TemplateVM on the rig, whatever it is called - EXCEPT a short-cycle subject. quick-upgrade.sh tags what it
+# creates $SUBJECT_TAG (its committed consumers recreate theirs every run); a subject kept as owner data or a
+# specimen has the tag removed when it becomes one. Goldens and the appvm cells' templates are protected above by
+# name, tag or not. Read the dry run's names before --go.
 while IFS='|' read -r n c; do
-  [ "$c" = TemplateVM ] && protected="$protected$n "
+  [ "$c" = TemplateVM ] || continue
+  qvm-tags "$n" list 2>/dev/null | grep -qx "$SUBJECT_TAG" && continue
+  protected="$protected$n "
 done < <($QVM_LS --raw-data --fields NAME,CLASS 2>/dev/null)
 
 say "protected (derived):$protected"
@@ -112,10 +116,25 @@ if [ "$GO" != 1 ]; then
   exit 0
 fi
 
-for n in $candidates; do
+# A template with an AppVM cannot be removed (2026-12-15: win11r-c1836 refused while win11r-c1836-app existed, a
+# second run needed): everything that is not a template goes first.
+ordered=""
+for n in $candidates; do [ "$(qvm-prefs "$n" klass 2>/dev/null)" = TemplateVM ] || ordered="$ordered$n "; done
+for n in $candidates; do [ "$(qvm-prefs "$n" klass 2>/dev/null)" = TemplateVM ] && ordered="$ordered$n "; done
+for n in $ordered; do
   if $QVM_REMOVE -f "$n" >/dev/null 2>&1; then
     say "  removed $n"
     removed=$((removed+1))
+    # WHAT THE QUBE LEAVES BEHIND IN THIS QUBE GOES WITH IT. Its log volume's loop (the image itself stays: it is under
+    # ~/win-iso) and its vmlock file. Measured 2026-12-20: after 24 subjects were removed, 50 loops still backed the images
+    # of qubes that no longer existed and 182 lock files named them, both released by hand. No claim can name the loop
+    # once the qube is gone; a lock file someone holds is left alone.
+    lvimg="${LOGVOL_DIR:-$HOME/win-iso/logvol}/logs-$n.img"
+    for lp in $(losetup -j "$lvimg" -n -O NAME 2>/dev/null); do
+      udisksctl loop-delete -b "$lp" >/dev/null 2>&1 && say "    released $lp ($lvimg)" || say "  [WARN] could not release $lp"
+    done
+    lk="/tmp/qwt-vmlock-$n"
+    [ -e "$lk" ] && flock -n "$lk" true 2>/dev/null && rm -f -- "$lk" && say "    dropped $lk"
   else
     say "  [WARN] could not remove $n - left in place"
   fi

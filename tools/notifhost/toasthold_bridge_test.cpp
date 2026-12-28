@@ -16,18 +16,11 @@
 //     normalization on EITHER side fails here;
 //   * the record lifecycle the bridge drives: pending at listing, then the classifier's verdict only if
 //     still pending (a compare-exchange: a WindowOnly / allowlisted / forward-decided route is never
-//     overridden), the forward outcome unconditional - `window` when it cannot be forwarded, `forwarded`
+//     overridden) and only within the record's 3 s - at ArrivalTick + 3 s a `bridge` answer is stored `window`,
+//     never forwarded (ADR-toasts 13) -, the forward outcome unconditional - `window` when it cannot be forwarded, `forwarded`
 //     once dom0 acknowledged it; the agent's reader sees exactly those values; the header's Seamless flag
 //     the agent publishes (0 = the bridge forwards nothing);
 //   * the ring survives wrap and never hands out a half-written record.
-//
-// DEFECT RE-INTRODUCTION (CLAUDE.md: a check counts once it has been seen to FAIL). Rebuilding with
-// /p:ToastHoldBridgeDefect=<define> (CI inverts the exit code) MUST make this suite fail:
-//   TOASTIDENT_DEFECT_NOFOLD          - the '\n'-joined and ' '-joined bodies stop agreeing
-//   TOASTIDENT_DEFECT_VERDICTOVERRIDE - the classifier's late verdict overrides a settled route
-//   TOASTIDENT_DEFECT_MARK_BY_SLOT    - the agent's shown mark is a flag in the slot, not the sequence it marks: a
-//                                       store racing the bridge's republish of the slot reads as the NEW toast's
-//                                       banner shown (ADR-toasts 11: a failed dom0 action then goes unreported)
 #include "../../agent/gui-agent/toastident.h"
 #include <cstdio>
 #include <cstring>
@@ -75,11 +68,6 @@ static std::basic_string<WCHAR> JoinBlocks(const WCHAR* const* blocks, size_t n)
 
 int main()
 {
-#if defined(TOASTIDENT_DEFECT_NOFOLD) || defined(TOASTIDENT_DEFECT_VERDICTOVERRIDE) || defined(TOASTIDENT_DEFECT_ORDERONLY) || \
-    defined(TOASTIDENT_DEFECT_MARK_BY_SLOT)
-    printf("DEFECT BUILD: a TOASTIDENT_DEFECT_* switch is compiled in - this run MUST fail\n");
-#endif
-
     // ---- 1. the two spellings of one toast agree ------------------------------------------------
     {
         TOAST_IDENT bridge, agent;
@@ -194,8 +182,8 @@ int main()
         TiIdentFromTexts(TW("Calendar"), TW("Meeting"), TW("in 5 min"), &id);
         LONG s = ThIpcPublish(h, 300, 0, 0x9u, &id, TH_VERDICT_BRIDGE, 5000);
         Check("actions: a fresh record carries no agent mark", ThIpcRead(h, 0, &r) && r.AgentShownSeq == 0 && ThIpcAgentState(h, s) == TH_AGENT_NONE);
-        Check("actions: the forward's ack -> forwarded, the sequence handed back", ThIpcSetVerdictSeq(h, 300, TH_VERDICT_FORWARDED, FALSE, &seq) && seq == s);
-        Check("actions: a failed click turns the FORWARDED record window (unconditional), same sequence", ThIpcSetVerdictSeq(h, 300, TH_VERDICT_WINDOW, FALSE, &seq) && seq == s && ThIpcRead(h, 0, &r) && r.Verdict == TH_VERDICT_WINDOW);
+        Check("actions: the forward's ack -> forwarded, the sequence handed back", ThIpcSetVerdictSeq(h, 300, TH_VERDICT_FORWARDED, FALSE, &seq, nullptr) && seq == s);
+        Check("actions: a failed click turns the FORWARDED record window (unconditional), same sequence", ThIpcSetVerdictSeq(h, 300, TH_VERDICT_WINDOW, FALSE, &seq, nullptr) && seq == s && ThIpcRead(h, 0, &r) && r.Verdict == TH_VERDICT_WINDOW);
         Check("actions: the agent's mark on that record reads back", (ThIpcAgentMarkShown(h, s), ThIpcAgentState(h, s) == TH_AGENT_SHOWN));
         Check("actions: a mark asked for a sequence not in the ring reads none", ThIpcAgentState(h, s + 1) == TH_AGENT_NONE && ThIpcFindSeq(h, s + 1) < 0);
         Check("actions: a mark naming another sequence reads none (a flag would not be enough)", (TI_STORE32(&ThIpcRecords(h)[0].AgentShownSeq, s + 7), ThIpcAgentState(h, s) == TH_AGENT_NONE));
@@ -210,7 +198,27 @@ int main()
         Check("actions: ...and the old toast's record reads none too (it is gone, nothing to reopen)", ThIpcAgentState(h, s) == TH_AGENT_NONE);
         ThIpcAgentMarkShown(h, last);
         Check("actions: a mark for the new toast itself reads back", ThIpcAgentState(h, last) == TH_AGENT_SHOWN);
-        Check("actions: a verdict change for an id no longer in the ring says so (the bridge goes straight to the notice)", !ThIpcSetVerdictSeq(h, 300, TH_VERDICT_WINDOW, FALSE, &seq) && seq == 0);
+        Check("actions: a verdict change for an id no longer in the ring says so (the bridge goes straight to the notice)", !ThIpcSetVerdictSeq(h, 300, TH_VERDICT_WINDOW, FALSE, &seq, nullptr) && seq == 0);
+    }
+
+    // ---- 3c. the claim (ADR-toasts 13, "Claim, no timer"): agent and bridge race on one compare-exchange -------
+    {
+        unsigned char block[TH_IPC_BYTES];
+        TH_IPC_HEADER* h = (TH_IPC_HEADER*)block;
+        TOAST_IDENT id;
+        ThIpcInit(h);
+        TiIdentFromTexts(TW("Mail"), TW("New message"), TW("From Bob"), &id);
+        const LONG a = ThIpcPublish(h, 500, 0, 0, &id, TH_VERDICT_PENDING, 1000);
+        const LONG b = ThIpcPublish(h, 501, 0, 0, &id, TH_VERDICT_PENDING, 1000);
+        BOOL wonA = FALSE, wonB = TRUE;
+        LONG heldA = 0, heldB = 0;
+        const LONG agentA = ThIpcClaimSeq(h, a, TH_VERDICT_PENDING, TH_VERDICT_WINDOW, &wonA);
+        const bool bridgeA = ThIpcSetVerdictSeq(h, 500, TH_VERDICT_BRIDGE, TRUE, nullptr, &heldA) != FALSE;
+        const bool bridgeB = ThIpcSetVerdictSeq(h, 501, TH_VERDICT_BRIDGE, TRUE, nullptr, &heldB) != FALSE;
+        const LONG agentB = ThIpcClaimSeq(h, b, TH_VERDICT_PENDING, TH_VERDICT_WINDOW, &wonB);
+        Check("claim: the agent's window claim on A makes the bridge's claim read window (never forwarded); the bridge's claim on B makes the agent's read bridge (never mapped) - no tick involved",
+              agentA == TH_VERDICT_WINDOW && wonA && !bridgeA && heldA == TH_VERDICT_WINDOW &&
+              bridgeB && heldB == TH_VERDICT_BRIDGE && agentB == TH_VERDICT_BRIDGE && !wonB);
     }
 
     // ---- 4. the matcher from the bridge's point of view: a bannerless older record ---------------

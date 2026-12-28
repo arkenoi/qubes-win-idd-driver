@@ -17,11 +17,9 @@ $ilog  = 'C:\qwt-improved-install.log'
 # THE PASS'S LOGS ARE PER-DAY FILES IN THE ONE LOG DIRECTORY since 2026-11-01 (docs/ADR-logging.md): the updater's
 # qubes-windows-update.ps1-<yyyyMMdd>.log and the relay's qubes-updates-relay-<yyyyMMdd>.log, each named on the day its
 # process starts - so one pass can write a file that did not exist when the window opened. The directory is log.c's
-# rule: the registry LogDir, else <SystemDrive>\Qubes Logs. The old cumulative files are read SECOND: an updater from
+# rule: the registry LogDir, else Q:\Qubes Logs, else <SystemDrive>\Qubes Logs. The old cumulative files are read SECOND: an updater from
 # before the move still writes them, and on an upgraded guest they stay, frozen.
-$logDir = $null
-try { $logDir = (Get-ItemProperty 'HKLM:\SOFTWARE\Invisible Things Lab\Qubes Tools' -Name LogDir -ErrorAction Stop).LogDir } catch { }
-if (-not $logDir) { $logDir = Join-Path $env:SystemDrive 'Qubes Logs' }
+$logDir = & { . 'C:\Program Files\Qubes Tools\bin\log.ps1'; Get-QwtLogDir }   # the one rule (docs/ADR-logging.md 1), asked of the installed log.ps1
 $work  = 'C:\ProgramData\Qubes\wu'
 $aOld  = Join-Path $work 'agent.log'
 $rOld  = Join-Path $work 'qubes-updates-relay.log'
@@ -48,7 +46,7 @@ $rPre = Sizes 'qubes-updates-relay-*.log' $rOld
 Write-Output '#INSTALLLOG#'
 if (Test-Path -LiteralPath $ilog) {
     foreach ($l in @(Get-Content -LiteralPath $ilog | Where-Object {
-        $_ -match 'relay source vouched|compiled relay ->|relay exe vouched|updater agent deployed|QWTRELAY|kept the previous relay exe|a relay is running|relay processes on our image' })) {
+        $_ -match 'relay source vouched|compiled relay ->|placed relay ->|relay exe vouched|updater agent deployed|QWTRELAY|kept the previous relay exe|a relay is running|relay processes on our image' })) {
         Write-Output $l.TrimEnd()
     }
 } else { Write-Output "(no install log at $ilog)" }
@@ -176,7 +174,12 @@ function New-Lines([string]$p, [long]$pre) {
     # mixing them cuts at the wrong place on any non-ASCII line - and this is a German guest. Read
     # the file as bytes, decode ONLY the range this pass appended. No ternary: the guest is
     # PowerShell 5.1 and `a ? b : c` is 7-only syntax that ps-parse-check (pwsh 7) would pass.
-    $all = [IO.File]::ReadAllBytes($p)
+    # SHARED READ: the template's permanent relay holds its log open for writing for as long as the qube runs, and
+    # ReadAllBytes (FileShare.Read) is refused on such a file - measured build-4.3.47.1515, a sharing violation in
+    # place of relay.log.
+    $fs = New-Object IO.FileStream($p, [IO.FileMode]::Open, [IO.FileAccess]::Read, ([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))
+    try { $all = New-Object byte[] $fs.Length; $got = 0; while ($got -lt $all.Length) { $k = $fs.Read($all, $got, $all.Length - $got); if ($k -le 0) { break }; $got += $k } }
+    finally { $fs.Dispose() }
     if ($all.Length -le $pre) { return @() }
     $n = $all.Length - $pre
     $new = New-Object byte[] $n
@@ -201,3 +204,17 @@ Write-Output '#ENDAGENTLOG#'
 Write-Output '#RELAYLOG#'
 Pass-Lines 'qubes-updates-relay-*.log' $rOld $rPre
 Write-Output '#ENDRELAYLOG#'
+
+# THE PERMANENT RELAY LISTENS FROM BOOT, before this pass's window opens, so its listen line is never among the lines the
+# pass appended. U3 reads the last listen line of the whole current relay log, and who owns 127.0.0.1:8082 now.
+Write-Output '#RELAYLISTEN#'
+# Per-day files only (LogInit's <dir>\qubes-updates-relay-<yyyyMMdd>.log, oldest first): the legacy $rOld holds an older
+# binary's lines, and Log-Files lists it LAST, so it would name a 19:03 listen of a relay long gone (measured win11de-uc).
+$lastListen = $null
+foreach ($p in @(Log-Files 'qubes-updates-relay-*.log' $rOld | Where-Object { $_ -ne $rOld })) {
+    foreach ($l in @(New-Lines $p 0)) { if ($l -match ' listen 127\.0\.0\.1:\d+ ') { $lastListen = $l } }
+}
+if ($lastListen) { Write-Output ("last_listen=" + $lastListen.Trim()) } else { Write-Output 'last_listen=' }
+$own = @(Get-NetTCPConnection -LocalAddress 127.0.0.1 -LocalPort 8082 -State Listen -EA SilentlyContinue | ForEach-Object { $_.OwningProcess } | Sort-Object -Unique)
+Write-Output ("port_owner=" + ($own -join ','))
+Write-Output '#ENDRELAYLISTEN#'

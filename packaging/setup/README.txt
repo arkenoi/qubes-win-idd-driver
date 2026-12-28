@@ -109,18 +109,30 @@ From the ISO (recommended -- no networking needed):
      the device is "already assigned", unassign it first.
   2. In the guest, open the CD drive, right-click install.cmd -> Run as
      administrator.  (Or from an elevated cmd:  D:\install.cmd )
+     The SETUP WINDOW opens: the options first (display driver, network driver,
+     update agent, application tweaks, Defender, automatic sign-in and its
+     password), then every step with what it does and a progress bar. "Show
+     details" shows the log as it is written. The window is only a front end:
+     closing it does not stop setup, and the log below is the full record.
+     During step 2 the qube's windows disappear from dom0 and do not come back
+     until the qube starts again (the GUI agent is stopped for the driver work)
+     -- the window says so before it happens.
+     With switches on the command line the window skips the options and starts
+     at once. /console runs the same install in the console window instead, and
+     /auto (unattended) never opens a window.
   3. The guest asks to restart, which under Qubes HALTS the qube (a guest-initiated
      restart destroys the domain -- on_reboot=destroy). Start it again from the Qube
      Manager, log back in, run install.cmd again -- from the CD or from
      C:\qwt-improved-setup\, either works. Starting a fresh qube here is not a
      workaround; it is what binds the Xen PV bus.
-  4. That run finishes WITHOUT taking the guest down, and the qube's window STAYS
-     FROZEN from the middle of it (on an upgrade its windows disappear instead):
-     the old display path is switched off during the install and the new one starts
-     at the next boot, so the installer's last lines cannot be seen. When it is
-     done, dom0 shows a notification from the qube:
-         The tools install is complete - restart this qube
-     Shut the qube down from the Qube Manager and start it again. The seamless
+  4. In that run the qube's window STAYS FROZEN from the middle of it (the
+     emulated display it runs on is switched off for the driver work); on an
+     upgrade its windows disappear instead (the GUI agent is stopped and is NOT
+     started again in that boot). Either way the installer's last lines cannot
+     be seen. When it is done, dom0 shows a
+     notification from the qube:
+         Tools installed, qube shutting down
+     and the qube powers itself off. Start it again from the Qube Manager. The seamless
      desktop appears in dom0 within about a minute of that start, and the Xen PV
      disk and network drivers take over from the emulated ones at the same time,
      which is how stock Qubes Windows Tools leaves a qube too.
@@ -197,9 +209,10 @@ Options:
               desktop, a background repaint, or something that cannot work on
               a qube with no networking.
 
-              Nothing is uninstalled and no service is disabled: every entry
-              is a plain policy value an admin can change or delete later, and
-              nothing is enforced beyond standard policy precedence.
+              It also disables Windows' usage-reporting tasks and OneDrive's
+              reporting and update tasks, and keeps DiagTrack off (/telemetry
+              keeps DiagTrack and the Windows tasks). Nothing is uninstalled;
+              the rest are plain policy values an admin can change or delete.
      /noupdates
               skip the Windows Update agent. By default stage 2 deploys it, and
               from then on the qube behaves like any other Qubes qube: it reports
@@ -213,6 +226,19 @@ Options:
               dom0 owns that decision here. Use /noupdates only if you manage
               updates some other way - without the agent the qube reports nothing
               and the Update tool cannot drive it.
+     /nodefender
+              switch Microsoft Defender's real-time protection off: the policy
+              values (Real-Time Protection, Security Center notifications), the
+              Defender preference, and Defender's scheduled scans disabled. The
+              result is READ BACK; setup stops if protection is still on. While
+              Tamper Protection is on, Windows ignores all of this and reports
+              success, so setup refuses BEFORE it changes anything and says so:
+              switch Tamper Protection off in Windows Security > Virus & threat
+              protection > Manage settings, then run setup again. Defender's
+              service itself cannot be disabled from a running Windows; it stays
+              installed and idle. On a guest where Defender does not run at all
+              (tiny11sc) there is nothing to do and setup says so.
+     /console run setup in the console window instead of the setup window
      /acceptpvdiskupgrade
               remove an existing QWT even when the boot disk is on the PV disk
               path -- READ "UPGRADING FROM STOCK QWT" BELOW FIRST

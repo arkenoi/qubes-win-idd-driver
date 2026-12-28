@@ -17,8 +17,8 @@ guest-local registry value in every case.
 
 | feature | what enabling it does | default |
 |---|---|---|
-| `service.enableWinKey` | The Windows key reaches the guest, so a third-party start menu like Open-Shell opens. The Windows Start menu itself is not presented in seamless mode (`SeamlessStart=0`) and, since 4.3.35, is closed with one Escape when it opens there (QGASTARTDISMISS; the user is told once per agent run) so it cannot take input while invisible. Left off, the agent drops Super *presses* and any Mod4 chord **in seamless mode only** (`agent/gui-agent/vchan-handlers.c:375-389`); Super *releases* always pass and fullscreen is never filtered. Read at `agent/gui-agent/perf.c:352` | off — the key is blocked |
-| `service.gui-fullscreen` | Allows a **borderless** true-fullscreen window — a game, video player or presentation — to be mapped (`agent/gui-agent/main.c:3165`), and lets dom0 switch the qube out of seamless into whole-screen mode (`main.c:3007`). A maximized window that still has a title bar is always allowed; the boot/shutdown screen is never allowed. Read at `main.c:6930` | off |
+| `service.enableWinKey` | The Windows key reaches the guest, so a third-party start menu like Open-Shell opens, and an install or upgrade on the qube publishes no **Start Menu** app-menu entry for the stock Windows Start menu it no longer uses, removing one an earlier install published (`guest/install-start-shortcut.ps1`, read at install time; dom0 drops the entry at its next `qvm-sync-appmenus`). Left off, the stock Start menu is that app-menu entry and opens as a normal window (agent `SeamlessStart`, default 1; docs/ADR-windows.md section 7). Left off, the agent drops Super *presses* and any Mod4 chord **in seamless mode only** (`agent/gui-agent/vchan-handlers.c:375-389`); Super *releases* always pass and fullscreen is never filtered. Read at `agent/gui-agent/perf.c:352` | off — the key is blocked |
+| `service.gui-fullscreen` | **RETIRED 2026-12-18 (agent 3ee5698), not read.** The one fullscreen setting is dom0's own `gui-allow-fullscreen` (the qube's, else the GuiVM's `gui-default-allow-fullscreen`): a borderless screen-sized window maps and asks dom0, which makes it fullscreen or maximizes it on its monitor. The boot/logon/shutdown screen is never shown | — |
 | `service.hideGuestTitleBar` | Strips `WS_CAPTION` from guest windows so dom0's decoration is the only header (`main.c:1832-1845`). Read at `perf.c:348` | **on** (set the feature to an empty value to opt out) |
 | `service.uac-disable` | Set to `1` to turn UAC **off** in the guest (`EnableLUA=0`); needs a guest reboot. Anything else — absent, cleared, `0` — leaves UAC alone, and also *undoes* a disable this feature previously applied (the agent remembers whether the disable was its own, so a guest that had UAC off before QWT keeps it off). **Only `1` acts**, deliberately: a feature cleared the ordinary way (`qvm-features <vm> <feat> ''`) reads back as `0`, so a plain on/off knob would let "clear the feature" silently disable UAC. This is the Windows equivalent of passwordless sudo — use with care: anything running in the qube reaches admin/kernel without being asked, and that is the surface facing the hypervisor. Where the prompt is *drawn* is not configurable: always the normal desktop, which makes it an ordinary window — a standalone dom0 window in seamless mode, or a window inside the desktop window in non-seamless mode. Windows' secure desktop is never mapped as free-standing dom0 windows (in seamless mode the agent suppresses output while it is up, so its screen-sized dimming backdrop can never appear as an unclosable window); in non-seamless mode the guest desktop is confined to one bounded window anyway, so whatever it displays stays inside it. Read at agent start (`agent/gui-agent/main.c`, QGAUAC) | absent — UAC left as the guest has it |
 | `service.gui-agent-debug` | Full diagnostic logging in one switch (added 4.3.10+): per-frame `QGAPERF` telemetry, protocol/paint traces, and Debug log level. This is what to set before collecting a log for a bug report; unset it to return to the quiet default (a normal session logs tens of KB instead of MB). Overrides the guest-local `PerfLog`/`ProtoTrace` registry values in both directions. Read at `agent/gui-agent/perf.c` (QGADEBUG block in `PerfInit`) | off — quiet log |
@@ -49,16 +49,24 @@ applies them to a qube created later — you should not normally need to set the
 | `os` | `Windows` | Qubes core treats the qube as Windows, and it is how any `--all`-style selection identifies Windows qubes | Qubes core **and** us |
 | `vmexec` | `1` | Makes dom0 use `qubes.VMExec` instead of `qubes.VMShell`. Without it dom0's update commands arrive at `cmd.exe` as POSIX shell text and the run aborts before our agent is reached | Qubes core; the admin sets it - nothing in this package does |
 | `gui`, `qrexec` | `1` | Qubes core treats the qube as GUI- and qrexec-capable | Qubes core |
-| `audio-model`, `timezone`, `no-monitor-layout`, `rpc-clipboard`, `stubdom-qrexec` | per qube | Qubes core only — **no code in this package reads any of them.** They appear here only because our clone tooling copies them (`mgmt/clone-to-template.sh:47-48`) | Qubes core |
-| `menu-items` (qube) / `default-menu-items` (template) | a space-separated list of `.desktop` names | Which application-menu entries are **enabled**. The guest reports what is **available** and dom0 enables *all* of it until one of these exists (`qubesappmenus/__init__.py:359-365` — both selection paths are list comprehensions over the available set, so they only ever narrow it). A new AppVM inherits `default-menu-items` from its template. **The guest cannot set either**, and `receive.py` never takes a default from it, so this is an admin step like `vmexec` | Qubes core; the admin sets it — nothing in this package does |
+| `no-monitor-layout` | template (AppVMs read it through the template) | `''` (false): dom0 sends its monitor layout over the stock `qubes.SetMonitorLayout` and the guest makes one IDD monitor per dom0 monitor (`docs/ADR-display.md` point 6, owner 2026-12-18). `qwt-ng create` and `qwt-ng upgrade` set it on the template and drop an AppVM's own value; Qubes' Windows extension sets it true only on a qube whose chain has no value. Test subjects get `''` as users do (the harness's create paths, and quick-upgrade after its feature copy; clone-guest.sh keeps the golden's): on this one-monitor rig dom0 sends one line | Qubes core; `packaging/dom0/qwt-ng` |
+| `audio-model`, `timezone`, `rpc-clipboard`, `stubdom-qrexec` | per qube | Qubes core only — **no code in this package reads any of them.** They appear here only because our clone tooling copies them (`mgmt/clone-to-template.sh:47-48`) | Qubes core |
+| `menu-items` (qube) / `default-menu-items` (template) | a space-separated list of `.desktop` names | Which application-menu entries are **enabled**. The guest reports what is **available** and dom0 enables *all* of it until one of these exists (`qubesappmenus/__init__.py:359-365` — both selection paths are list comprehensions over the available set, so they only ever narrow it). A new AppVM inherits `default-menu-items` from its template. **The guest cannot set either**, and `receive.py` never takes a default from it | `qwt-ng create`, `qwt-ng upgrade` and `qwt-ng menu <qube>`, each only when unset, from the guest's `MENU-RECOMMENDATION` |
 
 **Composing `menu-items` without doing it by hand.** A Windows guest reports every Start Menu
 shortcut it finds. Measured on a stock German Windows 11 25H2 with no third-party software: 37
 entries, of which **20 are the single folder `Administrative Tools`** (Registry Editor, services,
 Event Viewer, iSCSI Initiator, ODBC ×2, Print Management, …). Every run of the guest's appmenu
 service therefore writes a suggested value to the guest log (`Q:\Qubes Logs`) on one line beginning
-`MENU-RECOMMENDATION`, listing the applications and leaving the administration consoles out — copy
-it into the command above. Nothing is hidden by this: all 37 remain available in
+`MENU-RECOMMENDATION`: a short default, as on Linux (owner 2026-12-15) - the browser, Open File
+Manager, Command Prompt and Windows PowerShell (each also as Administrator), Notepad, and the Office
+programs when installed - picked by the program each entry starts, never by a displayed name.
+Measured: 7 of 79 entries on a retail Windows 11 clone, 6 of 46 on a serviceable-core template (no
+Edge there).
+`qwt-ng` (dom0), after a create or an upgrade or on `qwt-ng menu <qube>`, runs `qvm-sync-appmenus`
+(the guest's service, as the default user; dom0 then holds the current list, Office's entries
+included), reads the line that run logged and sets it - each feature only when unset, nothing at
+all when the sync fails. Nothing is hidden by this: all 37 remain available in
 Settings → Applications, which is the point. An earlier version of `get-appmenus.ps1` instead
 dropped those 20 from the report, which removed them from the available list too and made them
 impossible to enable at all; that was reverted.
@@ -93,15 +101,8 @@ You do not set these; Qubes writes them. Listed so a failure is diagnosable.
 | `/name` | the qube name the agent reports (`agent/gui-agent/main.c:6811`) | falls back to `gethostname()` |
 | `/qubes-gui-domain-xid` | the domain the framebuffer grants are made to (`main.c:6843`) | the agent cannot grant — fatal for the GUI |
 | `/qubes-service/gui-fullscreen`, `/qubes-service/enableWinKey`, `/qubes-service/hideGuestTitleBar`, `/qubes-service/gui-agent-debug`, `/qubes-service/uac-disable` | section 1 | section 1 |
-| `/qubes-workarea` | dom0's work area and window-frame extents as `"x y w h fl fr ft fb"`, applied in the guest with `SPI_SETWORKAREA` so maximized windows fit dom0's screen rather than the guest's (`agent/gui-agent/workarea.c:333-334`). The **only key that is watched live** (`workarea.c:388`) — every other key here is read once | inferred from observed window origins; if that fails, the work area is left alone |
 
-**Note the inverted precedence.** For `gui-fullscreen` and `enableWinKey` a dom0 feature beats the
-guest registry. For `/qubes-workarea` the guest registry value (`WorkArea`) beats dom0
-(`workarea.c:59-78`). That is deliberate but it is a trap.
-
-There is also no shipped producer for `/qubes-workarea`: the only writer is a development-rig
-autostart script (`dom0/09-install-workarea-watcher.sh`) which hardcodes a qube name and is not
-part of the RPM. On a stock Qubes 4.3 the key is simply absent.
+For `gui-fullscreen` and `enableWinKey` a dom0 feature beats the guest registry.
 
 ### Networking and identity
 
@@ -133,13 +134,13 @@ RPM sets them.
 Base key: `HKLM\Software\Invisible Things Lab\Qubes Tools`, read as
 `…\Qubes Tools\<module>\<Value>` with a fallback to the root key. The GUI agent's module is
 `gui-agent`. These exist so a guest can be configured without dom0; **the dom0 feature wins
-wherever both are present**, except `WorkArea` as noted above.
+wherever both are present**.
 
 | value | type / default | feature that overrides it |
 |---|---|---|
 | `ShowFullscreenScreen` | DWORD, absent → `0` | `/qubes-service/gui-fullscreen` (`main.c:6928-6934`) |
 | `BlockMenuKey` | DWORD, absent → block | `/qubes-service/enableWinKey` (`perf.c:322-330`) |
-| `WorkArea` | REG_SZ `"x,y,w,h"`, sanity-checked ≥ 640×480 and on-screen | **overrides** `/qubes-workarea` |
+| `WorkArea` | REG_SZ `"x,y,w,h"`, sanity-checked ≥ 640×480 and on-screen | none - guest-local; without it the agent infers the work area from where dom0 places windows |
 | `SeamlessNoScreenGrant` | DWORD, absent → `1` (on) | no dom0 feature — guest-local only |
 
 `service.hideGuestTitleBar` has no registry twin — qubesdb is its only source.

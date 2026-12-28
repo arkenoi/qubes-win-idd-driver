@@ -40,8 +40,6 @@
 # THE DISCRIMINATOR: admin.vm.List always returns at least dom0 and this qube, so RAW output with
 # zero lines means the call failed. Lines present with none in a running state means the rig really
 # is idle. Those two are now different answers.
-# SERIAL-RIG-READ-A  (to the B marker: driven by tools/tests/serial-rig-selftest.sh; neither marker
-# names the other)
 _sr_rig_raw() { printf '' | timeout 20 qrexec-client-vm dom0 admin.vm.List 2>/dev/null | tr '\0' '\n'; }
 
 # -> 0 and the list on stdout; 2 and nothing when the rig could not be read at all
@@ -88,6 +86,21 @@ _sr_running_guests() {
         fi
         [ "$trc" != 0 ] && continue      # refused: no policy rule, so not a testbed subject
         printf '%s\n' "$tags" | grep -qx 'win-idd-testbed' || continue
+        # WINDOWS (HVM) GUESTS ONLY. The hazard is two Windows guests whose qtest probes interleave and
+        # reboot each other; a tagged unikernel netvm or Linux client runs no such probe, and a
+        # firewall experiment needs the netvm, a Linux peer and a Windows client up at once
+        # (2026-12-07: `vm_lock linux-mfw` refused on "mfw-sm(Running)"; Jev chose a Windows-only filter at 0.86).
+        # The discriminator is virt_mode, not the `os` feature: a property always has a value, while
+        # a feature can be unset on a Windows guest (Jev 0.50 on that). Windows runs only as hvm;
+        # measured: mfw-sm and linux-mfw "pvh", win11-* "hvm". Skip ONLY on an exact pv/pvh answer;
+        # a timeout or any other answer is unknown and fails closed, like the tag lookup above.
+        local vmode vrc
+        vmode=$(timeout 20 qvm-prefs "$name" virt_mode 2>/dev/null); vrc=$?
+        if [ "$vrc" = 124 ]; then
+            printf '%s(%s,virt_mode-lookup-TIMED-OUT) ' "$name" "$state"
+            continue
+        fi
+        [ "$vrc" = 0 ] && { [ "$vmode" = pvh ] || [ "$vmode" = pv ]; } && continue
         printf '%s(%s) ' "$name" "$state"
     done < <(printf '%s\n' "$raw" \
              | awk '{ n=$1; s=""
@@ -95,7 +108,6 @@ _sr_running_guests() {
                       if (s!="" && s!="Halted") print n, s }')
     return 0
 }
-# SERIAL-RIG-READ-B
 
 # For a job that owns the WHOLE rig and is about to destroy and rebuild everything: no guest at all
 # may be up, not even one. Separate from assert_sole_guest on purpose - that one REQUIRES the caller

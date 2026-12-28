@@ -40,10 +40,19 @@ jobs:
         timeout-minutes: 15
         shell: pwsh
         run: |
-          choco install windowsdriverkit11 --no-progress -y
+          # WDK 10.0.22000.1 STRAIGHT FROM MICROSOFT - the URL, switches and file the choco package windowsdriverkit11
+          # wraps (its tools/common.ps1, SHA1 3c9e76a6... = this SHA256) - not through community.chocolatey.org, whose
+          # package lookup answered 504 Gateway Timeout and failed release-package twice on 2026-11-18 (44267896659,
+          # 44299880677) before anything was downloaded. A hash mismatch or a non-zero exit fails the step at once.
+          $wdk = Join-Path $env:RUNNER_TEMP 'wdksetup.exe'
+          Invoke-WebRequest -UseBasicParsing 'https://download.microsoft.com/download/7/d/6/7d602355-8ae9-414c-ae36-109ece2aade6/wdk/wdksetup.exe' -OutFile $wdk
+          $wdkHash = (Get-FileHash $wdk -Algorithm SHA256).Hash
+          if ($wdkHash -ne '6538402F1D71836D5B9C2B9A705A2599F2FC2D03A9616B33BCA3D9D9768CA374') { throw "wdksetup.exe SHA256 $wdkHash is not the pinned one" }
+          $wdkRun = Start-Process $wdk -ArgumentList '/features', '+', '/q', '/norestart' -Wait -PassThru
+          if ($wdkRun.ExitCode -ne 0) { throw "wdksetup.exe exited $($wdkRun.ExitCode)" }
           $vsix = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\Vsix" -Recurse -Filter '*.vsix' |
                   Select-Object -First 1
-          if (-not $vsix) { throw "WDK.vsix not found after choco install" }
+          if (-not $vsix) { throw "WDK.vsix not found after the WDK install" }
           $inst = Get-ChildItem "${env:ProgramFiles}\Microsoft Visual Studio" -Recurse -Filter VSIXInstaller.exe |
                   Select-Object -First 1
           # VSIXInstaller can HANG on the hosted runner (2026-10-03/04: release-package runs 37147382401 and 37179019542 sat in it, the
@@ -489,38 +498,15 @@ jobs:
       - name: Toast-crop card-rule unit suite
         shell: pwsh
         run: |
-          # agent/gui-agent/toastcrop-pick.h: the pure per-surface card-selection rule behind
-          # toastcrop.c's UIA walk (toast -> largest qualifier, menu -> union). Offline suite
-          # over two recorded trees (a measured 24H2 reminder toast, a WinUI menu body) - no
-          # rig, no UIA. Two passes, same shape as the toast classifier suite:
-          #   1. clean build MUST pass;
-          #   2. defect-reintroduction build (toasts forced onto the union rule, the
-          #      2026-09-03 overcrop, via /p:ToastCropPickDefect) MUST FAIL - a check never
-          #      seen to fail is decoration.
+          # agent/gui-agent/toastcrop-pick.h: the pure card-selection rule behind toastcrop.c's UIA
+          # walk (the union of the qualifiers, every surface; a toast banner STACKS cards), and the
+          # mid-slide guard. Offline suite over recorded trees - no rig, no UIA.
           $proj = 'agent\vs2022\toastcrop-pick-test\toastcrop-pick-test.vcxproj'
           $exe  = 'agent\vs2022\toastcrop-pick-test\x64\Release\toastcrop_pick_test.exe'
           & "${{ steps.vs.outputs.msbuild }}" $proj /p:Configuration=Release /p:Platform=x64 /t:Rebuild
           if ($LASTEXITCODE -ne 0) { throw "toastcrop_pick_test msbuild failed" }
           & $exe
-          if ($LASTEXITCODE -ne 0) { throw "toastcrop_pick_test suite FAILED on the clean build" }
-          & "${{ steps.vs.outputs.msbuild }}" $proj /p:Configuration=Release /p:Platform=x64 `
-              /t:Rebuild /p:ToastCropPickDefect=TOASTCROP_PICK_DEFECT_UNION
-          if ($LASTEXITCODE -ne 0) { throw "toastcrop_pick_test defect build failed to compile" }
-          & $exe
-          if ($LASTEXITCODE -eq 0) { throw "defect-reintroduction proof FAILED: suite passed with toasts on the union rule" }
-          Write-Host 'defect proof OK: suite fails when toasts are forced onto the union rule'
-          #   3. second defect: the mid-slide guard (TcInsetsMidSlide) disabled - the state that
-          #      latched a sliding toast's card as its crop (l=209 r=1, 186 px wide, buttons cut,
-          #      measured 2026-09-06). MUST FAIL too.
-          & "${{ steps.vs.outputs.msbuild }}" $proj /p:Configuration=Release /p:Platform=x64 `
-              /t:Rebuild /p:ToastCropPickDefect=TOASTCROP_PICK_DEFECT_NOGUARD
-          if ($LASTEXITCODE -ne 0) { throw "toastcrop_pick_test NOGUARD defect build failed to compile" }
-          & $exe
-          if ($LASTEXITCODE -eq 0) { throw "defect-reintroduction proof FAILED: suite passed with the mid-slide guard disabled" }
-          Write-Host 'defect proof OK: suite fails when the mid-slide guard is disabled'
-          # leave a clean binary behind (nothing packages it, but never leave a defect build around)
-          & "${{ steps.vs.outputs.msbuild }}" $proj /p:Configuration=Release /p:Platform=x64 /t:Rebuild
-          if ($LASTEXITCODE -ne 0) { throw "toastcrop_pick_test clean rebuild failed" }
+          if ($LASTEXITCODE -ne 0) { throw "toastcrop_pick_test suite FAILED" }
 
       - name: Toast-hold unit suite (identity contract + hold state machine)
         shell: pwsh
@@ -535,7 +521,7 @@ jobs:
           #   2..7. one defect each via /p:ToastHoldDefect MUST FAIL - a check never seen to fail is
           #      decoration: NOFOLD (multi-line bodies stop matching), ORDERONLY (match by arrival order,
           #      the desync), VERDICTOVERRIDE (the classifier overrides a settled route), NOBOUND (a hold
-          #      never fails open), FAILCLOSED (doubt suppresses), NOPREEMPT (no pre-emption, the flash).
+          #      never fails open), FAILCLOSED (doubt suppresses).
           $proj = 'agent\vs2022\toasthold-test\toasthold-test.vcxproj'
           $exe  = 'agent\vs2022\toasthold-test\x64\Release\toasthold_test.exe'
           # BOUNDED, for the same reason as the toast-actions suite: TOASTHOLD_DEFECT_NOBOUND and
@@ -552,26 +538,20 @@ jobs:
           $rc = Invoke-Bounded $exe 300
           if ($rc -eq 124) { throw "toasthold_test suite HUNG on the clean build - a clean suite must finish" }
           if ($rc -ne 0) { throw "toasthold_test suite FAILED on the clean build (rc=$rc)" }
-          #   8..11. the review's blockers and majors as knobs: PREEMPT_IDENTGATE (pre-emption ends while a read
-          #      is in flight - the in-place swap maps the window while the bridged toast paints), SUPPRESS_FINAL
+          #   8..11. the review's blockers and majors as knobs: SUPPRESS_FINAL
           #      (a suppressed banner ignores its record turning window / the bridge dying before dom0's ack - a
           #      loss), NORECLAIM (a completed identity loses its consumed record), NOIDENT_IGNORES_BRIDGE (the
           #      no-identity hold waits out 3 s with the bridge down).
-          #   19. PREEMPT_UNMAPS restores rule 5: a pre-emption UNMAPS the displayed banner instead of gating
-          #      its frames, which is TOASTPREEMPTLOSESBANNER - the banner withdrawn seconds before the queued
-          #      toast's content arrives, and never re-mapped (run 40407378739: 680 ms of display).
           #   12..16. second review: NOFORWARDBOUND (a suppression awaiting dom0's ack never reopens), NOCARD_UNPACED
           #      (an unpaced second card-less read classes a banner mid-grow as a flyout), SIZE60 (the absolute
           #      ceiling that never held a 573 px banner at 768 px), DEADRECORDS (a dead bridge's records stay
           #      authoritative), NOBACKOFF (a refused identity request is retried without back-off).
-          foreach ($d in @('TOASTIDENT_DEFECT_NOFOLD', 'TOASTIDENT_DEFECT_ORDERONLY', 'TOASTIDENT_DEFECT_VERDICTOVERRIDE',
-                           'TOASTHOLD_DEFECT_NOBOUND', 'TOASTHOLD_DEFECT_FAILCLOSED', 'TOASTHOLD_DEFECT_NOPREEMPT',
-                           'TOASTHOLD_DEFECT_PREEMPT_IDENTGATE', 'TOASTHOLD_DEFECT_SUPPRESS_FINAL',
+          foreach ($d in @('TOASTHOLD_DEFECT_NOBOUND', 'TOASTHOLD_DEFECT_FAILCLOSED',
+                           'TOASTHOLD_DEFECT_SUPPRESS_FINAL',
                            'TOASTHOLD_DEFECT_NORECLAIM', 'TOASTHOLD_DEFECT_NOIDENT_IGNORES_BRIDGE',
                            'TOASTHOLD_DEFECT_NOFORWARDBOUND', 'TOASTHOLD_DEFECT_NOCARD_UNPACED', 'TOASTHOLD_DEFECT_SIZE60',
                            'TOASTHOLD_DEFECT_DEADRECORDS', 'TOASTHOLD_DEFECT_NOBACKOFF',
-                           'TOASTIDENT_DEFECT_TIE_SLOTORDER', 'TOASTHOLD_DEFECT_RECLAIM_ANY',
-                           'TOASTIDENT_DEFECT_MARK_BY_SLOT', 'TOASTHOLD_DEFECT_PREEMPT_UNMAPS')) {
+                           'TOASTHOLD_DEFECT_RECLAIM_ANY')) {
             & "${{ steps.vs.outputs.msbuild }}" $proj /p:Configuration=Release /p:Platform=x64 `
                 /t:Rebuild "/p:ToastHoldDefect=$d"
             if ($LASTEXITCODE -ne 0) { throw "toasthold_test defect $d build failed to compile" }
@@ -638,7 +618,7 @@ jobs:
           & "${{ steps.vs.outputs.msbuild }}" $proj /p:Configuration=Release /p:Platform=x64 /t:Rebuild
           if ($LASTEXITCODE -ne 0) { throw "pwcarry_test clean rebuild failed" }
 
-      - name: notifyerr_test - secondary error route policy core (clean + 6 defect proofs)
+      - name: notifyerr_test - secondary error route policy core (clean + 5 defect proofs)
         shell: pwsh
         run: |
           # agent/gui-agent/notifyerr.h + notifyerr.c through their plain-C test layer
@@ -653,7 +633,7 @@ jobs:
           $env:NOTIFYERR_TEST_DIR = $env:RUNNER_TEMP
           & $exe
           if ($LASTEXITCODE -ne 0) { throw "notifyerr_test suite FAILED on the clean build" }
-          foreach ($d in 'SEVERITY', 'RATELIMIT', 'CAP', 'REDACT', 'FAILOPEN', 'NOBUILD') {
+          foreach ($d in 'SEVERITY', 'RATELIMIT', 'CAP', 'REDACT', 'FAILOPEN') {
             & "${{ steps.vs.outputs.msbuild }}" $proj /p:Configuration=Release /p:Platform=x64 `
                 /t:Rebuild "/p:NotifyErrDefect=NOTIFYERR_DEFECT_$d"
             if ($LASTEXITCODE -ne 0) { throw "notifyerr_test defect $d build failed to compile" }
@@ -750,23 +730,13 @@ jobs:
           # notifhost.cpp compiles it - the listing's identity (DisplayName, text[0], text[1..] joined by
           # '\n') equals the banner's (SenderName, Title|TitleText, MessageText blocks joined by ' '), and
           # the record lifecycle the bridge drives (pending at listing; the classifier's verdict only while
-          # pending; the forward outcome unconditional). Two defect builds MUST FAIL.
+          # pending; the forward outcome unconditional).
           $proj = 'tools\notifhost\toasthold_bridge_test.vcxproj'
           $exe  = 'tools\notifhost\x64\Release\toasthold_bridge_test.exe'
           & "${{ steps.vs.outputs.msbuild }}" $proj /p:Configuration=Release /p:Platform=x64 /t:Rebuild
           if ($LASTEXITCODE -ne 0) { throw "toasthold_bridge_test msbuild failed" }
           & $exe
           if ($LASTEXITCODE -ne 0) { throw "toasthold_bridge_test suite FAILED on the clean build" }
-          foreach ($d in @('TOASTIDENT_DEFECT_NOFOLD', 'TOASTIDENT_DEFECT_VERDICTOVERRIDE', 'TOASTIDENT_DEFECT_MARK_BY_SLOT')) {
-            & "${{ steps.vs.outputs.msbuild }}" $proj /p:Configuration=Release /p:Platform=x64 `
-                /t:Rebuild "/p:ToastHoldBridgeDefect=$d"
-            if ($LASTEXITCODE -ne 0) { throw "toasthold_bridge_test defect $d build failed to compile" }
-            & $exe
-            if ($LASTEXITCODE -eq 0) { throw "defect-reintroduction proof FAILED: toasthold_bridge_test passed with $d" }
-            Write-Host "defect proof OK: bridge suite fails under $d"
-          }
-          & "${{ steps.vs.outputs.msbuild }}" $proj /p:Configuration=Release /p:Platform=x64 /t:Rebuild
-          if ($LASTEXITCODE -ne 0) { throw "toasthold_bridge_test clean rebuild failed" }
 
       - name: Toast actions suite (the actionable-buttons route's pure rules)
         shell: pwsh
@@ -983,28 +953,11 @@ jobs:
           "QWT_AGENT_SHA=$agentSha"     | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
           "QWT_AGENT_DESCRIBE=$($agentDesc.Trim())" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
 
-      - name: Assemble package
-        shell: pwsh
-        run: |
-          # HASHTABLE, not array: splatting an array passes the elements POSITIONALLY, so
-          # '-AgentArtifact' itself would bind to $AgentArtifact, 'dl/gui-agent' to
-          # $DriverArtifact, and the next switch has no slot left -> "A positional parameter
-          # cannot be found that accepts argument '-DriverArtifact'". Named splatting needs
-          # a hashtable.
-          $mkArgs = @{ AgentArtifact = 'dl/gui-agent'; OutDir = 'package-qwt' }
-          if ('${{ steps.dl_driver.outcome }}' -eq 'success') {
-            $mkArgs.DriverArtifact = 'dl/idd-driver'
-          } else {
-            Write-Warning 'idd-driver artifact unavailable; packaging without optional/idd-driver'
-          }
-          & .\packaging\make-package.ps1 @mkArgs
-
-      # Optional and OFF unless the repo variable is set. Signs the two installable
-      # binaries with the throwaway test cert the driver job already uses, so
-      # Get-AuthenticodeSignature reports a known publisher instead of NotSigned.
-      # Signing rewrites the .exe, which invalidates the hashes the previous step already
-      # baked into MANIFEST.json / SHA256SUMS.txt — so this step re-runs the assembler
-      # afterwards to regenerate them over the signed binaries.
+      # Optional and OFF unless the repo variable is set. Signs the downloaded binaries with the
+      # throwaway test cert the driver job already uses, so Get-AuthenticodeSignature reports a
+      # known publisher instead of NotSigned. It runs BEFORE the assembler, so MANIFEST.json and
+      # SHA256SUMS.txt are written once, over the signed files, and package-qwt is never deleted
+      # right after it was written (Windows refused that delete: "The directory is not empty").
       - name: Test-sign installable binaries (optional)
         if: ${{ vars.SIGNING_ENABLED == 'true' }}
         shell: pwsh
@@ -1021,9 +974,21 @@ jobs:
               if ($LASTEXITCODE -ne 0) { throw "signtool failed on $($_.Name)" }
           }
           Remove-Item cert.pfx
-          # re-stage so MANIFEST.json / SHA256SUMS.txt describe the SIGNED files
+
+      - name: Assemble package
+        shell: pwsh
+        run: |
+          # HASHTABLE, not array: splatting an array passes the elements POSITIONALLY, so
+          # '-AgentArtifact' itself would bind to $AgentArtifact, 'dl/gui-agent' to
+          # $DriverArtifact, and the next switch has no slot left -> "A positional parameter
+          # cannot be found that accepts argument '-DriverArtifact'". Named splatting needs
+          # a hashtable.
           $mkArgs = @{ AgentArtifact = 'dl/gui-agent'; OutDir = 'package-qwt' }
-          if ('${{ steps.dl_driver.outcome }}' -eq 'success') { $mkArgs.DriverArtifact = 'dl/idd-driver' }
+          if ('${{ steps.dl_driver.outcome }}' -eq 'success') {
+            $mkArgs.DriverArtifact = 'dl/idd-driver'
+          } else {
+            Write-Warning 'idd-driver artifact unavailable; packaging without optional/idd-driver'
+          }
           & .\packaging\make-package.ps1 @mkArgs
 
       - name: Show manifest

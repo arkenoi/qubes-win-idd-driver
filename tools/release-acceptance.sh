@@ -11,7 +11,7 @@
 # REQUIRES; cutting stays a separate, deliberate act.
 #
 # Usage:
-#   tools/release-acceptance.sh --run <release-package-run-id> [--cells "..."] [--skip-features]
+#   tools/release-acceptance.sh --run <release-package-run-id> [--cells "..."] [--features "<test> ..."] [--skip-features]
 #
 # The run id must be a `release-package` workflow run: that is the only workflow that produces a
 # full installable setup tree. `build` produces an overlay and is NOT a release package.
@@ -66,11 +66,17 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --run) RUN="${2:-}"; shift 2 ;;
     --cells) CELLS="${2:-}"; shift 2 ;;
+    --features) FEATURES_ONLY="${2:-}"; shift 2 ;;
     --skip-features) SKIP_FEATURES=1; shift ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
 done
 [ -n "$RUN" ] || { echo "ERROR: --run <release-package-run-id> is required" >&2; exit 2; }
+# --features "<test> ...": run only these feature tests - a per-module re-run (docs/ADR-acceptance.md section 7). Every name must be
+# a line of tools/release-feature-tests.txt: a misspelt one would run nothing and read as a filter that matched.
+for _f in ${FEATURES_ONLY:-}; do
+  grep -qx -- "$_f" tools/release-feature-tests.txt || { echo "ERROR: --features names '$_f', which tools/release-feature-tests.txt does not list" >&2; exit 2; }
+done
 
 # /tmp IS RAM ON THIS QUBE - a 1 GB tmpfs on a 4 GB machine - and a full one gets the acceptance run
 # OOM-killed mid-campaign. That is not hypothetical: this runner was killed twice that way, once
@@ -91,6 +97,14 @@ fi
 WORK="${WORK:-$HOME/qwt-accept/rel-$RUN}"
 mkdir -p "$WORK/dl"
 LOG="$WORK/release-acceptance.log"
+# SPACE FIRST, WITHOUT ASKING. Owner 2026-12-16: «clean up the space (and do it before every acceptance without asking)».
+# Re-downloadable bulk only (tools/purge-run-bulk.sh: never a wedge core, a loop-backed file or a kept tree), then the
+# floor a wedge core needs (fetch-wedge-core.sh: guest RAM + 1 GiB; ACC_FREE_GIB, default 10). Short = no run: a freeze
+# in the campaign would be refused its core.
+tools/purge-run-bulk.sh --apply --keep "$WORK" >"$WORK/purge.out" 2>&1
+_free_gib=$(df -Pk "$HOME" | awk 'NR==2 {printf "%d", $4/1048576}')
+[ "$_free_gib" -ge "${ACC_FREE_GIB:-10}" ] \
+  || { echo "ERROR: $_free_gib GiB free on $HOME after the purge ($WORK/purge.out), under the ${ACC_FREE_GIB:-10} GiB one wedge core needs" >&2; exit 2; }
 # EVERY LINE DECLARES A LEVEL. This logger emitted none, so sweep-gate could not judge a single line
 # of the run's top-level narration - including its own FAIL verdicts. The level follows the prefix
 # this script already writes, so the words it has used for years keep their meaning:
@@ -230,6 +244,13 @@ esac
 BUILDTAG=$(tools/build-tag.sh create "$RUN" 2>>"$LOG") \
   || die "run $RUN has no build tag: tools/build-tag.sh refused (see $LOG) - nothing is accepted without the identity of what it is"
 HARNESS=$(git rev-parse HEAD 2>/dev/null)
+# THE SUITES RUN FROM THE RIG CHECKOUT, WHATEVER TREE LAUNCHED THIS: matrix.sh and the feature tests
+# `cd /home/user/qubes-win-idd-driver`. 4.3.47.1494 (2026-11-25) was launched from a worktree at 05b6b089
+# while that checkout sat at 55986efd - every suite ran the older code, template-update read its stale
+# seal record, and the receipt would have named 05b6b089 as the harness. One tree, or no run.
+RIG_HEAD=$(git -C /home/user/qubes-win-idd-driver rev-parse HEAD 2>/dev/null)
+[ "$RIG_HEAD" = "$HARNESS" ] \
+  || die "harness ${HARNESS:0:12} launched this run, but its suites cd into /home/user/qubes-win-idd-driver at ${RIG_HEAD:0:12} - bring that checkout to ${HARNESS:0:12} first"
 say "build: $BUILDTAG (commit ${HEAD:0:12}); harness ${HARNESS:0:12}"
 
 # ---- 2. artifacts ------------------------------------------------------------------------------
@@ -257,6 +278,16 @@ if bash tools/verify-release-package.sh --tree "$SETUP" --commit "$HEAD" >>"$LOG
   say "PASS  release package verified"
 else
   die "verify-release-package.sh FAILED - see $LOG. Nothing below would be meaningful."
+fi
+# ---- 3b. the sweep knows every log line this tree emits - the census, at minute 0 ---------------
+# The supervision-gate feature test runs this same census, but only after the whole matrix:
+# rel-45608968441-c spent 2.5 h before it refused on lines a minute-0 run names at once.
+say "--- census: has the log sweep been told about every log line this tree emits?"
+if _census=$(bash mgmt/harness/sweep-census.sh 2>&1); then
+  say "PASS  $(printf '%s\n' "$_census" | tail -1)"
+else
+  printf '%s\n' "$_census" >>"$LOG"
+  die "census REFUSED - the sweep would meet log lines it was never told about (named in $LOG); the supervision-gate test would fail this run hours from now. $(printf '%s\n' "$_census" | grep -m3 -E 'UNACCOUNTED|UNREADABLE|FAIL' | tr '\n' ' ' | cut -c1-400)"
 fi
 
 # ---- 4. the campaign ---------------------------------------------------------------------------
@@ -302,8 +333,6 @@ fi
 say "--- matrix campaign: $CELLS"
 CAMP="$WORK/campaign"
 mkdir -p "$CAMP"
-# RAATTEMPT-A  (to the B marker: extracted and executed by
-# tools/tests/accept-attempt-boundary-selftest.sh; neither marker names the other)
 # THE OTHER HALF OF A DEFECT WHOSE FIRST HALF I SHIPPED AND CALLED DONE. matrix.sh stamps the
 # artefacts an attempt inherits under $CAMP/matrix; the files THIS script appends to are one level
 # up and were left out. MEASURED 2026-10-22: $CAMP/full.out ended the night carrying BOTH
@@ -379,11 +408,27 @@ export MATRIX_ATTEMPT="$ACCEPT_ATTEMPT"
 # the whole child tree one attempt: a continuation REUSES, a previous campaign is REFUSED.
 # MATRIX_ATTEMPT stays as the explicit transport it has always been; this generalises it.
 export RUN_ID="$ACCEPT_ATTEMPT"
-# RAATTEMPT-B
 # AND THE MATRIX'S RESULT FILE, for the reason full.out is rotated: step 4b below reads
 # matrix-result.json to learn whether the matrix completed, and a matrix that dies before its first
 # write would otherwise be read through the file an earlier run left in the same directory.
 _ra_rotate_inherited "$ACCEPT_ATTEMPT" "$CAMP/matrix/matrix-result.json" >/dev/null
+# AND THE LOGVOL SMOKE'S OWN DIRECTORIES, the fourth instance: the smoke refuses an output dir that holds another
+# attempt (primitives.sh attempt_dir), so on 2026-11-28 the relaunch after an aborted attempt on the same package run
+# died at second 0 - "contaminated subject: .../logvol-smoke-refutation holds attempt 20261128T214535Z-2814164".
+for _d in "$CAMP/logvol-smoke-refutation" "$CAMP/logvol-smoke-bind"; do _ra_rotate_inherited_dir "$ACCEPT_ATTEMPT" "$_d" >/dev/null; done
+_ra_stamp_inherited "$ACCEPT_ATTEMPT" "$CAMP/logvol-smoke.log" >/dev/null
+# AND THE TWO MATRIX DIRECTORIES, the fifth and sixth: matrix.sh runs attempt_dir on MATRIX_OUT too, so the relaunch
+# after the 2026-11-29 cell-smoke FAIL would have died the same way at smoke-win11-clean (it holds ATTEMPT-20261128T220348Z-2826652).
+# Rotated only when they hold ANOTHER attempt's marker: ACCEPT_ATTEMPT=<same id> resumes the matrix, whose completed
+# cells complete_once skips, and an unconditional move would throw that resume away.
+for _d in "$CAMP/smoke-win11-clean" "$CAMP/matrix"; do
+  for _m in "$_d"/ATTEMPT-*; do   # attempt_dir's own test, marker by marker
+    if [ -e "$_m" ] && [ "${_m##*/ATTEMPT-}" != "$ACCEPT_ATTEMPT" ]; then
+      _ra_rotate_inherited_dir "$ACCEPT_ATTEMPT" "$_d" >/dev/null; break
+    fi
+  done
+done
+_ra_stamp_inherited "$ACCEPT_ATTEMPT" "$CAMP/smoke-win11-clean.log" >/dev/null
 ACC_PHASE=logvol-smoke; _acc_json running
 
 # ---- 3c. THE BIND IS SMOKE-TESTED BEFORE THE EIGHT CELLS THAT COST HOURS ------------------------
@@ -412,13 +457,46 @@ for _arm in --no-attach ""; do
   LOGVOL_SMOKE_OUT="$CAMP/logvol-smoke-$_tag" \
     ./tools/smoke/logvol-smoke.sh $_arm >>"$CAMP/logvol-smoke.log" 2>&1
   _src=$?
+  # ITS VERDICT ROW, NOT THE LOG'S LAST LINE: the smoke's EXIT cleanup prints teardown lines after the
+  # verdict (the cell smoke below had the same misquote). The out dir is per attempt (attempt_dir).
+  _svd=$(command grep -av '^PASS' "$CAMP/logvol-smoke-$_tag/verdict.tsv" 2>/dev/null | tail -1 | tr '\t' ' ' | cut -c1-300)
+  [ -n "$_svd" ] || _svd="no verdict row; the log's last line: $(tail -1 "$CAMP/logvol-smoke.log")"
   case "$_src" in
     0) say "logvol smoke ($_tag arm) PASS - $(tail -2 "$CAMP/logvol-smoke-$_tag/verdict.tsv" 2>/dev/null | tr '\t\n' '  ')" ;;
-    2) die "logvol smoke ($_tag arm) could not measure (INVALID-RIG, rc=2): $(tail -1 "$CAMP/logvol-smoke.log"). The rig, not the bind - and a campaign is not started on a rig that cannot clone and boot a golden." ;;
-    *) die "logvol smoke ($_tag arm) FAILED (rc=$_src): $(tail -1 "$CAMP/logvol-smoke.log"). This is campaign 40134888669 caught in minutes instead of after an install - fix the volume path before spending the cells." ;;
+    2) die "logvol smoke ($_tag arm) could not measure (INVALID-RIG, rc=2): $_svd. The rig, not the bind - and a campaign is not started on a rig that cannot clone and boot a golden." ;;
+    *) die "logvol smoke ($_tag arm) FAILED (rc=$_src): $_svd. This is campaign 40134888669 caught in minutes instead of after an install - fix the volume path before spending the cells." ;;
   esac
 done
 # RASMOKE-B
+
+# ---- 3d. THE CELL SMOKE: the matrix's own win11-clean cell, alone, before the full matrix ---------
+# The bind smoke above boots an INSTALLED golden with one stick. What it cannot reach is the clean
+# cell's path: a fresh install under the priming sticks, its first PV-bound boot, the bind, and the
+# boundary halt. So the matrix runs that one cell first, through the identical code (a second copy of
+# the cell's logic would drift from the cell), into its own directory, and a non-PASS stops the
+# campaign before the other cells are spent. The full matrix below runs every cell as before, so the
+# record and the receipt still come from one complete matrix. A run whose cells are only this one
+# skips it: its matrix IS the smoke.
+if [[ " $CELLS " == *" win11-clean "* ]] && [ "$(wc -w <<<"$CELLS")" -gt 1 ]; then
+  ACC_PHASE=cell-smoke; _acc_json running
+  say "cell smoke: win11-clean alone (fresh install, priming sticks, first PV boot, bind, boundary halt) before the full matrix"
+  _csl=$(wc -l 2>/dev/null < "$CAMP/smoke-win11-clean.log" || echo 0)
+  MATRIX_WORK="$WORK" RELEASE_SETUP="$SETUP" RELEASE_ISO="$ISO" RELEASE_COMMIT="$HEAD" \
+    CELLS="win11-clean" G10="$G10" G11="$G11" B10="$B10" B11="$B11" MATRIX_OUT="$CAMP/smoke-win11-clean" \
+    POOL_SPACE_RUN="$ACCEPT_ATTEMPT" \
+    ./mgmt/harness/matrix.sh >>"$CAMP/smoke-win11-clean.log" 2>&1
+  _csrc=$?
+  # THE MATRIX'S OWN VERDICT, NOT ITS LAST LINE. The last line is whatever the exit trap printed after
+  # the verdict: acceptance 47458565156's first smoke died on the log-path proof, and this message
+  # quoted the trap's restore WARN instead, which was then registered as the defect. The log is
+  # appended across attempts, so only this run's lines (after _csl) are read.
+  if [ "$_csrc" != 0 ]; then
+    _csv=$(tail -n +"$((_csl + 1))" "$CAMP/smoke-win11-clean.log" | command grep -a -m1 'FATAL: ')
+    _csm=$(tail -n +"$((_csl + 1))" "$CAMP/smoke-win11-clean.log" | command grep -a '=== MATRIX: ' | tail -1)
+    die "cell smoke FAILED (matrix rc=$_csrc): ${_csm:-the matrix printed no === MATRIX: summary} ${_csv:+- first FATAL: $_csv}. The clean cell's path is broken; the full matrix would spend hours to find the same. Artefacts: $CAMP/smoke-win11-clean"
+  fi
+  say "cell smoke PASS - $(tail -1 "$CAMP/smoke-win11-clean.log")"
+fi
 
 ACC_PHASE=matrix; _acc_json running
 say "matrix: while it runs its state is $CAMP/matrix/matrix-result.json (the cell running, counts by class) and its verdicts are rows in $CAMP/matrix/checks.jsonl"
@@ -429,7 +507,7 @@ say "matrix: while it runs its state is $CAMP/matrix/matrix-result.json (the cel
 # matrix.sh takes its own output dir from MATRIX_OUT, not OUT.
 MATRIX_WORK="$WORK" RELEASE_SETUP="$SETUP" RELEASE_ISO="$ISO" RELEASE_COMMIT="$HEAD" \
   CELLS="$CELLS" G10="$G10" G11="$G11" B10="$B10" B11="$B11" MATRIX_OUT="$CAMP/matrix" \
-  POOL_SPACE_RUN="$ACCEPT_ATTEMPT" \
+  POOL_SPACE_RUN="$ACCEPT_ATTEMPT" MATRIX_CALLER=release-acceptance \
   ./mgmt/harness/matrix.sh 2>&1 | tee -a "$CAMP/full.out" >>"$CAMP/runner.log"
 MRC=${PIPESTATUS[0]}
 # MRC goes on to carry this whole script's exit code (a failed feature test sets it to 1), so the
@@ -443,9 +521,8 @@ say "matrix rc=$MRC (detail: $CAMP/full.out, artefacts: $CAMP/matrix)"
 # after a guest wedged in WIN11-upgrade, and the next statement here was the feature tests. They
 # ran on a rig whose subject had just been hard-killed, win11-appvm never ran at all, and the
 # operator had to stop the run by hand. MRC was read and then never consulted.
-# An ABORTED matrix is FATAL and stops everything above it. A merely FAILING cell is NOT: product
-# failures still let the feature tests produce their independent evidence, which is the deliberate
-# scope split and the reason this keys on the tally rather than on MRC alone.
+# An ABORTED matrix is FATAL and stops everything above it, and a product-FAIL cell aborts the matrix
+# (its loop's end): no feature test runs on a campaign whose record already refuses the cut.
 . "$(dirname "$0")/../mgmt/harness/wedge-gates-lib.sh" || {
   say "FAIL  cannot load wedge-gates-lib.sh - the fatal gate is the thing that stops a wedged run"
   _acc_json ended 2 fatal "cannot load wedge-gates-lib.sh"; exit 2; }
@@ -607,6 +684,7 @@ if [ "$SKIP_FEATURES" -eq 0 ]; then
 
   # the list is shared with tools/acceptance-record-check.py, which requires every one of these in the record
   for t in $(grep -v -e '^#' -e '^[[:space:]]*$' tools/release-feature-tests.txt); do
+    case " ${FEATURES_ONLY:-$t} " in *" $t "*) ;; *) say "--- feature test: $t - not in --features, not run"; continue ;; esac
     say "--- feature test: $t"
     ACC_PHASE="feature:$t"; _acc_json running
     [ "$t" = crop-before-map ] || settle_rig "feature test $t"   # crop-before-map rides the notify test's running subject
@@ -616,9 +694,18 @@ if [ "$SKIP_FEATURES" -eq 0 ]; then
           ./mgmt/harness/notify-errors-guest-test.sh >>"$WORK/$t.out" 2>&1
         rc=$? ;;
       crop-before-map)
-        # Rides the guest the notify test just left installed with the release.
-        VM=win11-nfy LOG="$WORK/$t.log" ./mgmt/harness/crop-before-map.sh >>"$WORK/$t.out" 2>&1
-        rc=$? ;;
+        # Rides the guest the notify test just left installed with the release - ONLY while it is Running.
+        # Build-4.3.45.1357 a3: notify-errors left win11-nfy Transient (hung at its reboot-2 shutdown) and
+        # this suite then asked that guest for its LogLevel 1 s later, an instrument-fail that named the
+        # wrong cause; and a qrexec call to a guest that cannot answer queues in dom0.
+        _nst=$(qvm-ls --raw-data --fields state win11-nfy 2>/dev/null)   # e2e-wait.sh w_state's form: this one qube only
+        if [ "$_nst" = Running ]; then
+          VM=win11-nfy LOG="$WORK/$t.log" ./mgmt/harness/crop-before-map.sh >>"$WORK/$t.out" 2>&1
+          rc=$?
+        else
+          echo "[$(date +%H:%M:%S)] FAIL  its subject win11-nfy is '${_nst:-absent}' after notify-errors-guest-test, not Running - nothing was asked of it" >>"$WORK/$t.out"
+          rc=2
+        fi ;;
       updater-component)
         # THE UPDATER'S QUICK GATES, over GWeck's sealed German 25H2 TemplateVM. Minutes, guest-side,
         # no dom0 photography. It asserts what template-update never did - that the relay was BUILT,
@@ -627,7 +714,7 @@ if [ "$SKIP_FEATURES" -eq 0 ]; then
         # an update-outcome symptom (fa5b416a, 2026-10-19: a bare `{ }` made the compile dead code,
         # and the silence was attributed to four other causes in turn). Same gates run again as
         # template-update's own preflight; one implementation in mgmt/harness/updater-gates-lib.sh.
-        VM=win11de-uc PKG="$SETUP" FAMILY=win11de REPORTER=gweck LOG="$WORK/$t.log" OUT="$WORK/$t.d" \
+        VM=win11de-uc PKG="$SETUP" FAMILY=win11dn REPORTER=gweck LOG="$WORK/$t.log" OUT="$WORK/$t.d" \
           ./mgmt/harness/updater-component-test.sh >>"$WORK/$t.out" 2>&1
         rc=$? ;;
       template-update)
@@ -635,7 +722,7 @@ if [ "$SKIP_FEATURES" -eq 0 ]; then
         # ever run an update pass on one - every update run was on StandaloneVM subjects (phase=skipped-standalone), which is how
         # GWeck's first-contact failure shipped in every release from 4.3.30 on. Owner: "the point of updater test is that it is
         # templateVM!" The subject is upgraded over the reporter's sealed German 25H2 TemplateVM golden and env-asserted as his.
-        VM=win11de-tup PKG="$SETUP" FAMILY=win11de REPORTER=gweck LOG="$WORK/$t.log" OUT="$WORK/$t.d" \
+        VM=win11de-tup PKG="$SETUP" FAMILY=win11dn REPORTER=gweck LOG="$WORK/$t.log" OUT="$WORK/$t.d" \
           ./mgmt/harness/template-update-test.sh >>"$WORK/$t.out" 2>&1
         rc=$? ;;
       supervision-gate)
@@ -674,6 +761,13 @@ if [ "$SKIP_FEATURES" -eq 0 ]; then
         # grades the same product and must carry the same dispositions.
         ./mgmt/harness/supervision-e2e.sh --iso "$ISO" --subject "$F11-sup" --golden "$F11-qwt" \
           ${PV:+--build "$PV"} --cells "L1 L9 L2 L8" >>"$WORK/$t.out" 2>&1
+        rc=$? ;;
+      uac-on)
+        # THE ONE SUBJECT WITH UAC ON. The reporter runs with it on and every other subject here has it off, so the
+        # fixes that only a split token triggers - the bridge's leftovers, the handoff file's delete, the elevated
+        # sender - had no check that could fail. Over his sealed German 25H2 golden, env-asserted as his.
+        VM=win11de-uac PKG="$SETUP" FAMILY=win11dn REPORTER=gweck LOG="$WORK/$t.log" OUT="$WORK/$t.d" \
+          ./mgmt/harness/uac-on-test.sh >>"$WORK/$t.out" 2>&1
         rc=$? ;;
       *)
         # A listed test with no arm would otherwise inherit rc from the PREVIOUS test - a stale PASS (tools/check-cell-coverage.sh
@@ -730,7 +824,16 @@ if [ "$SKIP_FEATURES" -eq 0 ]; then
     python3 tools/acceptance_json.py feature-result "$CAMP" "$t" "$rc" --ledger "$tled" --out "$WORK/$t.out" \
         --attempt "${ACCEPT_ATTEMPT:-}" >>"$LOG" 2>&1 \
       || { say "FAIL  could not write $CAMP/feature-$t.json (see $LOG) - the record will not show this test"; MRC=1; }
+    # A PRODUCT-FAIL STOPS THE ACCEPTANCE HERE, as it stops the matrix: the record refuses the cut.
+    if [ $rc -ne 0 ] && [ $rc -ne 2 ]; then
+      say "[ERROR] STOP: feature test $t is a product-FAIL - the record refuses this cut, so no later test is run"
+      _acc_json ended 1 product-fail "feature test $t rc=$rc"
+      exit 1
+    fi
   done
+  # The chain's next step (tools/gate-remainder.sh) refuses beside any running Windows guest, and the last
+  # feature test may leave its subject up: run 47349702602 handed over with win11de-uac Running (uac-on).
+  settle_rig "the chain's next step"
 else
   say "feature tests SKIPPED by --skip-features (say so in any report: this is not a full run)"
 fi

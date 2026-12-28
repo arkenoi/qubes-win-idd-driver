@@ -50,6 +50,11 @@ on:
       - '.github/workflows/qwt-full.yml'
       - '.github/workflows/pv-xenvif.yml'
       - '.github/workflows/pv-xencons.yml'
+      # jobs.kbd: the generated keyboard layouts - the workflow, the generator that emits their C from
+      # packaging/kbdlayouts/tables.json (under packaging/**), and the checker that gates them.
+      - '.github/workflows/kbdlayouts.yml'
+      - 'tools/kbdmap/gen-kbdlayout-dll.py'
+      - 'tools/kbdmap/verify-kbdlayouts.ps1'
       # The ONE version generator: every OURS binary's FILEVERSION and the INF DriverVer come
       # out of it (packaging/version-stamp), so a change to it changes every shipped byte.
       - 'tools/stamp-version.ps1'
@@ -171,10 +176,19 @@ jobs:
         timeout-minutes: 15
         shell: pwsh
         run: |
-          choco install windowsdriverkit11 --no-progress -y
+          # WDK 10.0.22000.1 STRAIGHT FROM MICROSOFT - the URL, switches and file the choco package windowsdriverkit11
+          # wraps (its tools/common.ps1, SHA1 3c9e76a6... = this SHA256) - not through community.chocolatey.org, whose
+          # package lookup answered 504 Gateway Timeout and failed release-package twice on 2026-11-18 (44267896659,
+          # 44299880677) before anything was downloaded. A hash mismatch or a non-zero exit fails the step at once.
+          $wdk = Join-Path $env:RUNNER_TEMP 'wdksetup.exe'
+          Invoke-WebRequest -UseBasicParsing 'https://download.microsoft.com/download/7/d/6/7d602355-8ae9-414c-ae36-109ece2aade6/wdk/wdksetup.exe' -OutFile $wdk
+          $wdkHash = (Get-FileHash $wdk -Algorithm SHA256).Hash
+          if ($wdkHash -ne '6538402F1D71836D5B9C2B9A705A2599F2FC2D03A9616B33BCA3D9D9768CA374') { throw "wdksetup.exe SHA256 $wdkHash is not the pinned one" }
+          $wdkRun = Start-Process $wdk -ArgumentList '/features', '+', '/q', '/norestart' -Wait -PassThru
+          if ($wdkRun.ExitCode -ne 0) { throw "wdksetup.exe exited $($wdkRun.ExitCode)" }
           $vsix = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\Vsix" -Recurse -Filter '*.vsix' |
                   Select-Object -First 1
-          if (-not $vsix) { throw "WDK.vsix not found after choco install" }
+          if (-not $vsix) { throw "WDK.vsix not found after the WDK install" }
           $inst = Get-ChildItem "${env:ProgramFiles}\Microsoft Visual Studio" -Recurse -Filter VSIXInstaller.exe |
                   Select-Object -First 1
           # VSIXInstaller can HANG on the hosted runner (2026-10-03/04: release-package runs 37147382401 and 37179019542 sat in it, the
@@ -310,8 +324,14 @@ jobs:
     with:
       build_rev: ${{ github.run_number }}
 
+  # The generated keyboard layouts (tools/kbdmap/gen-kbdlayout-dll.py): built AND checked key by key against XKB there.
+  kbd:
+    uses: ./.github/workflows/kbdlayouts.yml
+    with:
+      build_rev: ${{ github.run_number }}
+
   setup:
-    needs: [msi, idd, pv, cons]
+    needs: [msi, idd, pv, cons, kbd]
     runs-on: windows-2022
     timeout-minutes: 120   # a hung step must fail the job, not hold a concurrency slot for the 6-hour default
     steps:
@@ -337,6 +357,12 @@ jobs:
         with:
           name: pv-xenvif
           path: dl/pv
+
+      - name: Download the generated keyboard layouts artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: kbdlayouts
+          path: dl/kbd
 
       - name: Download PV xencons artifact
         uses: actions/download-artifact@v4
@@ -426,7 +452,10 @@ jobs:
           $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin" -Recurse -Filter signtool.exe |
               Where-Object FullName -match 'x64' | Select-Object -First 1
           if (-not $signtool) { throw 'signtool.exe not found' }
-          foreach ($f in @($env:BOOTSTRAP_EXE, $env:QUBESDB_READ_EXE)) {
+          # + the generated keyboard layout DLLs (the kbd job builds and checks them; OURS PEs like these two)
+          $kbdDlls = @(Get-ChildItem dl\kbd -Filter 'kbdq*.dll' | ForEach-Object FullName)
+          if (-not $kbdDlls.Count) { throw 'no generated keyboard layout DLLs in dl\kbd' }
+          foreach ($f in @($env:BOOTSTRAP_EXE, $env:QUBESDB_READ_EXE) + $kbdDlls) {
             if (-not $f -or -not (Test-Path -LiteralPath $f)) { throw "setup-job binary to sign is missing: '$f'" }
             & $signtool.FullName sign /fd sha256 /f cert.pfx /p $env:PFX_PASS $f
             if ($LASTEXITCODE -ne 0) { throw "signtool failed on $f" }
@@ -451,6 +480,7 @@ jobs:
               -VcRedist    "$env:VC_REDIST" `
               -QubesdbReadExe "$env:QUBESDB_READ_EXE" `
               -CoreAgentBins dl\qwt-full\core-agent-bins `
+              -KbdArtifact dl\kbd `
               -OutDir      qwt-improved-setup
 
       # THE OURS-WINS GUARD. Fails the build when any file this repo maintains a source
@@ -509,7 +539,10 @@ jobs:
             if ($h -ne $Matches[1]) { $bad += "MISMATCH $($Matches[2])" }
           }
           if ($bad.Count) { throw ($bad -join "`n") }
-          foreach ($req in 'install.cmd','Install-QwtImproved.ps1','README.txt','MANIFEST.json',
+          foreach ($req in 'install.cmd','Install-QwtImproved.ps1','Setup-Gui.ps1','README.txt','MANIFEST.json',
+                           'Install-QwtImproved.death-reporter.xml','Install-QwtImproved.death-catchup.xml',
+                           'Install-QwtImproved.quiet-desktop-guard.xml','Install-QwtImproved.net-reapply.xml',
+                           'Install-QwtImproved.appvm-identity.xml','appvm-identity.ps1',
                            'msi\installer.msi','msi\vc_redist.x64.exe',
                            'certs\qwt-improved-testsign.cer',
                            'pvnic-selfprime.ps1','qubesdb-read.ps1','tools\qubesdb-read.exe') {
@@ -590,10 +623,14 @@ jobs:
           for h in azure.archive.ubuntu.com archive.ubuntu.com security.ubuntu.com; do
             if a=$(getent ahostsv4 "$h"); then echo "resolves: $h -> ${a%%[[:space:]]*}"; else echo "UNRESOLVED: $h"; fi
           done
+          # Only an UNRESOLVED Azure mirror is dropped: where it resolves it can be the one host an
+          # Azure runner reaches, the canonical https hosts timing out from there.
           if [ -f /etc/apt/apt-mirrors.txt ]; then
             echo "apt mirror list as the image ships it:"; cat /etc/apt/apt-mirrors.txt
-            sudo sed -i '/azure\.archive\.ubuntu\.com/d' /etc/apt/apt-mirrors.txt
-            echo "apt mirror list without the Azure mirror:"; cat /etc/apt/apt-mirrors.txt
+            if ! getent ahostsv4 azure.archive.ubuntu.com >/dev/null; then
+              sudo sed -i '/azure\.archive\.ubuntu\.com/d' /etc/apt/apt-mirrors.txt
+              echo "apt mirror list without the unresolved Azure mirror:"; cat /etc/apt/apt-mirrors.txt
+            fi
           else
             echo "no /etc/apt/apt-mirrors.txt on this image - its apt sources are used unchanged"
           fi
@@ -714,12 +751,17 @@ jobs:
           # 4.3.0+agent.<sha> (package_version from make-setup.ps1). Use the part before
           # '+' as Version and encode the agent commit in the Release field so the RPM is
           # traceable to the exact build without smuggling an illegal character into Version.
+          # The Release LEADS with build_rev (this run's number, rising with every build): with a constant "1."
+          # in front, rpm ordered two builds of one version by their agent sha, so a newer build could sort
+          # OLDER and `rpm -U` refused it (measured 2026-12-13: rpm.vercmp("1.agent40d5e746cf13",
+          # "1.agent9788983a5b1c") = -1, agent 40d5e74 being the newer commit).
           agent=$(python3 -c "import json;print(json.load(open('dl/MANIFEST.json'))['source']['agent_commit'][:12])")
           ver=$(python3 -c "import json;print(json.load(open('dl/MANIFEST.json'))['package_version'].split('+')[0])")
+          rev=$(python3 -c "import json;print(int(json.load(open('dl/MANIFEST.json'))['build_rev']))")
           echo "version=$ver" >> "$GITHUB_OUTPUT"
-          echo "release=1.agent$agent" >> "$GITHUB_OUTPUT"
+          echo "release=$rev.agent$agent" >> "$GITHUB_OUTPUT"
           echo "agent=$agent" >> "$GITHUB_OUTPUT"
-          echo "QWT-NG $ver-1.agent$agent"
+          echo "QWT-NG $ver-$rev.agent$agent"
 
       - name: Build the RPM
         run: |
@@ -729,6 +771,12 @@ jobs:
           cp contrib/auto-qwt/install-qwt.bat         ~/rpmbuild/SOURCES/
           cp contrib/README-qvm-create-windows-qube.md ~/rpmbuild/SOURCES/
           cp dl/MANIFEST.json                          ~/rpmbuild/SOURCES/
+          cp packaging/dom0/qwt-ng packaging/dom0/autounattend.xml.in packaging/dom0/office-stage.sh packaging/dom0/stick.sh \
+             packaging/dom0/fetch.sh tools/get-win-iso.sh \
+             packaging/dom0/guest/office-install.ps1 packaging/dom0/guest/office-activate.ps1 \
+             guest/purge-rollback.ps1 guest/repair-aliases.ps1 \
+             mgmt/diskprep.cmd                       ~/rpmbuild/SOURCES/
+          tar -C mgmt -cf ~/rpmbuild/SOURCES/tiny11sc.tar tiny11sc/build-tiny11sc.sh tiny11sc/reg tiny11sc/guest
           cp packaging/rpm/qubes-windows-tools-ng.spec ~/rpmbuild/SPECS/
           rpmbuild -bb ~/rpmbuild/SPECS/qubes-windows-tools-ng.spec \
             --define "_qwtng_version ${{ steps.ver.outputs.version }}" \
@@ -749,10 +797,22 @@ jobs:
             || { echo "::error::RPM does not install the ISO at the path qvm-create-windows-qube reads"; exit 1; }
           rpm -qlp "$rpm" | grep -q 'auto-qwt/install-qwt.bat' \
             || { echo "::error::RPM is missing the qvm-create-windows-qube installer stub"; exit 1; }
-          # Conflicts must be declared, or installing this would silently replace a signed
-          # vendor ISO with a test-signed one.
-          rpm -qp --conflicts "$rpm" | grep -q 'qubes-windows-tools' \
-            || { echo "::error::RPM does not declare Conflicts: qubes-windows-tools"; exit 1; }
+          # The dom0 tool and every file it reads (owner 2026-12-11: «all packaged into our rpm»).
+          for f in /usr/bin/qwt-ng /usr/share/qubes-windows-tools-ng/autounattend.xml.in \
+                   /usr/share/qubes-windows-tools-ng/diskprep.cmd /usr/share/qubes-windows-tools-ng/office-stage.sh \
+                   /usr/share/qubes-windows-tools-ng/stick.sh /usr/share/qubes-windows-tools-ng/fetch.sh \
+                   /usr/share/qubes-windows-tools-ng/get-win-iso.sh /usr/share/qubes-windows-tools-ng/tiny11sc/build-tiny11sc.sh \
+                   /usr/share/qubes-windows-tools-ng/tiny11sc/guest/strip.ps1 /usr/share/qubes-windows-tools-ng/tiny11sc/reg/boot-SYSTEM.reg \
+                   /usr/share/qubes-windows-tools-ng/guest/office-install.ps1 \
+                   /usr/share/qubes-windows-tools-ng/guest/office-activate.ps1 \
+                   /usr/share/qubes-windows-tools-ng/guest/purge-rollback.ps1 \
+                   /usr/share/qubes-windows-tools-ng/guest/repair-aliases.ps1; do
+            rpm -qlp "$rpm" | grep -qx "$f" || { echo "::error::RPM is missing $f"; exit 1; }
+          done
+          # It supersedes the legacy package in place (owner 2026-12-12): Obsoletes, so an upgrade
+          # removes qubes-windows-tools in the same transaction instead of failing on the shared ISO path.
+          rpm -qp --obsoletes "$rpm" | grep -q '^qubes-windows-tools$' \
+            || { echo "::error::RPM does not declare Obsoletes: qubes-windows-tools"; exit 1; }
           echo "== metadata =="; rpm -qip "$rpm"
           sha256sum rpm-out/*.rpm | tee rpm-out/SHA256SUMS.txt
 

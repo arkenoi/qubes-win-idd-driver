@@ -440,7 +440,7 @@ def advance(c: Campaign, steps: list[dict], failproofs: dict, auto_truth: bool =
                 # awareness (2026-09-06): the bash vmlock holder frees ~2s after its job dies,
                 # so a refusal whose recorded holder is DEAD is retried briefly instead of
                 # bouncing; a LIVE holder still refuses immediately and loudly.
-                lf = os.path.join(os.environ.get("TMPDIR", "/tmp"), f"qwt-vmlock-{g}")
+                lf = os.path.join("/tmp", f"qwt-vmlock-{g}")   # fixed dir, as vmlock.sh: never TMPDIR
                 fd = os.open(lf, os.O_WRONLY | os.O_CREAT | os.O_APPEND)
                 deadline = time.time() + 20
                 while True:

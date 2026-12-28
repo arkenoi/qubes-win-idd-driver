@@ -10,21 +10,20 @@ read the composited screen. Asking an application to paint costs its own UI thre
 milliseconds, and some applications repaint because they were asked to, which creates the very change we then
 react to. Reading the screen is cheap, but it is "slicing": whatever covers the window ends up in its picture.
 
-On Windows 11 builds 26100 and later, every window is now captured by a helper running in the user's session
+On Windows 11 build 26200 (25H2) and later, every window is captured by a helper running in the user's session
 with Windows' own graphics capture. Windows pushes a frame whenever the window actually changes, no
 application is asked to paint, and nothing of ours runs while the desktop is at rest. The owner set that as
 the bar: "idle load should GO, not just be reduced". Measured on a quiet desktop, our processes wake zero
-times per minute and use no CPU. Menus are the exception, since Windows refuses to capture them that way; they
-are rendered on demand, only when their pixels change or on input. Older builds keep the earlier engine: an
-unobstructed window is copied from the screen, a partly covered one is painted whole on each change of its
-visible pixels, with a guard against applications that echo our own render.
+times per minute and use no CPU. A window whose capture cannot be opened is not shown, and the user is told
+(§36). Older builds - Windows 10 and Windows 11 24H2 - keep the earlier engine: an unobstructed window is copied
+from the screen, a partly covered one is painted whole on each change of its visible pixels, with a guard against
+applications that echo our own render.
 
-A capture session can stop delivering. For two days we built an elaborate detector that compared screen damage
-with window frames. It produced dozens of false alarms and found no real failure on the target build, so the
-owner had it removed. Liveness is now checked only when the user types or clicks into a window, since input is
-a promise of change: the session is reopened once, and if the fresh session delivers nothing the window is
-declared deaf and the user is told in dom0 to close and reopen it. The accepted cost is that a window changing
-on its own, without input, could stay frozen unnoticed.
+A capture session can stop delivering. An ordinary window's session is trusted and never tested: Windows sends a
+frame for every change, and a key or a click is no promise of change. A capture Windows closes is reopened at
+once; a reopened capture closed again before its first frame is declared deaf, and the user is told in dom0 to
+close and reopen the window. The accepted cost is that a window whose capture stops silently stays frozen
+unnoticed.
 
 The record also keeps the paths not taken: copying resting windows from the desktop (rejected as slicing in
 disguise), bypassing Windows' compositor (not feasible without changing the security model), and timed re-
@@ -34,31 +33,26 @@ Where a window's pixels come from today:
 
 ```mermaid
 flowchart TD
-    A["A tracked guest window"] --> B{"Build 26100+ and the broker enabled?<br/>(latched once at agent Init, never re-read - §1)"}
-    B -->|yes| C{"Window class"}
-    C -->|"ordinary window, UWP frame, toast,<br/>Terminal, layered window"| D["WGC session in the user-session broker, on the window itself (§12, §18).<br/>Frames copied by WGC's dirty regions when the broker signals."]
-    C -->|"a window WGC refuses at CreateForWindow<br/>(o-r menus in 2026-09; none of 13 popups<br/>measured on 26300.9457, §19)"| E["Broker PrintWindow slot, rendered only on its own pokes:<br/>damage whose pixels changed, or input (§20, §23);<br/>first frame retried at 0/50/100/200/400 ms (§19)"]
+    A["A tracked guest window"] --> B{"Build 26200+ and the broker enabled?<br/>(latched once at agent Init, never re-read - §1, §36)"}
+    B -->|yes| C{"Can the broker open its capture?"}
+    C -->|yes| D["WGC session in the user-session broker, on the window itself (§12, §18).<br/>Frames copied by WGC's dirty regions when the broker signals."]
+    C -->|"no - the open throws"| E["Not shown: the slot is held FAILED with the error code,<br/>and the user is told (QGADIRECTSUPPRESS, §36)"]
     B -->|no| F{"Window class (PwWindowClassify)"}
     F -->|"ordinary, unoccluded, eligible"| G["Copied from the composited desktop,<br/>established by one PrintWindow (§2)"]
     F -->|"ordinary, partly covered"| H["Whole-window PrintWindow on each change of its own<br/>visible pixels (§3, §5), guarded against echoes (§9)"]
     F -->|"popup, NOREDIRECTIONBITMAP, layered"| I["Slices of the composited desktop"]
     D --> J["At rest nothing runs: no timer, no PrintWindow, no heartbeat (§14, §20)"]
-    E --> J
 ```
 
-How a capture that has stopped is noticed on build 26100 and later (§32):
+How a capture that has stopped is noticed on build 26200 and later (§32, §36):
 
 ```mermaid
 flowchart TD
     A["A WGC slot"] --> B{"What happened?"}
     B -->|"Windows closed the capture item<br/>(QGAWGCITEMCLOSED)"| C["Reopen the session - event-driven"]
-    B -->|"desktop damage, or pointer motion"| N["No poke. WGC delivers real changes by itself."]
-    B -->|"a key or a click delivered to the window<br/>(input is a promise of change)"| D{"Did the session deliver before the quiet deadline?"}
-    D -->|yes| OK["Alive"]
-    D -->|no| R["Recreate the session once (QGAWGCRECREATE)"]
-    R --> F{"Does the fresh session deliver?"}
-    F -->|yes| OK
-    F -->|no| G["DEAF (QGAWGCDEAF). The user is told in dom0 through the error route:<br/>'a window of app stopped updating ... close and reopen that window',<br/>once per application per boot, at most 8 error notices per boot"]
+    C -->|"closed again before its first frame"| G
+    B -->|"desktop damage, pointer motion,<br/>or a key or a click"| N["Nothing. Windows delivers every change by itself;<br/>a key or a click is no promise of change."]
+    G["DEAF (QGAWGCDEAF), held until the window is registered again. The user is told in dom0 through the error route:<br/>'a window of app stopped updating ... close and reopen that window',<br/>once per application per boot, at most 8 error notices per boot"]
 ```
 
 ## The decisions at a glance
@@ -66,28 +60,28 @@ flowchart TD
 | § | decision | status | date |
 |---|---|---|---|
 | 1 | The pixel source is chosen per window class; capabilities are decided at start | ACCEPTED (Jev 0.79) | 2026-09-30 |
-| 2 | An unoccluded window is copied from the composited desktop, established once | ACCEPTED below 26100; RETIRED on 26100+ by §18/§20 | 2026-09-30 |
+| 2 | An unoccluded window is copied from the composited desktop, established once | ACCEPTED below 26200; RETIRED on 26200+ by §18/§20 (floor: §36) | 2026-09-30 |
 | 3 | A partly covered window is captured whole, never a mixed buffer | ACCEPTED (PrintWindow engine) | 2026-09-30 |
 | 4 | No TIMED PrintWindow | ACCEPTED (owner) | 2026-09-30 |
 | 5 | A window's change is a change of its OWN visible pixels | ACCEPTED | 2026-09-30 |
 | 6 | Guest stacking follows dom0 only through focus | ACCEPTED (a protocol fact) | 2026-09-30 |
-| 7 | Content dom0 shows but the guest covers | OPEN below 26100; answered on 26100+ by §18 | 2026-09-30 |
+| 7 | Content dom0 shows but the guest covers | OPEN below 26200; answered on 26200+ by §18 (floor: §36) | 2026-09-30 |
 | 8 | Some applications repaint because they were asked to paint | ACCEPTED (a measured fact) | 2026-09-30 |
 | 9 | The echo guard | ACCEPTED, PROVISIONAL (its main cost is not measured) | 2026-09-30 |
 | 10 | Widen the echo window to 500 ms | PROPOSED | 2026-09-30 |
 | 11 | Stop sweeping windows that have visible pixels; serve a held-back change when its pause ends | PROPOSED | 2026-09-30 |
 | 12 | UWP frame windows are captured with WGC on the frame itself | ACCEPTED; its quiet ladder amended by §19 and §32 | 2026-09-30 |
 | 13 | Keep the echo escalation for 10 s after a pause | REJECTED | 2026-09-30 |
-| 14 | At rest, zero work | ACCEPTED (owner); met on 26100+ (§20) | 2026-09-30 |
+| 14 | At rest, zero work | ACCEPTED (owner); met on 26200+ (§20, floor: §36) | 2026-09-30 |
 | 15 | A window at rest is copied from the desktop, whatever covers it | REJECTED (owner) | 2026-09-30 |
 | 16 | The echo guard is retired | PROPOSED; its premise (§15) was rejected | 2026-09-30 |
 | 17 | Liveness from process handles and system notifications, not heartbeats | PROPOSED; largely carried out in another form by §18 S4 and §19 | 2026-09-30 |
-| 18 | Every window on 26100+ is captured with WGC through the broker; at rest nothing runs | ACCEPTED, MEASUREMENT OWED; the deaf ladder amended by §32 | 2026-09-30 |
-| 19 | Rest-zero S3/S4 as built | ACCEPTED (Jev); the damage-driven liveness items SUPERSEDED by §32; item 6 MEASUREMENT RECORDED 2026-11-01, decision open | 2026-10-01 |
+| 18 | Every window on 26100+ is captured with WGC through the broker; at rest nothing runs | ACCEPTED, MEASUREMENT OWED; the deaf ladder amended by §32; floor 26200 and the relay retired by §36 | 2026-09-30 |
+| 19 | Rest-zero S3/S4 as built | ACCEPTED (Jev); the damage-driven liveness items SUPERSEDED by §32; item 6 SUPERSEDED by §36 | 2026-10-01 |
 | 20 | Rest-zero S2 and the three loops the acceptance found | ACCEPTED (Jev), MEASURED | 2026-10-01 |
 | 21 | Liveness pokes need a margin and the event order; a refused focus is not a no-op | the margin SUPERSEDED by §32; the focus fix ACCEPTED (Jev) | 2026-10-01 |
 | 22 | Windows' composition is not bypassed | ACCEPTED (Jev) | 2026-10-01 |
-| 23 | Pointer motion pokes only the slots the broker renders on request | ACCEPTED (Jev); kept by §32 | 2026-10-01 |
+| 23 | Pointer motion pokes only the slots the broker renders on request | SUPERSEDED by §36 (the poke is retired) | 2026-10-01 |
 | 24 | A liveness poke is checked against the windows above as they are now | PROPOSED (Jev), built on rz18; SUPERSEDED by §32 | 2026-10-01 |
 | 25 | The broker arena is reserved and committed per allocation | ACCEPTED (Jev) | 2026-10-01 |
 | 26 | No liveness poke from damage that also covers the desktop | SUPERSEDED by §32 | 2026-10-01 |
@@ -96,8 +90,10 @@ flowchart TD
 | 29 | Regions a window changes invisibly to WGC are learned | premise RETRACTED 2026-10-02; SUPERSEDED by §32 | 2026-10-02 |
 | 30 | A window's own untracked popups occlude its liveness damage | SUPERSEDED by §32 | 2026-10-02 |
 | 31 | Alt-nav key-tip badges are dropped fully | ACCEPTED (owner) | 2026-10-02 |
-| 32 | Liveness from input and Windows' own events only; the damage-comparison detector goes | ACCEPTED (owner) | 2026-10-02 |
-| 33 | Desktop duplication is a window-0 engine, created on demand - not the capture path | TARGET STATE (owner 2026-10-18) | 2026-10-18 |
+| 32 | Liveness from Windows' own events and the relay's measured change; the damage-comparison detector goes | ACCEPTED (owner); amended 2026-11-19; the relay retired by §36 | 2026-10-02 |
+| 33 | On 25H2+ a seamless guest captures per window only; desktop duplication is a window-0 engine, created on demand | ACCEPTED (owner), implemented, evidence owed | 2026-11-19 |
+| 35 | The shell's drag image is shown by the windows beneath it, never as a window of its own | ACCEPTED (Jev) | 2026-11-15 |
+| 36 | The broker's floor is 25H2; below it the legacy path; the PrintWindow route, the relay and the poke are retired, and a capture the broker cannot open fails loudly | ACCEPTED (owner) | 2026-11-19 |
 
 Status words and the section format are defined in `docs/ADR-README.md`.
 
@@ -149,9 +145,10 @@ difference between the two sources into a visible content swap at about 0.5 Hz (
 
 **Decision.** While a window is unoccluded and otherwise eligible (`PwDdaEligible`: not moving, geometry
 matches, fully on screen, not layered, nothing tracked above it), its damaged sub-rects are copied from the
-desktop duplication frame. Entering that mode costs ONE PrintWindow, which establishes the buffer. Nothing
-re-renders the window while it stays eligible: there is no periodic PrintWindow "to correct" differences
-between the two sources.
+desktop duplication frame. Entering that mode costs ONE PrintWindow, which establishes the buffer, and so
+does leaving it: the copies can hold a window that was on screen above it before it was tracked (Windows 10
+Start), which nothing else repaints while that window covers it. Nothing re-renders the window while it stays
+eligible: there is no periodic PrintWindow "to correct" differences between the two sources.
 
 **Cost.** A difference between the sources (alpha byte, Windows 11 rounded corners) persists as a one-time
 transition instead of being corrected.
@@ -200,6 +197,11 @@ applications repaint because they were asked to paint (§8), so a timed render i
   poke on a relay stays unanswered - anchored to an event, but a timer once it has started (answered by §19).
 
 The one real job these did, content that has no change signal, is §7.
+
+**Owner ruling, 2026-12-15:** «no it was NOT alloved settle. actually timed captures should be avoided whenever
+possible, only absolutely necessary exceptions allowed. record this explicitly.» A delay counted from an event is a
+timer, not the event. Timed captures are avoided wherever an event can drive them; each exception is named here with
+why no event exists.
 
 ## 5. A window's change is a change of its OWN visible pixels
 
@@ -468,7 +470,9 @@ agent (it is idle then), and the agent's existing broker stage/hang diagnostics 
 ## 18. Every window on 26100+ is captured with WGC through the broker; at rest nothing runs
 
 **Status:** ACCEPTED, MEASUREMENT OWED (the measurement plan is in `DESIGN-rest-zero-capture.md`; §19-§21
-record what the stages found). The design's deaf ladder (E) and the relay (G) were changed by §32.
+record what the stages found). The design's deaf ladder (E) and the relay (G) were changed by §32; its
+floor (item 8, 26100) is raised to 26200 and the relay retired by §36; on 26200+ in seamless the desktop image
+and its dirty rects (item 3) are gone and the opt-out (item 8) is retired, by §33.
 
 **Context.** §14 without slicing (§15, §2). The 2026-09-02 pure-per-window study settled for concessions
 because a SYSTEM agent has no per-window paint signal; the broker's FrameArrived is that signal, and a WGC
@@ -517,7 +521,7 @@ released by an existing event or process exit.
 **Status:** ACCEPTED (Jev), 2026-10-01, recorded while implementing §18's stages S3 (own-change pokes, deaf
 hold, no PrintWindow backstop) and S4 (no timed wake on either side). Items 1 and 2 concern damage-driven
 liveness pokes on WGC slots and are SUPERSEDED by §32; the rest stand. Item 6's premise was measured false
-on 26300.9457 on 2026-11-01; whether item 6 stays is the owner's decision.
+on 26300.9457 on 2026-11-01; item 6 is SUPERSEDED by §36.
 
 **Decisions.**
 
@@ -578,6 +582,21 @@ on 26300.9457 on 2026-11-01; whether item 6 stays is the owner's decision.
     broker opening eight sessions in one pass was reaped as hung (measured). Jev: fixes it 0.94, still detects
     a real hang 0.94 - confirmed by suspending the broker: QGABROKERHUNG 2 s after the next request, reaped,
     back in 594 ms.
+    **Amended 2026-11-12 (agent e0bd28f): the 2 s predicate is a suspicion; the verdict needs 6 s more.** The
+    594 ms above was a reaped broker coming back. Since docs/ADR-supervision.md section 5 (2026-10-07) nothing
+    relaunches it, so one verdict costs every menu, toast and broker-served window until the next agent start. The
+    field tester's 4.3.37/4.3.38 logs hold three verdicts in six broker starts, two at `stage=loop` (the broker
+    inside none of its calls, which is also what a broker the system does not schedule looks like); the rig has
+    none in 1349 agent logs. Now the first time the predicate holds, one `QGABROKERSLOW` WARNING names the slot, the
+    age and the stage, and nothing is ended. The broker is ended (`QGABROKERHUNG`, the reap, as before) only if the
+    predicate still holds `BROKER_HANG_GRACE_MS` (6000) later: 8 s on the default stages, 14 s in an 8 s-budget
+    stage. An ack, progress or a stage change closes the episode with `QGABROKERSLOW ... seen moving again N ms`;
+    N is an upper bound, taken at the agent's next wake (a registration's first frame wakes it within ~0.2 s; a
+    release ack wakes nothing until the grace ends). The cost, accepted: for a TRUE hang, windows opened during the
+    grace are held instead of brokerless, and the death notice comes 6 s later. Jev: warn-then-end 0.86, still
+    ends a real hang 0.84; root cause insufficient-evidence 0.83. The correctness review after the commit gave no
+    verdict (defect_found 0.51, safe_to_ship 0.60; most serious = the later verdict, 0.84). Not yet verified on a
+    guest: suspend the broker a few seconds (kept) and past 8 s (ended).
 11. **The notification bridge lists on the ETW proxy's records, not on a clock.** On 26100.1742
     NotificationChanged throws for the unpackaged bridge, which therefore listed the Notification Center every
     2 s for ever (~25 wakes/s, the last rest load of the stack). The notification database is NOT written when
@@ -744,7 +763,7 @@ readback is marginal (Jev 0.56) until the per-frame cost split (readback vs copi
 ## 23. Pointer motion is not a promise of change: it pokes only the slots the broker renders on request
 
 **Status:** ACCEPTED (Jev), 2026-10-01. Agent 6d87b48 (`BrokerPokeWindowMotion`). §32 keeps it: WGC slots
-take no motion pokes, PrintWindow slots do.
+take no motion pokes, PrintWindow slots do. SUPERSEDED by §36, which retires the poke.
 
 **Context.** On a WGC slot an input poke only asks a liveness question ("a change is coming - did the session
 see it?"), and the broker of the time answered an unanswered poke after 2 s by recreating the session (§19
@@ -760,9 +779,8 @@ fix 0.94, PrintWindow renders kept 0.97.
 (menus and the other classes WGC cannot capture), where the poke is the render trigger - a menu's highlight
 follows the pointer. A WGC or relay slot is not poked on motion; keys and buttons still poke every slot.
 
-**Cost.** On classes desktop-duplication damage does not cover (Settings being driven reported a two-pixel
-dirty area), a session that is already deaf during hover-only interaction is caught at the next key or click,
-not on motion: a highlight late by one click (Jev: acceptable trade 0.81).
+**Cost.** A relay session that is already deaf during hover-only interaction is caught at the next key or
+click, not on motion: a highlight late by one click. An ordinary window's session is not tested at all (§32).
 
 **Evidence.** Seen to fail: the owner's hover over a focused Notepad on the build before (+2555 pokes, 3
 recreates). Seen to pass (repo 468a351, 18:53-18:56): +8 pokes (four clicks), the damage path refused 1280
@@ -984,12 +1002,12 @@ recreate on rz28. One rz27 arm recreated Paint once for its title-bar corner at 
 badge (occ=27 counted them): a DWM-drawn part that WGC rightly does not deliver, the false-positive class of
 the damage-driven liveness pokes that §32 removed.
 
-## 32. Liveness from input and Windows' own events only; the damage-comparison detector goes
+## 32. Liveness from Windows' own events and the relay's measured change; the damage-comparison detector goes
 
 **Status:** ACCEPTED (owner), 2026-10-02. Agent 9c709f5 (damage pokes no longer reach WGC slots;
 `DeafNotifyUser`), broker 7eb2bf43 (the relay leaves the deaf ladder, stays a capture route), cleanup agent
 cda961d; first shipped in rz29 (release agent b46db12f88efe256). Changes the approved design
-(`DESIGN-rest-zero-capture.md` E/G) and M7's deaf-ladder bar.
+(`DESIGN-rest-zero-capture.md` E/G) and M7's deaf-ladder bar. The relay is retired by §36.
 
 **Context.** The owner, 2026-10-02: "do we really need all this heavy machinery around?" and "so session
 capture fallback covers scenario that is valid ONLY if we already have a serious bug elsewhere?" Measured on
@@ -1006,24 +1024,29 @@ events only 0.07).
 
 **Decision.**
 
-1. The event-driven reopen of a capture item Windows closes (QGAWGCITEMCLOSED) stays.
-2. Liveness is checked only when a key or a click is delivered to a window: input is a promise of change. One
-   recreate, then DEAF.
+1. The event-driven reopen of a capture item Windows closes (QGAWGCITEMCLOSED) stays. A reopened item closed
+   again before its first frame is DEAF.
+2. An ordinary window's capture session is never tested for liveness. Windows sends a frame for every change of
+   the window, and a key or a click is no promise of change: one that changes nothing is rightly answered by no
+   frame. A relay window (Start, Search) is tested when a key or a click goes unanswered: only if a sampled hash
+   of its source shows a real change is its session re-opened, and a re-opened session that delivers nothing by
+   the quiet deadline is DEAF.
 3. The liveness pokes driven by desktop-duplication damage are removed for WGC and relay slots, and with them
    the filter stack built against their false positives (§21 item 1, §24, §26-§30 for those slots). The
    PrintWindow route for menus keeps damage as its render trigger, with its own Route re-check kept verbatim
    (Jev 0.84).
-4. The relay leaves the deaf ladder. It is kept only as a capture route, if a window class needs it.
+4. The relay is not a rung for other windows: it is a capture route, kept for the window classes that need it
+   (Start, Search).
 5. **Fail loudly (owner: "go on. and fail loudly (including user facing message) if capture really goes
-   "deaf" someday. we have "no silent regressions" directive").** When the fresh session delivers nothing the
-   window is declared DEAF (QGAWGCDEAF) and the user is told in dom0 through the error route: "a window of <app>
+   "deaf" someday. we have "no silent regressions" directive").** A window declared DEAF (QGAWGCDEAF) is held
+   until it is registered again, and the user is told in dom0 through the error route: "a window of <app>
    stopped updating ... close and reopen that window" (generic wording when the name fails redaction; once per
    application per boot, at most 8 error notices per boot).
 
-**Cost** (Jev 0.97). If Windows' capture ever stops on a window that changes WITHOUT input (a video, an
-animation), that window stays frozen in dom0 until the user's next key or click into it, or until it is
-re-registered (a resize, an agent restart). The owner's ruling narrows this, it does not remove it. The fact
-that would most change this decision: the stop rate over long real use on 26300 (0.65).
+**Cost.** If Windows' capture ever stops silently on an ordinary window - frames stop while the window changes,
+and Windows reports no closure - that window stays frozen in dom0, unreported, until it is registered again (a
+resize, an agent restart). The fact that would most change this decision: the stop rate over long real use on
+26300.
 
 **Cleanup done** (agent cda961d, first in rz30): the code 9c709f5's gate left unreachable is removed - the
 owned-popup occluders (§30), the desktop-band skip (§26), the live-coverage walk and its previous-rect tracking
@@ -1037,103 +1060,209 @@ cells: measured on rz29 with the deaf cells' in-guest typing carried by a test-o
 a dom0 input service), both deaf cells PASS - one reopen, then DEAF and the dom0 notification - with the stated
 limit that the dom0 -> vchan key hop itself was not exercised.
 
-## 33. Desktop duplication is a window-0 engine, created on demand - not the capture path
+## 33. On 25H2 and later a seamless guest captures per window only; desktop duplication is a window-0 engine, created on demand
 
-**Status:** TARGET STATE (owner, 2026-10-18: "update our ADRs to reflect getting rid of duplication
-when possible as target state"). Not implemented. The seam exists and the pixel work is already
-gated off; what remains is holding and acquiring the object.
+**Status:** ACCEPTED (owner), 2026-11-19. Implemented 2026-11-20; the evidence below is owed. Jev, per item against the
+owner's words: 3, 4, 5, 6 follow (0.77, 0.72, 0.91, 0.77); the others under floor, not verdicts.
 
-**Context.** The duplicated object is ONE OUTPUT, not anything per-window: `GetOutput`
-(capture.c:259) takes the FIRST output with `AttachedToDesktop == 1`, queries `IDXGIOutput1`, and
-`GetDuplication` calls `DuplicateOutput` on it (capture.c:715). Holding one requires a D3D11 device,
-a desktop-attached output, AND the calling thread to be on the current input desktop - otherwise
-`DuplicateOutput` returns `E_ACCESSDENIED` (0x80070005), which is the vicious circle recorded at
-capture.c:319: a desktop switch both invalidates the duplication and leaves the capture thread off
-the input desktop.
+**Context.** The owner, 2026-11-19: «i want to drop every path that is not per-window», «can we retire whole
+monitor capure slot too», «non-seamless is not touched»; and, ruling on the design the same evening: create the
+duplication on entry to non-seamless; «we retire them, those are debug settings and user actually does not care
+about path, only the outcome» (the capture opt-outs); one deadline armed at the event for the elapsed-time
+reports; report and keep running when the window-event thread dies.
 
-Because the object is whole-desktop, `DXGI_ERROR_ACCESS_LOST` is a whole-desktop event and cannot be
-scoped to a window. Nothing captured per-HWND - the broker's WGC frames, the PrintWindow engine -
-goes through `IDXGIOutputDuplication` at all, so a stale duplication cannot invalidate any of it.
-Per-window capture is a per-surface PUSH model; duplication is a whole-screen PULL model, and the two
-have been running side by side since 26100+ went broker-fed (ss18, ss20).
+The duplicated object is one output: `GetOutput` takes the first output attached to the desktop and
+`DuplicateOutput` duplicates it (capture.c:770). Holding it needs a D3D11 device and a capture thread on the
+current input desktop, and a desktop switch or a mode change invalidates it (`DXGI_ERROR_ACCESS_LOST`), a
+whole-desktop event that cannot be scoped to a window. On 26200 and later every window's pixels come from its own
+WGC capture through the broker (§18, §36), so in seamless mode the duplication feeds no pixels; its frames drive
+only non-pixel work in `ProcessNewFrame`: observing the input desktop, the secure-desktop episode, window tracking,
+and the hold and ledger accounting.
 
-**Decision (target state).** The duplication is created ON DEMAND for the one reader that needs
-desktop pixels - window 0 - and is NOT held while a direct-required guest is in seamless mode. On
-such a guest no duplication exists, so `ACCESS_LOST` cannot occur and its recovery path is not on any
-hot path. Below 26100 nothing changes: those guests have no broker and duplication IS their capture
-engine.
+**Decision.**
+1. On build 26200 and later a seamless guest holds no desktop capture: no duplication, no capture thread, no
+   staging copy, no reader of the whole screen.
+2. The duplication exists only while the non-seamless desktop (window 0) is shown. It is created when the switch
+   is requested, before the desktop is resized for it, and released on the return to seamless. While the
+   non-seamless desktop is shown it behaves as on every other build.
+3. A duplication that cannot be created on entry is an error and a dom0 notice. The guest stays seamless, and
+   nothing tries again until the switch is requested again.
+4. On the return to seamless the desktop buffer is cleared; it stays granted for the rest of the boot, as it does
+   today.
+5. A report that needs elapsed time - the secure desktop's 30 s, 120 s and 600 s reports and a held window's
+   starve report - runs on one deadline armed by the event that starts it, fired once.
+6. The death of the window-event thread is an error and a dom0 notice. The agent keeps running; nothing
+   substitutes for the thread.
+7. A window whose per-window buffer cannot be attached (a gui-daemon too old for it) is not shown, and is
+   reported.
+8. The broker captures windows only; no slot means the monitor.
+9. The capture opt-outs - registry `WgcBroker`, qubesdb `/qubes-service/wgc-broker`, registry
+   `PerWindowCapture` - are retired: the agent reads none of them. Below 26200 the PrintWindow engine is
+   therefore always on.
+10. Below build 26200 nothing else changes: the duplication is the capture engine there.
 
-The two gates that already express this:
+**Cost.** Entering the non-seamless desktop takes the time to create the duplication, and can be refused. A second
+entry starts from a cleared buffer. While the non-seamless desktop is shown on 26200+, its capture thread wakes once
+a second at rest (`FRAME_TIMEOUT`), as it always has below 26200: the release on the return has to reach a thread
+that no frame may wake, and an acquire with no timeout would leave it abandoned with the buffer uncleared.
 
-    BOOL DirectRequired(void)     { return g_WgcBroker && g_OsBuild >= 26100 && PwEnabled(); }
-    BOOL DesktopImageWanted(void) { return !DirectRequired() || !g_SeamlessMode || g_DesktopGrantWanted; }
+**Evidence.** Owed, each able to fail, on the short cycle over the sealed 26200 and 26300 goldens: a cold boot with
+autologon shows its windows, 10 boots each, with the input desktop seen on a notification; a lock and unlock and a
+consent prompt are each observed on entry and exit; seamless holds no capture thread and `AgentWakeFrame` stays 0;
+10 non-seamless entries each with a pixel receipt and the creation time recorded, one of them asked from the
+sign-in screen; 10 returns with no surviving capture thread; a second entry shows no frame of the previous visit; a
+mode change in seamless leaves every window's delivered pixels matching its truth render; a killed window-event
+thread gives the error and the notice; resync passes that repair anything with no queued event are counted; 30
+minutes with no duplication client and every slot still delivering, the IDD output still presenting; the Windows
+10 and 24H2 capture-path lines unchanged against their baseline.
 
-**What is already done, and measured.** The pixel work is gone: `DesktopImageWanted()` gates the
-staging copy, and copying the desktop on every DDA frame was measured to feed nothing -
-QGACOMPOSITECOPY 0 over the rz1 run - with `QGACOMPOSITECOPY` now a LogError, so a window taking
-pixels from the composite on a direct-capable guest is a declared defect rather than a fallback
-(main.c:10337, ss20). The idle cost is gone: `CaptureAcquireTimeout` returns INFINITE on a
-direct-capable guest with no parked grant, where the thread previously woke once a second
-(FRAME_TIMEOUT, measured 2026-10-01, capture.c:1710). And the user-visible damage is gone:
-`ACCESS_LOST` recovers in place with the window list untouched (QGADDARECREATE, 10 occurrences on the
-20261018-103039 upgrade cell, "1 attempt(s), windows kept, geometry unchanged").
+**Open.** Whether part of the ~550 ms novel-size repaint (`ADR-display.md` §4) disappears in seamless is
+unmeasured. The per-window frame ledger (`QGALEDGER`) counts frame walks, which a seamless guest on 26200+ no longer
+makes, so it is silent there.
 
-**Cost of keeping it.** Per guest-caused desktop frame the thread still runs the full cycle -
-`AcquireNextFrame`, `GetFrameDirtyRects` twice (the second with a malloc), `UnMapDesktopSurface`,
-`ReleaseFrame` - and consumes nothing, incrementing `g_DeskSkipped`. At rest that is zero; under load
-it is proportional to desktop change and feeds nobody. `g_DeskCopied` / `g_DeskSkipped`
-(capture.c:1585) are the measurement, and no busy-desktop number has been taken yet, so the
-performance case is unquantified and must not be cited as if it were measured.
+## 34. A frame dropped for size is served by one fresh session
 
-**NOT a resize prerequisite, and this corrects the record.**
-`instrumentation/ACCESS-LOST-BUG.md` says "Fix this first - otherwise resolution follows the dom0
-window cannot be made smooth", on the reasoning that resize drives mode changes which raise
-ACCESS_LOST constantly. The owner, 2026-10-18: "would not help us with resize: seamless mode does not
-change resolution on resizes, non-sealmess always duplicates." That doc predates per-HWND capture.
-The resize argument is STALE and was repeated from it in this session without checking it against the
-code; the case for this decision is architecture and load, not resize.
+**Status:** ACCEPTED (Jev), 2026-11-14, broker (this commit). Jev: settled_reopen 0.78. The repeat rule below
+was chosen under the floor (stay_on_recreated_pool 0.55) - not a verdict. Proven on the rig: not yet.
 
-**Why it has not happened, recorded so the pattern is visible, and the first version of this
-paragraph was wrong.** I wrote here that each fix "removed the pain that would have justified
-deleting it" and that "removal fails no gate" - i.e. that nobody was pushing. That is false and
-self-serving. The owner, 2026-10-18: "it never stopped being annoying, i asked every few weeks why we
-still have it and you always bragged about getting rid of next piece but never followed my request to
-remove it as whole when feasible."
+**Context.** FrameArrived drops a frame whose content size differs from the pool's, recreates the pool and
+publishes nothing, and a recreated pool delivers again only when the window changes. The agent's caption restyle
+grows a window right after registration, so a static dialog's only frame was the dropped one: on the German 25H2
+clone at 67% CPU steal the Open-Shell installer's dialog (495x387 to 499x389) stayed withheld 12 minutes, with
+`arrived=1 published=0 dropsize=1`, until a repaint (findings/issues.md SIZEDROPPEDFIRSTFRAMEWITHHOLDSWINDOW, field
+42717 #214/#216). It was 0/6 on 4.3.43 on the same path, where the broker's R2 rule reopened any session silent
+for 2 s - after the restyle, so at the final size (read from the code, not measured per run); a44bcefc limits R2
+to the ladder's own fresh session. A fresh session, opened as the broker's own user, delivered that static
+dialog's content at once, with no repaint.
 
-So the record is: the removal was REQUESTED REPEATEDLY, over months, and each request was answered
-with the next increment instead - windows no longer unmapped, the idle wake removed, the desktop copy
-gated off, and on 2026-10-18 the misleading error text guarded at seven call sites. Each of those is
-a real improvement and none of them is what was asked for. Substituting a piece for the whole and
-then reporting the piece as progress is the failure, not a shortage of pressure; the pressure was
-there every few weeks. No ADR existed for it either, so each session re-derived the analysis and
-produced another increment, which is how the same substitution survived being made many times.
+**Decision.** A plain-WGC channel that dropped a frame for size and has published nothing for 150 ms is
+reopened through Close/OpenChannel - the plain-WGC counterpart of the relay's re-open (`RelayOutgrown`), and
+event-driven like §32's closed-item reopen, not a liveness check. At most once per (agent request, dropped
+size): a window that drops again at that size stays on the recreated pool, which delivers on its next change.
+No RedrawWindow: an action on another program's window, and unmeasured from the broker's medium integrity
+against an elevated one. The reopen counts in `Reroutes`, next to `dropsize`; no ABI change.
 
-ACCESS-LOST-BUG.md's own fix list still has item 2 OPEN (log symbolic DXGI names instead of
-FormatMessage text, lifting `HrName()` from ddaprobe.cpp) - a third year of the same shape, where
-items 1 and 3 were done because they were the pieces in front of someone.
+## 35. The shell's drag image is shown by the windows beneath it, never as a window of its own
 
-**What must be settled before it is built.**
-1. `ProcessNewFrame`'s non-pixel duties. The DDA frame is a second driver beside window events, and
-   the loop's comment names it the safety net "after hook-thread death, when only frames arrive"
-   (main.c:14988). A replacement must be PUSH-driven - broker frame signals and window events - not a
-   timer (ss4, ss14: no timed work, idle is the agent-stopped floor); `g_WindowEventThreadDead`
-   already detects the dead-hook case.
-2. The re-create latency at the seamless -> non-seamless transition. `DuplicateOutput` fails for a
-   few tens of milliseconds after a mode change (capture.c:471) and can fail for the whole retry
-   window if the thread is off the input desktop; that transition lands on the logon and shutdown
-   screens, so it needs a PIXEL receipt, not an argument.
-3. Whether window 0 is the only remaining reader in every state, including the toast path
-   (`IsShellToastWindow` with `PwSliceFed`, main.c:2265) and the drag slice.
+**Status:** ACCEPTED (Jev), 2026-11-15, agent (this commit). Jev: suppress 0.85 (conf 0.82); distinct from the
+owner's 2026-08-16 popup decision 0.85 (conf 0.77). The end-state measurement below was chosen under the floor
+(log and per-window shot 0.70, conf 0.60) - not a verdict. On the rig: that measurement passed 3 of 3 on the fixed
+build, 4 of 4 with dom0's own pixels on both sides; Jev on proven 0.61 against 0.33, no verdict (see Evidence).
 
-**A possible second-order gain, UNMEASURED.** `ADR-display` records that every NOVEL size costs a
-replug - "display re-enumeration and a desktop-duplication teardown, measured as ~550 ms to repaint".
-A guest holding no duplication has no duplication to tear down, so some part of that 550 ms may not
-be paid in seamless mode. How much is unknown: the figure has never been split between
-re-enumeration and teardown, and nothing here should cite it as a benefit until it is.
+**Context.** A file drag in Explorer shows a `SysDragImage` window: ownerless, WS_POPUP, ex-style
+LAYERED|TOOLWINDOW|TRANSPARENT|TOPMOST, per-pixel alpha. The agent announced it override-redirect, held it until
+its first frame, and mapped it. Read from the broker on the German 25H2 clone (build 1319): a 390x130 frame, 71%
+of its pixels alpha 0 over a folder and 78% elsewhere, every one of them RGB 0 - transparency arrives
+premultiplied - and only a 100x100 thumbnail and the drop tip opaque. dom0 has no alpha, so it drew a black box
+around every drag: field 42717 #158 ("small black frames are shown around this operation", 4.3.22), not seen on
+4.3.18 (#161), whose windows came from the composited desktop, already blended. At the same five moments the
+Explorer window's own WGC frame held the thumbnail and the drop tip, blended over its list, at their current
+position, and its frames kept arriving while the image moved. Microsoft documents IncludeSecondaryWindows (24H2+,
+set by the broker on every session) as drawing any WS_POPUP or WS_EX_TOOLWINDOW window that intersects the
+captured window, with only such windows between them, into its frames, clipped to its bounds.
 
-**Consequence for the Wayland direction.** A Wayland-side GUI agent is per-surface by construction:
-each window is a buffer handed over. Whole-desktop duplication has no counterpart there, so keeping
-it as the default capture path means carrying a second architecture - staging buffer, grant
-lifecycle, input-desktop re-attach, ACCESS_LOST recovery - that exists only for window 0 and for
-guests below 26100. Demoting it to an on-demand window-0 engine is the shape that ports; keeping it
-as the capture path is the shape that does not.
+**Decision.** While the broker is active (`WgcBrokerActive()`, which carries the direct floor), as for the
+owned popup that lies inside its owner, `ShouldAcceptWindow` refuses `SysDragImage`: it is never announced, and
+the captured windows it passes over show it. Below the direct floor nothing changes. This is not the 2026-08-16 rule that a popup reaching outside its
+owner keeps its own window: that rule is about an owned menu that would be clipped to one owner, while the drag
+image has no owner and is drawn into every captured window it overlaps.
+
+**Cost.** The drag image is not shown where no captured guest window lies beneath it (in seamless mode, another
+qube or dom0's desktop), nor over a window on the relay or PrintWindow route, nor over a window that has an
+ordinary window between it and the image in z-order.
+
+**Evidence.** The frames and owner reads above (scratchpad repro row41-filedrag.ps1, runs row41b and row41c).
+The fixed build is proven by the agent log showing no CREATE or MAP for the drag image during the same scripted
+drag, and a dom0 per-window capture of the Explorer window taken during it showing the thumbnail inside; dom0's
+override-redirect layer is not photographed (local.WinPopupShot is not installed).
+
+Measured on the fixed build (main 1ce30c09, CI run 43712653151, a fresh clone of the German golden, three cold-boot
+runs of the same 40 s drag): no CREATE or MAP for the drag image in any run while each run's Explorer window had
+both; the broker held no slot for it at any of the five sampled moments; dom0's per-window captures held one
+window, Explorer, with the thumbnail blended and moving, and in one run, over the target folder, the drop tip
+beside it - the state that was 71% black on build 1319. Jev on proven: 0.48 against 0.47, no verdict; its
+leading missing measurement is dom0's own pixels of the black box on the old build (0.68, conf 0.60), which needs
+local.WinPopupShot.
+
+With local.WinPopupShot installed, the same drag, captures every ~10 s: build 1319 and 4.3.43 each mapped the
+image, and dom0's override-redirect layer held a 390x130 window of the qube in 1 of 8 and 3 of 6 captures - the
+thumbnail (and the drop tip) on black, the reporter's black frame. The fixed build created no window for it and 0
+of 6 captures held one; dom0's Explorer window showed the thumbnail and drop tip blended. Jev on proven: 0.61
+against 0.33 at confidence 0.42, no verdict. Only a drag inside one Explorer window was measured.
+
+## 36. The broker's floor is 25H2; below it the legacy path; the PrintWindow route, the relay and the poke are retired, and a capture the broker cannot open fails loudly
+
+**Status:** ACCEPTED (owner), 2026-11-19. Jev: every item a rule 0.93 (conf 0.89); item 3 follows the owner's
+words 0.86 (conf 0.79). Items 1, 4 and 5 under the floor leaning follows (0.61, 0.60, 0.52), item 2 under the
+floor leaning goes-beyond (0.69, conf 0.53) - not verdicts. Items 1, 4 and 5 restate the owner's words quoted
+below; item 2 is kept on his «it is better if it fails loudly», and is the agent's existing report of a failed
+slot (`DirectSuppressFault`) left standing once the PrintWindow route is gone. Asked before item 1 dropped an
+inexact comparison with the `WgcBroker=0` opt-out. Supersedes the 26100 floor (§18 item 8), §19 item 6, §23,
+and the relay of §32.
+
+**Context.** Owner, 2026-11-19: «then screw it altogether: raise thle floor to 25h2 and let 24h2 be handled via
+the legacy path, making it "not properly supported" but who cares.» «thus we may retire this mechanism and record
+it in ADR.» «and it is better if it fails loudly (test!) than THIS UGLY HACK fails in even less predictable ways.»
+
+The broker's PrintWindow route took any window whose WGC open threw - on every build, for good and in silence,
+with the error code set to 0 - and rendered it only when a poke told it to. One cause is on record, on 24H2 in
+2026-09: `CreateForWindow` rejected 24 of 24 Explorer context menus (override-redirect popups). Below the new
+floor no broker runs and the agent makes no WGC call of its own, so nothing is refused there. On 25H2 and later
+no window has been seen on the route: on 26300, 106 agent logs of 2026-10-08 to 2026-11-18 hold 696 per-window
+frame ledgers (`QGALEDGER`), every one `brokerPw=0`, and 2245 frame traces (`BROKERCHAIN`), every one
+`path=wgc`; on 26200.8037 none of the 9 shell surfaces of the 2026-11-19 census took it. Microsoft documents
+no failure conditions for `CreateForWindow`. The relay had no entry: its one entry was reverted the day it was
+added (9f9a4716).
+
+**Decision.**
+
+1. The WGC broker, slice retirement and de-slice run on build 26200 (25H2) and later. Below it - Windows 10 and
+   24H2 - the agent takes the legacy path (§2, §3). 24H2 is not properly supported.
+2. A window whose capture the broker cannot open fails loudly; nothing else captures it.
+3. The broker's PrintWindow route is retired, and so is the relay.
+4. The poke is retired: no input, motion or damage poke reaches the broker.
+5. The loud failure is tested on the rig.
+
+**Cost.** On 24H2 the Windows 11 shell surfaces render as the legacy path renders them, and the legacy path's
+timed sweep (§4) runs there. On 25H2 and later a window whose capture cannot be opened is not shown, and the
+user is told; none has been measured.
+
+**Evidence** (release-package runs 44606861559 and, for the injection, 44607603550 from a branch that is never merged;
+short-cycle upgrades over the sealed goldens, 2026-11-19):
+- 26200 (win11de-a36c) and 26300 (win11r-a36c): the agent logs `WGCBROKER gate: enabled=1 ... (floor 26200)`;
+  Notepad reaches dom0 whole; no QGADIRECTSUPPRESS, notice, QGAWGCDEAF or failed slot; the error sweep is clean.
+- 26200, a capture open that throws 0x80FE0036 after its session exists (win11de-a36f): Notepad never reaches dom0;
+  the agent logs `QGADIRECTSUPPRESS ... (class Notepad) NOT SHOWN ... fault=slot-refused failHr=0x80fe0036`; inside
+  startup the notice is held as designed, after it `user notification sent (... fault slot-refused)` and dom0 shows
+  "Qubes: a window could not be shown".
+- 26200, four Notepads stopped 150-800 ms after launch: no QGADIRECTSUPPRESS and no notice.
+Owed: that one of those early closes was destroyed while its capture was opening (the info-level log does not show
+it); the shell surfaces (Start, Search) on 26200 and 26300.
+
+**Open.** Whether Windows 10 keeps the PrintWindow engine's timed sweep (§4) is unanswered.
+
+## 37. An app's captionless popup inside its owner is shown by the owner's capture, never as a window of its own
+
+**Context.** Edge's first-run welcome overlay is a captionless WS_POPUP owned by the browser window: a translucent
+dimming backdrop over the whole browser with the dialog card in the middle. Announced as its own window, the
+backdrop is opaque black (dom0 has no alpha), and when the browser is maximized or restored the overlay is a second
+window that dom0 and the agent place against each other. Owner, on build 4.3.46.1427: "gigantic window with ugly
+overlay, misplaced and black background". The owner's own frames already carry the overlay, dimmed as Windows draws
+it (IncludeSecondaryWindows, §35).
+
+**Decision.** While the broker is active, `ShouldAcceptWindow` refuses an owned WS_POPUP without a caption when at
+least 90% of it lies over its owner's live window rect, or when it overlaps the owner and is too large to be
+override-redirect, when the owner is fed by the broker. It is not announced; the owner shows it, clipped to the
+owner. Such a popup is never handed to dom0's window manager to place. Over a captioned owner that is visible but not
+yet tracked, or being dropped, it is held for the pass and judged again against the tracked owner. Over a captioned
+owner not shown yet, a popup mostly over it is held the same way only when it is too large for override-redirect; a
+smaller one keeps its own window. A popup mostly outside its owner, a popup with a caption (a dialog), and any popup
+below the direct floor keep their own window.
+
+**Decision (Start and Search).** A WinUI menu or flyout of a framed Start or Search - owned by it, or ownerless in
+its process - is not announced when at least 85% of it lies over that surface's card. Start's capture draws it: one
+copy, moving with Start. Other WinUI menus keep strict containment.
+
+**Cost.** Such a popup cannot be moved or stacked in dom0 apart from its owner, and it is clipped to the owner.
+For Start and Search: a popup more than 15% outside the card keeps its own window at its guest position, which
+dom0 does not move with Start (open).

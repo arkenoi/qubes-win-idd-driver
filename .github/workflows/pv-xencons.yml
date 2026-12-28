@@ -40,6 +40,7 @@ on:
   push:
     paths:
       - '.github/workflows/pv-xencons.yml'
+      - 'patches/xencons-*.patch'
 
 env:
   # /Brepro: content-hash PE TimeDateStamp so the same commit yields the same binary.
@@ -72,10 +73,19 @@ jobs:
         timeout-minutes: 15
         shell: pwsh
         run: |
-          choco install windowsdriverkit11 --no-progress -y
+          # WDK 10.0.22000.1 STRAIGHT FROM MICROSOFT - the URL, switches and file the choco package windowsdriverkit11
+          # wraps (its tools/common.ps1, SHA1 3c9e76a6... = this SHA256) - not through community.chocolatey.org, whose
+          # package lookup answered 504 Gateway Timeout and failed release-package twice on 2026-11-18 (44267896659,
+          # 44299880677) before anything was downloaded. A hash mismatch or a non-zero exit fails the step at once.
+          $wdk = Join-Path $env:RUNNER_TEMP 'wdksetup.exe'
+          Invoke-WebRequest -UseBasicParsing 'https://download.microsoft.com/download/7/d/6/7d602355-8ae9-414c-ae36-109ece2aade6/wdk/wdksetup.exe' -OutFile $wdk
+          $wdkHash = (Get-FileHash $wdk -Algorithm SHA256).Hash
+          if ($wdkHash -ne '6538402F1D71836D5B9C2B9A705A2599F2FC2D03A9616B33BCA3D9D9768CA374') { throw "wdksetup.exe SHA256 $wdkHash is not the pinned one" }
+          $wdkRun = Start-Process $wdk -ArgumentList '/features', '+', '/q', '/norestart' -Wait -PassThru
+          if ($wdkRun.ExitCode -ne 0) { throw "wdksetup.exe exited $($wdkRun.ExitCode)" }
           $vsix = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\Vsix" -Recurse -Filter '*.vsix' |
                   Select-Object -First 1
-          if (-not $vsix) { throw "WDK.vsix not found after choco install" }
+          if (-not $vsix) { throw "WDK.vsix not found after the WDK install" }
           $inst = Get-ChildItem "${env:ProgramFiles}\Microsoft Visual Studio" -Recurse -Filter VSIXInstaller.exe |
                   Select-Object -First 1
           # VSIXInstaller can HANG on the hosted runner (2026-10-03/04: release-package runs 37147382401 and 37179019542 sat in it, the
@@ -110,16 +120,22 @@ jobs:
           # xencons revision - so asserting one would fail the build for no reason. The SHA
           # pin plus PROVENANCE.txt is the traceability that matters here.
 
-      # NO PATCH STEP HERE, deliberately. This job was templated from pv-xenvif.yml, and it
-      # inherited xenvif's patch step wholesale: an `if: inputs.diagnostic` guard under a
-      # comment insisting the step "MUST NOT be gated on `diagnostic`", describing a
-      # feature-ctrl-ring bug that breaks xennet's MiniportRestart. None of that is about
-      # xencons - there is no NIC, no control ring and no xennet in this driver. The step
-      # applied `patches/xencons-enable-diag.patch`, which has never existed in this repo, and
-      # grepped `src\xencons\frontend.c` and `src\xencons\receiver.c`, neither of which exists
-      # in the xencons tree (its sources sit at the repo root, and it has no receiver at all).
-      # So the step could only ever throw, and only for someone who passed diagnostic=true -
-      # a landmine that looked like a supported option. Upstream xencons builds unpatched.
+      # THE MONITOR'S TWO UNCHECKED OVERLAPPED RETURNS (findings/issues.md CONSOLEPIPEBUSYAFTERQDBKILL).
+      # ConnectionThread waited on a ReadFile that had already failed (writer gone), so every short
+      # writer leaked a thread and a pipe instance: 275 handles after 275 lines on a fresh guest.
+      # ServerThread waited on a ConnectNamedPipe that returned ERROR_PIPE_CONNECTED, which sets no
+      # event, so it made no new instance and every later open failed 231 - from 2 s after a
+      # QdbDaemon kill no ERROR line reached dom0's console log. Unconditional, never a diagnostic.
+      - name: Patch the xencons monitor (overlapped returns)
+        shell: pwsh
+        working-directory: xencons
+        run: |
+          $ErrorActionPreference = 'Stop'
+          git apply --verbose ..\repo\patches\xencons-monitor-overlapped-returns.patch
+          if ($LASTEXITCODE -ne 0) { throw 'xencons-monitor-overlapped-returns.patch did not apply' }
+          foreach ($m in 'qwt-overlapped-returns', 'ERROR_PIPE_CONNECTED', 'GetLastError() != ERROR_IO_PENDING') {
+            if (-not (Select-String -Path src\monitor\monitor.c -Pattern $m -SimpleMatch -Quiet)) { throw "marker '$m' missing after the patch" }
+          }
 
       - name: Build xencons via its own build.ps1
         shell: pwsh
@@ -192,6 +208,7 @@ jobs:
           }
           $prov = @(
             "xencons built from xenbits $env:XENCONS_REF @ $env:XENCONS_RESOLVED",
+            "xencons_monitor: + patches/xencons-monitor-overlapped-returns.patch",
             "reason: QWT vendors no xencons at all, which is why XENBUS\\VEN_XP0001&DEV_CONS sits at",
             "        CM code 28 on every guest. Built to give an OUT-OF-BAND diagnostic channel: when a",
             "        guest wedges we lose qrexec, window capture and the event log at once (measured",
@@ -207,6 +224,49 @@ jobs:
           Export-Certificate -Cert $cert -FilePath pv-out\xencons-signer.cer -Type CERT | Out-Null
           Set-Content pv-out\PROVENANCE.txt -Value $prov
           Get-ChildItem pv-out | Format-Table Name, Length
+
+      # OUR console tty, built AFTER the driver package is signed, so the package above stays
+      # upstream's byte for byte. Upstream's xencons_tty opens the monitor pipe twice (read-only +
+      # write-only); the monitor copies every input byte to every connection with a blocking write
+      # inside its lock, the write-only connection is never read, and the console stops taking input
+      # after ~1 KB per login (XENCONSINPUTDEADLOCK). This is the same tty.c with ONE overlapped
+      # read/write connection; the installer points the monitor's Executable value at it. The name
+      # must not match xencons_tty*.exe, which the package step above collects.
+      - name: Build qubes-console-tty (upstream tty, one pipe connection)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force ctty\src\tty | Out-Null
+          Copy-Item xencons\src\tty\tty.c ctty\src\tty\tty.c
+          Push-Location ctty
+          git apply --verbose ..\repo\patches\xencons-tty-one-connection.patch
+          if ($LASTEXITCODE -ne 0) { throw 'xencons-tty-one-connection.patch did not apply' }
+          Pop-Location
+          foreach ($m in 'qwt-one-connection', 'DeviceTransfer', 'FILE_FLAG_OVERLAPPED') {
+            if (-not (Select-String -Path ctty\src\tty\tty.c -Pattern $m -SimpleMatch -Quiet)) { throw "marker '$m' missing after the patch" }
+          }
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -version '[17.0,19.0)' `
+                  -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (-not $vs) { throw 'no Visual Studio with the x64 C++ tools' }
+          Import-Module (Join-Path $vs 'Common7\Tools\Microsoft.VisualStudio.DevShell.dll')
+          Enter-VsDevShell -VsInstallPath $vs -SkipAutomaticLocation -DevCmdArguments '-arch=x64 -host_arch=x64'
+          # /Zi + /DEBUG embed the PDB path, which lies under this workspace (...\qubes-win-idd-driver\...):
+          # that path is how tools/verify-release-package.sh classifies a pv-drivers binary as ours
+          # (PVRUN); a binary with no such path is UNCLASSIFIED and fails its PE_UNIVERSE gate.
+          cl.exe /nologo /W3 /O2 /MT /GS /Zi /DPROJECT=qubes_console_tty /DWIN32 /D_WINDOWS /D_CRT_SECURE_NO_WARNINGS `
+                 ctty\src\tty\tty.c /Fo:ctty\ /Fd:ctty\ /Fe:pv-out\qubes-console-tty.exe `
+                 /link /DEBUG /PDB:ctty\qubes-console-tty.pdb advapi32.lib userenv.lib
+          if ($LASTEXITCODE -ne 0) { throw 'qubes-console-tty build failed' }
+          # SIGNED like the driver, with this job's cert, which the installer puts in Root and TrustedPublisher as
+          # xencons-signer.cer: an unsigned exe is verified again on every first start, since Windows cannot cache its
+          # signing level (findings/issues.md UNSIGNEDNOCACHEWIN10; it shipped unsigned until 2026-12-07).
+          $st = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin" -Recurse -Filter signtool.exe |
+                Where-Object { $_.FullName -match 'x64' } | Select-Object -First 1
+          if (-not $st) { throw 'signtool.exe not found' }
+          & $st.FullName sign /fd SHA256 /a /s My /n 'QubesIDD Test Signing' pv-out\qubes-console-tty.exe
+          if ($LASTEXITCODE -ne 0) { throw 'signtool failed on qubes-console-tty.exe' }
+          Add-Content pv-out\PROVENANCE.txt -Value "qubes-console-tty.exe: xencons $env:XENCONS_RESOLVED src/tty/tty.c + patches/xencons-tty-one-connection.patch"
+          Get-Item pv-out\qubes-console-tty.exe | Format-Table Name, Length
 
       - uses: actions/upload-artifact@v4
         with:

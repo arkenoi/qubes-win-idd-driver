@@ -85,6 +85,9 @@ SHUTDOWN_LIB="${SHUTDOWN_LIB:-mgmt/harness/shutdown-lib.sh}"
 VMLOCK_LIB="${VMLOCK_LIB:-mgmt/harness/vmlock.sh}"
 # shellcheck disable=SC1091
 . "$LOGVOL_LIB"
+# The bind waits for the user session with w_usersession (logvol_bind_guest refuses without it).
+# shellcheck disable=SC1091
+. mgmt/harness/e2e-wait.sh
 # shellcheck disable=SC1091
 . "$SHUTDOWN_LIB" 2>/dev/null || true
 # shellcheck disable=SC1091
@@ -178,7 +181,13 @@ if [ "$ATTACH" = 0 ]; then
     verdict FAIL "with NO volume attached the bind REFUSES" "it reported success with nothing attached - the receipt does not measure the volume, so a PASS of this cell proves nothing"
     exit 1
   fi
-  verdict PASS "with NO volume attached the bind REFUSES" "$(tail -1 "$OUT/bind.out" | cut -c1-160)"
+  # THE BINDER MUST BE THE ONE THAT REFUSED. Any refusal passed here, and on 2026-11-28 this arm graded PASS a
+  # binder that was never delivered (QTPUSHRUN-ABSENT): that measures the delivery, not the volume.
+  if ! command grep -qa '^LOGVOL-BIND fail ' "$OUT/bind.out"; then
+    verdict INVALID-RIG "with NO volume attached the bind REFUSES" "the refusal is not the binder's own (no LOGVOL-BIND fail line): $(tail -1 "$OUT/bind.out" | cut -c1-140)"
+    exit 2
+  fi
+  verdict PASS "with NO volume attached the bind REFUSES" "$(command grep -a '^LOGVOL-BIND fail ' "$OUT/bind.out" | tail -1 | cut -c1-160)"
   exit 0
 fi
 

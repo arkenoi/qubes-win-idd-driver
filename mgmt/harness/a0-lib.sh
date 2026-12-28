@@ -56,14 +56,13 @@ blog_resolve(){
   local i d b64 ps
   # A MARKER, because a VMShell stream carries cmd's banner: the path is located by its prefix
   # rather than by being the only thing on the stream. -EncodedCommand for the same reason
-  # blog_len uses it - no banner self-match, no cmd backslash mangling.
-  ps='$d = $null
-try { $d = (Get-ItemProperty "HKLM:\Software\Invisible Things Lab\Qubes Tools" -Name LogDir -EA Stop).LogDir } catch { }
-if (-not $d) { $d = (Join-Path $env:SystemDrive "Qubes Logs") }
+  # blog_len uses it - no banner self-match, no cmd backslash mangling. -ExecutionPolicy Bypass:
+  # the guest's effective policy is Restricted, which refuses the dot-sourced log.ps1.
+  ps='$d = & { . "C:\Program Files\Qubes Tools\bin\log.ps1"; Get-QwtLogDir }   # the one rule (docs/ADR-logging.md 1), asked of the installed log.ps1
 Write-Output ("BLOGPATH=" + (Join-Path $d "bridge.log"))'
   b64=$(printf '%s' "$ps" | iconv -f UTF-8 -t UTF-16LE | base64 -w0)
   for i in 1 2 3; do
-    d=$(qrun "powershell -NoProfile -EncodedCommand $b64" | tr -d '\r' | grep -a '^BLOGPATH=' | tail -1)
+    d=$(qrun "powershell -NoProfile -ExecutionPolicy Bypass -EncodedCommand $b64" | tr -d '\r' | grep -a '^BLOGPATH=' | tail -1)
     if [ -n "$d" ]; then BLOGPATH="${d#BLOGPATH=}"; return 0; fi
     sleep 2
   done
@@ -263,12 +262,8 @@ path_state(){ # $1 = guest path
   qrun "powershell -NoProfile -EncodedCommand $b64" | grep -aoE 'HBPRESENT|HBABSENT' | tail -1 \
     | sed 's/HBPRESENT/PRESENT/; s/HBABSENT/ABSENT/'
 }
-# hb_fresh: PRESENT only if the file exists AND its mtime is within $2 seconds. The bridge rewrites
-# the heartbeat every loop (~2s), so a running bridge is always fresh; a file left by a PRIOR boot
-# is stale. Test-Path alone (the old hb_state) read a STALE heartbeat as "bridge running" - the P8
-# hbseen=1 false-fail on a cold boot where legacy-toasts correctly kept the bridge OFF (proven: no
-# notifhost console window in that boot's geom). Same base64/-EncodedCommand idiom as path_state so
-# the echoed command line can't self-match the markers.
+# hb_fresh: PRESENT only if the file exists AND its mtime is within $2 seconds. Same base64/-EncodedCommand idiom as
+# path_state so the echoed command line can't self-match the markers.
 hb_fresh(){ # $1=guest path, $2=max age seconds (default 45)
   local max="${2:-45}" ps b64
   ps="if (Test-Path -LiteralPath '$1') { if ((((Get-Date)-(Get-Item -LiteralPath '$1').LastWriteTime).TotalSeconds) -le $max) { 'HBFRESH' } else { 'HBSTALE' } } else { 'HBGONE' }"
@@ -276,7 +271,16 @@ hb_fresh(){ # $1=guest path, $2=max age seconds (default 45)
   qrun "powershell -NoProfile -EncodedCommand $b64" | grep -aoE 'HBFRESH|HBSTALE|HBGONE' | tail -1 \
     | sed 's/HBFRESH/PRESENT/; s/HBSTALE/ABSENT/; s/HBGONE/ABSENT/'
 }
-hb_state(){ hb_fresh "$HBF" 45; }   # PRESENT = heartbeat exists AND fresh (bridge actually running now)
+# hb_state: PRESENT while the bridge that published $HBF runs. The bridge writes "<tick> <pid>" there once, when it
+# arms, and deletes it when it exits, so the file's age says nothing about a bridge that is still running: running is
+# that pid being alive as notifhost (Get-Process can list it under its 8.3 name NOTIFH~1). No clock is read.
+hb_state(){
+  local ps b64
+  ps="\$f='$HBF'; if (Test-Path -LiteralPath \$f) { \$id=0; [void][int]::TryParse((((Get-Content -LiteralPath \$f -Raw) -split '\s+')[1]), [ref]\$id); \$p=\$null; if (\$id) { \$p=Get-Process -Id \$id -EA SilentlyContinue }; if (\$p -and \$p.ProcessName -like 'notifh*') { 'HBLIVE' } else { 'HBDEAD' } } else { 'HBGONE' }"
+  b64=$(printf '%s' "$ps" | iconv -f UTF-8 -t UTF-16LE | base64 -w0)
+  qrun "powershell -NoProfile -EncodedCommand $b64" | grep -aoE 'HBLIVE|HBDEAD|HBGONE' | tail -1 \
+    | sed 's/HBLIVE/PRESENT/; s/HBDEAD/ABSENT/; s/HBGONE/ABSENT/'
+}
 
 # Fire a toast and CONFIRM it actually fired. fire-demo-toast.ps1 prints a `FIRED ...` line via
 # run-as-user; the FIRST run-as-user call right after a COLD boot can silently no-op (Task

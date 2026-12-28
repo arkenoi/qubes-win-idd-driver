@@ -69,7 +69,7 @@ def _load_sweep():
         spec.loader.exec_module(mod)
     except Exception:
         return None
-    if not hasattr(mod, "normalize") or not hasattr(mod, "FAMILY_BY_NAME"):
+    if not all(hasattr(mod, n) for n in ("normalize", "FAMILY_BY_NAME", "signature_level_kept")):
         return None
     return mod
 
@@ -131,6 +131,10 @@ LOGFILE_BY_PATH = (
     ("core-agent/src/qrexec-agent/", "qrexec-agent-1.log"),
     ("core-agent/src/qrexec-wrapper/", "qrexec-wrapper-1.log"),
     ("core-agent/src/relocate-dir/", "relocate-dir-1.log"),       # FAMILY_BY_NAME: binddirs
+    # advertise-tools logs through windows-utils into advertise-tools-<date>.log, which the sweep reads
+    # and FAMILY_BY_NAME files under winutils (WINUTILS_MODULES). Unmapped, its 9 lines from core-agent
+    # 8e13e42 (the gui-only advertise) came back UNREADABLE and refused the supervision gate.
+    ("core-agent/src/advertise-tools/", "advertise-tools-20260101.log"),
     # The PowerShell qrexec services and the guest helpers log one file per script per day through
     # core-agent/src/qubes-rpc-services/log.ps1, which FAMILY_BY_NAME matches by name.
     ("core-agent/src/qubes-rpc-services/", "log.ps1-20260101.log"),
@@ -185,7 +189,8 @@ def log_calls_in(text, tail=None):
         # THE DEGRADE MACROS TAKE THE STOP FLAG FIRST, so the format sits past the first comma.
         # Matching a literal run straight after `(` reads `FALSE, "QGA...` as no literal at all,
         # which turned every one of the eight routed sites into UNREADABLE on first run.
-        if name in DEGRADE_MACROS:
+        # win_perror2(status, fmt, ...) has the same shape: core-agent 1697352's two sites read UNREADABLE (build-4.3.45.1357).
+        if name in DEGRADE_MACROS or name == "win_perror2":
             comma = rest.find(",")
             rest = rest[comma + 1:] if comma >= 0 else rest
         run = LITERAL_RUN_RE.match(rest.lstrip())
@@ -208,7 +213,7 @@ def literal_keys_at(rev, path, repo, prefix, tail):
     really is new."""
     rel = path[len(prefix):] if prefix and path.startswith(prefix) else path
     out = subprocess.run(["git", "-C", repo or ROOT, "show", "%s:%s" % (rev, rel)],
-                         capture_output=True, text=True)
+                         capture_output=True, text=True, errors="replace")
     if out.returncode != 0:
         return set()
     # EVERY run, not just the longest, BECAUSE THE DIFF SEES ONLY THE LINES IT TOUCHED. A call
@@ -240,7 +245,7 @@ def goingdown_tail(repo, head):
         spec = "%s:%s" % (head, rel)
         tried.append(spec)
         out = subprocess.run(["git", "-C", repo or ROOT, "show", spec],
-                             capture_output=True, text=True)
+                             capture_output=True, text=True, errors="replace")
         if out.returncode != 0:
             continue
         m = re.search(r'#\s*define\s+QGA_GOINGDOWN_TAIL\s+L"((?:[^"\\]|\\.)*)"', out.stdout)
@@ -274,7 +279,9 @@ def added_log_literals(since, head, repo=None, prefix=""):
            # adds two. A pathspec naming only the parent's directory names cannot match a path
            # inside a submodule, which is rooted at the submodule.
            "src"]
-    out = subprocess.run(cmd, capture_output=True, text=True)
+    # Not every source file is UTF-8 (core-agent f59d7ff adds a 0xb3 byte), and a strict decode ended the leg with
+    # a traceback and rc=1, the exit a REFUSE uses.
+    out = subprocess.run(cmd, capture_output=True, text=True, errors="replace")
     if out.returncode != 0:
         raise RuntimeError("git diff %s..%s failed: %s" % (since, head, (out.stderr or "").strip()))
     # ONE HUNK'S ADDED LINES ARE SCANNED AS ONE TEXT, for the same reason C concatenates adjacent
@@ -312,7 +319,10 @@ def added_log_literals(since, head, repo=None, prefix=""):
                 hunks.append([hunks[-1][0], int(m.group(1)), fm.group(1) if fm else "", []])
             continue
         if cur_ok and hunks and raw.startswith("+") and not raw.startswith("+++"):
-            hunks[-1][3].append(raw[1:])
+            # A WHOLE-LINE // COMMENT EMITS NOTHING: it is kept as an empty line, so the line numbers hold, and a
+            # call it names (`its own win_perror("WriteFile")`) is not a log line of this change.
+            line = raw[1:]
+            hunks[-1][3].append("" if line.lstrip().startswith("//") else line)
     # THE SUFFIX IS READ ONCE, AND ONLY WHEN A DEGRADE MACRO IS ACTUALLY IN THE DIFF: a tree with no
     # going-down site has no lifecycle.h to read, and demanding one there would turn every other
     # tree's clean leg into an instrument failure. The test runs over the SCANNED hunks, not the raw
@@ -356,16 +366,22 @@ def added_log_literals(since, head, repo=None, prefix=""):
 
 
 def preaccount_report(baseline, literals, sweep):
-    """Which of these lines would the sweep meet for the first time? Returns three lists - accounted,
-    unaccounted, unreadable - so nothing is folded into a count that hides which kind it was."""
+    """Which of these lines would the sweep meet for the first time? Returns four lists - accounted,
+    unaccounted, unreadable, unkeyed - so nothing is folded into a count that hides which kind it was."""
     sigs = baseline.get("signatures") or {}
     pats = [p.get("regex", "") for p in (baseline.get("patterns") or []) if p.get("regex")]
     by_family = {}
     for key in sigs:
         by_family.setdefault(key.split("|")[0], []).append(sweep.normalize(key))
-    accounted, unaccounted, unreadable = [], [], []
+    accounted, unaccounted, unreadable, unkeyed = [], [], [], []
     for path, lineno, func, level, fmt in literals:
         fam = family_for(path, sweep)
+        # A LINE THE SWEEP MAKES NO SIGNATURE OF HAS NOTHING TO ACCOUNT FOR: collect_signatures() drops
+        # it before any baseline lookup, so a row written for it is never read. Its own rule decides,
+        # imported, not copied. An unmapped path still fails below - the rule needs the family.
+        if fam is not None and not sweep.signature_level_kept(fam, level, func):
+            unkeyed.append((path, lineno, func, level, fam))
+            continue
         run = longest_literal_run(fmt) if fmt else ""
         if fmt is None or fam is None or len(run) < 8:
             why = ("no log of the sweep's maps this path" if fam is None else
@@ -394,7 +410,7 @@ def preaccount_report(baseline, literals, sweep):
         # QGA* tag. Both are carried: the head identifies the line, the run is what was compared.
         head = fmt.split("%")[0].strip() or run
         (accounted if hit else unaccounted).append((path, lineno, func, level, head, fam))
-    return accounted, unaccounted, unreadable
+    return accounted, unaccounted, unreadable, unkeyed
 
 
 def cmd_check(a):
@@ -417,7 +433,7 @@ def cmd_check(a):
     except RuntimeError as e:
         print("PREACCOUNT INSTRUMENT: %s" % e)
         return 2
-    accounted, unaccounted, unreadable = preaccount_report(baseline, literals, sweep)
+    accounted, unaccounted, unreadable, unkeyed = preaccount_report(baseline, literals, sweep)
     # RESOLVE BOTH ENDS FOR THE LABEL, because `[:12]` on a revision EXPRESSION truncates the part
     # that makes it one: `ef3ce2b5e0ef^` printed as `ef3ce2b5e0ef`, so a real parent..child range
     # read exactly like the empty `X..X` the preflight legitimately prints when the baseline is
@@ -428,18 +444,25 @@ def cmd_check(a):
         out = subprocess.run(["git", "-C", a.repo or ROOT, "rev-parse", "--short=12", rev],
                              capture_output=True, text=True)
         return out.stdout.strip() if out.returncode == 0 and out.stdout.strip() else rev[:12]
-    print("PREACCOUNT %s..%s: %d log literal(s) added, %d accounted, %d UNACCOUNTED, %d unreadable"
+    print("PREACCOUNT %s..%s: %d log literal(s) added, %d accounted, %d UNACCOUNTED, %d unreadable, "
+          "%d not keyed by the sweep (no signature at their level)"
           % (_short(since), _short(a.head), len(literals), len(accounted), len(unaccounted),
-             len(unreadable)))
+             len(unreadable), len(unkeyed)))
     for path, lineno, func, level, run, fam in unaccounted:
         print("  UNACCOUNTED %s:%d  %s|%s|%s: %s" % (path, lineno, fam, level, func, run[:100]))
     for path, lineno, func, level, fmt, why in unreadable:
         print("  UNREADABLE  %s:%d  %s%s" % (path, lineno, why,
                                              (" - " + fmt[:60]) if fmt else ""))
     if unaccounted or unreadable:
+        # preaccounted_at holds a PARENT commit and a submodule leg's range is derived from it as
+        # <stamp>:<submodule>, so that leg's own head is no sha to stamp. 2026-11-12, build-4.3.42.1278:
+        # the agent leg's hint said `record --at 32129613e337`, the agent's sha.
+        stamp = a.head[:12]
+        if a.path_prefix:
+            stamp = "<the parent commit that pins this %s tree>" % a.path_prefix.rstrip("/")
         print("REFUSE: the sweep would meet %d line(s) it has never been told about. Classify each "
               "with Jev, write them into %s, then stamp `record --at %s`."
-              % (len(unaccounted) + len(unreadable), a.baseline, a.head[:12]))
+              % (len(unaccounted) + len(unreadable), a.baseline, stamp))
         return 1
     print("OK: every log line this change adds is already accounted for")
     return 0
@@ -455,16 +478,28 @@ def cmd_record(a):
 
     IN THE ORDER IT WAS LOADED: `sort_keys=True` reformatted 86 lines for a 1-line change the first
     time this ran. The sweep's own writer uses sort_keys=False (tools/log-sweep.py:5371), so sorting
-    here churns a file whose every line gets reviewed, while a campaign is reading it."""
+    here churns a file whose every line gets reviewed, while a campaign is reading it.
+
+    AS THE SHA --at RESOLVES TO, NEVER AS TYPED. check's REFUSE line says `record --at HEAD`, and the
+    word itself was stored: 2026-11-28 the next check read the range HEAD..HEAD, found 0 literals and
+    passed, as every later check would have, whatever the product added after it. The name is resolved
+    in the tree this tool lives in, the one check diffs by default. A name that is no commit there is
+    refused, and the baseline is left as it was."""
+    out = subprocess.run(["git", "-C", ROOT, "rev-parse", "--verify", "--quiet", a.at + "^{commit}"],
+                         capture_output=True, text=True)
+    sha = out.stdout.strip()
+    if out.returncode != 0 or not sha:
+        print("PREACCOUNT INSTRUMENT: --at %s names no commit in %s, so nothing was recorded" % (a.at, ROOT))
+        return 2
     with open(a.baseline, encoding="utf-8") as f:
         baseline = json.load(f)
-    baseline["preaccounted_at"] = a.at
+    baseline["preaccounted_at"] = sha
     tmp = a.baseline + ".preaccount.tmp"
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(baseline, f, indent=1)
         f.write("\n")
     os.replace(tmp, a.baseline)
-    print("PREACCOUNT recorded: %s accounts for the product at %s" % (a.baseline, a.at[:12]))
+    print("PREACCOUNT recorded: %s accounts for the product at %s" % (a.baseline, sha[:12]))
     return 0
 
 

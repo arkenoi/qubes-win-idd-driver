@@ -11,7 +11,6 @@ L2-missing-vmlock|grade-twostage.sh
 L2-missing-vmlock|matrix.sh
 L2-missing-vmlock|p4-run.sh
 L2-missing-vmlock|prime-run.sh
-L2-missing-vmlock|snap-regress.sh
 L2-missing-vmlock|stability-e2e.sh
 L2-missing-vmlock|wedge-hunt.sh
 L3-nested-quote-powershell|bench-agent.sh:22
@@ -19,7 +18,6 @@ L4-check-cannot-fail|failproof-classpairs.sh:%s
 L4-check-cannot-fail|failproof-classpairs.sh:appvm-private-reformatted
 L4-check-cannot-fail|failproof-classpairs.sh:standalone-nau-removed
 L4-check-cannot-fail|failproof-config.sh:%s
-L4-check-cannot-fail|failproof-faultinject.sh:%s
 L4-check-cannot-fail|rnd-shell-surfaces.sh:toasts-survive-filter
 L4-check-cannot-fail|sg1-u2-coldboot.sh:coldboot-reboot-confirmed
 L4-check-cannot-fail|sg1-u2-coldboot.sh:no-shell-phase-observed

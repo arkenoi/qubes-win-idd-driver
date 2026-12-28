@@ -297,12 +297,8 @@ function Get-TaskResultMeaning([uint32]$r) {
         default { return 'unmapped code' }
     }
 }
-# What a killed pass leaves behind, torn down the way qubes-windows-update.ps1's Remove-Proxy does
-# it: WinHTTP proxy reset, WinINET proxy disabled. That script is not dot-sourceable (it IS the
-# pass - loading it runs one) and has no cleanup action, so the steps are mirrored here; keep them
-# in step with Remove-Proxy. Every step reports its own outcome: this handler runs in the rpc
-# caller's context, and a relay left serving is the one leftover that matters (see the
-# temporal-gate comment there) - it is REPORTED, never killed (docs/ADR-updater.md 12.4).
+# What a killed pass leaves behind, in step with qubes-windows-update.ps1's Remove-Proxy: since ADR-updater §18 the proxy
+# configuration stays on the template, so the one leftover is the relay - REPORTED, never killed (docs/ADR-updater.md 12.4).
 # Who LISTENS on 127.0.0.1:8082: the owning pid, 0 when nobody does, -1 when the table cannot be read (UNKNOWN IS NOT ZERO). Found by
 # the PORT, identified by its PID, never by a process name. A free port is an ObjectNotFound error from Get-NetTCPConnection; any other
 # error is unknown. Mirror of Get-RelayPortOwner in qubes-windows-update.ps1 and install-updater-agent.ps1; keep the three in step.
@@ -313,15 +309,27 @@ function Get-RelayPortOwner {
     foreach ($e in $ev) { if ("$($e.CategoryInfo.Category)" -ne 'ObjectNotFound') { return -1 } }
     return 0
 }
-# The anomaly line for a relay that outlived the bound: its pid, name and parent, all read BY PID. The parent tells whether it was the
-# dead pass's relay (then its own watchdog should have ended it) or something else's; either way it is not this handler's to stop.
+# The template's permanent relay, when $owner (the port's LISTEN owner) is it: the record relay.cs WritePermanentRecord writes in
+# the volatile RelayThisBoot key, checked by pid AND start time. Mirrors qubes-windows-update.ps1 Get-PermanentRelay, which this
+# handler cannot load; keep the two in step.
+function Get-PermanentRelay([int]$owner) {
+    if ($owner -le 0) { return $false }
+    $v = Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Qubes\UpdatesProxy\RelayThisBoot' -EA SilentlyContinue
+    if (-not $v -or "$($v.Relay)" -notmatch '^(\d+)@(\d+)$' -or [int]$Matches[1] -ne $owner) { return $false }
+    $ticks = $Matches[2]
+    $p = Get-Process -Id $owner -EA SilentlyContinue
+    if (-not $p) { return $false }
+    try { return ("$($p.StartTime.ToUniversalTime().Ticks)" -eq $ticks) } catch { return $false }
+}
+# The anomaly line for a listener on 8082 that is not the recorded permanent relay: its pid, name and parent, all read BY PID. It
+# is not this handler's to stop.
 function Format-RelaySurvivor([int]$owner) {
     $parent = 'unknown'; $name = 'unknown'
     try {
         $wp = Get-CimInstance Win32_Process -Filter "ProcessId = $owner" -EA SilentlyContinue
         if ($wp) { $parent = "$($wp.ParentProcessId)"; $name = "$($wp.Name)" }
     } catch { }
-    return ('relay pid ' + $owner + ' (' + $name + ', parent pid ' + $parent + ') is STILL listening on 127.0.0.1:8082 after 20 s - NOT killed (nothing is killed by name, ADR-updater 12.4), the proxy is still up - ANOMALY: find out what started it')
+    return ('relay pid ' + $owner + ' (' + $name + ', parent pid ' + $parent + ') listens on 127.0.0.1:8082 and is NOT the recorded permanent relay - NOT killed (nothing is killed by name, ADR-updater 12.4) - ANOMALY: find out what started it')
 }
 function Remove-DeadPassLeftovers {
     # NEVER UNDER A LIVE PASS (WU-HOLDER): the proxy settings and the relay then belong to it. Measured 2026-10-02: this teardown
@@ -330,31 +338,53 @@ function Remove-DeadPassLeftovers {
         $Err.WriteLine('leftovers NOT touched: ' + (Format-HolderNow) + ' owns the updater right now, and the proxy and the relay are its own')
         return
     }
-    $isKey = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Internet Settings'
+    # The proxy CONFIGURATION stays (ADR-updater §18, owner 2026-11-18), and so does the RELAY: on a template it is permanent,
+    # started by its own task, and a dead pass leaves no relay of its own behind (ADR-updater 12.4 points 3 and 5).
     $done = @(); $failed = @()
-    & netsh winhttp reset proxy 2>&1 | Out-Null
-    if ($LASTEXITCODE -eq 0) { $done += 'winhttp proxy reset' } else { $failed += "winhttp proxy reset (netsh rc=$LASTEXITCODE)" }
-    try {
-        New-ItemProperty -Path $isKey -Name 'ProxyEnable' -Value 0 -PropertyType DWord -Force -EA Stop | Out-Null
-        Remove-ItemProperty -Path $isKey -Name 'ProxyServer' -EA SilentlyContinue
-        $done += 'wininet proxy disabled'
-    } catch { $failed += "wininet proxy disable ($($_.Exception.Message))" }
     # THE RELAY IS NOT KILLED - not by name, not at all (ADR-updater 12.4). Until 2026-10-03 this killed every process named
-    # qubes-updates-relay, a LIVE scan's among them (measured 2026-10-02). The dead pass started its relay with --parent-pid, and the
-    # relay's own watchdog ends it within seconds of that pass's exit (ParentCheckMs, 5 s). The observable is 127.0.0.1:8082's LISTEN
-    # owner going away, found by the port and identified by its pid; the wait is bounded to four watchdog periods (40 x 500 ms), and a
-    # relay still there afterwards is reported with its pid and parent as an anomaly - it is not this handler's to stop.
-    $relayFirst = Get-RelayPortOwner
-    $relayOwner = $relayFirst
-    $waits = 0
-    while ($relayOwner -gt 0 -and $waits -lt 40) { Start-Sleep -Milliseconds 500; $waits++; $relayOwner = Get-RelayPortOwner }   # GUARD:relaywatchdogwait
-    if ($relayFirst -eq 0) { $done += 'no relay listening on 127.0.0.1:8082' }
-    elseif ($relayFirst -lt 0 -or $relayOwner -lt 0) { $failed += 'cannot read who listens on 127.0.0.1:8082 (Get-NetTCPConnection failed) - whether a relay is still serving is UNKNOWN' }
-    elseif ($relayOwner -eq 0) { $done += ('relay pid ' + $relayFirst + ' exited on its own (its parent watchdog) after ' + ($waits * 500) + ' ms - not killed') }
-    else { $failed += (Format-RelaySurvivor $relayOwner) }   # GUARD:relaynokill
+    # qubes-updates-relay, a LIVE scan's among them (measured 2026-10-02). The recorded permanent relay on 127.0.0.1:8082 is the
+    # designed state; a free port or any other listener is reported as an anomaly - neither is this handler's to change.
+    $relayOwner = Get-RelayPortOwner
+    if ($relayOwner -lt 0) { $failed += 'cannot read who listens on 127.0.0.1:8082 (Get-NetTCPConnection failed) - whether the relay serves is UNKNOWN' }
+    elseif ($relayOwner -eq 0) {
+        # A FREE PORT IS AN ANOMALY ONLY ON A TEMPLATE: the relay refuses to listen on any other class (ADR-updater 12.4 point 4),
+        # so there it is the designed state and saying "CHECK the qube" would be a false alarm. The class is qubesdb's /type, read
+        # through qubesdb-client.dll - an inline mirror of guest/qubesdb-read.ps1's Get-QubesDbValue, as this file runs installed
+        # and alone. 5e2e4ff8 called bin\qubesdb-read.exe, which the guest does not ship (measured win11de-upa, build-4.3.47.1515),
+        # so every class read came back unread and the false alarm stayed; the qubesdb-cmd CLI's reads are broken (optind).
+        # A class that cannot be read is reported as unread, never assumed.
+        $cls = $null
+        try {
+            if (-not ('QwtWuUpdQdb' -as [type])) {
+                Add-Type @'
+using System; using System.Runtime.InteropServices;
+public static class QwtWuUpdQdb {
+    [DllImport("qubesdb-client.dll", CallingConvention=CallingConvention.Cdecl)]
+    public static extern IntPtr qdb_open(IntPtr vmname);
+    [DllImport("qubesdb-client.dll", CallingConvention=CallingConvention.Cdecl, CharSet=CharSet.Ansi)]
+    public static extern IntPtr qdb_read(IntPtr h, string path, out uint value_len);
+    [DllImport("qubesdb-client.dll", CallingConvention=CallingConvention.Cdecl)]
+    public static extern void qdb_close(IntPtr h);
+}
+'@
+            }
+            $qh = [QwtWuUpdQdb]::qdb_open([IntPtr]::Zero)
+            if ($qh -ne [IntPtr]::Zero) {
+                try {
+                    $qlen = [uint32]0
+                    $qp = [QwtWuUpdQdb]::qdb_read($qh, '/type', [ref]$qlen)
+                    if ($qp -ne [IntPtr]::Zero) { $cls = [Runtime.InteropServices.Marshal]::PtrToStringAnsi($qp, [int]$qlen).Trim() }
+                } finally { [QwtWuUpdQdb]::qdb_close($qh) }
+            }
+        } catch { $cls = $null }
+        if ($cls -and $cls -ne 'TemplateVM') { $done += ("nothing listens on 127.0.0.1:8082 - this $cls runs no relay (only a template does)") }
+        else { $failed += ('nothing listens on 127.0.0.1:8082 - the template relay (task QubesUpdatesRelay) is not running; the next pass starts its task' + $(if (-not $cls) { ' (the qube class could not be read)' } else { '' })) }
+    }
+    elseif (Get-PermanentRelay $relayOwner) { $done += ('the permanent relay pid ' + $relayOwner + ' serves 127.0.0.1:8082 (its record) - left running') }
+    else { $failed += (Format-RelaySurvivor $relayOwner) }
     # never end in a bare number (see Msg): the summary closes with a word
-    if ($failed.Count) { $Err.WriteLine('leftovers: ' + (($done + $failed) -join '; ') + ' - CHECK the qube, its offline baseline is NOT restored') }
-    else { $Err.WriteLine('leftovers: ' + ($done -join '; ') + ' - offline baseline restored') }
+    if ($failed.Count) { $Err.WriteLine('leftovers: ' + (($done + $failed) -join '; ') + ' - CHECK the qube') }
+    else { $Err.WriteLine('leftovers: ' + ($done -join '; ') + ' - the proxy configuration stays (ADR-updater 18)') }
 }
 while ((Get-Date) -lt $deadline) {
     Start-Sleep -Seconds 3
@@ -450,6 +480,8 @@ while ((Get-Date) -lt $deadline) {
 
     switch ($st.phase) {
         'init'         { Prog 1 }
+        'init-compile' { Prog 1 }
+        'init-qubesdb' { Prog 1 }
         'ensure-proxy' { Prog 1; Msg 'opening the Qubes updates proxy' }
         'scan'         { Prog 3; Msg 'scanning Windows Update' }
         'resolve'      { Prog 6 }
@@ -464,6 +496,8 @@ while ((Get-Date) -lt $deadline) {
             Prog 75
             if ($st.installing) { Msg ("installing " + $st.installing.file) }
         }
+        'purge'        { Prog 90; Msg 'removing what Windows keeps to go back (Windows.old, superseded components)' }
+        'purge-owed'   { Prog 2; Msg 'first removing what the last update left to go back (Windows.old, superseded components)' }
         'done'         { break }
         'error'        { break }
     }
@@ -477,6 +511,9 @@ if (-not $st) { $Err.WriteLine('no status produced - update task never started')
 switch ($st.phase) {
     'done' {
         Prog 100
+        # ADR-updater 20: the pass ended with the rollback purge; its result is its own line, never the updates' outcome.
+        if ($st.PSObject.Properties.Name -contains 'purge_owed' -and $st.purge_owed) { $Err.WriteLine("rollback purge owed by the last update: $($st.purge_owed)") }
+        if ($st.PSObject.Properties.Name -contains 'purge' -and $st.purge) { $Err.WriteLine("rollback purge: $($st.purge)") }
         if (@($st.available).Count -eq 0 -and -not $st.result) { Write-Output 'no updates available'; exit 100 }   # nothing OFFERED - `count` is what dom0 was told, which can be 0 with offers present (verified not installable)
 
         # A KB whose every .msu failed is a failed update and dom0 must hear about it, otherwise
@@ -502,12 +539,11 @@ switch ($st.phase) {
             # each AppVM's copy-on-write layer at every start and be discarded at every
             # shutdown, so the update would never land at all.
             #
-            # Delayed 60 s so this rpc returns its result to dom0 first.
-            # Call shutdown.exe DIRECTLY and check it worked. The first version used
-            # Start-Process ... -EA SilentlyContinue, which scheduled nothing and said nothing:
-            # the qube simply never rebooted, and the silenced error made it look like it had.
-            # shutdown.exe schedules with the OS and returns at once, so there is nothing to
-            # detach from.
+            # Delayed 60 s so this rpc returns its result to dom0 first, and CHECKED: the first
+            # version used Start-Process ... -EA SilentlyContinue, which scheduled nothing and said
+            # nothing - the qube never rebooted, and the silenced error made it look like it had.
+            # Until 2026-12-15 the delay was shutdown.exe's own /t 60, whose countdown is the
+            # "you are about to be signed out" window; it is now the task below (no window).
             # NOTE what actually happens on Qubes: templates/libvirt/xen.xml sets
             # <on_reboot>destroy</on_reboot>, so a guest-initiated reboot DESTROYS the domain -
             # a qube can never restart itself, it can only end up halted. Measured: the qube sat
@@ -543,11 +579,35 @@ switch ($st.phase) {
                 Write-Output 'reboot withheld: autologon not guaranteed'
                 exit 0
             }
-            & shutdown.exe /r /t 60 /c "Qubes: completing Windows update servicing"
-            if ($LASTEXITCODE -eq 0) {
+            # NO COUNTDOWN WINDOW (owner 2026-12-15: «we do not need "you are about to be signed out" window for dom0-driven
+            # updates»). `shutdown.exe /r /t 60` showed the signed-in user exactly that; `/t 0` shows nothing. The 60 s that
+            # let this rpc return to dom0 first are a one-shot SYSTEM task's sleep instead - a sleep, not a trigger time,
+            # because the guest's wall clock moves by up to an hour under a pass (qubes-windows-update.ps1 WU-PASS-CLOCK) and a
+            # trigger time could fire at once, under this very call. A task, not a child: a process this rpc starts dies with
+            # its qrexec channel. The restart is issued FIRST and the task deletes itself after it (deleting a task may end
+            # its running instance - unmeasured - so nothing that matters comes after the delete); a task left behind has
+            # no trigger and is re-registered with -Force by the next pass. Principal and settings as purge-rollback.ps1's
+            # task, measured working on 26300. /f IS EXPLICIT: Microsoft's shutdown page - "If the timeout period is greater
+            # than 0, the /f parameter is implied" - so /t 60 forced apps closed and /t 0 alone would not; an unsaved
+            # document would then hold the restart at "this app is preventing restart" instead of servicing completing.
+            $rsTask = 'QubesUpdateRestart'
+            $rsCmd = "ping -n 61 127.0.0.1 >nul & " +
+                     "`"$env:windir\System32\shutdown.exe`" /r /f /t 0 /c `"Qubes: completing Windows update servicing`" & " +
+                     "schtasks.exe /Delete /TN $rsTask /F >nul"
+            $rsOk = $false; $rsWhy = ''
+            try {
+                $rsPr = New-ScheduledTaskPrincipal -UserId 'S-1-5-18' -LogonType ServiceAccount -RunLevel Highest
+                $rsSt = New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
+                Register-ScheduledTask -TaskName $rsTask -Action (New-ScheduledTaskAction -Execute $env:ComSpec -Argument "/c $rsCmd") `
+                    -Principal $rsPr -Settings $rsSt -Force -ErrorAction Stop | Out-Null
+                Start-ScheduledTask -TaskName $rsTask -ErrorAction Stop
+                $rsOk = ((Get-ScheduledTask -TaskName $rsTask -ErrorAction Stop).State -eq 'Running')
+                if (-not $rsOk) { $rsWhy = 'the task is not running' }
+            } catch { $rsWhy = $_.Exception.Message }
+            if ($rsOk) {
                 $Err.WriteLine('updates installed - this qube shuts down in 60 seconds; start it again and the update finishes during boot')
             } else {
-                $Err.WriteLine("updates installed - RESTART REQUIRED, but scheduling it failed (shutdown.exe rc=$LASTEXITCODE) - restart this qube yourself")
+                $Err.WriteLine("updates installed - RESTART REQUIRED, but scheduling it failed ($rsWhy) - restart this qube yourself")
             }
         }
         if ((Write-OutcomeTail $outcome) -ne 0) { exit 1 }
@@ -559,6 +619,7 @@ switch ($st.phase) {
         $line = ('updates: ' + @($st.available).Count + ' offered; ' + ($outcome.ok.Count - $stg) + ' installed, ' + $stg + ' staged, ' +
                  $outcome.deferred.Count + ' deferred, ' + $outcome.info.Count + ' informational; dom0 is told ' + [int]$st.count + ' update(s) remain')
         if ($unr.Count) { $line += ' (not counted: ' + ($unr -join ', ') + ' - verified not installable from this guest)' }
+        if ([int]$st.definitions_offered -gt 0) { $line += '; Defender definition updates are never counted' }
         # A PARTIAL SCAN MAKES THAT NUMBER A LOWER BOUND, and nothing said so. The pass records
         # St.scan_partial - the relay's give-up count at scan time, qubes-windows-update.ps1's own
         # guard on a scan that could only partly load the offer list - and NO reader in this tree read
@@ -574,5 +635,8 @@ switch ($st.phase) {
         exit 0
     }
     'error' { Prog 100; $Err.WriteLine("update failed: " + $st.error); exit 1 }
+    # A StandaloneVM without internet has no update source: nothing to update, as a Linux StandaloneVM without a netvm - never
+    # an error (owner 2026-12-14). A StandaloneVM WITH internet runs the full pass and ends 'done' or 'error' above.
+    'skipped-standalone' { Prog 100; Write-Output 'no updates available (StandaloneVM without internet: no update source)'; exit 100 }
     default { Prog 100; $Err.WriteLine("update did not complete (last phase: " + $st.phase + ")"); exit 1 }
 }

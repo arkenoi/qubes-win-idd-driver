@@ -138,7 +138,11 @@ vm_lock(){
   # encode rather than inventing one. lint-harness L22 requires the assert and pins no code.
   # Jev vmlock_exit_code=align_to_2 0.97.
   assert_sole_guest "$vm" || exit 2
-  local lf="${TMPDIR:-/tmp}/qwt-vmlock-$vm"
+  # ONE FIXED DIRECTORY, never $TMPDIR. The entry scripts export TMPDIR=$HOME/tmp and a bare shell has
+  # none, so the same guest had two lock files (2026-12-16: win11r-p3a locked in /tmp by hand while the
+  # remainder's record sat in /home/user/tmp) and neither excluded the other; the serial-rig gate reads
+  # /tmp (LOCKDIR). protocol/run.py takes the same file.
+  local lf="/tmp/qwt-vmlock-$vm"
   : >> "$lf" 2>/dev/null || { echo "FATAL: cannot open lock $lf" >&2; exit 2; }
 
   _vmlock_try "$vm" "$lf" && { _vmlock_won "$vm"; return 0; }

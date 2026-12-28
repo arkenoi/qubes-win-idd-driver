@@ -158,7 +158,7 @@ agent_restart_run(){  # [preamble] [epilogue]
 
 # ---- control processes the harness itself starts (notepad, chromerepro). The identity is the
 # pid AND the start time, read from the handle Start-Process -PassThru returned - the same shape
-# the shipped updater uses for its relay (guest/qubes-windows-update.ps1 Start-Relay/Stop-OwnRelay).
+# guest/relay-own.ps1 uses for a relay it starts (pid + start time, the identity ADR-updater 12.4 point 1 names).
 ctl_start(){  # <exe> [args...] -> "CTL <pid> <start>" ; rc 1 when nothing of ours stayed alive
   local exe="$1"; shift
   local args="" a
@@ -291,9 +291,7 @@ $(_lc_agent_screen_ps)" | grep -ao 'AGENTSCREEN .*' | head -1
 # LogLevel 3 the baseline agent wrote ZERO D lines, both cells graded INVALID-VACUOUS, and SG3 -
 # whose product fix HAD landed - was never reached, because failproof-gates.sh aborts when any of
 # the four is not green at baseline (measured 2026-11-01 on win11-acc, agent pid 3716).
-# tools/tests/log-policy-selftest.sh:317 polices this class by grepping for the COMMENT "NEEDS
-# LogLevel", so a suite that declares nothing is not failed by it - merely absent from its list. An
-# absence must be ENFORCED, not declared, which is what these two functions are for.
+# An absence must be ENFORCED, not declared, which is what these two functions are for.
 # perf.c:341 reads /qubes-service/gui-agent-debug at Init and raises the level for the whole
 # process, so the value takes AT THE NEXT AGENT START: hold it BEFORE the restart that precedes the
 # graded run, never after. qvm-features on a win-idd-testbed qube is pre-authorised (CLAUDE.md, Rig).

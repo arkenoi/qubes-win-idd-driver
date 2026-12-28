@@ -21,8 +21,8 @@
 # steps went wrong in a way that would have read as success:
 #
 #   * WHICH PACKAGE IS WHICH. A full gate needs TWO release-package runs at the same commit - the
-#     ordinary one and a fault_injection one, because failproof-gates and failproof-faultinject
-#     cannot run on an ordinary package. Both runs are called "release-package" and their display
+#     ordinary one and a fault_injection one, because failproof-gates cannot run on an ordinary
+#     package. Both runs are called "release-package" and their display
 #     titles are IDENTICAL, so I reached for dispatch order. Then my first discriminator (a grep for
 #     QGAFAULT in reference/gui-agent.exe) returned 0 on BOTH, which reads as "the flag did nothing".
 #     The workflow names the real check itself and carries the scar: `inputs.fault_injection == true`
@@ -89,6 +89,10 @@ SHORT="${PKG_SHA:0:12}"   # the BUILD commit, short - every "for $SHORT" below i
 # The remainder's three targets. REQUIRED by gate-remainder (lint L10 - no default targets inside a
 # harness), so they are named HERE, in one place, exactly as campaign-run.sh names the entry images.
 : "${VM10:=win10-acc}" "${VM11:=win11-acc}" "${OS11:=win11r}"
+# A DRY run writes its plan and chain.log and marks its directory like any attempt, so in the real run's
+# default it made the real run refuse itself: 2026-11-12, build-4.3.42.1278, the DRY at 20:59:47Z and the
+# real run after it refused as a contaminated subject before any work. A DRY's default is its own.
+[ -z "$DRY" ] || OUT="${OUT:-$HOME/qwt-accept/campaign-full-$BUILDTAG.dry-$(date -u +%Y%m%dT%H%M%SZ)}"
 OUT="${OUT:-$HOME/qwt-accept/campaign-full-$BUILDTAG}"
 # A contaminated subject is refused BEFORE any work: this script's default output dir carries no
 # run-id, so a second attempt would otherwise append to the first attempt's artefacts and be read
@@ -145,9 +149,9 @@ log "build $BUILDTAG (commit $PKG_SHA, run $PKG) on branch $BRANCH; harness $(gi
 # dispatch order, not the display title (identical), not a grep of the shipped binary. The ordinary
 # package was proven =0 by tools/build-tag.sh create above; the same tool reads the FI run's log here
 # (ONE implementation of the proof: tools/build-tag.sh fi-flag). The FI run must have been built from
-# the SAME commit as the build: failproof-gates and failproof-faultinject grade the injector build as
-# a stand-in for the package, which holds only when both came from one commit.
-[ -n "${FI:-}" ] || die "FI=<run id> is required: failproof-gates and failproof-faultinject cannot run on an ordinary package, so a FULL gate is unreachable without it - dispatch release-package.yml at $SHORT with -f fault_injection=true"
+# the SAME commit as the build: failproof-gates grades the injector build as a stand-in for the
+# package, which holds only when both came from one commit.
+[ -n "${FI:-}" ] || die "FI=<run id> is required: failproof-gates cannot run on an ordinary package, so a FULL gate is unreachable without it - dispatch release-package.yml at $SHORT with -f fault_injection=true"
 fiflag=$(tools/build-tag.sh fi-flag "$FI") || die "run $FI does not prove its role: its log does not state exactly one QGA_FAULT_INJECTION value - FI must print =1"
 [ "$fiflag" = 1 ] || die "run $FI is not the FAULT-INJECTION package: its log reads QGA_FAULT_INJECTION=$fiflag, FI must print =1"
 FI_SHA=$(gh run view "$FI" --json headSha --jq .headSha 2>/dev/null)
@@ -303,8 +307,18 @@ settle_the_rig "step 2 (its logvol smoke clones and boots a golden)" "the logvol
 
 # ---- 5. the cells and the feature tests (preflight decides whether to start) ----------------------
 log "step 2/4: campaign-run (preflight -> release-acceptance -> verdict)"
-PKG="$PKG" mgmt/harness/campaign-run.sh 2>&1 | tee -a "$OUT/campaign-run.out"
-crc=${PIPESTATUS[0]}
+# INTERRUPTIBLY, OR A STOP NEVER ARRIVES. MEASURED 2026-11-11, build-4.3.41.1266: `kill -TERM` to this
+# script at 14:51:58Z left it and its whole tree running - bash holds a trapped signal until the
+# foreground command returns, this step was a foreground pipeline hours long, and so job_init's
+# teardown was queued behind the very step it had to end; each level below had to be signalled by hand.
+# rl_fg (run-lib.sh) waits on a background child instead, which a signal interrupts, so the trap tears
+# the tree down at once. The tee stays INSIDE the background job, in this function: the trap runs with
+# the redirections of the command it interrupted, so a tee on the rl_fg call itself is one the teardown
+# kills and then writes its TORE DOWN line into - measured on that shape, the job died of SIGPIPE (141)
+# with no TORE DOWN line. The function returns campaign-run.sh's own status, not tee's.
+campaign_run_step(){ env PKG="$PKG" mgmt/harness/campaign-run.sh 2>&1 | tee -a "$OUT/campaign-run.out"; return "${PIPESTATUS[0]}"; }
+rl_fg campaign_run_step
+crc=$?
 log "  campaign-run rc=$crc"
 case "$crc" in 11|12|13|14) log "STOP: the preflight refused with $crc - no guest was touched"; exit "$crc" ;; esac
 # AN INCOMPLETE MATRIX STOPS THE CHAIN: whatever follows would run on a rig the matrix did not finish
@@ -352,10 +366,12 @@ fi
 log "step 2b/4: settle the rig before the remainder"
 settle_the_rig "step 3 (gate-remainder refuses ANY running guest)" "gate-remainder" || exit 1
 
-# ---- 6. the six suites release-acceptance does not cover ------------------------------------------
+# ---- 6. the suites release-acceptance does not cover ----------------------------------------------
 log "step 3/4: gate-remainder (--fi-run $FI)"
-tools/gate-remainder.sh --run "$PKG" --vm10 "$VM10" --vm11 "$VM11" --os11 "$OS11" --fi-run "$FI" \
-  > "$OUT/gate-remainder.out" 2>&1; grc=$?
+# Interruptibly too, for both reasons at step 2: this step runs for hours, and its redirection stays
+# inside the background job, so the trap's own lines reach the chain's output rather than this file.
+gate_remainder_step(){ tools/gate-remainder.sh --run "$PKG" --vm10 "$VM10" --vm11 "$VM11" --os11 "$OS11" --fi-run "$FI" > "$OUT/gate-remainder.out" 2>&1; }
+rl_fg gate_remainder_step; grc=$?
 # QUOTE THE SET, NOT THE LAST LINE. MEASURED 2026-11-07 at a3dfdd79a00a: FOUR suites did not pass
 # - the remainder's own log says `failed: toast-hold-test log-sweep failproof-gates
 # failproof-faultinject` - and this line reported ONE of them, because it took `tail -1` of every
@@ -385,4 +401,21 @@ log "VERDICT, from the artifacts:"
 python3 tools/campaign-state.py 2>&1 | tail -20 | tee -a "$OUT/chain.log"
 for rc in "$crc" "$grc" "$srd"; do [ "$rc" != 0 ] && exit "$rc"; done
 log "FULL ACCEPTANCE COMPLETE: every step passed and the receipt satisfies the gate"
+# ---- 8. a PASSED campaign leaves no subjects behind ------------------------------------------------
+# matrix.sh keeps its ckpt-<vm>-installed parks "until the campaign is DONE" (later cells unpark them)
+# and every cell and suite leaves its subject, but only THIS script knows the campaign is done - and
+# until 2026-11-23 it removed nothing, so every campaign, passed or not, left them all and the next
+# preflight refused on pool space: attempt 1 of build-4.3.46.1455 stopped on "only 75 GB free ... SAFE
+# THRESHOLD is 90 GB" over 16 leftovers. A FAILED campaign keeps them: they are its evidence, and every
+# failure exits above this line. rig-cleanup.sh derives what it protects (goldens, entry fixtures,
+# templates) and leaves a running guest alone; a cleanup that fails is reported and does not turn a
+# passed acceptance into a failed one. Through rl_fg like steps 2 and 3: 16 removals took 104 s
+# (2026-11-23 23:25:41-23:27:23Z), and a cancel must not queue behind them.
+cleanup_step(){ mgmt/harness/rig-cleanup.sh --go > "$OUT/rig-cleanup.out" 2>&1; }
+if settle_the_rig "the post-campaign cleanup" "rig-cleanup.sh"; then
+  rl_fg cleanup_step; clrc=$?
+  log "  rig-cleanup --go rc=$clrc: $(tail -1 "$OUT/rig-cleanup.out" | cut -c1-200)"
+else
+  log "  [WARN] the rig did not settle - nothing removed; run mgmt/harness/rig-cleanup.sh --go once it has"
+fi
 exit 0

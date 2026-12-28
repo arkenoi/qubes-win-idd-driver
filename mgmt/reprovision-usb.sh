@@ -58,7 +58,10 @@ qvm-prefs "$VM" maxmem 8192
 qvm-prefs "$VM" vcpus 4
 qvm-prefs "$VM" qrexec_timeout 300
 qvm-prefs "$VM" netvm ''
-qvm-volume extend "$VM:root" 80GiB
+# ROOT_GIB: 80 for the retail bases; a stripped image such as Tiny11 holds ~16 GB after QWT and
+# gets 30 (owner 2026-11-19: «you do not need tiny11 disks to be that huge»). A thin volume
+# cannot be shrunk and every clone inherits its size, so it is chosen here, once.
+qvm-volume extend "$VM:root" "${ROOT_GIB:-80}GiB"
 # EXTEND THE PRIVATE VOLUME TOO. This is the THIRD script to need this fix, which is the point:
 # scratchpad/reprovision.sh and mgmt/clone-to-template.sh both already do it, and this one - the
 # script that builds the GOLDENS - did not, so every golden and every clone taken from it carried
@@ -76,6 +79,7 @@ qvm-volume extend "$VM:root" 80GiB
 # typically enough").
 qvm-volume extend "$VM:private" 20GiB || { log "FAIL: could not extend $VM:private"; exit 1; }
 qvm-features "$VM" os Windows
+qvm-features "$VM" gui-allow-fullscreen ''   # no fullscreen on a test qube: dom0's setting is the only one (2026-12-18)
 # AND `timezone=localtime` BEFORE THE GUEST EVER BOOTS. Xen reads this at DOMAIN CREATION and puts
 # dom0's LOCAL time on the emulated clock; absent, it defaults to true UTC. dom0 sets it by itself
 # for any Windows qube, but only once the GUEST has reported os+qrexec - which cannot happen before
@@ -99,9 +103,11 @@ qvm-tags "$VM" add win-idd-testbed
 MARKIMG="${MARKIMG:-/home/user/win-iso/rebuild-marker.img}"
 MARKLOOP=""
 if [ "${PRISTINE:-0}" = 1 ]; then
-    [ -f "$MARKIMG" ] || { truncate -s 8M "$MARKIMG" && mkfs.fat -F 16 -n DIAG "$MARKIMG" >/dev/null 2>&1; }
-    # fresh every run: a stale PRIMED-OK.TXT from the previous build would end this one instantly
-    mkfs.fat -F 16 -n DIAG "$MARKIMG" >/dev/null 2>&1
+    [ -f "$MARKIMG" ] || truncate -s 8M "$MARKIMG"
+    # fresh every run: a stale PRIMED-OK.TXT from the previous build would end this one instantly.
+    # -s 1: at the default cluster size mkfs.fat 4.2 refuses FAT16 on 8 MiB ("too small or too
+    # large filesystem"), and with its output discarded the image kept whatever it held before.
+    _mkfs=$(mkfs.fat -F 16 -s 1 -n DIAG "$MARKIMG" 2>&1) || { log "FAIL: mkfs.fat on $MARKIMG: $_mkfs"; exit 1; }
     MARKLOOP=$(losetup -l 2>/dev/null | awk -v f="$MARKIMG" '$6==f{sub("/dev/","",$1);print $1;exit}')
     [ -n "$MARKLOOP" ] || { udisksctl loop-setup -f "$MARKIMG" >/dev/null 2>&1; MARKLOOP=$(losetup -l 2>/dev/null | awk -v f="$MARKIMG" '$6==f{sub("/dev/","",$1);print $1;exit}'); }
     [ -n "$MARKLOOP" ] || { log "FAIL: no loop for the completion-marker volume $MARKIMG"; exit 1; }
@@ -206,6 +212,13 @@ while [ $(( $(date +%s) - t0 )) -lt "$BUDGET" ]; do
     # backstop that FAILS, never the thing that ends a healthy run.
     if [ -n "$MARKLOOP" ] && MTOOLS_SKIP_CHECK=1 mcopy -n -i "$MARKIMG" ::/PRIMED-OK.TXT - >/dev/null 2>&1; then
         log "PRIMED-OK marker present after $(( $(date +%s) - t0 ))s - provisioning finished (guest said so)"
+        # HANDED OVER HALTED. The primer writes the marker as its last line and does not power off,
+        # and golden_recreate.sh takes only a Halted base as pristine - so until this marker first
+        # worked (2026-11-17) every exit through here left a Running base that the caller refused.
+        # Never killed: a killed base is not pristine.
+        qwt_shutdown "$VM" 600
+        [ "$(state)" = Halted ] || { log "FAIL: $VM is '$(state)' after a clean shutdown request - left as it is, not killed"; exit 1; }
+        log "$VM halted"
         exit 0
     fi
     if [ "${PRISTINE:-0}" = 1 ]; then

@@ -27,9 +27,13 @@
 # A RE-RUN OF FAILED CELLS (owner-approved 2026-10-03: "rerun two missing cells"). The rule is _supersede in
 # tools/acceptance_json.py: a failed MATRIX group is accepted only if it reached its footer, at least one failed check
 # in it names a cell, and every cell a failed row names or that has no passing check passed in a --rerun campaign of
-# the SAME ISO whose every group is clean. Anything else keeps the record FAILED. The record keeps every superseded
-# failure verbatim, the re-run campaigns and the reason.
-# NOT YET MEASURED ON A REAL CAMPAIGN: the re-run path has run on fixtures only. Read its first real use row by row.
+# the SAME ISO whose every group is clean; a failed FEATURE group only if its test exited 2 (could not measure) and
+# that group passed in such a campaign - a product failure stays. Anything else keeps the record FAILED. The record
+# keeps every superseded failure verbatim, the re-run campaigns and the reason.
+# FIRST REAL USE 2026-11-12, read row by row: build-4.3.41.1272's record (ISO c42abbb8) from the full campaign
+# rel-43099265433 with --rerun rel-43099265433.tup-r4 - template-update's exit 2 superseded, the other five groups
+# and all 13 cells matching the campaign's own JSON, verdict CLEAN; a re-run that is itself not clean refuses the
+# whole supersession (_supersede), so only the clean re-run is passed and an earlier failed one is named in the reason.
 set -uo pipefail
 die() { echo "ERROR: $*" >&2; exit 1; }
 
@@ -52,7 +56,17 @@ for r in "${RERUNS[@]}"; do [ -d "$r" ] || die "no such re-run campaign dir: $r"
 [ "${#RERUNS[@]}" -eq 0 ] || [ -n "$RERUN_REASON" ] || die "--rerun needs --rerun-reason (the record says why a failure was superseded)"
 
 cd "$(git rev-parse --show-toplevel)" || die "run from inside the repo"
-[ -n "$REL" ] || REL="$(tr -d ' \t\r\n' < agent/version)"
+# THE VERSION COMES FROM THE PACKAGE, NEVER FROM THIS CHECKOUT. It was read from agent/version here, and on
+# 2026-12-12 the checkout's agent submodule sat at 4.3.49's commit while the campaign tested a 4.3.50 ISO: the
+# record said 4.3.49 and cut-release.sh refused the build. The ISO's MANIFEST.json is the build's own word.
+if [ -z "$REL" ]; then
+  _mf=$(mktemp -d) || die "mktemp"
+  xorriso -osirrox on -indev "$ISO" -extract /MANIFEST.json "$_mf/MANIFEST.json" >/dev/null 2>&1 \
+    || { rm -rf "$_mf"; die "cannot read MANIFEST.json from $ISO (xorriso) - the release version is unprovable"; }
+  REL=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("release_version",""))' "$_mf/MANIFEST.json")
+  rm -rf "$_mf"
+  [[ "$REL" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "the ISO's MANIFEST.json gives no MAJOR.MINOR.PATCH release_version (got '$REL')"
+fi
 
 ISOSHA="$(sha256sum "$ISO" | cut -d' ' -f1)"
 

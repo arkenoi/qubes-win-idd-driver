@@ -1,0 +1,13 @@
+Windows Registry Editor Version 5.00
+
+; Minimal core ONLY (build-tiny11sc.sh FLAVOR=core): Windows Update off, the way tiny11 core does it - the update
+; service disabled and the two services that would re-enable or drive it deleted. Merged with prefix
+; HKEY_LOCAL_MACHINE\SYSTEM, after services.orig is recorded (core has no restore). A core image can never be
+; updated anyway: its component store is cut to the servicing stack (build-tiny11sc.sh, the WinSxS step).
+
+[HKEY_LOCAL_MACHINE\SYSTEM\ControlSet001\Services\wuauserv]
+"Start"=dword:00000004
+
+[-HKEY_LOCAL_MACHINE\SYSTEM\ControlSet001\Services\WaaSMedicSvc]
+
+[-HKEY_LOCAL_MACHINE\SYSTEM\ControlSet001\Services\UsoSvc]

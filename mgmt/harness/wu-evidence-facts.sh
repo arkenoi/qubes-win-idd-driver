@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# wu-evidence-facts.sh <vm> <facts-out> [offers] - measure, on a RUNNING guest, the artefact versions tools/wu-exclusion-evidence.py turns into
+# wu-evidence-facts.sh <vm> <facts-out> [offers|offers-only] - measure, on a RUNNING guest, the artefact versions tools/wu-exclusion-evidence.py turns into
 # the INDEPENDENT evidence tools/wu-exclusion-audit.py --evidence judges against. Read by the harness, never by the updater under test.
 #
 # Why a script of its own (2026-10-03): it was inline in mgmt/harness/template-update-test.sh, where its first live run would have been
@@ -18,10 +18,16 @@
 # WHY: an offer the updater leaves out of dom0's count as 'no route' rests on three facts (ADR-updater section 2 point 5). Its
 # 'the content is not self-contained' existed only in the updater's own status, so the exclusion audit had nothing independent to
 # hold it against and one permanent driver offer on the field reporter's environment ended every acceptance run INSTRUMENT.
+#
+# `offers-only` (2026-11-12) takes ONLY that second read and appends it to <facts-out>, which must already hold a complete first
+# read (EV|end=1) and no offers section; anything else is refused with exit 2. mgmt/harness/wu-e2e.sh defers the offers read of a
+# round whose pass scheduled its own restart to the next round's start, because the read raced that restart: MEASURED on build
+# 4.3.41.1272's template-update round 2, the pass's `shutdown /r /t 60` (guest/wu-update.ps1) fell ~60 s after it ended, and the
+# read returned at that moment with only PowerShell's "#< CLIXML" header - no offer, no count, no error line.
 set -uo pipefail
 cd /home/user/qubes-win-idd-driver || exit 2
-VM="${1:?usage: wu-evidence-facts.sh <vm> <facts-out> [offers]}"
-OUT="${2:?usage: wu-evidence-facts.sh <vm> <facts-out> [offers]}"
+VM="${1:?usage: wu-evidence-facts.sh <vm> <facts-out> [offers|offers-only]}"
+OUT="${2:?usage: wu-evidence-facts.sh <vm> <facts-out> [offers|offers-only]}"
 source mgmt/harness/vmlock.sh; vm_lock "$VM"
 # DEFENDER LOADS LATE (measured 2026-10-03 on the rz35 subject, German 25H2): 68 s after boot WinDefend was Running but reported
 # AMRunningMode 'Not running', engine 0.0.0.0 and NO signature version; at 170 s it reported Normal, engine 1.1.26080.3, signatures
@@ -61,23 +67,38 @@ $up = Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows Security H
 $cv = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion'
 'EV|build=' + $cv.CurrentBuild + '.' + $cv.UBR
 'EV|hotfixes=' + ((Get-HotFix | ForEach-Object { $_.HotFixID }) -join ',')
-'EV|boot=' + (Get-CimInstance Win32_OperatingSystem).LastBootUpTime.ToString('s')
+# Boot time from the tick count, NOT from CIM (guest/install-reboot-audit.ps1:64-73, same idiom). Right
+# after an update reboot Get-CimInstance Win32_OperatingSystem returned nothing, so this line was never
+# written and tools/wu-exclusion-evidence.py refused the round as MISSING: rel-45608968441-c round 3,
+# "facts-before (no boot)", template-update INSTRUMENT. TickCount (not TickCount64: PowerShell 5.1 on
+# .NET Framework has none) wraps negative after ~24.8 days, which the add corrects.
+$ms = [long][Environment]::TickCount
+if ($ms -lt 0) { $ms += 4294967296 }
+'EV|boot=' + (Get-Date).AddMilliseconds(-$ms).ToString('s')
 'EV|whoami=' + [Security.Principal.WindowsIdentity]::GetCurrent().Name
 'EV|end=1'
 PS
-b64=$(printf '%s' "$EVPS" | iconv -f UTF-8 -t UTF-16LE | base64 -w0)
-raw="$OUT.raw"
-QTEST_VM="$VM" timeout -k 5 420 tools/qtest run "powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand $b64" \
-  2>&1 | tr -d '\r' > "$raw"
-grep -a '^EV|' "$raw" > "$OUT"
-grep -a -q '^EV|end=1$' "$OUT" || { echo "INCOMPLETE: no end marker from $VM (raw answer kept in $raw)" >&2; exit 2; }
-echo "facts from $VM: $(grep -a -v '^EV|end=' "$OUT" | tr '\n' ' ' | cut -c1-400)"   # -a: SYSTEM's name is localized (NT-AUTORITÄT, OEM codepage)
-[ "${3:-}" = offers ] || exit 0
+if [ "${3:-}" = offers-only ]; then
+  grep -a -q '^EV|end=1$' "$OUT" 2>/dev/null || { echo "OFFERS-ONLY REFUSED: $OUT holds no complete first read (no EV|end=1) to append the offers to" >&2; exit 2; }
+  if grep -a -q '^EV|offers' "$OUT"; then echo "OFFERS-ONLY REFUSED: $OUT already carries an offers section" >&2; exit 2; fi
+else
+  # Comment lines are not sent: the encoded command must fit cmd's 8191-character line.
+  b64=$(printf '%s' "$EVPS" | grep -v -E '^[[:space:]]*#' | iconv -f UTF-8 -t UTF-16LE | base64 -w0)
+  raw="$OUT.raw"
+  QTEST_VM="$VM" timeout -k 5 420 tools/qtest run "powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand $b64" \
+    2>&1 | tr -d '\r' > "$raw"
+  grep -a '^EV|' "$raw" > "$OUT"
+  grep -a -q '^EV|end=1$' "$OUT" || { echo "INCOMPLETE: no end marker from $VM (raw answer kept in $raw)" >&2; exit 2; }
+  echo "facts from $VM: $(grep -a -v '^EV|end=' "$OUT" | tr '\n' ' ' | cut -c1-400)"   # -a: SYSTEM's name is localized (NT-AUTORITÄT, OEM codepage)
+  [ "${3:-}" = offers ] || exit 0
+fi
 # THE OFFERS, AS THE AGENT HOLDS THEM. Per offer: UpdateID; nodes visited in its bundle tree; leaves (nodes that carry content);
 # NEEDED leaves (neither installed nor downloaded); content items on needed leaves that are a plain download.windowsupdate.com
 # file, and those that are anything else (an express or Delivery Optimization stream, a URL with a query, none at all - a leaf
 # with more than 64 items is express-shaped and counted whole, never enumerated); whether the agent already holds the offer's
-# content; the title as base64 of its UTF-8 (a German title does not survive the console codepage - see the whoami line above).
+# content; the title as base64 of its UTF-8 (a German title does not survive the console codepage - see the whoami line above);
+# LAST, only when the agent gives it, the identity's RevisionNumber (2026-11-12: tools/wu-exclusion-evidence.py lets a round whose
+# own read cannot hold an offer stand on another round's read of the same UpdateID only at the same revision - Jev 0.77).
 # COUNTS ONLY: which combination means "self-contained" is decided by the builder on the host, where it can be read and tested.
 # A second call, not a longer first one: cmd.exe cuts a command line at 8191 characters and the first program already encodes
 # to about 6700 (mgmt/harness/console-window-check.sh measured the cut: mid-base64, the remainder run as a command).
@@ -115,7 +136,8 @@ try {
     $a = @{ n = 0; l = 0; k = 0; s = 0; o = 0 }
     Add-EvNode $u $a
     $d = 0; try { if ($u.IsDownloaded) { $d = 1 } } catch {}
-    'EV|offer=' + [string]$u.Identity.UpdateID + ';' + $a.n + ';' + $a.l + ';' + $a.k + ';' + $a.s + ';' + $a.o + ';' + $d + ';' + [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes([string]$u.Title))
+    $rv = ''; try { $rv = ';' + [int]$u.Identity.RevisionNumber } catch {}
+    'EV|offer=' + [string]$u.Identity.UpdateID + ';' + $a.n + ';' + $a.l + ';' + $a.k + ';' + $a.s + ';' + $a.o + ';' + $d + ';' + [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes([string]$u.Title)) + $rv
     $k++
   }
   'EV|offers=' + $k

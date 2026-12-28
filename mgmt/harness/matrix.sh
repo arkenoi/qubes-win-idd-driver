@@ -94,6 +94,7 @@ family_is_dead(){ case " $DEAD_FAMILIES " in *" $1 "*) return 0 ;; *) return 1 ;
 # `if true`) while the bind is gated on LOGVOL_BIND, so LOGVOL_IMG cannot answer "does this guest's
 # registry name the stick". The restore is gated on this, not on the image.
 LOGVOL_BOUND=0
+LOGVOL_KEEP=""   # set only by the proof arm that asked ACPI; never inherited from the environment
 # Set when a cell binds and CLEARED by the restore at the foot of that cell's loop body. Declared
 # here beside LOGVOL_BOUND so it can never be read unbound, and reset by the bind itself so a value
 # can never carry from one cell into the next (Jev flagged that leak at 0.27).
@@ -204,8 +205,8 @@ logvol_bind_now(){ # $1=vm $2=label
   #   * it takes effect at a module's NEXT LogInit. Modules already running keep their current file.
   #     So modules that start LATER than the bind (qrexec-wrapper per call, file-receiver per
   #     transfer) land on the volume, and BOOT-TIME modules do not - which is why park_installed
-  #     CLEARS LogDir, so an AppVM's boot-time family falls to the product's own default instead of
-  #     an inherited path that names a letter not yet assigned. See logvol_clear_guest.
+  #     RESTORES the product's LogDir (Q:\Qubes Logs, private volume), so an AppVM never inherits a
+  #     path that names a letter not yet assigned. See park_installed.
   #   * a bind that cannot pin a high letter REFUSES rather than recording one a PV volume can
   #     claim (logvol-bind.ps1).
   #
@@ -262,6 +263,13 @@ logvol_bind_now(){ # $1=vm $2=label
         # first, asks ACPI last, and refuses unless the last qrexec packet type AND the toolstack's
         # answer are both on record. A probe that got no answer does not say which of the three
         # states this is, and that conflation is what reported the wrong cause on 2026-10-25.
+        # THE EXIT TRAP MUST NOT RESTORE AFTER THIS. unusable_verdict asks ACPI (primitives.sh
+        # toolstack_accept), so the trap's restore pushrun would reach a guest already going down.
+        # Acceptance 47458565156's first smoke: ACPI accepted and the restore failed in the same second
+        # (07:37:19), and the smoke reported that WARN as its cause. NOT MEASURED which it was - the
+        # unbind then parsed '^LOGVOL-BIND ', the glued-receipt parse 663e40f5 fixed, and no unbind
+        # transcript existed - but a failed subject keeps the stick either way: it is evidence.
+        LOGVOL_KEEP="$2: the unusable verdict asked $1 to power off - a failed subject keeps the stick as evidence"
         if _ue=$(unusable_verdict "$1" "$M/unusable-$2" \
                    "${CAMPAIGN_SINCE:-$(date -u -d '3 hours ago' +%Y-%m-%dT%H:%M:%SZ)}" \
                    "${LOGVOL_IMG:-none}" "$2: the guest never answered the log-path probe"); then
@@ -354,16 +362,21 @@ logvol_stick_scope(){ # $1=cell class -> 0 if this class gets an evidence stick
 #
 # WHAT A RESTORE WRITES: the literal 'Q:\Qubes Logs', even when the pre-bind registry held no
 # LogDir - the bind synthesises that value as $old and saves it (logvol-bind.ps1:255-256, :328-329).
-# The value is WRITTEN, not removed. Where an ABSENT value is wanted - the park, which every AppVM
-# inherits - the caller is logvol_clear_guest, and park_installed keeps using it.
+# The value is WRITTEN, not removed: an absent value sends the product to the system volume, and we
+# never log there. park_installed hands the park back the same way.
 logvol_restore_now(){ # $1=label - returns 1 when the guest may still name the stick
   [ "${LOGVOL_BOUND:-0}" = 1 ] || return 0
   [ -n "${LOGVOL_VM:-}" ] || return 0
   local out="$M/$1-logvol-restore.out" line cur
+  if [ -n "${LOGVOL_KEEP:-}" ]; then
+    say "  $1: LogDir left on the stick - $LOGVOL_KEEP"
+    : > "$M/$1-logvol-unrestored.marker"
+    return 1
+  fi
   # A pushrun needs a live, logged-on guest. A WEDGE is the case this stick exists for, so an
   # unreachable guest is a WARN and a marker - never an abort.
   if ! qvm-check --running "$LOGVOL_VM" >/dev/null 2>&1; then
-    say "  $1: [WARN] $LOGVOL_VM is not running - LogDir still names the stick; the park-time clear is the backstop"
+    say "  $1: [WARN] $LOGVOL_VM is not running - LogDir still names the stick; the park-time restore is the backstop"
     : > "$M/$1-logvol-unrestored.marker"
     return 1
   fi
@@ -381,8 +394,8 @@ logvol_restore_now(){ # $1=label - returns 1 when the guest may still name the s
       : > "$M/$1-logvol-unrestored.marker"; return 1 ;;
   esac
   # DO NOT TRUST THE WORD 'restored'. -Restore skips its writes when the saved values are absent and
-  # still prints 'restored' and exits 0, so logvol_unbind_guest returns 0 over a registry that still
-  # names the stick. The receipt's logdir= is read AFTER the write; decode it and judge that.
+  # still prints 'restored' and exits 0. logvol_unbind_guest now returns 1 for that, but this caller
+  # reads the line, not the status: the receipt's logdir= is read AFTER the write; decode it and judge that.
   cur=$(printf '%s' "$line" | sed -n "s#.*logdir=\\([A-Za-z0-9+/=]*\\).*#\\1#p" | base64 -d 2>/dev/null)
   case "$cur" in
     *qwt-logs*)
@@ -862,7 +875,7 @@ grade_cell_logsweep(){ # <cell> <vm> <matrix-dir>
   # that matters, billing the REPLACED build's errors to the candidate.
   "${LOGSWEEP_CMD:-./mgmt/harness/log-sweep.sh}" "$vm" "$CAMPAIGN_SINCE" "$m/$c-guestlogs" \
     ${PV:+--build "$PV"} \
-      --tolerate-error '(SetupNetwork: Failed to get qubes-ip|QioWriteBuffer: WriteFile failed with error 0xe8|send_command_to_daemon: write to daemon failed with error 0xe8|wmain: open agent pipe failed with error 0x2)' \
+      --tolerate-error-outside 'qrexec-wrapper' '(SetupNetwork: Failed to get qubes-ip|QioWriteBuffer: WriteFile failed with error 0xe8|send_command_to_daemon: write to daemon failed with error 0xe8|wmain: open agent pipe failed with error 0x2)' \
                       'this campaign gives every cell subject an EMPTY netvm (CLAUDE.md: only a guest that TESTS PV networking gets one), so /qubes-ip legitimately does not exist and three modules say so. CAUSED, because the run chose that configuration: a cell WITH a netvm would not produce these, and this declaration would then breach as unmatched (Jev: caused 0.91 conf 0.86). Our own qwtng-netsetup is already at one read per boot; the DOUBLING is the upstream qubesdb client. RETRACTED 2026-10-17, and the retracted sentence was MINE: this used to end -network-setup 4.2.2.0 is stock QWT, neither is ours to change- which I wrote here on 2026-10-16 and then quoted back as the authority for reverting a fix to it. network-setup.exe is RETIRED in this project (guest/pvnic-selfprime.ps1, section REPLACE network-setup.exe FOR GOOD): our installer clears the QWT Autostart value AND DELETES the binary, because clearing Autostart alone was measured on 2026-08-23 not to stop it - it still ran twice per boot and the second run tore down an address that was already correct, recorded as the last per-boot outage. So it is not -not ours to change-, it is ours to REMOVE, and this line appearing at all means the retirement is not in force on that cell. MEASURED in run 38994277148: ZERO network-setup logs on five cells, TWO RUNS IN ONE BOOT on win11-upgrade. Whether it was deleted and returned or was never deleted on that entry fixture is NOT established - see NETSETUPLIVEONUPGRADECELL.' \
       --tolerate-error 'InitVchan: QGAVCHANFAIL .*request dropped' \
                       'the readiness wait abandons its own probe: w_alive bounds each call below the boot it waits for, the request is delivered from the queue when the agent starts, and the caller has gone - nothing a user had is lost (Jev: not hiding 0.27, declare-as-caused 0.72). The bound is fixed in e2e-wait.sh; this declaration covers a cell whose guest still outruns it.' \
@@ -996,19 +1009,19 @@ start_vm(){
   assert_sole_guest "$vm" || exit 1
   timeout -k 10 150 qvm-start "$vm" >/dev/null 2>&1 & disown
   (
-    for i in $(seq 1 150); do          # 150 x 4s = 10 min ceiling, then give up and SAY so
-      sleep 4
-      # CAPTURE, then match. Piped into `grep -q` the producer dies of SIGPIPE, timeout reports
-      # 141, and pipefail makes 141 the status - a live guest graded dead. The continuation hid
-      # this shape from lint L23 until 2026-10-14.
-      if command grep -qa '^QREADY' <<< "$(QTEST_VM="$vm" timeout -k 5 20 "$HERE/tools/qtest" run 'cmd /c echo QREADY' 2>/dev/null)"; then
-        printf '%s\t%s\t%s\n' "$vm" "$(( $(date +%s) - t0 ))" "answered" >> "$M/boot-to-qrexec.tsv"
-        exit 0
-      fi
-    done
-    # NEVER record a missing measurement as a number. A boot that did not reach qrexec inside the
-    # ceiling is recorded as such, so an absent guest cannot masquerade as a fast one.
-    printf '%s\t%s\t%s\n' "$vm" "-" "no-qrexec-within-600s" >> "$M/boot-to-qrexec.tsv"
+    # ONE PROBE AT A TIME, AND NONE CUT OFF (w_alive_wait). A call bounded below the boot is killed
+    # while it waits in the guest's queue, or as the agent takes it, and the guest reports that
+    # abandonment at ERROR: "QGAVCHANFAIL ... request dropped", or a child's output that "does not
+    # reach the peer". A new call starts only once the previous one has ended; at the 10 min ceiling
+    # the last one is left to finish on its own.
+    sleep 4
+    if w_alive_wait "$vm" 596 1; then
+      printf '%s\t%s\t%s\n' "$vm" "$(( $(date +%s) - t0 ))" "answered" >> "$M/boot-to-qrexec.tsv"
+    else
+      # NEVER record a missing measurement as a number. A boot that did not reach qrexec inside the
+      # ceiling is recorded as such, so an absent guest cannot masquerade as a fast one.
+      printf '%s\t%s\t%s\n' "$vm" "-" "no-qrexec-within-600s" >> "$M/boot-to-qrexec.tsv"
+    fi
   ) & disown
   sleep 8
 }
@@ -1524,6 +1537,8 @@ ensure_churn_target(){ # $1=vm [$2=source golden] - create the disposable churn 
     || { no "could not create churn target $vm"; return 1; }
   qvm-tags "$vm" add win-idd-testbed || { no "could not tag churn target $vm"; return 1; }
   qvm-features "$vm" os Windows
+  qvm-features "$vm" gui-allow-fullscreen ''   # no fullscreen on a test qube: dom0's setting is the only one (2026-12-18)
+  qvm-features "$vm" no-monitor-layout ''      # dom0 sends its monitor layout, as qwt-ng sets for users (ADR-display point 6)
   # timezone: without it the RTC holds TRUE UTC while Windows reads it as LOCAL, so a
   # non-UTC guest computes a UTC behind real UTC by its own offset and CI-minted driver
   # catalogs come out not-yet-valid (0x800B0101, a 25-minute silent drvinst hang,
@@ -1557,23 +1572,22 @@ park_installed(){ # $1=vm $2=label - halt and park the just-installed subject as
   # happened to be correct because every caller names its subject `vm`; it was never guaranteed.
   local vm=$1 lbl=$2
   local ck="ckpt-$vm-installed"
-  # THE PARK MUST NOT CARRY A LogDir, or every AppVM derived from it logs NOWHERE.
+  # THE PARK CARRIES THE PRODUCT'S LogDir - Q:\Qubes Logs, on the private volume - and nothing else.
   # The appvm cell never boots its template: the template's root arrives by cross-vm restore of THIS
-  # park, so whatever LogDir this guest holds at park time is what the AppVM inherits. MEASURED on
-  # all six appvm boots of run 39476792836: `old=Z:\qwt-logs\win10-acc found=D: letter=pinned` -
-  # the inherited churn path, and the volume lettered D: at boot with the pin applied afterwards. So
-  # the boot-time modules resolve a letter that does not exist yet, log.c:256 fails CreateDirectory,
-  # :289's fallback is stderr only, and both cells produced ZERO agent-family logs on every boot.
-  # Removing the value makes them use the product default C:\Qubes Logs (log.c:236-253 + log.h:59),
-  # which needs no letter and no inheritance and which the collector searches as of 9e314357.
-  # HARD, and immediately: a park that carries a LogDir sends two cells in eight into a sweep that
+  # park, so whatever LogDir this guest holds at park time is what the AppVM inherits. A stick path
+  # names a letter the AppVM does not have at boot (run 39476792836: `old=Z:\qwt-logs\win10-acc
+  # found=D:` on all six appvm boots, ZERO agent-family logs). An ABSENT value is no better: log.c
+  # then falls back to the SYSTEM volume, and we never log there (owner 2026-11-27, «we never log to
+  # system volume») - on an AppVM that is the root, discarded at every shutdown. So the bind is
+  # undone here, putting back the value it recorded, exactly as the product ships it.
+  # HARD, and immediately: a park that carries a stick path sends two cells in eight into a sweep that
   # can only grade nothing, three cells away from the cause.
   if [ "$(w_state "$vm")" = Running ] && [ "${LOGVOL_BIND:-1}" = 1 ] && [ -n "${LOGVOL_IMG:-}" ]; then
-    if logvol_clear_guest "$vm" >>"$R" 2>&1; then
-      say "  $lbl: LogDir CLEARED before parking - AppVMs from this park use the product default"
+    if logvol_unbind_guest "$vm" >>"$R" 2>&1; then
+      say "  $lbl: the product LogDir restored before parking - AppVMs from this park log on their own private volume"
     else
-      no "$lbl: could not clear LogDir before parking. Every AppVM derived from this park would inherit a path its own volume does not carry, its boot-time modules would write NO log at all, and the appvm cells would be graded over a capture that cannot hold an agent error. See $R"
-      say "=== MATRIX: ${PASS:-0} passed, $(( ${FAIL:-0} + 1 )) failed - ABORTED: the park would carry a LogDir ==="
+      no "$lbl: could not restore the product LogDir before parking. Every AppVM derived from this park would inherit a path its own volume does not carry, its boot-time modules would write NO log at all, and the appvm cells would be graded over a capture that cannot hold an agent error. See $R"
+      say "=== MATRIX: ${PASS:-0} passed, $(( ${FAIL:-0} + 1 )) failed - ABORTED: the park would carry a stick LogDir ==="
       exit 2
     fi
   fi
@@ -1612,7 +1626,7 @@ park_installed(){ # $1=vm $2=label - halt and park the just-installed subject as
     qvm-remove -f "$ck" >/dev/null 2>&1 || { no "$lbl: stale park $ck exists and cannot be removed"; return 1; }
   fi
   if ./mgmt/harness/checkpoint.sh park "$vm" installed >>"$R" 2>&1; then
-    ok "$lbl: installed state parked ($ck) - remove at campaign end: qvm-remove $ck"
+    ok "$lbl: installed state parked ($ck) - removed after a passed campaign (campaign-full.sh step 8)"
   else
     no "$lbl: park failed - snapshot cells will refuse until a park exists"
     return 1
@@ -1907,11 +1921,28 @@ run_install(){ # $1=vm $2=label $3=install-source (drive/dir carrying install.cm
   mkdir -p "$M"
   echo "$E2E_MARK" >> "$M/$lbl-install.tail"
   say "  $lbl: run marker $E2E_MARK"
+  # THE SAME RUN IDENTITY ON THE LOG VOLUME, read by the host (quick-upgrade.sh's MIRROR_PRE idiom).
+  # The marker above is in the primary log on C:, which only qrexec can read back. The installer also
+  # appends every line to <LogDir>\qwt-improved-install.log, which the bind has pointed at the volume,
+  # and the bind copied the old log directory across - so bytes already there may be another
+  # install's. Their count NOW is where this run starts on that channel. verify_installed reads past
+  # it only when its qrexec read comes back empty. Unread stays empty, and then nothing is scoped.
+  MIRROR_PRE=; MIRROR_MARK="$E2E_MARK"
+  if [ -n "${LOGVOL_IMG:-}" ] && logvol_pull "$LOGVOL_IMG" "$M/logvol-pre-$lbl" >>"$M/$lbl-logvol-pre.out" 2>&1; then
+    MIRROR_PRE=$(find "$M/logvol-pre-$lbl/files" -type f -name 'qwt-improved-install.log' -printf '%s\n' 2>/dev/null | sort -rn | head -1)
+    MIRROR_PRE=${MIRROR_PRE:-0}
+  fi
+  say "  $lbl: installer log mirror on the volume: ${MIRROR_PRE:-UNREAD} pre-existing byte(s), not this run's"
 
-  # ARM THE MODULE-BASE RECORDER HERE, BEFORE THE INSTALL - not only after it.
+  # ARM THE MODULE-BASE RECORDER HERE, BEFORE THE INSTALL - and ONLY here since 2026-11-12.
   #
-  # There is a second arming call in the post-install path (search "module-base recorder armed"),
-  # and it is TOO LATE for the cell that actually wedges. WIN11-reinstall has stalled twice
+  # The second arming call, at t+0 of the post-install boot, is gone: its burst of qubes.VMShell
+  # calls at session-up preceded 2026-10-04 #4 and #5, the 4.3.40 acceptance and 4.3.41.1272's
+  # WIN10-upgrade (21:56:01Z session up, `schtasks` answered 21:56:04Z, the next call never
+  # answered, the domain stopped being run), and the owner's 2026-10-31 order is not to provoke
+  # it. The ONSTART task this call installs records that boot with no call from us (on 1272 it had
+  # not yet written by uptime 23 s, when that guest froze - so neither arming caught that table).
+  # It was also TOO LATE for the cell that actually wedges. WIN11-reinstall has stalled twice
   # (2026-09-12, and 2026-09-14 08:44) INSIDE this function; cell_reinstall does not reach the
   # post-install arming until line ~1120 returns. So the cell most likely to wedge was the one
   # guaranteed to be unarmed when it did, and the 09-14 stall produced the ninth unresolvable RIP
@@ -2129,10 +2160,29 @@ verify_installed(){ # $1=vm $2=label   - the guest must be healthy and carry OUR
   # once (back-gap stayed 2 s and "contract requires of its caller" appeared 0 times in the log),
   # which is exactly why the gap is measured rather than assumed.
   say "  $lbl: rebooting the guest, as the installer's contract requires of its caller"
+  # The boot guard finishes first (shutdown-lib.sh qwt_boot_guard_wait): in acceptance 47458565156 this request came at
+  # 42, 66 and 67 s of uptime on all 3 clean-cell boots and cut the guard each time (7 of 12 lines, resize-disk not run).
+  qwt_boot_guard_wait "$vm" 2>&1 | while IFS= read -r _gl; do say "  $lbl: $_gl"; done \
+    || say "  $lbl: WARN its boot guard had not finished - rebooting anyway"
   toolstack_accept "$vm" >/dev/null 2>&1
-  w_halt "$vm" 420 "$lbl-postinstall-halt" say || { qvm-kill "$vm" >/dev/null 2>&1; sleep 10; }
+  if ! w_halt "$vm" 420 "$lbl-postinstall-halt" say; then
+    # A GUEST THAT IGNORES THIS SHUTDOWN IS A FAILURE. It was killed here with no word said and the cell PASSed:
+    # rel-39175573529 (2026-10-18) WIN10-clean "DEADLINE 420s, still Running" - the symptom the field tester reported
+    # (forum 42717 post 201, Windows 10 "had to be killed" after an install). Measured before the kill, like the
+    # unpark arm, and the cell goes on as before: the kill is how it proceeds, not how it passes.
+    local _cs; _cs=$(w_cpu_state "$vm")
+    say "  $lbl: guest ignored the post-install ACPI shutdown for 420 s (screen=$(w_screen "$vm" "stuck-$vm" "$M") cpu=$_cs) - killing as the last resort"
+    qvm-kill "$vm" >/dev/null 2>&1
+    if w_halt "$vm" 120 "$lbl-postinstall-kill" say; then
+      no "$lbl: guest ignored the post-install shutdown for 420 s - KILLED (a user would have had to kill it too)"
+    else
+      no "$lbl: guest ignored the post-install shutdown for 420 s, and did not halt after qvm-kill either"
+    fi
+  fi
   start_vm "$vm"
-  w_session "$vm" 900 "$lbl-back" "$M" say
+  # 45 s hold: the first post-install boot freezes on a vchan close in the seconds after its
+  # session arrives, so the probe keeps its call open past them and nothing follows until it ends.
+  w_session "$vm" 900 "$lbl-back" "$M" say 45
   case $? in
     1) no "$lbl: BRICKED - $(grep -a "$lbl-back: TERMINAL" "$R" | tail -1 | sed 's/.*TERMINAL - //' | cut -c1-120)"; return 1 ;;
     2) no "$lbl: no session within 900s even after the post-install reboot (last screen: $(w_screen "$vm" "$lbl-final" "$M"))"; return 1 ;;
@@ -2170,45 +2220,37 @@ verify_installed(){ # $1=vm $2=label   - the guest must be healthy and carry OUR
     ) || true
   fi
 
-  # ARM THE MODULE-BASE RECORDER, the moment this guest can answer.
-  #
-  # WHY HERE. findings/issues.md P1's first next-action is "harvest a spinner's module bases":
-  # every one of the stall specimens is a RAW GUEST RIP that nobody can resolve, because KASLR
-  # re-randomises every boot and the bases were never recorded for THAT boot. Arming was wired
-  # into every repro harness (clean-install-repeat, enum-storm-repro, flush-durability-ab,
-  # ioreq-stall-repro, catch-specimen) and into NONE of the acceptance cells - so when the stall
-  # finally happened inside a campaign (win11-acc, WIN11-reinstall, 2026-09-12), it produced the
-  # ninth unresolvable address instead of the first resolved one. The guest went deaf about 60 s
-  # after this very line, which is exactly the window this arming has to beat.
-  #
-  # It is cheap, idempotent, takes its own per-VM lock, and a failure here must never affect the
-  # cell's verdict: this records evidence, it grades nothing.
-  if VM="$vm" OUT="${R%/*}/modbases-$lbl" ./mgmt/harness/arm-module-bases.sh >>"$R" 2>&1; then
-    say "  $lbl: module-base recorder armed (a stall's RIP will resolve to driver+offset)"
-  else
-    say "  $lbl: module-base recorder NOT armed - a stall in this cell will leave a raw, unresolvable RIP"
-  fi
+  # NO MODULE-BASE ARMING HERE (removed 2026-11-12): run_install's arming installs an ONSTART task
+  # that records this boot by itself; the burst this call added at session-up is in its comment.
   _assert_not_primed "$vm" "$lbl"
-  # RETRY, never fail a cell on ONE slow call. `type` on an ~18 KB log takes about two seconds, so
-  # a call that burns its whole timeout means the guest was not answering qrexec at all - and
-  # re-issuing gets a fresh connection, where simply waiting longer in one call sits on a dead one.
-  # MEASURED 2026-09-09 (4.3.24 campaign): WIN10-upgrade's fetch returned 0 bytes after exactly its
-  # 120 s timeout, on the guest that had just completed an MSI major upgrade - the busiest
-  # post-reboot moment of any cell - and the cell was scored INVALID-INSTRUMENT even though the
-  # install had already reported ok:true. The other two cells in the SAME run fetched fine, one of
-  # them byte-identical to the previous release's, so the mechanism was never broken: this was a
-  # transient, and a transient must be retried with backoff and its error KEPT, not turned into a
-  # verdict.
-  for _fa in 1 2 3; do
-    QTEST_VM=$vm timeout -k 5 90 ./tools/qtest run "cmd /c type \"$GLOG\"" 2>"$M/$lbl-final.err" \
-      | tr -d '\r' | grep -av 'system32>' > "$M/$lbl-final.log"
-    # EMPTY IS A FAILURE, not a short answer. A killed call can exit non-zero OR simply write
-    # nothing, so the exit status alone would let a zero-byte log through as if it had been read -
-    # which is exactly how this produced an INVALID cell instead of a retry.
-    [ -s "$M/$lbl-final.log" ] && break
-    say "  $lbl: installer-log fetch attempt $_fa/3 returned nothing: $(head -c 100 "$M/$lbl-final.err" 2>/dev/null | tr -d '\n') - retrying"
-    sleep $((_fa * 15))
-  done
+  # ONE READ. An empty answer is a FINDING, never a reason to ask the same channel again
+  # (experimenter rule 11). This was three attempts with backoff, on the reading that a silent
+  # qubes.VMShell after an upgrade is a transient (2026-09-09). On the 4.3.40 acceptance all three
+  # came back empty while qubes.GetDate answered, so the retry had been hiding a guest that stops
+  # serving qrexec calls - and the cell graded INVALID-INSTRUMENT over an install whose ok:true
+  # trailer sat intact on the log volume. The one permitted second read is a DIFFERENT channel: the
+  # installer's own mirror on that volume, read on the host past this run's MIRROR_PRE.
+  QTEST_VM=$vm timeout -k 5 90 ./tools/qtest run "cmd /c type \"$GLOG\"" 2>"$M/$lbl-final.err" \
+    | tr -d '\r' | grep -av 'system32>' > "$M/$lbl-final.log"
+  local _fromvol=0 _mf _ferr
+  # EMPTY IS A FAILURE, not a short answer: a killed call can exit non-zero OR simply write nothing.
+  if [ ! -s "$M/$lbl-final.log" ]; then
+    _ferr=$(head -c 100 "$M/$lbl-final.err" 2>/dev/null | tr -d '\n')
+    no "$lbl: VMSHELL-SILENT - qubes.VMShell returned nothing for the installer-log read within 90 s (${_ferr:-no stderr}); reading the RESULT from the log volume instead"
+    if [ -n "${E2E_MARK:-}" ] && [ "${MIRROR_MARK:-}" = "$E2E_MARK" ] && [ -n "${MIRROR_PRE:-}" ] \
+       && logvol_pull "$LOGVOL_IMG" "$M/logvol-final-$lbl" >>"$M/$lbl-logvol-final.out" 2>&1; then
+      _mf=$(find "$M/logvol-final-$lbl/files" -type f -name 'qwt-improved-install.log' -printf '%s %p\n' 2>/dev/null | sort -rn | head -1)
+      if [ -n "$_mf" ] && [ "${_mf%% *}" -gt "$MIRROR_PRE" ]; then
+        tail -c "+$(( MIRROR_PRE + 1 ))" "${_mf#* }" | tr -d '\r' > "$M/$lbl-final.log"
+        _fromvol=1
+        say "  $lbl: installer log read host-side from the log volume: $(( ${_mf%% *} - MIRROR_PRE )) byte(s) past this run's start"
+      else
+        say "  $lbl: the log volume holds no installer-log bytes past this run's start (${_mf:-no mirror file}, pre ${MIRROR_PRE})"
+      fi
+    else
+      say "  $lbl: the log volume could not be read for this run (marker ${MIRROR_MARK:-none}, pre ${MIRROR_PRE:-UNREAD})"
+    fi
+  fi
   # Same discriminator as w_install: 111 guest scripts emit "=== RESULT ===" banners and the
   # installer logs their output, so `grep -ao '=== RESULT === .*'` can pick up a nested one
   # (e.g. "=== RESULT === changed=0 warnings=0") and every json check then fails against a
@@ -2217,7 +2259,10 @@ verify_installed(){ # $1=vm $2=label   - the guest must be healthy and carry OUR
   # Judge only past this run's marker, for the same reason w_install does: the log carries the
   # golden's own install RESULT and anything boot tasks appended, and `tail -1` alone would happily
   # return the newest of those if this cell's installer never wrote one.
-  if [ -n "${E2E_MARK:-}" ] && grep -qa "$E2E_MARK" "$M/$lbl-final.log"; then
+  if [ "$_fromvol" = 1 ]; then
+    # Already scoped: on the volume's channel the byte offset IS this run's marker.
+    cp "$M/$lbl-final.log" "$M/$lbl-final.cur"
+  elif [ -n "${E2E_MARK:-}" ] && grep -qa "$E2E_MARK" "$M/$lbl-final.log"; then
     sed -n "/$E2E_MARK/,\$p" "$M/$lbl-final.log" > "$M/$lbl-final.cur"
   elif [ "${ENTRY_PRISTINE:-0}" = 1 ]; then
     # PRISTINE-ENTRY CELLS (C1/C2 via the primer) have no run marker, because run_install never
@@ -2594,6 +2639,17 @@ cell_clean(){ # $1=pristine-base $2=subject $3=tag
     *) no "$tag-clean: prime-run rc=$prc (see $M/$tag-clean-prime.log)"; return ;;
   esac
   clear_prime_leftovers "$vm"
+  # ARM THE MODULE-BASE RECORDER HERE, before the bind: the clean path never reaches run_install's
+  # arming, and the bind below shuts this guest down at the log-volume boundary. That shutdown hung on
+  # build-4.3.45.1366 (WIN11-clean, win11-acc, 2026-11-18): four vCPUs spinning with IF=0, no QMP
+  # SHUTDOWN event, and no table for the boot, so the RIPs could not be named without booting the
+  # specimen. Arming pulls THIS boot's table to the host at once, so a hang here resolves from the host.
+  # Records evidence, grades nothing - as at run_install's arming.
+  if VM="$vm" OUT="$M/modbases-$tag-clean" ./mgmt/harness/arm-module-bases.sh >>"$M/$tag-clean-armlog.txt" 2>&1; then
+    say "  $tag-clean: module-base recorder armed before the bind (this boot's table is on the host)"
+  else
+    say "  $tag-clean: module-base recorder NOT armed before the bind - a hang at its shutdown leaves a raw, unresolvable RIP"
+  fi
   # BIND NOW, NOT IN prime-run. The volume's drive letter depends on which other removable
   # volumes are attached, and LogDir is written with the letter at bind time. prime-run binds
   # while both priming sticks are present; the sweep above then removes them and the volume
@@ -2927,7 +2983,15 @@ cell_appvm(){ # $1=unused $2=tpl $3=tag $4=appvm $5=churn-subject (source of the
   qvm-tags "$app" add win-idd-testbed \
     || { no "$3-appvm: could not TAG $app win-idd-testbed - dom0 policy will refuse every call to it; not proceeding"; return; }
   qvm-features "$app" os Windows >/dev/null 2>&1
+  qvm-features "$app" gui-allow-fullscreen '' >/dev/null 2>&1   # no fullscreen on a test qube (2026-12-18)
+  qvm-features "$app" no-monitor-layout '' >/dev/null 2>&1      # dom0's monitor layout, as qwt-ng sets for users
   qvm-features "$app" timezone localtime >/dev/null 2>&1 || true   # same reason as the create path above
+  # THE TEMPLATE'S qemu-extra-args REACH THIS AppVM, ITS DEVICES DO NOT: a template carrying the log stick's arguments
+  # (/dev/xvdj) makes every AppVM made from it fail at domain creation ("libxenlight failed to create new domain") -
+  # win11de-uca 2026-11-27, two starts refused, the third started with only this value changed. An empty value of the
+  # AppVM's own overrides the template's; a stick this cell attaches later composes onto it.
+  logvol_qemu_write "$app" '' \
+    || { no "$3-appvm: could not give $app its own empty qemu-extra-args - a template's log-stick arguments would leave it unstartable"; return; }
   qvm-prefs "$app" memory 8192 >/dev/null 2>&1; qvm-prefs "$app" maxmem 0 >/dev/null 2>&1
   qvm-prefs "$app" vcpus 4 >/dev/null 2>&1; qvm-prefs "$app" qrexec_timeout 6000 >/dev/null 2>&1
   if [ "$had_app" = 1 ]; then
@@ -3252,6 +3316,7 @@ for c in $CELLS; do
   # Every row written from here to the end of this iteration belongs to this cell, and the result
   # file says which cell is running - a quiet stdout has been read as a stall while cells passed.
   MATRIX_CELL="$c"; _mx_result running
+  _CELL_FAIL0=${FAIL:-0}   # the end-of-campaign halt reads it: a last cell with a FAIL/INVALID row stays up
   # PER CELL, NOT ONCE. The start-of-campaign check cannot see a pool that fills at cell 11, which is
   # the case that matters: stopping cleanly between cells leaves every completed cell's verdict
   # trustworthy, while filling MID-cell leaves a half-provisioned guest and a result nobody can read.
@@ -3317,7 +3382,17 @@ for c in $CELLS; do
     # what the sweep reads as CLEAN - the exact false comfort this instrument exists to prevent.
     # So: prove, then pull. A guest that has gone (wedged, removed) cannot be asked and is NOT a
     # proof failure - the pull still runs, because an unreachable guest is why the volume exists.
-    if qvm-check --running "$LOGVOL_VM" >/dev/null 2>&1; then
+    # ONLY IN A CAMPAIGN THAT BINDS. The stick is attached unconditionally, so LOGVOL_IMG is set in
+    # a LOGVOL_BIND=0 campaign too, where LogDir is the product's own Q:\Qubes Logs on the private
+    # PV disk: the prover writes its nonce THERE, looks for it on the stick, and aborts on a path
+    # that was never on the stick. Measured 2026-11-12, run 20261111T235359Z-1391359: 13 PASS, then
+    # "log path broke mid-cell" with 71 fresh logs in Q:\Qubes Logs and none on D: (the stick).
+    # THE KNOB, as at the bind itself, the park's clear and the three rebinds - not LOGVOL_BOUND,
+    # which would skip in silence a cell that was meant to bind and never did; with the knob that
+    # cell is still proven here, and aborts.
+    if [ "${LOGVOL_BIND:-1}" != 1 ]; then
+      say "  $c: log volume not bound in this campaign (LOGVOL_BIND=0) - LogDir is the product's own, so there is no path on the stick to prove; the guest-log sweep below grades it"
+    elif qvm-check --running "$LOGVOL_VM" >/dev/null 2>&1; then
       # --require-agent-logs HERE AND NOT AT THE BIND. The nonce proves only that the prover can
       # write to the directory the prover resolved. The agent family resolved its LogDir at ITS OWN
       # START - before the bind, and on an AppVM from a registry the volatile root has since
@@ -3535,9 +3610,8 @@ for c in $CELLS; do
   # alike, and runs straight through to here: the stretch above holds no continue, break, exit or
   # return. It runs AFTER the proof, AFTER the pull and AFTER THE GUEST-LOG SWEEP - all three read
   # the stick, and a restore before any of them manufactures an abort or a blind sweep.
-  # The park-time clear in park_installed STAYS - it is wider (every subkey) and it removes the
-  # value rather than writing one, which is what an AppVM must inherit. Restore returns the live
-  # subject; clear sanitises what the park carries.
+  # park_installed runs the same restore before its halt, so the park an AppVM inherits carries
+  # the product's own LogDir and no module key naming the stick.
   # IT MUST NOT BE SKIPPED: a guest left carrying LogDir=Z:\qwt-logs\<cell> into a boot where that
   # volume is not mounted makes log.c fail CreateDirectory, call LogStart(NULL) and log to stderr
   # only - the blindness already recorded as LOGVOLBINDLATE. Hence a plain flag and no branch.
@@ -3546,9 +3620,32 @@ for c in $CELLS; do
     LOGVOL_IMG=""; LOGVOL_VM=""; LOGVOL_BOUND=0; _LV_RESTORE_PENDING=0
   fi
   # STICKSCOPE-B
+  # AN ACCEPTANCE STOPS AT ITS FIRST PRODUCT-FAIL. The record refuses the cut from that cell on, so
+  # every later cell only burns rig hours; the fix is landed and the campaign relaunched.
+  # The acceptance names itself (MATRIX_CALLER): RELEASE_COMMIT cannot say it, every run derives one.
+  if [ "${MATRIX_CALLER:-}" = release-acceptance ] && [ "$((FAIL-INVALID))" -gt 0 ]; then
+    say "[ERROR] STOP: product-FAIL=$((FAIL-INVALID)) after cell $c - the record refuses this cut, so no later cell is run"
+    say "=== MATRIX: ${PASS:-0} passed, ${FAIL:-0} failed - ABORTED: a product-FAIL in an acceptance run ==="
+    exit 1
+  fi
 done
 # No cell is running from here on: the checks below grade the campaign, and their rows say so.
 MATRIX_CELL=""; _mx_result running
+# THE LAST CELL'S SUBJECT IS HALTED HERE. Every other cell's subject is halted by the cell after it;
+# the last one outlived the run, because its cold UPDATER check STARTS it (qubes.VMExec on a Halted
+# qube) and nothing below needs a guest. 2026-12-16: win11-acc ran 70 min past the upgrade re-run,
+# up for any dom0 notice and blocking the next rig job at the serial-rig gate.
+# ONLY A CLEAN LAST CELL: one that wrote a FAIL or INVALID row is a specimen for the failure package, which
+# the operator collects after this returns (acceptance skill step 4; collect-failure.sh reads it live), so it
+# stays up and the log says why.
+if [ -n "${_slv:-}" ] && [ "$(w_state "$_slv")" = Running ]; then
+  if [ "${FAIL:-0}" -eq "${_CELL_FAIL0:-0}" ]; then
+    say "  halting $_slv: the last cell left it running"
+    qwt_shutdown "$_slv" 600 >>"$M/campaign-end-halt.out" 2>&1 || say "  [WARN] $_slv did not halt at the end of the campaign"
+  else
+    say "  leaving $_slv running: the last cell wrote $(( FAIL - _CELL_FAIL0 )) FAIL/INVALID row(s), so it is a specimen to collect"
+  fi
+fi
 
 # THE COLD CALLER PATH MUST HAVE BEEN MEASURED, AND ZERO MEASUREMENTS IS NOT A PASS.
 #
@@ -3728,63 +3825,13 @@ if [ -x tools/sweep-gate.sh ]; then
     # along with its receipt (Jev on that reason: caused 0.91 conf 0.86). Two instruments grading
     # one campaign must carry the same dispositions. (The suite that asserted they stay in step was
     # DELETED 2026-10-26 with the tally it pinned; the per-cell sweep's own receipt is what stands.)
+    # DIVERGES on 0xe8: the per-cell sweep scopes it away from qrexec-wrapper (--tolerate-error-outside); this gate pools messages with no file, so its 0xe8 here and error-ledger row 47 cover the wrapper's line too.
     --declare-caused-rare 'SetupNetwork: Failed to get qubes-ip|QioWriteBuffer: WriteFile failed with error 0xe8|send_command_to_daemon: write to daemon failed with error 0xe8|wmain: open agent pipe failed with error 0x2'
     'CAUSED by this campaign: every cell subject is given an EMPTY netvm (CLAUDE.md - only a guest that TESTS PV networking gets one), so /qubes-ip legitimately does not exist and the qubesdb client reports a missing pipe or a closed write. Declared for the per-cell sweep since 2026-10-17 with the same receipt; a cell WITH a netvm would not produce these.'
     --declare-caused-rare 'RecreateDuplication: .*BUT THE GEOMETRY CHANGED'
     'CAUSED by this campaign: it drives resolution changes, and a mode change across a duplication recreate is how DXGI signals staleness by design (owner 2026-10-17). Declared for the per-cell sweep with the same receipt, pending the pixel receipt in GEOMETRYERRORUNSETTLEABLE.'
     --declare-caused-rare 'InitVchan: QGAVCHANFAIL .*request dropped'
     'CAUSED by this campaign: the readiness probe (cmd /c echo QREADY) is queued by dom0 while the guest has no qrexec and delivered when it registers, with the caller gone - and the halt/boot cycle that strands it is one the install requires. Four measured attempts to remove it at the probe: x9 -> x8 -> x9 -> x15. Receipt: the dropped request names cmd.exe and this qube as caller; see the correlation in matrix.sh above and findings/issues.md QGAVCHANUNDECLARED.'
-    # WE REMOVE THE VALUE OURSELVES, AT :1319 ABOVE, AND THE PRODUCT IS RIGHT TO SAY SO LOUDLY.
-    # The regex names only these two boot-time clock scripts, so the same fallback from ANY other
-    # script still blocks - which matters, because for every other script the value's absence is
-    # not something this harness arranged.
-    # THE CHAIN, every link code or a timestamped line, none inferred (CLOCKSCRIPTLOGSMISSLOGDIR):
-    #   logvol-bind.ps1:188 `Remove-ItemProperty -Path $RegKey -Name 'LogDir'` - the -Clear branch
-    #   removes the LogDir VALUE at the root and per module, asserts its absence at :194, and names
-    #   LogLevel nowhere. matrix.sh:1319 calls it before every park, and a failure to clear ABORTS
-    #   the campaign, so the clear is not optional.
-    #   rel-40243956400-r2 win10-clean, UTC from full.out against guest-local (+2) from the logs:
-    #     07:09:58 LogDir CLEARED before parking   07:10:47 halted   07:11:22 session up
-    #     09:11:33 set-time.ps1 falls back         09:11:37 sync-clock-from-dom0.ps1 falls back
-    #     07:11:46 QWT logs bound to the log volume again
-    #   The SAME script on the SAME cell wrote to the CONFIGURED dir at 09:07:34, 09:12:46 and
-    #   09:14:06 with no warning - so the state is this window, not the script, user or bitness.
-    # AND THE KEY WAS READABLE THROUGHOUT: across the whole capture tree, 12 LogDir fallbacks sit
-    # beside ZERO LogLevel fallbacks, both read from the same key by the same Get-ItemPropertyValue
-    # in the same LogStart call. That refutes WOW64 and permissions for a third time, independently
-    # of the two arms the register had already measured.
-    # ON THE APPVM CELLS IT IS PERMANENT AND BY DESIGN: :1319's own comment is that the park must
-    # not carry a LogDir or every AppVM derived from it logs NOWHERE, so those two cells have no
-    # LogDir for their whole life and no product change can remove the line.
-    # Jev on this disposition, state in the evidence dir (logdir-state.txt/logdir-ans*.json):
-    # declare_caused 0.95 (product_defect 0.02, harness_defect 0.01), missing_measurement none 0.92
-    # after the code link was added, chain_established 0.65. RECORDED AS A FINDING, NOT A PASS:
-    # scope_ok came back 0.55, BELOW the 0.6 floor - a declaration is gate code and the owner's
-    # directive that day was "stop fixing the gates", so this entry is reported to him explicitly
-    # rather than treated as sanctioned.
-    # WHAT IS STILL OWED AND IS NOT EXCUSED BY THIS ROW: in that ~24 s window those two logs land on
-    # C: and so are NOT on the secondary volume that survives a wedge, and log.ps1 prints "LogDir is
-    # unreadable" for a condition it tests as `-not $logDir`, which is equally true of an ABSENT
-    # value - the wording is what sent two investigations at WOW64 and permissions. Both stay open
-    # in findings/issues.md; the message is in core-agent, so fixing it needs a new package.
-    # THE HARNESS RE-ARMS AT t+0 FROM A GUEST THAT HAS JUST REPLACED ITS OWN PV STACK, which
-    # arm-module-bases.sh:221 documents as the least-settled moment a guest ever has, measured
-    # 2026-09-22 in WIN11-reinstall. The retry is the committed response to that transient.
-    # IT CANNOT HIDE THE FAILURE: if both attempts write nothing the script says "FAIL: the
-    # recorder wrote NOTHING on this boot" and exits non-zero, and on success it says "the retry
-    # rescued the arming: N records" - so the declared line is the transient, never the outcome.
-    # ONLY THE LINE THAT WAS ACTUALLY OBSERVED. This regex first also covered the sibling pull WARN
-    # ("the host copy came back with no records - settling 10s and pulling once more"), on the
-    # reasoning that arm-module-bases.sh documents it identically and puts the same hard FAIL behind
-    # it. But that line did NOT occur in rel-40243956400-r2, and a declaration written for a
-    # condition nobody has seen excuses something unmeasured - Jev, shown the diff, scored
-    # scope_creep extra_behaviour 0.61 and hides_a_defect 0.62, and this is what it was pointing at.
-    # So it is out: when that WARN is first seen, it gets declared then, with its own receipt.
-    # Jev on this disposition: declare_caused 0.89 (product_defect 0.02).
-    --declare-caused-rare 'first run wrote nothing - settling [0-9]+s and retrying once'
-    'CAUSED by this campaign: it re-arms the module-base recorder immediately after the install or upgrade replaces the guest PV stack, at t+0 from the session returning, which arm-module-bases.sh:221 records as measured (2026-09-22, WIN11-reinstall) to be the least settled a guest ever is. The retry-once is the committed response and it reports its outcome either way - "the retry rescued the arming: N records" on success, and on total failure a FAIL line plus a non-zero exit that this regex does not cover and cannot excuse.'
-    --declare-caused-rare 'qwt log: LogDir is unreadable .*(set-time|sync-clock-from-dom0)\.ps1-'
-    'CAUSED by this campaign: matrix.sh:1319 calls logvol_clear_guest before every park, and logvol-bind.ps1:188 REMOVES the LogDir value (asserting its absence at :194) so that AppVMs derived from the park use the product default - without which every AppVM boot-time module logs nowhere. The guest then boots and its boot-time clock scripts run ~11 s after session-up, while the bind is re-asserted ~24 s after it, so those two scripts read an ABSENT value and log.ps1 falls back to <SystemDrive>\Qubes Logs and says so loudly, which is what CLAUDE.md requires of a fallback. Receipt: win10-clean, clear 07:09:58Z, boot 07:11:22Z, fallbacks guest-local 09:11:33/09:11:37, rebind 07:11:46Z; the same script wrote to the configured dir at 09:07:34, 09:12:46 and 09:14:06 without warning; and 12 LogDir fallbacks sit beside ZERO LogLevel fallbacks from the same key and the same read. On the two appvm cells the absence is permanent by design. Any OTHER script falling back is not covered by this regex and still blocks.'
     # THE HARNESS NARRATING A CORRECTION IT MADE ITSELF. MEASURED on this campaign's own clean cell,
     # 2026-10-30: "CLOCKSTAMP guest UTC 2026-10-30T14:08:59.0Z is 3573.6 s BEHIND host stamp
     # 2026-10-30T15:06:54.0Z carried forward by 99 s of uptime - correcting FORWARD", then
@@ -3962,8 +4009,10 @@ echo "=== MATRIX: $PASS passed, $FAIL failed ===" | tee -a "$R"
 _MX_FINISHED=1   # the normal footer was reached; the exit trap writes it into matrix-result.json
 # Parks are campaign-scoped: pool cost grows as content diverges, so remove them when the
 # campaign is DONE (not per cell - later cells unpark them). NEVER park or remove a golden.
+# The matrix is not the campaign's end (feature tests and gate-remainder follow), so the removal is
+# campaign-full.sh's step 8, after a PASSED campaign; a failed one keeps them as its evidence.
 parks=$(qvm-ls --raw-data --fields NAME 2>/dev/null | grep '^ckpt-' | tr '\n' ' ')
-[ -n "${parks// /}" ] && say "parks on the rig (remove at campaign end with qvm-remove): $parks"
+[ -n "${parks// /}" ] && say "parks on the rig (campaign-full.sh removes them after a passed campaign; else mgmt/harness/rig-cleanup.sh --go): $parks"
 echo "=== DONE ===" | tee -a "$R"
 # A failed or aborted cell fails the WHOLE invocation, mechanically. The 2026-08-30 campaign was
 # reported complete over a failing matrix because the summary was prose and the exit code said

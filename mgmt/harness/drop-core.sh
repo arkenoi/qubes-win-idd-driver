@@ -10,7 +10,10 @@ set -uo pipefail
 CORE="${1:?usage: drop-core.sh <core>}"
 cd "$(git rev-parse --show-toplevel)" || exit 2
 [ -f "$CORE" ] || { echo "drop-core: no such file: $CORE"; exit 2; }
-S="$CORE.small"
+# A compressed image keeps the name fetch-wedge-core.sh gave its small state BEFORE compressing it: <core>.small, not
+# <core>.zst.small. Measured 2026-12-20: both create cores held a complete win11-ngk1.core.small/, this looked for
+# .core.zst.small, re-extracted from the .zst ("not an ELF file") and refused.
+S="${CORE%.zst}.small"
 ok(){ local n
   [ -s "$S/vcpu-regs.txt" ] && [ -s "$S/xen_prstatus.bin" ] || return 1
   n=$(sed -n 's/^vcpus=\([0-9]\{1,\}\)$/\1/p' "$S/vcpu-regs.txt")

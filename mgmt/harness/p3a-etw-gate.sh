@@ -73,7 +73,8 @@
 #
 # ---------------------------------------------------------------------------------------------
 # TODO(RIG) REGISTER — Opus: reconcile each against live output, then delete the tag or fix:
-#  #1 etw-proxy.log default dir when LogDir is unset (code: %SystemDrive%\Qubes Logs — verify).
+#  #1 etw-proxy.log default dir when LogDir is unset (code: Q:\Qubes Logs, else %SystemDrive%\Qubes Logs -
+#     docs/ADR-logging.md 1, asked of windows-utils by qtb_shared.h QwtLogDir — verify).
 #  #2 tasklist /fo csv "User Name" rendering for the session-0 proxy (expected <HOST>\qubes-etwproxy).
 #  #3 icacls rendering of the state-dir DENY ACE (grep is deliberately loose: name + 'deny').
 #  #4 RESOLVED 2026-09-06: on this EnableLUA=0 image the interactive user is a full-token admin
@@ -160,8 +161,9 @@ PLOG=""   # resolved in T1 (LogDir + \etw-proxy.log)
 # ---------- extra instruments (same self-test discipline as a0-lib) --------------------------
 p3a_ps_enc(){ printf '%s' "$1" | iconv -f UTF-8 -t UTF-16LE | base64 -w0; }
 # -EncodedCommand runner: the command line the console echoes is an opaque blob, so output
-# markers can never self-match (the a0-lib path_state/blog_len lesson).
-enc_run(){ qrun "powershell -NoProfile -EncodedCommand $(p3a_ps_enc "$1")"; }
+# markers can never self-match (the a0-lib path_state/blog_len lesson). -ExecutionPolicy Bypass:
+# the guest's effective policy is Restricted, which refuses any script file a probe dot-sources.
+enc_run(){ qrun "powershell -NoProfile -ExecutionPolicy Bypass -EncodedCommand $(p3a_ps_enc "$1")"; }
 
 # Path-generic guest-file line count / tail-past-offset (blog_len/blog_since with the path as a
 # parameter — same retry, same whole-line-integer anchor, same NONZERO-on-hard-failure contract:
@@ -591,7 +593,8 @@ if [ "$nofw" = FWRULE-ABSENT ]; then
 fi
 
 # T1i scoped ACLs: proxy account on ITS OWN log only; DENY on the bridge state dir. PLOG first.
-plogdir=$(enc_run '$d=(Get-ItemProperty "HKLM:\SOFTWARE\Invisible Things Lab\Qubes Tools" -EA SilentlyContinue).LogDir; if (-not $d) { $d = "$env:SystemDrive\Qubes Logs" }; "PLOGDIR=$d"' | grep -aoE 'PLOGDIR=[^ ].*' | tail -1)
+# The ONE log directory (docs/ADR-logging.md 1), asked of the installed log.ps1 - never a copy of the rule here.
+plogdir=$(enc_run '$d = & { . "C:\Program Files\Qubes Tools\bin\log.ps1"; Get-QwtLogDir }; "PLOGDIR=$d"' | grep -aoE 'PLOGDIR=[^ ].*' | tail -1)
 plogdir="${plogdir#PLOGDIR=}"
 # Every decisive phase reads this log; an unresolved path would misattribute their failures.
 [ -n "$plogdir" ] && printf '%s' "$plogdir" | grep -qa ':' \
@@ -828,6 +831,8 @@ printf '%-15s %-14s %-6s %-4s %-12s %-12s %-9s %-8s %-9s %-18s %-8s %-6s %s\n' \
   method class fired sig idnum row_id join src etw corr verdict push dt_s > "$TBL"
 t3canon=""; t3canonmiss=""
 declare -A T3JOIN T3CORR T3SIG    # informational-row data: feeds T3j and the T8b twin drill
+declare -A T3JOINRC T3CORRRC      # the realchoice row's join and corr, read by T3j when the informational row was released
+declare -A T3JGRADED              # per method, the join T3j graded (after that substitution); T8b picks its subject from it
 for m in start-shortcut com-activator bare; do
   for c in informational realchoice; do
     tt="P3A-t3-$m-$c"
@@ -902,10 +907,22 @@ for m in start-shortcut com-activator bare; do
       elif [ "$rowid" = - ]; then join=no-row
       elif [ "$idnum" = "$rowid" ]; then join=yes
       else join=MISMATCH; fi
+      # A toast dom0 acked is removed from the guest by the bridge (slot release, notifhost 2b0dca72), so its
+      # wpndb row is gone before this dump: no-row is then the product's own act, not a failed join - but only
+      # when the bridge's log says so for this id (build-4.3.48.1693 T3 rows 9, 11, 13, 14).
+      # An agent claim (no banner showed it) forwards it ~4.5 s after the listing, so the line may still be due.
+      if [ "$join" = no-row ]; then
+        for i in 1 2 3 4 5; do
+          blog_since "$L3" > "$OUT/t3-blog-$m-$c.txt" 2>/dev/null
+          grep -qa "SLOT id=$idnum released" "$OUT/t3-blog-$m-$c.txt" && { join=released; break; }
+          sleep 2
+        done
+      fi
     fi
     printf '%-15s %-14s %-6s %-4s %-12s %-12s %-9s %-8s %-9s %-18s %-8s %-6s %s\n' \
       "$m" "$c" "$fired" "$sig" "${idnum:-0}" "$rowid" "$join" "$csrc" "$cetw" "$ccorr" "$cver" "$push" "$dt" >> "$TBL"
     if [ "$c" = informational ]; then T3JOIN[$m]=$join; T3CORR[$m]=$ccorr; T3SIG[$m]=$sig; fi
+    [ "$c" = realchoice ] && { T3JOINRC[$m]=$join; T3CORRRC[$m]=$ccorr; }   # T3j's, when the informational row was released
     if [ "$m" = start-shortcut ] && [ "$c" = informational ]; then
       [ "$sig" = yes ] && [ "$csrc" = etw-sig ] && [ "$cver" = bridge ] \
         && { [ "$ccorr" = id-ok ] || [ "$ccorr" = sig-unique ]; } && t3canon=1
@@ -927,14 +944,22 @@ fi
 #       DATUM, not a fail (the advisory first-<text>-vs-title check legitimately falls
 #       through to the fallback on a title-render difference - notifhost never lets a
 #       text-mismatched row earn id-ok);
-#   (2) a NON-JOINING signalled method (no-id/no-row/MISMATCH) must be SEEN taking
-#       corr=sig-unique - the fallback carrying it is the §10.20.5#1 requirement;
-#   (3) corr=id-ok alongside a non-joining record is INCOHERENT (the read pinned a row the
-#       measured join contradicts - the aumid cross-check should have refused it): FAIL.
-t3jbad=""; t3joins=0; t3nonj=0
+#   (2) a NON-JOINING signalled method (no-id/no-row/MISMATCH) must be SEEN carried: corr=id-ok
+#       (the LISTENER's id pinned the toast's own row - since d6f04230/09b90fc9 a signal naming
+#       another id is dropped and the listener id is tried first whenever no signal carries it,
+#       WPNTGTTEXTMISMATCHS3III) or corr=sig-unique (the fallback); anything else FAILs.
+t3jbad=""; t3joins=0; t3nonj=0; t3jung=0
 for m in start-shortcut com-activator bare; do
   j="${T3JOIN[$m]:--}"; k="${T3CORR[$m]:--}"; s="${T3SIG[$m]:--}"
   log "T3j: method=$m join=$j corr=$k sig=$s"
+  if [ "$j" = released ]; then
+    # the read pinned the row before the release (corr=id-ok is then coherent); the id join is graded on the
+    # method's realchoice row, which stays in the guest unless it reached dom0 too
+    j="${T3JOINRC[$m]:--}"; k="${T3CORRRC[$m]:--}"
+    log "T3j: method=$m informational row released after the dom0 ack - graded on its realchoice row: join=$j corr=$k"
+  fi
+  T3JGRADED[$m]=$j   # the join T3j graded for the method (released = both rows released, no datum); T8b reads it
+  [ "$j" = released ] && { log "T3j: method=$m both rows released - join ungraded for this method"; t3jung=$((t3jung+1)); continue; }
   [ "$j" = yes ] && t3joins=$((t3joins+1))
   [ "$s" = yes ] || continue     # no signal for the row: T2/T3 grade that, the join cannot
   case "$j" in
@@ -946,16 +971,19 @@ for m in start-shortcut com-activator bare; do
       esac ;;
     no-id|no-row|MISMATCH)
       t3nonj=$((t3nonj+1))
-      if [ "$k" = id-ok ]; then t3jbad="$t3jbad $m:corr=id-ok-despite-join=$j(INCOHERENT)"
-      elif [ "$k" != sig-unique ]; then t3jbad="$t3jbad $m:non-joining($j)-not-carried-by-fallback(corr=$k)"
-      fi ;;
+      case "$k" in
+        id-ok|sig-unique) : ;;
+        *) t3jbad="$t3jbad $m:non-joining($j)-not-carried(corr=$k)" ;;
+      esac ;;
   esac
 done
 if [ -z "$t3jbad" ]; then
-  if [ "$t3joins" -ge 1 ]; then
-    verdict T3j "PASS id join VERIFIED live: notificationId == wpndb ROW id on $t3joins/3 methods; $t3nonj non-joining signalled method(s), each carried by corr=sig-unique"
+  if [ "$t3joins" -eq 0 ] && [ "$t3jung" -ge 1 ]; then
+    verdict T3j "INSTRUMENT id join ungraded: no method left a row in the guest to join ($t3jung with both rows released after the dom0 ack)"
+  elif [ "$t3joins" -ge 1 ]; then
+    verdict T3j "PASS id join VERIFIED live: notificationId == wpndb ROW id on $t3joins/3 methods; $t3nonj non-joining signalled method(s), each carried (listener id or fallback)"
   else
-    verdict T3j "PASS-DATUM id join DEAD on this build (0/3 methods join) - every signalled method fell back cleanly to corr=sig-unique, the fallback carries the tier (a §10.20.2 design datum, not a defect; the id path stays first-try+retries by design)"
+    verdict T3j "PASS-DATUM id join DEAD on this build (0/3 methods join) - every signalled method was carried by the listener id or the fallback (a §10.20.2 design datum, not a defect; the id path stays first-try+retries by design)"
   fi
 else
   verdict T3j "FAIL id-join incoherences:$t3jbad (see t3-table.txt; join=MISMATCH means the ETW notificationId does NOT equal the wpndb ROW id for the same toast)"
@@ -1216,9 +1244,7 @@ log "T7: A0 regression slice - forward/skip/SHOWBANNER unchanged, shadow measure
 # read from.
 #
 # What the ladder may NOT do is let the ETW TIER decide a route. That is the property the ADR
-# protects, and notifhost.cpp:1025 names its detector in as many words: "P3AQ_DEFECT_ROUTE -
-# acquisition state gates the A0 forward/skip routing; the routing-invariance detector must then
-# FAIL". No such detector existed - the knob had nothing to break. These two rows are it:
+# protects, and these two rows are its detector:
 #   T7a  the CONTENT route is invariant across the tier. Free: both tier states are already on
 #        record over the same fixture kind.
 #   T7d  the ALLOWLIST route is invariant across the tier. This is the half DEFECT_ROUTE breaks
@@ -1358,6 +1384,9 @@ else
   sleep 10
   blog_since "$L7c" > "$OUT/t7-ctl-blog.txt"
   c7skip=$(grep -ca 'skip id=' "$OUT/t7-ctl-blog.txt" || true)
+  # Counted for the FAIL line only: the record read `window` before the agent's shown mark. The mark wakes the
+  # bridge (agent 0ceac2e, TOASTWINDOWSETTLELATE), so a window toast settles with its skip line within this wait.
+  c7await=$(grep -ca "aumid=$CTLAUMID (window: no banner has shown it yet" "$OUT/t7-ctl-blog.txt" || true)
   # NEGATIVE must-not-forward assert -> fwd_attempts (any SENT or FWD_RTT line): a dropped
   # SENT must not hide a real forward of the control toast (see the T7 header rationale)
   c7fwd=$(fwd_attempts "$OUT/t7-ctl-blog.txt")
@@ -1370,7 +1399,7 @@ else
   elif [ "${c7skip:-0}" -ge 1 ]; then
     verdict T7c "PASS control AUMID skipped, not forwarded (skip=$c7skip fwd_attempts=$c7fwd)"
   else
-    verdict T7c "FAIL control routing: skip=$c7skip fwd_attempts=$c7fwd"
+    verdict T7c "FAIL control routing: skip=$c7skip window-await=${c7await:-0} fwd_attempts=$c7fwd"
   fi
 fi
 
@@ -1398,12 +1427,13 @@ log "T8: hybrid fail-open drills (fire+purge, twins, pipe squatter)"
 # not a defect => a non-blocking PASS-DATUM, with a real fail path retained (a sig-hit that
 # defers to src=db under active purge is still a FAIL); (3) no CLASSIFY on any rung => INSTRUMENT.
 t8a_state=""; t8a_saw_classify=""
-# arms straddle the listener wake (120/400/700ms try to land between "listed" and "read done");
-# the final 1500ms arm starts purging AFTER the read has certainly completed, so it always
-# yields a CLASSIFY (id-ok) - that guarantees t8a_saw_classify, so the expected floor is the
-# PASS-DATUM, and a no-classify INSTRUMENT can only mean the fire/offset path itself broke
+# arms straddle the listener wake (120/400/700/1500ms try to land between "listed" and "read done");
+# the final 4000ms arm starts purging AFTER the read has certainly completed - the bridge's first
+# listing of a toast came at most 1.22-2.22 s after its fire over 622 toast-hold toasts (2026-11-22..30)
+# - so it always yields a CLASSIFY (id-ok). That guarantees t8a_saw_classify, so the expected floor is
+# the PASS-DATUM, and a no-classify INSTRUMENT can only mean the fire/offset path itself broke
 # (ungraded - surfaced as "re-run", never as a product verdict; verdict-lib.sh three classes).
-for arm in 120 400 700 1500; do
+for arm in 120 400 700 1500 4000; do
   if ! L8=$(blog_len); then log "T8a INSTRUMENT: blog_len unreadable - arm=${arm}ms attempt skipped"; continue; fi
   o=$(raspush "$OUT/p3a-firepurge.ps1" "${TFAUMID[start-shortcut]} $arm 2500 --fire --method start-shortcut --class informational --title P3A-t8a-$arm --tag t8a$arm" "t8a$arm")
   printf '%s\n' "$o" > "$OUT/t8a-fire-$arm.txt"
@@ -1456,12 +1486,16 @@ dismiss_toasts "${TFAUMID[start-shortcut]}"
 # n.Tag when the signal carries one (toastfire twins need DISTINCT tags, or Windows REPLACES
 # the first toast instead of stacking a twin). Both preconditions are build properties this
 # drill measures rather than assumes (TODO(RIG)#13).
-t8m=""
+t8m=""; t8ung=""
 for m in start-shortcut com-activator bare; do
   [ "${T3SIG[$m]:-}" = yes ] || continue
-  case "${T3JOIN[$m]:--}" in no-id|no-row|MISMATCH) t8m=$m; break;; esac
+  j=${T3JGRADED[$m]:--}
+  [ "$j" = released ] && { t8ung="$t8ung $m"; continue; }
+  case "$j" in no-id|no-row|MISMATCH) t8m=$m; break;; esac
 done
-if [ -z "$t8m" ]; then
+if [ -z "$t8m" ] && [ -n "$t8ung" ]; then
+  verdict T8b "PASS-DATUM corr=sig-ambiguous unreachable on every method T3 could grade: each joined by a unique notificationId; NOT claimed for${t8ung} (both T3 rows released after the dom0 ack - no join datum), so the twin drill was not fired for them"
+elif [ -z "$t8m" ]; then
   verdict T8b "PASS-DATUM corr=sig-ambiguous is a DEAD BRANCH on this platform: T3 MEASURED that every signalled method joins by a unique notificationId, and an id-joining signal pins exactly one wpndb row - two toasts can never look ambiguous while Windows always assigns distinct ids. The ambiguity handler (corr=sig-ambiguous -> verdict=window, never guess) is therefore unreachable via toastfire, NOT a defect. It is not a vacuous pass: (1) the never-guess invariant is proven live by T8a's norow fail-open (a signal that pins NO clean row also stays on the window floor) and by T8c's tier-down DB path; (2) the handler stays covered by code review; (3) had ANY method failed to join by id, this drill would have fired the twins and graded the verdict=window rule directly. Documented dead branch (TODO(RIG)#13: only a non-toastfire twin source with id-less signals could exercise it)"
 elif ! L8b=$(blog_len); then
   verdict T8b "INSTRUMENT blog_len unreadable before the twin burst - drill ungraded"
@@ -1652,12 +1686,8 @@ else
     # "route id=25 aumid={1AC14E77-...}\WindowsPowerShell\v1.0\powershell.exe bridge
     # verdict=classifier+allowlisted actions=none". The token must be the same here.
     #
-    # This is the row P3AQ_DEFECT_ROUTE is seen-to-fail against, and it is the ONLY one: that
-    # knob sets listed=false while the tier is not LIVE, and `listed` reaches just two things
-    # downstream - ToastActListingDecide, which ignores it whenever a verdict is known, and this
-    # log line's token. So on a DEFECT_ROUTE build a tier-down allowlisted toast with a verdict
-    # still forwards, but logs verdict=classifier (-> FAIL here), and one WITHOUT a verdict
-    # falls from ForwardBlind to Window (-> no route line, a skip instead -> also FAIL here).
+    # A tier-down allowlisted toast routes as it does tier-up: with a verdict it logs the same
+    # token, and without one it still forwards (a skip line instead of a route line FAILs here).
     # T7a's content half cannot see either, because its fixtures are not allowlisted. Both
     # halves are needed; neither is the detector on its own.
     if ! L7d=$(blog_len); then

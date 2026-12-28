@@ -38,21 +38,21 @@
 #
 # Exit 0 PASS, 1 FAIL (the product), 2 INSTRUMENT (no verdict was produced - never a pass).
 #
-# EVAL_ONLY=<dir> grades a captured evidence dir and TOUCHES NO RIG AND NO NETWORK, which is how
-# tools/tests/updater-component-selftest.sh drives all seven gates against the REAL pre-fix and
-# post-fix captures of 2026-10-22 - the pre-fix pair must FAIL and each gate must fail alone.
+# EVAL_ONLY=<dir> grades a captured evidence dir and TOUCHES NO RIG AND NO NETWORK. (Its offline
+# selftest, which graded the 2026-10-22 captures of the pass-owned relay, was deleted 2026-11-26 when
+# the relay became permanent - ADR-updater 12.4 point 3; those captures carry no permanent relay.)
 set -uo pipefail
 # THE ROOT COMES FROM THIS SCRIPT'S OWN LOCATION, not from a hardcoded path. The rig harnesses
 # around it all `cd /home/user/qubes-win-idd-driver` because they only ever run on this qube - but
-# this one is ALSO driven offline by tools/tests/updater-component-selftest.sh, which runs in CI
-# where the repo is checked out somewhere else entirely. Measured 2026-10-22 at 9295417d: the cd
+# this one can ALSO be driven offline (EVAL_ONLY), e.g. in CI, where the repo is checked out
+# somewhere else entirely. Measured 2026-10-22 at 9295417d: the cd
 # failed, the script exited 2 before reading a single gate, and the suite reported 7 passed / 5
 # failed in CI while passing 45/0 here - the legs expecting INSTRUMENT were satisfied by the exit
 # and the ones expecting a verdict were not. A test that only passes on one machine is not a test.
 cd "$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)" || exit 2
 source mgmt/harness/updater-gates-lib.sh
 
-FAMILY="${FAMILY:-win11de}"              # the golden is <FAMILY>-qwt: GWeck's sealed German 25H2 TemplateVM
+FAMILY="${FAMILY:-win11dn}"            # the golden is <FAMILY>-qwt: GWeck's sealed German 25H2 TemplateVM
 REPORTER="${REPORTER:-gweck}"            # mgmt/reporters/<name>.json
 GOLDEN="$FAMILY-qwt"
 
@@ -93,6 +93,16 @@ fi
 # ---------------------------------------------------------------------------------------------
 source mgmt/harness/vmlock.sh
 vm_lock "$VM" || exit 2
+source mgmt/harness/logvol-lib.sh
+
+# THE SUBJECT IS A TEMPLATEVM, AND ITS ROOT IS WHAT EVERY APPVM MADE FROM IT BOOTS. quick-upgrade.sh binds its
+# LogDir to the log stick (Z:\qwt-logs\<vm>); left there, an AppVM made from this template resolves a drive it does
+# not have and its QWT modules log nowhere - win11de-uca 2026-11-27: LogDir=Z:\qwt-logs\win11de-uc, no hint line in
+# any log. The product keeps LogDir on the private volume (Q:\Qubes Logs, the bind's recorded old value), so every
+# exit hands that value back while the subject still answers - the campaign does the same at the end of every
+# install cell. Modules already running keep their open files on the stick for the rest of this boot, so nothing
+# this test reads moves. The exit status is the test's own; a restore that fails says so in the log.
+trap 'logvol_hand_back "$VM" say 2>>"$OUT/logdir-restore.out"' EXIT
 say "component test of the updater, package $PKG, over golden $GOLDEN (reporter $REPORTER)"
 
 # 1. install the package over the golden. quick-upgrade.sh is the sanctioned short cycle: it wraps
@@ -148,7 +158,9 @@ say "  install: $(grep -aE 'summary:' "$OUT/upgrade.out" | tail -1)"
 #    2026-10-09. reporter-env-build.sh brings the subject up to his record; env-assert must then pass
 #    on its own.
 say "step 2/4: reporter-env-build then env-assert against reporter $REPORTER"
-./mgmt/harness/reporter-env-build.sh "$VM" "$REPORTER" >"$OUT/reporter-env-build.out" 2>&1 \
+# OUT names THIS run's directory: the builder's default (scratchpad/reporter-env-<vm>) outlives the run and
+# refuses the next run on the same subject as contaminated.
+OUT="$OUT/reporter-env" ./mgmt/harness/reporter-env-build.sh "$VM" "$REPORTER" >"$OUT/reporter-env-build.out" 2>&1 \
   || say "  [WARN] reporter-env-build did not complete - see $OUT/reporter-env-build.out"
 ./mgmt/harness/env-assert.sh "$VM" "$REPORTER" >"$OUT/env-assert.out" 2>&1 \
   || say "  [WARN] env-assert did not pass - U7 will fail and say so"

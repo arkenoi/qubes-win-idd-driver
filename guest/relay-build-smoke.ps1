@@ -20,13 +20,7 @@ if (-not (Test-Path $exe)) { Write-Output '=== RESULT === {"ok":false,"error":"c
 # Fake qrexec-client-vm.exe: parse "target|service|user|<handler cmdline>" and just run the
 # handler (which is '<exe> --relay P T'). Put it first on PATH so --listen finds it.
 $fake = Join-Path $work 'qrexec-client-vm.cmd'
-@'
-@echo off
-setlocal enabledelayedexpansion
-set "arg=%~1"
-for /f "tokens=4* delims=|" %%a in ("%arg%") do set "handler=%%a"
-start "" /b cmd /c !handler!
-'@ | Set-Content -LiteralPath $fake -Encoding ASCII
+(Get-Content -LiteralPath (Join-Path $PSScriptRoot 'relay-build-smoke.fake-qrexec.cmd') -Raw).TrimEnd("`r","`n") | Set-Content -LiteralPath $fake -Encoding ASCII
 
 # Echo stub: the relay handler's stdio is the "vchan"; here we loop it back by making the
 # handler talk to a local echo server instead. Simpler: run listen with target pointing at

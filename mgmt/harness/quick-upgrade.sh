@@ -66,10 +66,16 @@ HERE="$(cd "$(dirname "$0")/../.." && pwd)"; cd "$HERE" || exit 1
 # variable of mgmt/harness/stall-ab.sh, which tests the ranked stall hypothesis (Jev 2026-09-22,
 # `medium-pulled-from-reader` 0.56): that the installer's own medium is pulled from under it while
 # the PV storage path is replaced. The disc stays attached in both arms - only WHO READS IT changes.
+#
+# --user-install: run install.cmd the way a person does - without /auto, autologon left alone - and
+# grade what the installer does only on that path when the run skipped the GUI agent's restart
+# because a reboot is pending: it tells dom0 that the qube shuts down and to start it again, then
+# powers the guest off. Without this flag every launch here passes /auto, and nothing executes that.
 STAGE_TO_C=0
-_args=(); for _a in "$@"; do case "$_a" in --stage-to-c) STAGE_TO_C=1 ;; *) _args+=("$_a") ;; esac; done
+USER_INSTALL=0
+_args=(); for _a in "$@"; do case "$_a" in --stage-to-c) STAGE_TO_C=1 ;; --user-install) USER_INSTALL=1 ;; *) _args+=("$_a") ;; esac; done
 set -- ${_args+"${_args[@]}"}
-PKG="${1:?[ERROR] usage: quick-upgrade.sh <release-iso-or-setup-tree> [subject] [os] [--stage-to-c]}"
+PKG="${1:?[ERROR] usage: quick-upgrade.sh <release-iso-or-setup-tree> [subject] [os] [--stage-to-c] [--user-install]}"
 OS="${3:?[ERROR] usage: $0 <iso> <subject> <win10|win11> - name the OS family; it selects the golden and there is no default target}"
 SUBJECT="${2:-$OS-up}"
 GOLDEN="$OS-qwt"
@@ -127,6 +133,10 @@ no(){ FAIL=$((FAIL+1)); log "[ERROR] FAIL  $*"; }
 # --- lifecycle: per-guest lock + orphan-free teardown (run-lib.sh, same as prime-run) -------
 source mgmt/harness/vmlock.sh
 source mgmt/harness/run-lib.sh
+# Who hands the log stick back (logvol_hand_back): this run when it takes the lock itself; a caller already holding
+# the subject's lock reads the stick after us and hands it back at its own exit.
+QU_OWNS_LOCK=1; [ "${QWT_VMLOCK_HELD:-}" = "$SUBJECT" ] && QU_OWNS_LOCK=0
+QU_BOUND=0
 vm_lock "$SUBJECT"
 job_init quick-upgrade
 job_on_abort(){
@@ -146,6 +156,8 @@ source mgmt/harness/window-grade-lib.sh # grade_mapped_window: the same window c
 # volume this qube reads with mtools - guest running, wedged or halted, nothing detached. Until this
 # wiring the library existed and NO harness called it, so a wedged cell still lost its logs.
 source mgmt/harness/logvol-lib.sh
+source mgmt/harness/wedge-gates-lib.sh   # wedge_collect: a guest that will not halt is read live before qvm-kill
+source mgmt/harness/shutdown-lib.sh      # qwt_shutdown: the leftover subject's re-asking ACPI shutdown
 LOGVOL_IMG=""
 
 grun(){ QTEST_VM=$SUBJECT timeout -k 5 "${2:-60}" ./tools/qtest run "$1" 2>/dev/null | tr -d '\r'; }
@@ -186,6 +198,11 @@ finish(){ # $1=rc $2=message  - every exit goes through here and says which exit
       || log "[WARN] log volume could not be pulled from $LOGVOL_IMG: $(tail -1 "$OUT/logvol-pull.out" 2>/dev/null | cut -c1-140)"
   fi
   release_loop
+  # AFTER THE PULL (matrix's order: a hand-back first would send the last lines to Q:). PASS and REFUSED only: a
+  # subject that failed keeps the stick as evidence and is never reused.
+  if [ "$QU_OWNS_LOCK" = 1 ] && [ "$QU_BOUND" = 1 ] && { [ "$rc" = 0 ] || [ "$rc" = 3 ]; }; then
+    logvol_hand_back "$SUBJECT" log 2>>"$OUT/logvol-hand-back.out"
+  fi
   # HARDWIRED ERROR SWEEP over this run's own log. Every error-shaped line is either declared in
   # mgmt/harness/error-ledger.txt with a reason, or this says so and the run is not clean
   # (owner, 2026-10-14: "HARDWIRE ERROR LOG SWEEP").
@@ -427,11 +444,15 @@ running=$(qvm-ls --raw-data --fields NAME,STATE 2>/dev/null \
 sstate=$(qstate_of "$SUBJECT")
 if [ -n "$sstate" ]; then
   if [ "$sstate" != Halted ]; then
-    # A kill is permitted exactly here: the state is about to be discarded (the volumes are
-    # replaced by the clone below), so nothing that matters can be corrupted by it.
-    log "leftover $SUBJECT is $sstate - killing it (it is being discarded, not reused)"
-    qvm-kill "$SUBJECT" >/dev/null 2>&1
-    w_halt "$SUBJECT" 120 "kill-$SUBJECT" log >/dev/null 2>&1 || finish 1 "TERMINAL: leftover $SUBJECT would not halt after qvm-kill"
+    # A RUNNING LEFTOVER IS SHUT DOWN, NEVER KILLED. Its volumes are about to be replaced, but every
+    # qvm-kill needs the owner's approval, so one that does not halt is refused and left running.
+    # qwt_shutdown re-asks: a leftover is often a guest just booted, the state in which a single ACPI
+    # request goes unanswered (shutdown-lib.sh). A caller that settles its subject first never gets here.
+    log "leftover $SUBJECT is $sstate - requesting its shutdown (it is being discarded, not reused)"
+    qwt_shutdown "$SUBJECT" 600 2>&1 | sed -u 's/^/    /' | tee -a "$R"
+    _qs_rc=${PIPESTATUS[0]}
+    [ "$_qs_rc" = 0 ] \
+      || finish 3 "REFUSED: leftover $SUBJECT is not halted (qwt_shutdown rc=$_qs_rc, its reason is above) - a qvm-kill needs the owner's approval, so it is left as it is"
   fi
   qvm-remove -f "$SUBJECT" >/dev/null 2>&1 || finish 1 "TERMINAL: could not remove leftover $SUBJECT"
   log "leftover $SUBJECT removed"
@@ -446,6 +467,10 @@ case "$gclass" in StandaloneVM|TemplateVM) ;; *) finish 1 "TERMINAL: golden $GOL
 qvm-create --class "$gclass" --label red --property virt_mode=hvm --property kernel='' "$SUBJECT" \
   || finish 1 "TERMINAL: could not create $SUBJECT ($gclass)"
 qvm-tags "$SUBJECT" add win-idd-testbed || finish 1 "TERMINAL: could not tag $SUBJECT"
+# A SHORT-CYCLE SUBJECT, said at creation, so rig-cleanup.sh reclaims it even as a TemplateVM, which it otherwise protects
+# by class (27 such templates piled up by 2026-12-12). A subject that becomes a KEEPER (owner data, a specimen) must lose
+# it at once: `qvm-tags <vm> del win-idd-subject` - win11de-off1 was made here and now holds the owner's sign-in.
+qvm-tags "$SUBJECT" add win-idd-subject || finish 1 "TERMINAL: could not tag $SUBJECT as a subject"
 qvm-features "$SUBJECT" os Windows
 # TIMEZONE. Without it libvirt's clock offset defaults to utc, so the emulated RTC holds TRUE UTC
 # while Windows (RealTimeIsUniversal unset, as every image here is) reads it as LOCAL - and the
@@ -472,6 +497,14 @@ app = qubesadmin.Qubes(); src = app.domains[sys.argv[1]]; dst = app.domains[sys.
 for f in ('gui', 'qrexec', 'stubdom-qrexec', 'vmexec', 'audio-model', 'no-monitor-layout', 'rpc-clipboard', 'gui-emulated'):
     if f in src.features:
         dst.features[f] = src.features[f]
+# NO FULLSCREEN ON A TEST SUBJECT. dom0's gui-allow-fullscreen is the one fullscreen setting since the guest's
+# service.gui-fullscreen was retired (owner 2026-12-18 "merge two settings"): a borderless screen-sized window now
+# asks dom0, and the owner's GuiVM default allows it. '' reads as False per qube (qvm_start_daemon bool()), so dom0
+# turns the request into a maximize and the owner's screen is never taken over by a subject.
+dst.features['gui-allow-fullscreen'] = ''
+# DOM0'S MONITOR LAYOUT ON A TEST SUBJECT, as qwt-ng sets for users (ADR-display point 6): the golden carries Qubes'
+# default True (no layout sent), copied above; '' is false and makes dom0 send qubes.SetMonitorLayout at GUI connect.
+dst.features['no-monitor-layout'] = ''
 PY
 for p in memory:8192 maxmem:8192 vcpus:4 qrexec_timeout:600; do qvm-prefs "$SUBJECT" "${p%%:*}" "${p##*:}"; done
 # default_user always has a value (Qubes defaults it to 'user'), so an EMPTY read is a failed call, not "no user" - missing data fails.
@@ -535,6 +568,7 @@ esac
 # attach time because the binder runs in the guest.
 if [ -n "$LOGVOL_IMG" ]; then
   if logvol_bind_guest "$SUBJECT" "$SUBJECT" >>"$OUT/logvol-bind.out" 2>&1; then
+    QU_BOUND=1
     log "QWT logs bound to the log volume"
   else
     # HARD: a bind that failed means the modules keep writing to C:, which dies with the guest.
@@ -830,6 +864,7 @@ installer_started(){
   return 1
 }
 
+if [ "$USER_INSTALL" = 1 ]; then _iargs="'/noautologon'"; _ishow='without /auto'; else _iargs="'/auto','/autologon:qubes'"; _ishow='/auto'; fi
 _lrc=1; _att=0
 while [ "$_att" -lt "$LAUNCH_TRIES" ]; do
   _att=$(( _att + 1 ))
@@ -841,14 +876,14 @@ while [ "$_att" -lt "$LAUNCH_TRIES" ]; do
   # inheritable handle whatever the redirection, and the call still died at the stop on win11de-v3/-v4
   # (rc=255 after 51-55 s). Start-Process goes through ShellExecute, which inherits no handles, so the
   # call returns as soon as the launch is done.
-  grun "powershell -NoProfile -Command \"Start-Process -WindowStyle Minimized -FilePath '$RELDISC\\install.cmd' -ArgumentList '/auto','/autologon:qubes'\"" 60 >/dev/null
+  grun "powershell -NoProfile -Command \"Start-Process -WindowStyle Minimized -FilePath '$RELDISC\\install.cmd' -ArgumentList $_iargs\"" 60 >/dev/null
   _lrc=$?
   _lel=$(( $(date +%s) - _lt0 ))
   if [ "$_lrc" = 0 ]; then
-    log "install.cmd /auto launch call RETURNED in ${_lel}s from $RELDISC (attempt $_att/$LAUNCH_TRIES) - the guest was answering when it did (deadline ${DEADLINE}s, stall ${STALL_SECS}s)"
+    log "install.cmd $_ishow launch call RETURNED in ${_lel}s from $RELDISC (attempt $_att/$LAUNCH_TRIES) - the guest was answering when it did (deadline ${DEADLINE}s, stall ${STALL_SECS}s)"
     break
   fi
-  log "install.cmd /auto launch call DID NOT RETURN (rc=$_lrc after ${_lel}s, attempt $_att/$LAUNCH_TRIES) from $RELDISC - the guest stopped answering DURING the launch; determining whether it ran anyway"
+  log "install.cmd $_ishow launch call DID NOT RETURN (rc=$_lrc after ${_lel}s, attempt $_att/$LAUNCH_TRIES) from $RELDISC - the guest stopped answering DURING the launch; determining whether it ran anyway"
   _w0=$(date +%s); _verdict=2
   while [ $(( $(date +%s) - _w0 )) -lt "$STALL_SECS" ]; do
     installer_started; _verdict=$?
@@ -1085,8 +1120,7 @@ case "$phase" in
   DEADLINE) finish 2 "DEADLINE: ${DEADLINE}s with no install conclusion - guest LEFT RUNNING as evidence ($OUT)" ;;
 esac
 
-# Only when the install actually concluded with a RESULT is there a complete log to keep.
-if [ "$phase" = RESULT ]; then
+qu_keep_msi_log(){
   # PRESERVE THE MSI VERBOSE LOG, WHOLE. The installer already runs msiexec with /l*v! to
   # C:\qwt-install.log; this harness kept only a 40-line TAIL, so no run here contains a single
   # DIFXAPP line - measured 2026-09-22 across 18 runs. That turned a comparison against matrix's
@@ -1094,6 +1128,7 @@ if [ "$phase" = RESULT ]; then
   # into MISSING DATA rather than a difference. Same fetch matrix.sh uses: encoded (escaped quotes
   # inside -Command fail silently) and boundary-marked, so a truncated transfer is detectable and
   # "no log" is distinguishable from broken quoting.
+  local _msips _b64
   _msips=$(printf '%s\n' \
     "\$ErrorActionPreference='Stop'" \
     "if (Test-Path 'C:/qwt-install.log') {" \
@@ -1120,7 +1155,10 @@ if [ "$phase" = RESULT ]; then
   else
     log "[WARN] could not fetch the MSI verbose log - kept $OUT/msi-b64.tmp for inspection"
   fi
-fi
+}
+# Only when the install actually concluded with a RESULT is there a complete log to keep. On the user
+# path the installer powers the guest off 2 s after its RESULT, so the log is kept after cold boot #2.
+if [ "$phase" = RESULT ] && [ "$USER_INSTALL" != 1 ]; then qu_keep_msi_log; fi
 
 # =============================================================================================
 # 5. TWO REAL COLD BOOTS - boot #1 runs on the emulated disk, boot #2 re-binds xenvbd
@@ -1139,6 +1177,53 @@ dom0_sends_park(){ # $1=vm $2=label - the notification record, pulled while the 
   return 0
 }
 
+# THE COLD-BOOT HALT MUST NOT ABORT OUR OWN SERVICE STARTS. qu_coldboot 2 halts the guest moments
+# after cold boot #1's session comes up, while SCM may still be starting our automatic services.
+# MEASURED 2026-11-11 (build 4.3.41.1270, supervision gate, win11r-sup), one guest's System log: the
+# OS started 21:35:07.5, the session was seen 21:35:34, the halt began 21:35:42.4 (1074), and SCM
+# logged 7000 "The QwtngNetSetup service failed to start ... did not respond to the start or control
+# request in a timely fashion" at 21:35:44.2 - inside the shutdown, with no 7009. A start the halt
+# aborted, which the sweep then counted as our error (Jev: line_class shutdown_aborted_pending_start
+# 0.83, remedy harness_settle_wait 0.86). So the halt after a fresh boot first waits while a start of
+# ours is still to come: an automatic service of ours that is Start Pending, or Stopped with 1077
+# (ERROR_SERVICE_NEVER_STARTED - SCM has not tried it yet this boot). "Ours" is the sweep's own
+# definition, $OurSvcRx in log-sweep-collect.ps1, read from there so the two cannot drift. A service
+# that ran and stopped is not waited for - no halt can abort it, and the sweep grades its own events
+# (7023/7024/7031/7034). Settled is said at INFO; no answer and the deadline are [WARN] lines this
+# run's sweep-gate grades, and the halt goes ahead either way.
+qu_ours_settled(){ # $1=vm $2=deadline seconds -> 0 settled, 1 a [WARN] line says why not
+  local vm=$1 dl=$2 t0 rx ps st e pend other
+  rx=$(sed -n "s/^\$OurSvcRx = '\(.*\)'\$/\1/p" mgmt/harness/log-sweep-collect.ps1 | head -1)
+  if [ -z "$rx" ]; then
+    log "  [WARN] QUSVCRX: no \$OurSvcRx line in mgmt/harness/log-sweep-collect.ps1 - the halt cannot wait for our services"
+    return 1
+  fi
+  ps=$(cat <<'PSEOF'
+$rx = '__RX__'
+$b = @(Get-CimInstance Win32_Service -Filter "StartMode='Auto'" | Where-Object { ($_.Name -match $rx -or $_.DisplayName -match $rx) -and $_.State -ne 'Running' } | ForEach-Object { '{0}:{1}:{2}' -f $_.Name, ($_.State -replace ' ', '_'), $_.ExitCode })
+Write-Host ('SVC=' + $(if ($b.Count) { $b -join ',' } else { 'ALLRUNNING' }))
+PSEOF
+)
+  ps=${ps//__RX__/"$rx"}
+  t0=$(date +%s)
+  for _ in $(seq 1 $((dl / 5 + 1))); do
+    st=$(g_probe "$vm" SVC "$ps" 60)
+    [ -n "$st" ] || { log "  [WARN] QUSVCNOANSWER: $vm did not answer the service query before the cold-boot halt - halting without knowing"; return 1; }
+    pend=""; other=""
+    [ "$st" = ALLRUNNING ] || for e in ${st//,/ }; do
+      case "$e" in *:Start_Pending:*|*:Stopped:1077) pend="$pend $e" ;; *) other="$other $e" ;; esac
+    done
+    if [ -z "$pend" ]; then
+      log "  our automatic services: no start pending $(( $(date +%s) - t0 )) s after the session${other:+ (not Running, not waited for:$other)}"
+      return 0
+    fi
+    [ $(( $(date +%s) - t0 )) -ge "$dl" ] && break
+    sleep 5
+  done
+  log "  [WARN] QUSVCPENDING: after $(( $(date +%s) - t0 )) s a start of ours is still to come:$pend - halting anyway"
+  return 1
+}
+
 qu_coldboot(){ # $1=n
   local n=$1
   if [ "$(w_state "$SUBJECT")" != Halted ]; then
@@ -1146,9 +1231,20 @@ qu_coldboot(){ # $1=n
     # volume and this side had none of it, which is how the owner ended up reading toasts aloud
     # (2026-10-10). Never boots a guest; an unreadable record is said under its own tag.
     dom0_sends_park "$SUBJECT" "boot$n"
+    # Only the halt that follows a boot of OURS: after the install (n=1) a service the upgrade just
+    # registered is Stopped/1077 until the reboot by design, and waiting for it would be wrong.
+    [ "$n" -ge 2 ] && qu_ours_settled "$SUBJECT" 240
+    # Nor inside the boot guard's run (shutdown-lib.sh): run 1's boot2 halt came 48.5 s into a boot.
+    [ "$n" -ge 2 ] && qwt_boot_guard_wait "$SUBJECT" 2>&1 | while IFS= read -r _gl; do log "  $_gl"; done
     toolstack_accept "$SUBJECT" >/dev/null 2>&1
     if ! w_halt "$SUBJECT" 420 "boot$n-halt" log; then
-      log "  guest ignored ACPI shutdown for 420 s (screen=$(w_screen "$SUBJECT" "boot$n-stuck" "$OUT")) - killing as the last resort"
+      # THE LIVE STATE IS READ BEFORE THE KILL, never after: the kill is the end of the only specimen
+      # (owner 2026-11-20, win11r-sup killed with no console read: «it was your only chance to
+      # reliably read its state»). wedge_collect is the settle path's collector: log volume, qrexec
+      # probe, PV console diag, framebuffer, vcpu samples. Its rc changes nothing here.
+      log "  [WARN] QUWEDGE $SUBJECT ignored ACPI shutdown for 420 s - reading it live before the kill -> $OUT/boot$n-wedge"
+      wedge_collect "$SUBJECT" "$OUT/boot$n-wedge" >"$OUT/boot$n-wedge.log" 2>&1
+      log "  wedge_collect rc=$? qrexec=$(cat "$OUT/boot$n-wedge/qrexec" 2>/dev/null) console-diag-rc=$(cat "$OUT/boot$n-wedge/console-diag-rc" 2>/dev/null) screen=$(cat "$OUT/boot$n-wedge/screen" 2>/dev/null) - killing as the last resort"
       qvm-kill "$SUBJECT" >/dev/null 2>&1
       w_halt "$SUBJECT" 120 "boot$n-kill" log >/dev/null 2>&1 || finish 1 "TERMINAL: $SUBJECT would not halt for cold boot #$n"
     fi
@@ -1165,8 +1261,12 @@ qu_coldboot(){ # $1=n
   esac
   log "cold boot #$n: session up"
 }
+# The user path's installer powers the guest off itself; this waits for that and asks nothing of the guest.
+SELF_HALTED=0
+[ "$USER_INSTALL" = 1 ] && w_halt "$SUBJECT" 120 "user-path self-poweroff" log && SELF_HALTED=1
 qu_coldboot 1
 qu_coldboot 2
+if [ "$USER_INSTALL" = 1 ]; then qu_keep_msi_log; fi
 
 # THE EXPERIMENT'S MEASUREMENT, taken after the boots that were supposed to do the binding.
 # Printed whichever arm ran, so the control run records the same fields and the two are comparable.
@@ -1190,9 +1290,15 @@ qu_coldboot 2
 # and vetoes without a VIF subkey; first appearance fails problem 14) with the correct xenvif bound.
 _pvps="\$ErrorActionPreference='SilentlyContinue'; \$all = @(Get-PnpDevice); 'PVTOTAL {0}' -f \$all.Count; \$drv = @{}; foreach (\$sd in (Get-CimInstance Win32_PnPSignedDriver)) { if (\$sd.DeviceID) { \$drv[\$sd.DeviceID.ToUpper()] = \$sd.DriverVersion } }; foreach (\$d in (\$all | Where-Object { \$_.InstanceId -match 'XENBUS|XENVIF|XENCONS|XENIFACE|VEN_5853|DEV_VIF|DEV_CONS|DEV_IFACE' })) { \$v = (Get-PnpDeviceProperty -InstanceId \$d.InstanceId -KeyName 'DEVPKEY_Device_DriverVersion').Data; if (-not \$v) { \$v = \$drv[\$d.InstanceId.ToUpper()] }; if (-not \$v) { \$v = '-' }; \$pc = (Get-PnpDeviceProperty -InstanceId \$d.InstanceId -KeyName 'DEVPKEY_Device_ProblemCode').Data; if (\$null -eq \$pc) { \$pc = '-' }; 'PVDEV {0} prob={1} ver={2} {3} {4}' -f \$d.Status, \$pc, \$v, \$d.Class, \$d.InstanceId }; \$na = @(Get-NetAdapter); 'PVNETTOTAL {0}' -f \$na.Count; foreach (\$a in \$na) { 'PVNET {0} | {1}' -f \$a.Status, \$a.InterfaceDescription }"
 _pv=$(QTEST_VM=$SUBJECT timeout -k 5 120 ./tools/qtest run "powershell -NoProfile -Command \"$_pvps\"" 2>/dev/null | tr -d '\r' | grep -aE '^(PVDEV|PVNET|PVTOTAL|PVNETTOTAL) ' || true)
+# THE INSTALLER'S OWN RESULT, sliced after THIS run's marker, from the FULL guest log - fetched here,
+# ahead of the two readings below that need it and of section 6, which grades it. Not from the live
+# mirror: a user-path install powers the guest off right after its notice, and the mirror ends before
+# the RESULT line.
+grun "cmd /c type \"$GLOG\"" 120 | _shell_echo_strip > "$OUT/final.log"
+if grep -qa "$E2E_MARK" "$OUT/final.log"; then sed -n "/$E2E_MARK/,\$p" "$OUT/final.log" > "$OUT/final.cur"; else : > "$OUT/final.cur"; fi
 # WHICH ARM ACTUALLY RAN, from the installer's own RESULT and not from what we asked for.
 _want=${EXP_STAGE_PV_ONLY:-0}
-_got=$(grep -ao '"exp_stage_pv_only"[: ]*[a-z]*' "$OUT/install-mirror.log" 2>/dev/null | tail -1 | grep -o '[a-z]*$')
+_got=$(grep -ao '"exp_stage_pv_only"[: ]*[a-z]*' "$OUT/final.cur" 2>/dev/null | tail -1 | grep -o '[a-z]*$')
 case "${_want}:${_got}" in
   1:true|0:false) log "arm confirmed by the installer's RESULT: exp_stage_pv_only=$_got" ;;
   *:'')           log "[WARN] the RESULT did not carry exp_stage_pv_only - the arm is UNCONFIRMED (asked for $_want)" ;;
@@ -1208,7 +1314,7 @@ EOFPV
   # State the two readings separately, strongest first, so a later reader cannot merge them.
   # WHICH DRIVER IS BOUND, never merely whether a device is there. The expected version comes from
   # THIS run's own RESULT (idd_bound = <maj>.<min>.<pt>.<build>; the PV drivers ship as 9.1.0.<build>).
-  _bld=$(grep -ao '"idd_bound"[: ]*"[0-9.]*"' "$OUT/install-mirror.log" 2>/dev/null | tail -1 | grep -o '[0-9.]*"$' | tr -d '"')
+  _bld=$(grep -ao '"idd_bound"[: ]*"[0-9.]*"' "$OUT/final.cur" 2>/dev/null | tail -1 | grep -o '[0-9.]*"$' | tr -d '"')
   _want_ver=""; case "$_bld" in *.*.*.*) _want_ver="9.1.0.${_bld##*.}" ;; esac
   if [ -n "$_want_ver" ]; then log "  the package under test ships PV drivers as $_want_ver (from idd_bound=$_bld)"
   else log "  [WARN] could not derive the package's PV driver version from idd_bound - the rows below cannot be graded"; fi
@@ -1250,9 +1356,7 @@ fi
 qvm-device block detach "$SUBJECT" "$HOLDER:$LOOP" >/dev/null 2>&1 \
   && log "release ISO detached" || log "release ISO detach refused/no-op (the start-time attach dropped at the first shutdown)"
 
-# (a) installer's own RESULT, sliced after THIS run's marker, from the FULL log
-grun "cmd /c type \"$GLOG\"" 120 | _shell_echo_strip > "$OUT/final.log"
-if grep -qa "$E2E_MARK" "$OUT/final.log"; then sed -n "/$E2E_MARK/,\$p" "$OUT/final.log" > "$OUT/final.cur"; else : > "$OUT/final.cur"; fi
+# (a) installer's own RESULT - final.cur, fetched before the PV readout above
 j=$(grep -a '^=== RESULT === {' "$OUT/final.cur" | tail -1)
 if [ -z "$j" ]; then
   no "no installer RESULT trailer after the run marker - INVALID-INSTRUMENT (the install never concluded, or the log was not readable)"
@@ -1276,6 +1380,27 @@ else
   esac
   um=$(echo "$j" | grep -ao '"upgrade_mode":"[^"]*"' | head -1 | cut -d'"' -f4)
   [ "$um" = in-place-msi-major-upgrade ] && ok "installer branch = $um" || no "installer branch = '${um:-none}', expected in-place-msi-major-upgrade (INVALID-PRECONDITION if uninstall-first/reinstall)"
+  if [ "$USER_INSTALL" = 1 ]; then
+    # With a reboot pending the person's guest has no display path; this notice is all that tells them.
+    rn=$(grep -a 'dom0 notification installer\.restart-to-finish:' "$OUT/final.cur" | tail -1 | tr -d '\r')
+    gr=$(echo "$j" | grep -ao '"gui_restored":"[^"]*"' | head -1 | cut -d'"' -f4)
+    case "$rn" in
+      *'restart-to-finish: send') ok "user-path install: the restart notice was sent to dom0 (gui_restored '$gr')" ;;
+      '') no "user-path install: this run's installer log has no restart-notice line (gui_restored '${gr:-none}') - the notice never ran" ;;
+      *) no "user-path install: the restart notice was NOT sent - ${rn##*restart-to-finish: }" ;;
+    esac
+    # A person's install.cmd opens the setup window, which starts the installer; RESULT detail.frontend is the
+    # installer's own record of that (the window and the console otherwise leave the same log).
+    fe=$(echo "$j" | grep -ao '"frontend":"[^"]*"' | head -1 | cut -d'"' -f4)
+    [ "$fe" = window ] && ok "user-path install: the setup window started the installer (RESULT frontend=window)" \
+      || no "user-path install: the setup window did NOT start the installer (RESULT frontend='${fe:-absent}')"
+    po=$(grep -ac 'powering off in 2 s: this run was started by hand' "$OUT/final.cur")
+    if [ "$SELF_HALTED" = 1 ] && [ "$po" -gt 0 ]; then
+      ok "user-path install: the guest powered itself off after the notice"
+    else
+      no "user-path install: the guest did not power itself off after the notice (halted by itself: $SELF_HALTED, power-off lines in this run's log: $po)"
+    fi
+  fi
   rpv=$(echo "$j" | grep -ao '"package_version":"[^"]*"' | head -1 | cut -d'"' -f4)
   if [ -n "$rpv" ]; then
     [ "$(vercore "$rpv")" = "$PVCORE" ] && ok "RESULT package_version $rpv is the package under test" \

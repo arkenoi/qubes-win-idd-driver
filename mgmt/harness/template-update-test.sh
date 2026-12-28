@@ -35,7 +35,7 @@ cd /home/user/qubes-win-idd-driver || exit 2
 if [ -n "${EVAL_ONLY:-}" ]; then VM="${VM:-eval-only}"; PKG="${PKG:-none}"; fi
 VM="${VM:?set VM to the subject to create - there is no default target}"
 PKG="${PKG:?set PKG to the release setup tree or ISO under test}"
-FAMILY="${FAMILY:-win11de}"           # the golden is <FAMILY>-qwt; win11de-qwt = GWeck's sealed German 25H2 TemplateVM
+FAMILY="${FAMILY:-win11dn}"           # the golden is <FAMILY>-qwt; win11dn-qwt (QWT 4.3.49; replaced the 4.3.29 win11de-qwt 2026-12-14) = GWeck's sealed German 25H2 TemplateVM
 REPORTER="${REPORTER:-gweck}"         # mgmt/reporters/<name>.json - the environment the subject must match
 ROUNDS="${ROUNDS:-3}"
 LOG="${LOG:-/home/user/qwt-accept/template-update-test-$VM.log}"
@@ -103,7 +103,9 @@ timeout 300 qvm-start "$VM" >/dev/null 2>&1; [ "$(state "$VM")" = Running ] || v
 # never be booted - so the two facts gweck.json asserts have to be built here. Without this the
 # 4.3.36 gate's template-update exited 2 on "open_shell_installed MISMATCH / service_enablewinkey
 # MISSING", and the one script that could fix it lived in gitignored scratchpad.
-mgmt/harness/reporter-env-build.sh "$VM" "$REPORTER" > "$OUT/reporter-env-build.txt" 2>&1 \
+# OUT names THIS run's directory: the builder's default (scratchpad/reporter-env-<vm>) outlives the run and
+# refuses the next run on the same subject as contaminated.
+OUT="$OUT/reporter-env" mgmt/harness/reporter-env-build.sh "$VM" "$REPORTER" > "$OUT/reporter-env-build.txt" 2>&1 \
   || verdict INSTRUMENT "could not build $REPORTER's environment on $VM - see $OUT/reporter-env-build.txt"
 say "reporter-env-build: $(tail -1 "$OUT/reporter-env-build.txt")"
 # WRITTEN WHERE THE GATES READ IT, which is the whole of this defect. updater-gates-lib.sh's U7

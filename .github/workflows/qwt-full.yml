@@ -66,6 +66,8 @@ on:
       - 'packaging/patch-xenbus-inf.ps1'
       - 'packaging/patch-installer-drop-prepareprivateimg.ps1'
       - 'packaging/patch-installer-serialize-services.ps1'
+      - 'packaging/patch-installer-keep-pv-drivers.ps1'
+      - 'packaging/patch-installer-remove-netsetup.ps1'
       - '.github/workflows/qwt-full.yml'
       # The user-session helpers are BUILT here and staged into the setup tree's bin\ - a
       # source change to either must rebuild them or the shipped helper goes stale (the
@@ -233,6 +235,30 @@ jobs:
           if ($p -ne 1) { throw "QWTNG_SERIALSTART property present $p time(s) in Package.wxs (expected exactly 1)" }
           Select-String -Path "$ws\installer-src\vs2022\installer\Package.wxs" -Pattern 'QWTNG_SERIALSTART' | ForEach-Object { "  $($_.Line.Trim())" }
           Write-Host "::notice title=installer::StartServices conditioned on QWTNG_SERIALSTART; Install-QwtImproved.ps1 starts the services serially"
+
+      # A REMOVAL KEEPS THE PV DRIVERS WHILE XEN WILL UNPLUG THE EMULATED DISK (docs/ADR-boot.md 5). Stock's DIFxApp
+      # step removes the driver packages on uninstall and the next boot stops with INACCESSIBLE_BOOT_DEVICE. This step
+      # adds the property that reads Xen's unplug latch; the build step conditions the driver step on it in the BUILT
+      # database, because the DIFxApp extension's sequence row cannot be overridden from authoring.
+      - name: "Keep the PV drivers on a removal while Xen's disk unplug is armed - the property"
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ws = $env:GITHUB_WORKSPACE
+          & "$ws\packaging\patch-installer-keep-pv-drivers.ps1" -WxsPath "$ws\installer-src\vs2022\installer\Package.wxs"
+          Select-String -Path "$ws\installer-src\vs2022\installer\Package.wxs" -Pattern 'QWTNG_PVDISKUNPLUG|QwtngPvDiskUnplug' | ForEach-Object { "  $($_.Line.Trim())" }
+
+      # A REMOVAL STOPS AND DELETES QwtngNetSetup BEFORE windows-utils.dll GOES (GWECK-STATUS row 53). The service is created
+      # by Install-QwtImproved.ps1 after msiexec, so stock's removal left it registered, restarting into DllNotFoundException
+      # and reported to dom0 at every death. One ServiceControl row beside stock's QdbDaemon control; the script FAILS the
+      # build if it does not apply.
+      - name: "Stop and delete QwtngNetSetup on removal - a ServiceControl row"
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ws = $env:GITHUB_WORKSPACE
+          & "$ws\packaging\patch-installer-remove-netsetup.ps1" -WxsPath "$ws\installer-src\vs2022\installer\CoreComponents.wxs"
+          Select-String -Path "$ws\installer-src\vs2022\installer\CoreComponents.wxs" -Pattern 'QwtngNetSetup' | ForEach-Object { "  $($_.Line.Trim())" }
       - name: Shadow every set-version script with the QWT-NG stamper; wire one version into every shipped binary
         shell: pwsh
         run: |
@@ -581,16 +607,25 @@ jobs:
           # that target never fired, masking exactly the failure it exists to make visible. With
           # nothing pre-generated, a project whose import is missing fails with RC1015 on
           # qwt_version.h - that is the load-bearing fixture for the imports.
-          # WDK, for relocate-dir. Same recipe as build.yml (choco windowsdriverkit11 + the VSIX
+          # WDK, for relocate-dir. Same recipe as build.yml (wdksetup.exe from Microsoft + the VSIX
           # into VS2022) - relocate-dir.vcxproj builds with PlatformToolset
           # WindowsApplicationForDrivers10.0 and links ntdllp.lib, both of which arrive with that
           # integration. Without it MSBuild fails on an unknown toolset, which is why this project
-          # was excluded rather than fixed. Idempotent: choco is a no-op if already present.
+          # was excluded rather than fixed. Idempotent: skipped when the kit is already present.
           if (-not (Test-Path "${env:ProgramFiles(x86)}\Windows Kits\10\Include\*\km\ntifs.h")) {
-            choco install windowsdriverkit11 --no-progress -y
+            # WDK 10.0.22000.1 STRAIGHT FROM MICROSOFT - the URL, switches and file the choco package windowsdriverkit11
+            # wraps (its tools/common.ps1, SHA1 3c9e76a6... = this SHA256) - not through community.chocolatey.org, whose
+            # package lookup answered 504 Gateway Timeout and failed release-package twice on 2026-11-18 (44267896659,
+            # 44299880677) before anything was downloaded. A hash mismatch or a non-zero exit fails the step at once.
+            $wdk = Join-Path $env:RUNNER_TEMP 'wdksetup.exe'
+            Invoke-WebRequest -UseBasicParsing 'https://download.microsoft.com/download/7/d/6/7d602355-8ae9-414c-ae36-109ece2aade6/wdk/wdksetup.exe' -OutFile $wdk
+            $wdkHash = (Get-FileHash $wdk -Algorithm SHA256).Hash
+            if ($wdkHash -ne '6538402F1D71836D5B9C2B9A705A2599F2FC2D03A9616B33BCA3D9D9768CA374') { throw "wdksetup.exe SHA256 $wdkHash is not the pinned one" }
+            $wdkRun = Start-Process $wdk -ArgumentList '/features', '+', '/q', '/norestart' -Wait -PassThru
+            if ($wdkRun.ExitCode -ne 0) { throw "wdksetup.exe exited $($wdkRun.ExitCode)" }
             $vsix = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\Vsix" -Recurse -Filter '*.vsix' -ErrorAction SilentlyContinue |
                     Select-Object -First 1
-            if (-not $vsix) { throw "WDK.vsix not found after choco install" }
+            if (-not $vsix) { throw "WDK.vsix not found after the WDK install" }
             $inst = Get-ChildItem "${env:ProgramFiles}\Microsoft Visual Studio" -Recurse -Filter VSIXInstaller.exe |
                     Select-Object -First 1
             # VSIXInstaller can HANG on the hosted runner (2026-10-03/04: release-package runs 37147382401 and 37179019542 sat in it, the
@@ -692,6 +727,39 @@ jobs:
           }
           Get-ChildItem core-agent-bins | ForEach-Object { Write-Host "core-agent: $($_.Name) $($_.Length) bytes" }
 
+      - name: Build the guest C# tools (updates relay, posix cat, PV NIC applier)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          # BUILT HERE AND SIGNED BELOW, never on the guest. Until 2026-12-07 the guest compiled these three with its
+          # in-box csc, and an exe compiled there is unsigned: Windows cannot cache its signing level
+          # (SetCachedSigningLevel 0x241, findings/issues.md UNSIGNEDNOCACHEWIN10) and verifies it again on every first
+          # start. The SAME compiler the guest used - the .NET Framework 4 csc, C# 5 - so the sources need no change.
+          # The version file gives each the shared FileVersion and our CompanyName, the two signals
+          # tools/verify-release-package.sh reads to attribute a PE to us (OURS_VERSION, PE_UNIVERSE).
+          $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+          if (-not (Test-Path $csc)) { throw "in-box csc not found at $csc" }
+          $v = $env:QWTNG_FILEVERSION
+          if ($v -notmatch '^\d+\.\d+\.\d+\.\d+$') { throw "QWTNG_FILEVERSION is not a four-part version: '$v'" }
+          New-Item -ItemType Directory -Force updater-bins | Out-Null
+          foreach ($t in @(@('qubes-updates-relay', 'guest\qubes-updates-relay.cs', '/optimize'),
+                           @('qubes-posix-cat',     'guest\qubes-posix-cat.cs',     '/optimize'),
+                           @('qwtng-netsetup',      'guest\qwtng-netsetup.cs',      '/reference:System.ServiceProcess.dll'))) {
+            $info = "updater-bins\$($t[0]).version.cs"
+            Set-Content -LiteralPath $info -Encoding ASCII -Value @(
+              'using System.Reflection;'
+              "[assembly: AssemblyVersion(`"$v`")]"
+              "[assembly: AssemblyFileVersion(`"$v`")]"
+              "[assembly: AssemblyTitle(`"$($t[0])`")]"
+              '[assembly: AssemblyProduct("Qubes Windows Tools NG")]'
+              '[assembly: AssemblyCompany("QWT-NG (github.com/arkenoi/qubes-win-idd-driver)")]')
+            & $csc /nologo /target:exe $t[2] /debug:pdbonly "/pdb:updater-bins\$($t[0]).pdb" "/out:updater-bins\$($t[0]).exe" $t[1] $info
+            if ($LASTEXITCODE -ne 0) { throw "csc failed on $($t[1]) ($LASTEXITCODE)" }
+            $fv = (Get-Item "updater-bins\$($t[0]).exe").VersionInfo.FileVersion
+            if ($fv -ne $v) { throw "$($t[0]).exe reads FileVersion '$fv', want '$v'" }
+          }
+          Get-ChildItem updater-bins -Filter *.exe | Format-Table Name, Length
+
       - name: Sign our binaries, export sign.crt
         shell: pwsh
         env:
@@ -724,10 +792,11 @@ jobs:
           $toSign += @(Get-ChildItem helper-bins -Filter *.exe)
           $toSign += @(Get-ChildItem core-agent-bins -Filter *.exe)
           $toSign += @(Get-ChildItem deps-bins\* -Include *.exe, *.dll)
-          # 2 gui-agent + 3 helpers (wgcbroker, notifhost, etwproxy) + 16 core-agent + 5 deps:
+          $toSign += @(Get-ChildItem updater-bins -Filter *.exe)
+          # 2 gui-agent + 3 helpers (wgcbroker, notifhost, etwproxy) + 16 core-agent + 5 deps + 3 guest C# tools:
           # fewer means a bins dir went missing or a copy loop silently shrank - fail here,
           # not with an unsigned binary shipping.
-          if ($toSign.Count -lt 26) { throw "expected at least 26 binaries to sign, found $($toSign.Count)" }
+          if ($toSign.Count -lt 29) { throw "expected at least 29 binaries to sign, found $($toSign.Count)" }
           foreach ($f in $toSign) {
             & $signtool.FullName sign /fd sha256 /f cert.pfx /p $env:PFX_PASS $f.FullName
             if ($LASTEXITCODE -ne 0) { throw "signtool failed on $($f.Name)" }
@@ -853,12 +922,26 @@ jobs:
           # CWD must be vs2022\installer: the CreateVersionWxi CodeTask reads ..\..\version
           # and writes version.wxi relative to the PROCESS working directory.
           Push-Location "$ws\installer-src\vs2022\installer"
+          # Every project is built on its own, so each is handed the SolutionDir a solution build would set:
+          # install-helper's OutDir is $(SolutionDir)x64\<cfg>\install-helper\, the path Package.wxs embeds.
+          $sln = "$ws\installer-src\vs2022\"
           & $msbuild ..\install-helper\install-helper.vcxproj -nologo -m -v:minimal `
-              -p:Platform=x64 "-p:Configuration=$env:CONFIG"
+              -p:Platform=x64 "-p:Configuration=$env:CONFIG" "-p:SolutionDir=$sln"
           if ($LASTEXITCODE -ne 0) { throw 'install-helper build failed' }
-          & $msbuild -restore ..\installer.sln -nologo -m:1 -v:minimal `
-              -p:Platform=x64 "-p:Configuration=$env:CONFIG"
-          if ($LASTEXITCODE -ne 0) { throw 'installer.sln build failed' }
+          # installer.msi first, then its database edit, then the bundle that embeds it: the bundle must carry the
+          # edited MSI, so it is built from that file and never rebuilds it (BuildProjectReferences=false).
+          & $msbuild -restore installer.wixproj -nologo -m:1 -v:minimal `
+              -p:Platform=x64 "-p:Configuration=$env:CONFIG" "-p:SolutionDir=$sln"
+          if ($LASTEXITCODE -ne 0) { throw 'installer.wixproj build failed' }
+          $msi = @(Get-ChildItem "$ws\installer-src\vs2022\x64\$env:CONFIG" -Recurse -Filter installer.msi)
+          if ($msi.Count -ne 1) { throw "expected one installer.msi after the MSI build, found $($msi.Count)" }
+          # A child process, so no COM handle on the database outlives the edit.
+          & pwsh -NoProfile -File "$ws\packaging\patch-installer-keep-pv-drivers.ps1" -MsiPath $msi[0].FullName
+          if ($LASTEXITCODE -ne 0) { throw 'the MsiProcessDrivers condition edit failed' }
+          & $msbuild -restore ..\installer-bundle\installer-bundle.wixproj -nologo -m:1 -v:minimal `
+              -p:Platform=x64 "-p:Configuration=$env:CONFIG" "-p:SolutionDir=$sln" -p:BuildProjectReferences=false
+          if ($LASTEXITCODE -ne 0) { throw 'installer-bundle.wixproj build failed' }
+          Write-Host "::notice title=installer::installer.msi keeps the PV drivers on a removal while XEN\Unplug DISKS is armed; the bundle embeds that MSI"
           Pop-Location
 
       # THE SERIALIZED START, PROVEN IN THE BUILT DATABASE (docs/ADR-boot.md 1). The WiX patch above edits a
@@ -931,6 +1014,11 @@ jobs:
           # missing from this list ships NOWHERE - the 2026-09-04 packaging lesson).
           New-Item -ItemType Directory -Force package-qwt-full\helper-bins | Out-Null
           Copy-Item helper-bins\wgcbroker.exe, helper-bins\notifhost.exe, helper-bins\etwproxy.exe package-qwt-full\helper-bins\ -Force
+          # SIGNED guest C# tools -> their own dir: make-setup.ps1 stages them at the setup tree's ROOT, beside the scripts
+          # that place them (install-updater-agent.ps1, pvnic-selfprime.ps1) - never bin\, whose overlay would copy over a
+          # running relay.
+          New-Item -ItemType Directory -Force package-qwt-full\updater-bins | Out-Null
+          Copy-Item updater-bins\qubes-updates-relay.exe, updater-bins\qubes-posix-cat.exe, updater-bins\qwtng-netsetup.exe package-qwt-full\updater-bins\ -Force
           # SIGNED fork core-agent binaries -> their own dir (signed in place by the signing
           # step). release-package points make-setup.ps1 -CoreAgentBins at it; make-setup
           # stages ONLY qrexec-wrapper.exe into the payload bin\ (recorded policy), the rest

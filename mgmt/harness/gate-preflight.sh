@@ -155,8 +155,14 @@ $conn = 0
 for ($j = $init; $j -lt $L.Count; $j++) { if ($L[$j] -match "A vchan client has connected") { $conn = 1 } }
 Write-Output ("VCHANCONN " + $conn)'
 
+# THE BOOT GUARD FINISHES BEFORE EACH RESTART: shutdown-lib.sh qwt_boot_guard_wait (why, and the run-1 numbers, are
+# there). This suite does every reboot itself, so it passes a MARK FILE - a file, as CTL_FILE, because set_bits
+# runs in $(...) - and the wait can tell this boot's guard run from an earlier one by the guard log growing.
+PF_GUARD_FILE=$(mktemp -u /tmp/pf-guard-XXXX); : > "$PF_GUARD_FILE"
+
 set_bits(){  # <value> -> writes the bit, REBOOTS, and emits the boot-side proof lines
   write_bits "$1" >/dev/null 2>&1 || true
+  qwt_boot_guard_wait "$VM" "$PF_GUARD_FILE" || true
   qwt_shutdown "$VM" 600 >/dev/null 2>&1
   timeout 300 qvm-start "$VM" >/dev/null 2>&1
   boot_ready || { echo "BOOTREADY 0"; return 0; }   # the caller grades it; never out-waited

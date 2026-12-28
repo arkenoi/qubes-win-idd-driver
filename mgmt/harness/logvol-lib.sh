@@ -409,7 +409,13 @@ logvol_qemu_remove(){ # <vm>
   cur=$(qvm-features "$vm" qemu-extra-args 2>/dev/null || true)
   [ -n "$cur" ] || return 0
   new=$(logvol_qemu_args_strip "$cur")
-  if [ -z "$new" ]; then logvol_qemu_write "$vm" --unset || return 1
+  if [ -z "$new" ]; then
+    # An AppVM or a DispVM keeps an EMPTY value of its own: unset, it reads its template's again, and a template's log-stick
+    # arguments (/dev/xvdj) leave it unstartable (win11de-uca 2026-11-27).
+    case "$(qvm-prefs "$vm" klass 2>/dev/null)" in
+      AppVM|DispVM) logvol_qemu_write "$vm" '' || return 1 ;;
+      *)            logvol_qemu_write "$vm" --unset || return 1 ;;
+    esac
   else logvol_qemu_write "$vm" "$new" || return 1; fi
 }
 
@@ -516,9 +522,12 @@ logvol_salvage(){ # <img> <outdir> -> <outdir>/salvage.txt, prints the count of 
   [ -s "$img" ] || { _lv_say "[ERROR] no image at $img"; return 1; }
   mkdir -p "$out" || { _lv_say "[ERROR] could not create $out"; return 1; }
   # windows-utils lines: [yyyymmdd.hhmmss.mmm-pid:tid-L] or the pre-4.3.33 [date.time.ms-tid-L];
-  # EV event records; the BLog/PowerShell '[yyyy-mm-dd hh:mm:ss' shapes. Null bytes and CRs stripped.
+  # EV event records; the BLog/PowerShell '[yyyy-mm-dd hh:mm:ss' shapes; and the bridge's own
+  # 'hh:mm:ss [LEVEL]' (bridge.log, etw-proxy.log - tools/notifhost/qtb_shared.h), which holds its log
+  # open with no flush, so its tail is exactly the one a directory entry can miss (findings/issues.md
+  # HELDLOGHOSTREAD). Null bytes and CRs stripped.
   tr -d '\000\r' < "$img" \
-    | grep -a -oE '(\[[0-9]{8}\.[0-9]{6}\.[0-9]{3}-[0-9:]+-[A-Z]\] [^[:cntrl:]]*|EV (NONE|ERR|[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9:.]+) [^[:cntrl:]]*|\[[0-9]{4}-[0-9]{2}-[0-9]{2}[ T][0-9:.]+[^]]*\] [^[:cntrl:]]*)' \
+    | grep -a -oE '(\[[0-9]{8}\.[0-9]{6}\.[0-9]{3}-[0-9:]+-[A-Z]\] [^[:cntrl:]]*|EV (NONE|ERR|[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9:.]+) [^[:cntrl:]]*|\[[0-9]{4}-[0-9]{2}-[0-9]{2}[ T][0-9:.]+[^]]*\] [^[:cntrl:]]*|[0-9]{2}:[0-9]{2}:[0-9]{2} \[(INFO|WARN|ERROR)\] [^[:cntrl:]]*)' \
     > "$out/salvage.txt" 2>/dev/null
   n=$(wc -l < "$out/salvage.txt")
   echo "LOGVOL-SALVAGE image=$img lines=$n out=$out/salvage.txt"
@@ -529,6 +538,19 @@ logvol_bind_guest(){ # <vm> <id> - push the binder and run it; the LOGVOL-BIND l
   local vm="${1:?[ERROR] logvol_bind_guest <vm> <id>}" id="${2:?[ERROR] logvol_bind_guest <vm> <id>}" mode="${LOGVOL_BIND_MODE:-registry}" out line
   [ -f "$LOGVOL_BIND_PS1" ] || { _lv_say "[ERROR] REFUSED: $LOGVOL_BIND_PS1 is missing"; return 2; }
   case "$mode" in registry|junction) ;; *) _lv_say "[ERROR] REFUSED: LOGVOL_BIND_MODE must be registry or junction (got '$mode')"; return 2 ;; esac
+  local bindlog="${LOGVOL_BIND_OUT:-${LOGVOL_DIR:-scratchpad}/logvol-bind-$vm.transcript}"
+  mkdir -p "$(dirname "$bindlog")" 2>/dev/null
+  # THE BINDER ARRIVES BY pushrun, AND pushrun NEEDS THE USER'S SESSION: qubes.Filecopy lands in the logged-on
+  # user's Documents, while every wait before a bind (the smoke's echo, w_session's probe) is qrexec answering as
+  # SYSTEM, which it does before autologon. pushrun's old three attempts 5 s apart hid that; c8917dc5 (2026-11-27)
+  # removed them, and on 2026-11-28 both arms of the campaign's logvol smoke failed delivery 13 s after "up"
+  # (QTPUSHRUN-ABSENT) - the refutation arm graded that PASS. So the bind waits for the session itself, with the
+  # primitive that proves Filecopy delivers.
+  type w_usersession >/dev/null 2>&1 \
+    || { _lv_say "[ERROR] REFUSED: w_usersession is not loaded (source mgmt/harness/e2e-wait.sh) - the bind cannot know the binder can be delivered"; return 2; }
+  if ! w_usersession "$vm" 600 "logvol-bind-$vm" "$(dirname "$bindlog")" _lv_say; then
+    _lv_say "[ERROR] REFUSED: no user session on $vm within 600 s - the binder cannot be delivered, nothing was bound"; return 2
+  fi
   out=$(QTEST_VM="$vm" timeout -k 10 240 "$LOGVOL_QTEST" pushrun "$LOGVOL_BIND_PS1" -Id "$id" -Mode "$mode" 2>&1 | tr -d '\r')
   # KEEP THE WHOLE TRANSCRIPT. This used to report only `tail -2` of it, and on 2026-10-14 both
   # upgrade cells of a full campaign failed here with the entire diagnosis reduced to
@@ -536,10 +558,12 @@ logvol_bind_guest(){ # <vm> <id> - push the binder and run it; the LOGVOL-BIND l
   # kept logging to C:, and the ONE thing that could say why had been thrown away before anyone
   # read it (findings/issues.md LOGVOLBINDUPGRADE). LOGVOL_BIND_OUT names the file; otherwise it
   # goes beside the volume so it is never nowhere.
-  local bindlog="${LOGVOL_BIND_OUT:-${LOGVOL_DIR:-scratchpad}/logvol-bind-$vm.transcript}"
-  mkdir -p "$(dirname "$bindlog")" 2>/dev/null
   printf '%s\n' "$out" > "$bindlog" 2>/dev/null
-  line=$(printf '%s\n' "$out" | grep -a '^LOGVOL-BIND ' | tail -1)
+  # The receipt starts a line, or follows PowerShell's CLIXML progress block on the SAME line: with -NonInteractive
+  # the first PowerShell after a boot writes "Preparing modules for first use" as #< CLIXML to stderr with no
+  # newline, and the receipt lands glued after its </Objs> (2026-12-05 smoke-win11-clean postboot: a proof that
+  # succeeded was graded "never answered"). Mid-line anywhere else is script text echoed in an error, not a receipt.
+  line=$(printf '%s\n' "$out" | sed -nE 's#^(.*</Objs>)?(LOGVOL-BIND [^<]*).*#\2#p' | tail -1)
   if [ -z "$line" ]; then
     # Say WHICH failure shape it is, because they need different fixes: a script that never
     # arrived, one that threw, or one that ran and printed nothing.
@@ -560,13 +584,51 @@ logvol_bind_guest(){ # <vm> <id> - push the binder and run it; the LOGVOL-BIND l
 logvol_unbind_guest(){ # <vm> - put LogDir and LogSafeFlush back (registry mode) or queue the reverse renames (junction)
   local vm="${1:?[ERROR] logvol_unbind_guest <vm>}" out line
   out=$(QTEST_VM="$vm" timeout -k 10 240 "$LOGVOL_QTEST" pushrun "$LOGVOL_BIND_PS1" -Restore 2>&1 | tr -d '\r')
-  line=$(printf '%s\n' "$out" | grep -a '^LOGVOL-BIND ' | tail -1)
-  [ -n "$line" ] || { _lv_say "[ERROR] no LOGVOL-BIND line came back from $vm"; return 1; }
+  # THE WHOLE TRANSCRIPT, as the bind and the proof keep theirs: acceptance 47458565156's first smoke logged only
+  # "no LOGVOL-BIND line came back" at its exit restore, and whether the guest printed nothing or a receipt in
+  # another shape could not be read afterwards.
+  local unbindlog="${LOGVOL_DIR:-scratchpad}/logvol-unbind-$vm.transcript"
+  printf '%s\n' "$out" > "$unbindlog" 2>/dev/null
+  line=$(printf '%s\n' "$out" | sed -nE 's#^(.*</Objs>)?(LOGVOL-BIND [^<]*).*#\2#p' | tail -1)   # glued receipt: see logvol_bind_guest
+  [ -n "$line" ] || { _lv_say "[ERROR] no LOGVOL-BIND line came back from $vm - full transcript: $unbindlog"; return 1; }
   echo "$line"
   case "$line" in
-    "LOGVOL-BIND restored "*) return 0 ;;
+    "LOGVOL-BIND restored "*) ;;
     *) _lv_say "[ERROR] the binder did not restore: $(_lv_guest "$line")"; return 1 ;;
   esac
+  # "restored" is printed whether or not a saved value existed (logvol-bind.ps1 -Restore), so read back what LogDir
+  # IS: a value still naming the stick means nothing was put back.
+  local cur
+  cur=$(printf '%s' "$line" | sed -n "s#.*logdir=\\([A-Za-z0-9+/=]*\\).*#\\1#p" | base64 -d 2>/dev/null)
+  case "$cur" in
+    *qwt-logs*) _lv_say "[ERROR] the binder reported restored and LogDir on $vm STILL reads '$cur' - nothing was saved to put back"; return 1 ;;
+  esac
+  return 0
+}
+
+# THE LOCK HOLDER HANDS THE STICK BACK, AT A CLEAN EXIT (owner 2026-11-27: «nothing outside our test harness should
+# inherit logstick volume path»). The bound LogDir is in the subject's registry, on its own volumes, so a subject kept,
+# cloned or used as a template hands the stick's path to everything made from it - win11de-uca 2026-11-27 logged
+# nowhere. Whoever holds the subject's vmlock puts the bind's recorded value back while the subject still answers:
+# quick-upgrade when it took the lock itself, otherwise the caller holding it, before its own halt. A subject that
+# FAILED keeps the stick: it is evidence (collect-failure reads the stick first) and is never reused - except a
+# TEMPLATE under test (updater-component-test), whose root every AppVM boots: it hands back on every exit. Modules already
+# running keep their open files on the stick for the rest of the boot. One pushrun (one qrexec call) per subject;
+# LOGVOL_HANDED_BACK makes a second call a no-op. Returns 1 when the subject may still name the stick.
+logvol_hand_back(){ # <vm> [say-fn]
+  local vm="${1:?[ERROR] logvol_hand_back <vm> [say-fn]}" say="${2:-_lv_say}" line cur
+  [ "${LOGVOL_HANDED_BACK:-}" = "$vm" ] && return 0
+  if ! qvm-check --running "$vm" >/dev/null 2>&1; then
+    "$say" "[WARN] $vm is not running - its LogDir may still name the log stick, and anything made from it would log nowhere"
+    return 1
+  fi
+  if ! line=$(logvol_unbind_guest "$vm"); then
+    "$say" "[ERROR] LogDir was NOT handed back on $vm - anything made from it would log nowhere${line:+ ($line)}"
+    return 1
+  fi
+  LOGVOL_HANDED_BACK="$vm"
+  cur=$(printf '%s' "$line" | sed -n "s#.*logdir=\\([A-Za-z0-9+/=]*\\).*#\\1#p" | base64 -d 2>/dev/null)
+  "$say" "LogDir on $vm handed back: '${cur:-<absent - the product default applies>}'"
 }
 
 # ---------------------------------------------------------------------- the evidence path, PROVEN
@@ -585,27 +647,6 @@ logvol_unbind_guest(){ # <vm> - put LogDir and LogSafeFlush back (registry mode)
 # needed, which is the whole point of the volume - and looks for that nonce. Only both halves
 # passing proves a cell can produce evidence. Either half failing says WHICH half, because "no
 # evidence" with no side named is what sent three investigations at the wrong component.
-logvol_clear_guest(){ # <vm> - REMOVE LogDir so the product falls to its own default
-  # WHY REMOVE AND NOT REWRITE. An AppVM inherits its registry from the template, whose root is the
-  # churn subject's park, so it boots believing LogDir=<letter>:\qwt-logs\<churn>. MEASURED on all
-  # six appvm boots of run 39476792836: `found=D: letter=pinned` - Windows letters the volume D: at
-  # boot and the bind pins Z: AFTERWARDS, so at the moment the boot-time modules start, the
-  # inherited value names a letter that does not exist. log.c:256 CreateDirectory fails and :289's
-  # fallback is stderr only: NO FILE. Both cells produced zero agent-family logs on every boot.
-  # With no value at all, log.c:236-253 builds "<system drive>\Qubes Logs" and CREATES it - no
-  # letter, no inheritance - and the collector searches that path as of 9e314357.
-  # The per-boot bind still runs and still governs modules that start LATER (qrexec-wrapper per
-  # call, file-receiver per transfer), which is why those two are the only logs on an appvm stick
-  # today. Clearing costs nothing that exists: no agent-family log has ever been on one.
-  local vm="${1:?[ERROR] logvol_clear_guest <vm>}" out line
-  out=$(QTEST_VM="$vm" timeout -k 10 240 "$LOGVOL_QTEST" pushrun "$LOGVOL_BIND_PS1" -Clear 2>&1 | tr -d '\r')
-  line=$(printf '%s\n' "$out" | command grep -aE '^LOGVOL-BIND ' | tail -1)
-  case "$line" in
-    "LOGVOL-BIND cleared "*) echo "$line"; return 0 ;;
-    *) _lv_say "[ERROR] the binder did not clear LogDir: $(_lv_guest "${line:-no LOGVOL-BIND line: $(printf '%s' "$out" | tr '\n' '|' | cut -c1-160)}")"; return 1 ;;
-  esac
-}
-
 logvol_prove_roundtrip(){ # <vm> <img> [tag] [--require-agent-logs] -> LOGVOL-PROOF ok|fail
   # THE NONCE IS NOT THE PROPERTY. With --require-agent-logs the proof additionally requires that
   # the AGENT FAMILY has written into the directory the product resolves - which is the thing a
@@ -707,7 +748,12 @@ try {
 } catch { Write-Output ("LOGVOL-PROOF-GUEST fail reason=write_failed dir=" + $dir); exit 1 }
 PSEOF
   out=$(QTEST_VM="$vm" timeout -k 10 180 "$LOGVOL_QTEST" pushrun "$ps" -Nonce "$nonce" 2>&1 | tr -d '\r')
-  line=$(printf '%s\n' "$out" | command grep -aE '^LOGVOL-PROOF-GUEST ' | tail -1)
+  # THE WHOLE TRANSCRIPT, kept as the bind keeps its own: on 2026-12-04 a postboot proof wrote its nonce to the
+  # volume and its VMShell child exited 0 with the peer connected, and the failure line quoted 200 characters -
+  # cmd's banner - so whether the answer was lost or printed in another shape could not be read.
+  local prooflog="${LOGVOL_DIR:-scratchpad}/logvol-proof-$vm-$tag.transcript"
+  printf '%s\n' "$out" > "$prooflog" 2>/dev/null
+  line=$(printf '%s\n' "$out" | sed -nE 's#^(.*</Objs>)?(LOGVOL-PROOF-GUEST [^<]*).*#\2#p' | tail -1)   # glued receipt: see logvol_bind_guest
   rm -rf "$tmp"
   case "$line" in
     "LOGVOL-PROOF-GUEST ok"*)
@@ -724,7 +770,7 @@ PSEOF
       echo "LOGVOL-PROOF fail half=guest ${line#LOGVOL-PROOF-GUEST fail }"; return 1 ;;
     *)
       # no line at all: the guest never answered, which is itself the finding and is NOT a volume fault
-      echo "LOGVOL-PROOF fail half=guest reason=no_answer_from_guest (transcript: $(printf '%s' "$out" | tr '\n' '|' | cut -c1-200))"; return 1 ;;
+      echo "LOGVOL-PROOF fail half=guest reason=no_answer_from_guest (full transcript: $prooflog; head: $(printf '%s' "$out" | tr '\n' '|' | cut -c1-200))"; return 1 ;;
   esac
   # HOST HALF: read the IMAGE, not the guest. mdir works while the guest runs and while it is wedged.
   seen=$(mdir -i "$img" -/ ::/ 2>/dev/null | command grep -ac "$nonce")

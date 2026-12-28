@@ -36,9 +36,7 @@
 #     wedge-lib's one sound primitive and owns the decision itself;
 #   * STAGE 1 is a PURE FUNCTION of (observables, context) - it issues nothing, so re-running it
 #     cannot change its answer. STAGE 2 is the only step that intervenes.
-#   * Everything reads FILES, so the same code grades a live guest and a captured evidence dir -
-#     which is how tools/tests/wedge-gates-selftest.sh drives every class offline, including the
-#     two REAL specimens of 2026-10-22.
+#   * Everything reads FILES, so the same code grades a live guest and a captured evidence dir.
 #
 # HONEST CEILING. Jev graded the written design's determinism 0.57 across four structurally
 # different drafts, and the limit is not the tree - it is the instruments it reads, which the
@@ -476,8 +474,20 @@ wedge_stage2(){
       case "$shape" in
         SPIN|WEDGE-SPIN-CANDIDATE)       WG_CLASS="WEDGE-SPIN";          WG_WHY="ALL THREE conjuncts hold: present, no pixels, and ACPI ignored for ${bound}s ($acpiwhy). Shape: a vCPU spinning on an unchanged RIP." ;;
         BLOCKED|WEDGE-BLOCKED-CANDIDATE) WG_CLASS="WEDGE-BLOCKED";       WG_WHY="ALL THREE conjuncts hold: present, no pixels, and ACPI ignored for ${bound}s ($acpiwhy). Shape: every vCPU HLT." ;;
-        *)                               WG_CLASS="WEDGE-UNKNOWN-SHAPE"; WG_WHY="ALL THREE conjuncts hold: present, no pixels, and ACPI ignored for ${bound}s ($acpiwhy). The SHAPE is not named ('${shape:-absent}') - which costs us the spin site, not the finding. This is a wedge." ;;
-      esac ;;
+        *)                               WG_CLASS="WEDGE-UNKNOWN-SHAPE"; WG_WHY="ALL THREE conjuncts hold: present, no pixels, and ACPI ignored for ${bound}s ($acpiwhy). The SHAPE is not named ('${shape:-absent}') - which costs us the spin site, not the finding." ;;
+      esac
+      # ONLY THE PATTERN MAKES A WEDGE (owner 2026-11-22). The conjuncts above say the guest is stuck;
+      # whether the stub-domain QEMU holds it or it is a product failure of ours is decided by the
+      # qemu-held-vcpu field of tools/wedge-vmcs-fields.py and by nothing else - not the class, not
+      # the shape, not Jev. A missing field is not a wedge.
+      if [ -s "$d/qemu-held-vcpu" ]; then
+        printf 'vcpu%s held in Xen at the %s VMCALL in both samples, cpu-time 0: the stub-domain QEMU never completed the map-cache invalidate (QEMU work item 2043, qubes-issues 10069)\n' \
+          "$(_wg_get "$d" qemu-held-vcpu)" "$(_wg_get "$d" qemu-held-hypercall)" > "$d/wedge-verified" 2>/dev/null || :
+        WG_WHY="$WG_WHY VERIFIED WEDGE: $(_wg_get "$d" wedge-verified). It does not block the cut; ten post-campaign repetitions of this cell on the same build tag clear it."
+      else
+        rm -f "$d/wedge-verified"
+        WG_WHY="$WG_WHY NOT a verified wedge: no vCPU is held at a map-cache-invalidate VMCALL in both samples, so this is a PRODUCT failure, ours."
+      fi ;;
     *) WG_CLASS="UNREADABLE-ACPI"; WG_WHY="the ACPI observation is '${r:-absent}' - ${acpiwhy:-no reason recorded}. The decisive conjunct is UNMEASURED, so the guest is neither cleared nor called a wedge, and it is preserved." ;;
   esac
   return 0
@@ -833,6 +843,19 @@ wedge_collect(){
     printf 'ANSWERED\n' > "$d/qrexec"; date +%s > "$d/c4"
   else printf 'SILENT\n' > "$d/qrexec"; fi
 
+  # O3b THE GUEST'S OWN LOGS, OVER THE PV CONSOLE, BEFORE ANYTHING CAN KILL IT. Owner 2026-11-18:
+  # «write a usable skill that does usable diagnostics, not ... now i kill the guest and destroy all
+  # live evidence inside», and «what we are interested in is also logs: eventlog and qwt logs». The
+  # console shares nothing with qrexec, so it is asked whatever O3 said: `qcon diag` takes this
+  # boot's whole System/Application event logs, every QWT log written this boot, the process tree,
+  # services and agent thread states into $d/console-diag. Read-only; it detaches when done.
+  # ADVISORY: its rc is recorded and changes no class. A silent console is INCONCLUSIVE (the qcon
+  # header names four causes) and is never written up as a dead guest. Bounded by QCON_BUDGET, not
+  # `timeout`, so its own cleanup always runs.
+  QCON_BUDGET="${WG_CONSOLE_BUDGET:-900}" ./tools/qcon diag "$vm" --out "$d/console-diag" \
+      > "$d/console-diag.log" 2>&1
+  printf '%s\n' "$?" > "$d/console-diag-rc"
+
   # O4 the framebuffer, which dom0 draws whether or not the guest's agent lives
   if declare -F w_screen >/dev/null 2>&1 || . mgmt/harness/e2e-wait.sh 2>/dev/null; then
     w_screen "$vm" "wedge" "$d" > "$d/screen" 2>/dev/null || printf '\n' > "$d/screen"
@@ -933,6 +956,7 @@ wedge_collect_dump(){
     printf '0\n' > "$d/dom0-ok"
   fi
   printf '%s\n' "" > "$d/vmcs-activity"; printf '0\n' > "$d/vmcs-rip-static"
+  rm -f "$d/qemu-held-vcpu" "$d/qemu-held-hypercall"
   if [ -s "$d/vmcs-1.txt" ]; then
     python3 tools/wedge-vmcs-fields.py "$d/vmcs-1.txt" "$d/vmcs-2.txt" > "$d/vmcs-fields.txt" 2>/dev/null || :
     while IFS='=' read -r k v; do
@@ -946,6 +970,8 @@ wedge_collect_dump(){
         exit-pause-loop-vcpu) [ -n "$v" ] && printf '%s\n' "$v" > "$d/vmcs-pause-loop-vcpu" ;;
         pause-flags)          [ -n "$v" ] && printf '%s\n' "$v" > "$d/vmcs-pause-flags" ;;
         held-in-xen-vcpu)     [ -n "$v" ] && printf '%s\n' "$v" > "$d/held-in-xen-vcpu" ;;
+        qemu-held-vcpu)       [ -n "$v" ] && printf '%s\n' "$v" > "$d/qemu-held-vcpu" ;;
+        qemu-held-hypercall)  [ -n "$v" ] && printf '%s\n' "$v" > "$d/qemu-held-hypercall" ;;
       esac
     done < "$d/vmcs-fields.txt"
   fi

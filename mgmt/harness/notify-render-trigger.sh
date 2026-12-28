@@ -29,7 +29,8 @@ vm_lock "$NV_VM"
 trap 'vm_unlock "$NV_VM"' EXIT
 
 b64(){ python3 -c "import sys,base64;print(base64.b64encode(sys.argv[1].encode('utf-16-le')).decode())" "$1"; }
-PS=". '$NV_HELPER'; Write-Host ('W=' + (Send-QwtError -Component 'acceptance' -Id '$NV_ID' -Severity ACTION -Header 'Render witness: a human should see this' -Next 'No action needed; this is a test of the dom0 notification path'))"
+# Send-QwtError sends only a text that composes: a header, line 1 and a technical line; without one it answers rejected:redact.
+PS=". '$NV_HELPER'; Write-Host ('W=' + (Send-QwtError -Component 'acceptance' -Id '$NV_ID' -Severity ACTION -Header 'Render witness: a human should see this' -Next 'No action needed; this is a test of the dom0 notification path' -Tech (Format-QwtNotifyTechLine -Subject 'notify-render-trigger.sh' -Count 'reported once per boot' -Evidence 'the acceptance log in win-idd-mgmt')))"
 QTEST_VM="$NV_VM" timeout -k 5 120 ./tools/qtest run \
   "powershell -NoProfile -ExecutionPolicy Bypass -EncodedCommand $(b64 "$PS")" 2>/dev/null \
   | tr -d '\r' | grep -aoE '^W=.*'

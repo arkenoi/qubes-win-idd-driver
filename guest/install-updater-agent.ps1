@@ -6,14 +6,14 @@
 .DESCRIPTION
   Idempotent. Run elevated by the QWT installer (writes to Program Files) or standalone for test
   with -BinDir to a writable dir. Three steps:
-    1. compile the relay from qubes-updates-relay.cs with the in-box csc (no build infra, matching
-       the winenum.cs convention) -> <BinDir>\qubes-updates-relay.exe
+    1. place the relay, built and signed in CI (qwt-full) and shipped beside this script
+       -> <BinDir>\qubes-updates-relay.exe
     2. place qubes-windows-update.ps1 -> <BinDir>
     3. register scheduled task QubesWindowsUpdateScan (SYSTEM; at boot + every -Interval) that runs
        `-Action scan` only. Scan REPORTS availability; download/install stay on-demand so the task
        never blocks or reboots the guest on its own.
 
-.PARAMETER SetupRoot  Dir holding qubes-updates-relay.cs and qubes-windows-update.ps1 (default: this script's dir).
+.PARAMETER SetupRoot  Dir holding qubes-updates-relay.exe and qubes-windows-update.ps1 (default: this script's dir).
 .PARAMETER BinDir     Install dir for the exe + agent script.
 .PARAMETER Interval   Scan cadence as an ISO-8601 duration (default PT6H).
 #>
@@ -64,14 +64,16 @@ if (-not $SetupRoot) {
 
 New-Item -ItemType Directory -Force $BinDir | Out-Null
 
-# 1. compile the relay with the in-box csc
-$csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
-$src = Join-Path $SetupRoot 'qubes-updates-relay.cs'
+# 1. place the relay. IT SHIPS BUILT AND SIGNED (qwt-full compiles guest/qubes-updates-relay.cs with our cert). It was
+# compiled here by the in-box csc until 2026-12-07, and a guest-compiled exe is unsigned: Windows then cannot cache its
+# signing level (SetCachedSigningLevel 0x241, findings/issues.md UNSIGNEDNOCACHEWIN10) and verifies it again on every
+# first start. No compile fallback: a payload without the exe is incomplete.
+$src = Join-Path $SetupRoot 'qubes-updates-relay.exe'
 $exe = Join-Path $BinDir 'qubes-updates-relay.exe'
-if (-not (Test-Path $csc)) { throw "in-box csc not found at $csc" }
-if (-not (Test-Path $src)) { throw "relay source not found at $src" }
-# ---- RELAYSOURCEVOUCH-BEGIN  (driven by tools/tests/relay-vouch-test.ps1)
-# THE SOURCE WE COMPILE MUST CARRY THE CAPABILITY, AND UNTIL NOW NOTHING CHECKED IT.
+if (-not (Test-Path -LiteralPath $src)) { throw "relay exe not found at $src - the payload is incomplete" }
+# ---- RELAYSOURCEVOUCH-BEGIN
+# THE SHIPPED RELAY MUST CARRY THE CAPABILITY. (Until 2026-12-07 this vouched the .cs it compiled; the history below is
+# that source's, and the stale staged payload it describes is just as possible with a staged exe.)
 # MEASURED on win11de-tup, 2026-10-22, three template-update rounds: this deploy logged
 # "updater agent deployed" and every relay launched afterwards bound the PASS'S OWN PID as its
 # listen port (600, 2880, 4184, 5548, 6688, 8228) with NO `parent=` field - the field the shipped
@@ -86,24 +88,27 @@ if (-not (Test-Path $src)) { throw "relay source not found at $src" }
 # EACH MARKER IS CODE, NEVER A HUMAN-FACING MESSAGE. A vouch keyed on the wording of an error string
 # refuses a perfectly good deploy the day someone rewords it, and that failure would land on a
 # guest. These three are the flag name the launcher passes, the positional-port rule itself, and the
-# log field - all contract. A reword or reformat still breaks them, so it is caught where it is
-# cheap: tools/tests/relay-vouch-test.ps1 asserts the SHIPPED source passes this vouch, in CI,
-# before any guest sees it.
+# log field - all contract. A reword or reformat of the .cs still breaks them, and nothing offline
+# checks that any more: the deploy on the first guest refuses, loudly, with the marker it misses.
+# The markers are the source's STRING LITERALS, which the compiled relay holds as UTF-16 in its user-string heap - at an
+# odd file offset as often as an even one, so the bytes are decoded at both. The positional-port rule
+# ('i == 1 && int.TryParse') is code, not a literal, and leaves no trace in a binary: test.yml's --selftest holds it.
 $vouch = @{
-    '--parent-pid'          = 'the relay must PARSE --parent-pid, or the launcher''s flag value becomes its listen port'
-    'i == 1 && int.TryParse' = 'a bare integer may be the port ONLY in the first positional slot; without that rule an unknown flag''s VALUE silently becomes the listen port (measured 2026-10-19: --parent-pid 3312 bound port 3312)'
-    'parent='               = 'the listen line must declare parent=, which is the only receipt that the shipped binary is running'
+    '--parent-pid'  = 'the relay must PARSE --parent-pid, or the launcher''s flag value becomes its listen port'
+    'parent='       = 'the listen line must declare parent=, which is the only receipt that the shipped binary is running'
+    '--permanent'   = 'the relay must PARSE --permanent, which the QubesUpdatesRelay task passes; without it the template relay refuses the flag and never listens'
 }
-$srcText = Get-Content -LiteralPath $src -Raw
+$srcBytes = [IO.File]::ReadAllBytes($src)
+$srcText = [Text.Encoding]::Unicode.GetString($srcBytes) + "`n" + [Text.Encoding]::Unicode.GetString($srcBytes, 1, $srcBytes.Length - 1)
 foreach ($k in $vouch.Keys) {
-    if ($srcText -notlike "*$k*") {
+    if (-not $srcText.Contains($k)) {
         throw ("QWTRELAYSTALESRC: $src does not carry '$k' - $($vouch[$k]). " +
-               "That is a STALE staged payload, not this release's relay source; compiling it would " +
+               "That is a STALE staged payload, not this release's relay; placing it would " +
                "reinstate the pid-as-port relay and every update pass would go silent. Re-stage the " +
                "setup tree from the release package and run install.cmd /updatesonly again.")
     }
 }
-Log "relay source vouched at $src (parses --parent-pid, refuses unknown flags, declares parent=)"
+Log "relay source vouched at $src (the shipped exe carries --parent-pid, --permanent, parent=)"
 # ---- RELAYSOURCEVOUCH-END
 # Serialise with the updater itself. On an UPGRADE the previous install's QubesWindowsUpdateScan
 # (boot+2 min) overlaps the resumed stage 2 (boot+1 min): the scan sets the machine-wide proxy and
@@ -216,6 +221,45 @@ $UpdWaitSliceMs   = 30000
 # Added to the scan task's own limit: at that limit the scheduler asks the task to stop and only then terminates it
 # (AllowHardTerminate) - minutes, not instantaneous (the note above). Our margin for that, not a second deadline.
 $UpdScanWaitGrace = 'PT3M'
+# NOT A TASK INSTANCE - PROVEN, OR TREATED AS ONE. A relay is stopped by its pid (WU-INSTALLER-RELAY-WAIT, RELAYBYIMAGE) only when
+# this returns outside=$true, because ending an instance of a scheduled task by its pid writes a non-zero 201 that the death reporter
+# sends to dom0 as a relay death (measured 2026-11-28, see WU-INSTALLER-RELAY-WAIT). Every fact must be READ and say "outside":
+#   - its parent pid is not the Schedule service's process (Win32_Service 'Schedule', read and non-zero), and the parent, if it is
+#     still alive, is not taskhostw.exe;
+#   - Microsoft-Windows-TaskScheduler/Operational is enabled and its oldest record is older than the process, so an empty answer
+#     below is a real one and not a rolled or disabled log;
+#   - no 129 (the scheduler created a task process) within 5 s of the process's start - any task's, so no field name or task-path
+#     spelling is assumed.
+# What a task instance's parent is on our guests has NOT been measured (the task's relay in arm C on 2026-11-28 had parent pid 1708,
+# never identified), so any fact that cannot be read returns outside=$false, and the caller refuses instead of stopping.
+# Returns @{ outside = [bool]; facts = [string] } - facts is the logged reason either way.
+function Test-RelayOutsideTask([int]$RelayPid, $StartTime) {
+    $facts = New-Object System.Collections.ArrayList
+    $verdict = { param([bool]$o, [string]$why) [void]$facts.Add($why); @{ outside = $o; facts = ($facts -join '; ') } }
+    try {
+        if (-not $StartTime) { $StartTime = (Get-Process -Id $RelayPid -ErrorAction Stop).StartTime }
+        $wp = Get-CimInstance Win32_Process -Filter "ProcessId = $RelayPid" -ErrorAction Stop
+        if (-not $wp) { return & $verdict $false 'the process is gone' }
+        $parentPid = [int]$wp.ParentProcessId
+        $schedPid = [int](Get-CimInstance Win32_Service -Filter "Name = 'Schedule'" -ErrorAction Stop).ProcessId
+        [void]$facts.Add("parent pid $parentPid, Schedule service pid $schedPid")
+        if ($schedPid -le 0) { return & $verdict $false 'the Schedule service pid reads 0' }
+        if ($parentPid -eq $schedPid) { return & $verdict $false 'its parent IS the Schedule service' }
+        $pp = Get-CimInstance Win32_Process -Filter "ProcessId = $parentPid" -ErrorAction Stop
+        if ($pp -and "$($pp.Name)" -ieq 'taskhostw.exe') { return & $verdict $false 'its parent is taskhostw.exe' }
+        [void]$facts.Add($(if ($pp) { "parent is $($pp.Name)" } else { 'parent has exited' }))
+        $chan = 'Microsoft-Windows-TaskScheduler/Operational'
+        $ll = Get-WinEvent -ListLog $chan -ErrorAction Stop
+        if (-not $ll.IsEnabled) { return & $verdict $false "$chan is disabled" }
+        $oldest = Get-WinEvent -LogName $chan -Oldest -MaxEvents 1 -ErrorAction Stop
+        if ($oldest.TimeCreated -ge $StartTime.AddSeconds(-5)) { return & $verdict $false ("{0} reaches back only to {1}, not past the process's start {2}" -f $chan, $oldest.TimeCreated.ToString('s'), $StartTime.ToString('s')) }
+        $evErr = @()
+        $near = @(Get-WinEvent -FilterHashtable @{ LogName = $chan; Id = 129; StartTime = $StartTime.AddSeconds(-5); EndTime = $StartTime.AddSeconds(5) } -ErrorAction SilentlyContinue -ErrorVariable evErr)
+        foreach ($e in $evErr) { if ("$($e.FullyQualifiedErrorId)" -notlike 'NoMatchingEventsFound*') { return & $verdict $false "the 129 query failed: $($e.Exception.Message)" } }
+        if ($near.Count) { return & $verdict $false ("{0} task process(es) created (129) within 5 s of its start {1}" -f $near.Count, $StartTime.ToString('s')) }
+        return & $verdict $true ("no 129 within 5 s of its start {0}" -f $StartTime.ToString('s'))
+    } catch { return & $verdict $false "unreadable: $($_.Exception.Message)" }
+}
 # ---- DEPLOY-HELPERS-END
 
 # NO UNDEFINED PATH AROUND THIS MUTEX (2026-09-23; the wait for a running SCAN added 2026-10-04). Every path is one of these:
@@ -239,7 +283,7 @@ $UpdScanWaitGrace = 'PT3M'
 #     planned servicing reboot is already terminal and needs nothing extra.
 # ---- DEPLOY-PREVPASS-BEGIN   (tools/tests/wu-deploy-prevpass-test.ps1 runs this region)
 $UpdaterStatusFile = 'C:\ProgramData\Qubes\update-status.json'
-$UpdTerminalPhases = @('done','error','skipped-unknown','skipped-standalone','skipped-appvm')
+$UpdTerminalPhases = @('done','error','skipped-unknown','skipped-standalone','skipped-appvm','skipped-signin')
 $updPrev = $null
 try { if (Test-Path -LiteralPath $UpdaterStatusFile) { $updPrev = Get-Content -LiteralPath $UpdaterStatusFile -Raw | ConvertFrom-Json } } catch { $updPrev = $null }
 if ($updPrev -and $updPrev.phase -and ($UpdTerminalPhases -notcontains $updPrev.phase)) {
@@ -298,7 +342,9 @@ if ($updPrev -and $updPrev.phase -and ($UpdTerminalPhases -notcontains $updPrev.
 # machine-wide proxy and launches the relay underneath the relay replacement and task rewrite that
 # follow. So the tasks are disabled for the duration and re-enabled at the end. On a fresh install
 # they do not exist yet and every call below is a no-op.
-$UpdTasks = @('QubesWindowsUpdateScan','QubesWindowsUpdateRun','QubesWindowsUpdateDownload')
+# QubesUpdatesRelay too: the installer disables it before msiexec with the others (UPDTASKPRESTOP), and a deploy that throws
+# before step 7b registers it again must still hand it back enabled - the trap below re-enables what this list gated.
+$UpdTasks = @('QubesWindowsUpdateScan','QubesWindowsUpdateRun','QubesWindowsUpdateDownload','QubesUpdatesRelay','QubesWindowsUpdateHint')
 $updGated = @()
 function Set-UpdTaskState([string]$name, [string]$how) {
     # schtasks, not Disable-ScheduledTask: this runs on guests where the cmdlet set has been
@@ -444,16 +490,26 @@ if (-not $haveUpdMutex) {
 # Every failure below throws. Without this the installer process (which runs us with `&`) would keep
 # the mutex until it exits - skipping every scan and stalling dom0-driven passes for that long.
 trap { if ($haveUpdMutex -and $updMutex) { try { $updMutex.ReleaseMutex() } catch { } }; break }
-# ---- WU-INSTALLER-RELAY-WAIT-BEGIN   (tools/tests/wu-installer-relay-test.ps1 extracts this region by these markers)
-# THE RELAY IS NOT KILLED (docs/ADR-updater.md 12.4, 2026-10-03). Until that day this read
-#     Get-Process -Name 'qubes-updates-relay' | Stop-Process -Force
-# - every process with that name, whoever started it. The reason it existed: on an UPGRADE the previous relay can be RUNNING and
-# holds the exe open, so the compiled exe cannot be moved into place (measured on the 4.3.6->4.3.7 upgrade e2e, 2026-08-25). Now:
-# this script holds the updater mutex (above), so no PASS is running, and a pass's relay exits by its own --parent-pid watchdog
-# within seconds of its pass's exit (ParentCheckMs, 5 s). So wait, bounded to four watchdog periods (40 x 500 ms), for
-# 127.0.0.1:8082's LISTEN owner to go away - found by the PORT, identified by its PID, never by a name. A listener still there
-# afterwards is not ours to stop: the compile is skipped, the previous exe is kept, and the pid is named. Without a previous exe
-# there is nothing to keep, and a deploy must not report a relay it cannot vouch for: it refuses (Jev 2026-10-03, throw 0.80).
+# ---- WU-INSTALLER-RELAY-WAIT-BEGIN
+# THE RELAY ON 8082 IS ENDED THROUGH ITS TASK, AND NEVER BY ITS PID WHILE IT MAY BE THAT TASK'S INSTANCE (ADR-updater 12.4).
+# On a template the permanent relay runs from boot under the task QubesUpdatesRelay and holds the exe open, so an upgrade ends it
+# the way it was started: schtasks /end, then a wait on that process's own handle. Ending a task instance by its pid instead makes
+# the scheduler write a 201 with a non-zero ResultCode, and the death reporter (Install-QwtImproved.ps1's trigger excludes only 0 and
+# 2147943691, the code /end writes) reports it to dom0 as a relay death. Measured 2026-11-28 on win11de-relaypid: Stop-Process -Id on
+# the task's relay -> 201 ResultCode 4294967295 -> "DEATH #2 NEW ... program crashed", notified as updates-relay.death-2, the bubble
+# on dom0's screen; schtasks /end on the same relay -> 201 2147943691, no death record, the relay gone 500 ms later. Owner: «find
+# the way to track its pid and shut it down properly».
+# 1. WHO HOLDS 8082 IS PINNED BEFORE THE END: its pid from the port, a handle on that process and its start time, so the wait below
+#    is on that process and no other, whatever pid is reused. Whether it runs outside its task is read and logged here, on every
+#    deploy, before anything is ended.
+# 2. THE TASK EXISTS when this deploy's own /disable of it returned 0 ($updGated), else when schtasks /query returns 0 - exit codes,
+#    not Get-UpdTaskState, whose 'absent' is also what a missing ScheduledTasks module reads as. /end runs whenever it exists, and
+#    only its exit code is logged: it returned 0 on a disabled task with no instance (measured 2026-11-28), so 0 says nothing ended.
+# 3. THE WAIT IS ON THE HANDLE. It returns the moment the process exits; a process that never exits raises no event, so what ends
+#    the wait then is its bound, 20 s (four of a pass relay's --parent-pid watchdog periods, ParentCheckMs 5 s), and that is logged
+#    as "did not exit within 20 s". The refusal below is reached only through that bound.
+# 4. A LISTENER STILL THERE is stopped by its pid only when it is ours (RELAY-ORPHAN-STOP below) AND Test-RelayOutsideTask proves
+#    it is not a task instance. Anything else refuses (QWTRELAYBUSY), the previous exe kept.
 # Get-RelayPortOwner mirrors qubes-windows-update.ps1 and wu-update.ps1 (0 = free, -1 = unreadable, UNKNOWN IS NOT ZERO); keep the
 # three in step.
 function Get-RelayPortOwner {
@@ -464,49 +520,154 @@ function Get-RelayPortOwner {
     return 0
 }
 $relayFirst = Get-RelayPortOwner
-$relayOwner = $relayFirst
-$relayWaits = 0
-while ($relayOwner -gt 0 -and $relayWaits -lt 40) { Start-Sleep -Milliseconds 500; $relayWaits++; $relayOwner = Get-RelayPortOwner }   # GUARD:relaywait
-if ($relayFirst -gt 0 -and $relayOwner -eq 0) { Log "a relay (pid $relayFirst) was still listening on 127.0.0.1:8082 and exited on its own after $($relayWaits * 500) ms - not killed" }
-if ($relayOwner -ne 0) {   # GUARD:relaynokill
+$relayProc = $null
+$relayKind = @{ outside = $false; facts = 'not read' }
+if ($relayFirst -gt 0) {
+    try { $relayProc = Get-Process -Id $relayFirst -ErrorAction Stop; $null = $relayProc.Handle; $null = $relayProc.StartTime } catch { $relayProc = $null }
+    $relayKind = Test-RelayOutsideTask $relayFirst $(if ($relayProc) { $relayProc.StartTime } else { $null })
+    Log ("127.0.0.1:8082 is held by pid {0} before the relay's task is ended ({1}) - {2}: {3}" -f $relayFirst,
+         $(if ($relayProc) { 'handle held, started ' + $relayProc.StartTime.ToString('s') } else { 'no handle could be opened' }),
+         $(if ($relayKind.outside) { 'proven NOT a task instance' } else { 'NOT proven outside its task' }), $relayKind.facts)
+} elseif ($relayFirst -eq 0) { Log 'no listener on 127.0.0.1:8082 before the relay task is ended' }
+else { Log 'cannot read who listens on 127.0.0.1:8082 (Get-NetTCPConnection failed) before the relay task is ended' }
+$relayTaskExists = ($updGated -contains 'QubesUpdatesRelay')
+$relayTaskHow = 'this deploy disabled it, schtasks /change rc=0'
+if (-not $relayTaskExists) {
+    $prev = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+    try { $null = & schtasks /query /tn QubesUpdatesRelay 2>&1 } finally { $ErrorActionPreference = $prev }
+    $relayTaskExists = ($LASTEXITCODE -eq 0)
+    $relayTaskHow = "schtasks /query rc=$LASTEXITCODE"
+}
+$endRc = 'not run'
+if ($relayTaskExists) {
+    $prev = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+    try { $o = & schtasks /end /tn QubesUpdatesRelay 2>&1 } finally { $ErrorActionPreference = $prev }
+    $endRc = "$LASTEXITCODE"
+    Log ("schtasks /end /tn QubesUpdatesRelay rc=$endRc (the task exists: $relayTaskHow) " + ($o -join ' '))
+} else { Log "the relay task QubesUpdatesRelay does not exist ($relayTaskHow) - nothing to end" }
+# NO TASK, NO TASK INSTANCE. Test-RelayOutsideTask guards one thing: stopping the relay TASK's instance by its pid, which raises
+# a 201 the death reporter sends to dom0 as a false relay death (82cabe1e). Only that task's action runs the relay exe, so with
+# the task absent no relay can be its instance - and the proof itself cannot succeed for the case this branch exists for:
+# MEASURED 2026-12-13 (upgrade from 4.3.29), the old updater's boot scan started a relay 1 s before the installer ended that
+# scan; the relay had no parent watchdog and held 8082; the proof read "TaskScheduler/Operational reaches back only to
+# 20:39:57", because Windows ships that log off and this install's death-reporter step turned it on at 20:39:57; the deploy
+# refused (QWTRELAYBUSY) and the qube kept no updater. ADR-updater 12.4 point 6: a listener still on the port after 20 s whose
+# image is the exe being replaced is ended by its pid. Both stop sites below apply this to the proof's verdict.
+# ABSENT IS READ, NEVER INFERRED FROM A FAILED QUERY (UNKNOWN IS NOT ZERO): schtasks /query returns 1 for any error and its text is
+# localised, so absence is the Task Scheduler's own answer - GetTask's 0x80070002, the "not registered" test the installer's
+# death-reporter step already makes (Install-QwtImproved.ps1, QwtDeathReporter). Any other answer leaves the proof's verdict alone.
+$relayTaskAbsent = $false
+if (-not $relayTaskExists) {
+    try {
+        $sched = New-Object -ComObject Schedule.Service
+        $sched.Connect()
+        try { $null = $sched.GetFolder('\').GetTask('QubesUpdatesRelay'); $relayTaskHow += '; the Task Scheduler FINDS it' }
+        catch {
+            $ex = $_.Exception; if ($ex.InnerException) { $ex = $ex.InnerException }
+            if ($ex.HResult -eq -2147024894) { $relayTaskAbsent = $true; $relayTaskHow += '; Task Scheduler GetTask: 0x80070002, not registered' }
+            else { $relayTaskHow += ("; Task Scheduler GetTask failed 0x{0:X8}, so its absence is not known" -f $ex.HResult) }
+        }
+    } catch { $relayTaskHow += "; the Task Scheduler could not be asked ($($_.Exception.Message)), so its absence is not known" }
+}
+function Get-RelayKindNoTask($Kind, [bool]$TaskAbsent, [string]$TaskHow) {
+    if ($Kind.outside -or -not $TaskAbsent) { return $Kind }
+    return @{ outside = $true; facts = ("the relay task QubesUpdatesRelay is not registered ({0}), so no relay can be its instance (the proof read: {1})" -f $TaskHow, $Kind.facts) }
+}
+if ($relayProc) {
+    $gone = $false
+    try { $gone = $relayProc.WaitForExit(20000) } catch { try { $gone = [bool]$relayProc.HasExited } catch { $gone = $false } }
+    if ($gone) { Log "pid $relayFirst, the listener pinned above, exited after the task step - not killed" }
+    else { Log "pid $relayFirst, the listener pinned above, did not exit within 20 s of the task step (schtasks /end rc=$endRc)" }
+}
+$relayOwner = Get-RelayPortOwner
+if ($relayOwner -ne 0) {
     $reason = 'cannot read who listens on 127.0.0.1:8082 (Get-NetTCPConnection failed), so a running relay cannot be ruled out'
     if ($relayOwner -gt 0) {
         $who = 'unknown'
         $ownerPath = $null
-        try { $op = Get-Process -Id $relayOwner -ErrorAction SilentlyContinue; if ($op) { $who = $op.ProcessName; try { $who += ' at ' + $op.Path; $ownerPath = $op.Path } catch { } } } catch { }
-        # ---- RELAY-ORPHAN-STOP-BEGIN  (driven by tools/tests/wu-installer-relay-test.ps1)
-        # AN UPGRADE THAT CANNOT REPLACE ITS OWN COMPONENT IS STUCK, NOT SAFE. Until now this refused
+        try { $op = Get-Process -Id $relayOwner -ErrorAction SilentlyContinue; if ($op) { $who = $op.ProcessName; try { $who += ' at ' + $op.Path; $ownerPath = $op.Path } catch { }; try { $who += ', started ' + $op.StartTime.ToString('s') } catch { } } } catch { }
+        # The pinned process, still alive, keeps its pre-end verdict and its handle; any other listener is read now.
+        $stopProc = $null
+        if ($relayProc -and $relayOwner -eq $relayFirst) { $stopProc = $relayProc }
+        else {
+            try { $stopProc = Get-Process -Id $relayOwner -ErrorAction Stop; $null = $stopProc.Handle } catch { $stopProc = $null }
+            $relayKind = Test-RelayOutsideTask $relayOwner $(if ($stopProc) { $stopProc.StartTime } else { $null })
+        }
+        # ---- RELAY-ORPHAN-STOP-BEGIN
+        # AN UPGRADE THAT CANNOT REPLACE ITS OWN COMPONENT IS STUCK, NOT SAFE. Until 87e3a746 this refused
         # whenever anything still held 8082 and a previous exe existed. That condition is
         # SELF-PERPETUATING: the stale relay holds the port AND holds the exe open, so the deploy
-        # refuses; because it refuses, the stale relay is never replaced. On win11de-tup a relay has
-        # squatted 8082 SINCE SEPTEMBER and every Windows Update pass on that template has failed
-        # since, each deploy refusing into a log nobody read. Owner, 2026-10-21: "how upgrade process
+        # refuses; because it refuses, the stale relay is never replaced. On win11de-tup a relay
+        # squatted 8082 FROM SEPTEMBER and every Windows Update pass on that template failed,
+        # each deploy refusing into a log nobody read. Owner, 2026-10-21: "how upgrade process
         # can DELIBERATELY refuse to land the updated component?"
+        # THAT SQUATTER IS STOPPED ONLY IF Test-RelayOutsideTask PROVES IT OUTSIDE ITS TASK, OR THE RELAY TASK DOES NOT EXIST (NO TASK,
+        # NO TASK INSTANCE above - measured 2026-12-13: with the task absent the proof below refused a 4.3.29 pass orphan).
+        # It was a pass's relay, a grandchild of the scan task, so its parent is not the Schedule service; but the 129 window counts
+        # ANY task's process creation within 5 s of the relay's start, and the scan task's own 129 falls in it whenever the pass
+        # started its relay within 5 s of its own start (as can a boot-time task) - then it REFUSES. What refuses by design is a
+        # listener that may be the task's own instance which /end did not end in 20 s, or one whose facts cannot be read: stopping
+        # a task instance by its pid is a false relay death on dom0's screen, and the refusal names it in the deploy's result.
         # THIS IS NOT STOPPING BY NAME, which is what the standing rule forbids because a pattern
-        # matches the matcher. The pid comes from the PORT (Get-NetTCPConnection -LocalPort 8082) and
-        # is acted on ONLY when its executable path is THIS deploy's own relay exe. Anything else
-        # holding 8082 is not ours and still refuses, below, unchanged.
-        # AND IT CANNOT BE A LIVE PASS'S RELAY: this deploy holds the updater mutex, so no pass is
-        # running, and a pass's relay exits by its own --parent-pid watchdog within ~5 s. A listener
-        # still here after the 20 s wait, with the mutex held, is an orphan by construction.
-        # Jev on this fork: stop_the_identified_orphan 0.81, refusing_forever 0.21, rename_around 0.16.
-        if ($ownerPath -and $exe -and ($ownerPath -ieq $exe)) {
-            Log ("the listener on 127.0.0.1:8082 is OUR OWN relay exe (pid {0} at {1}) and no pass is running - ending that pid so this deploy can replace it" -f $relayOwner, $ownerPath)
-            # BY ID, NEVER BY NAME. -Name would match every process called qubes-updates-relay,
-            # whoever started it, which is the 2026-10-03 defect this file's own suite exists to
-            # keep out (Test-NothingKilled counts any by-name lookup as a failure).
+        # matches the matcher. The pid comes from the PORT (Get-NetTCPConnection -LocalPort 8082), and
+        # it is ended only when it is proven outside its task AND identified as ours in one of two ways (ADR-updater 12.4 point 6):
+        #  1. THE RECORD. Its pid AND start time are the ones the permanent relay recorded in
+        #     HKLM\SOFTWARE\Qubes\UpdatesProxy\RelayThisBoot (relay.cs WritePermanentRecord). A pass makes
+        #     this test before it serves through the relay (12.4 point 3). The record is written under --permanent, which the
+        #     task's action passes, so a recorded relay is normally the task's instance, ended by the task step above; one
+        #     started with --permanent outside the task is what this arm still stops.
+        #     The test is not written again here. It is the rpc handler's Get-PermanentRelay, read out of
+        #     the wu-update.ps1 this deploy installs with the PowerShell parser, and run in a child scope on
+        #     the port's pid. The handler's copy is the record test and nothing else.
+        #     qubes-windows-update.ps1's copy also re-reads the port and derives the relay's log through
+        #     log.ps1's Get-QwtLogDir, which this script does not load. If the test cannot be read or run,
+        #     it identifies nothing: that is logged, and the listener is judged by its image or refused.
+        #  2. THE IMAGE (87e3a746). The listener is not the recorded relay, but it runs from exactly the exe
+        #     this deploy replaces. Only this case covers a relay of a build that writes no RelayThisBoot
+        #     record and that did not exit. No release through v4.3.46 carries 5f2be986. A relay older
+        #     than --parent-pid (v4.3.30) has no watchdog; the win11de-tup squatter above was one.
+        # Anything else holding 8082 is not ours and still refuses, below. This deploy holds the updater
+        # mutex, so no pass is running.
+        # Jev on 87e3a746: stop_the_identified_orphan 0.81, refusing_forever 0.21, rename_around 0.16.
+        $recorded = $false
+        $recordNote = ''
+        try {
+            $handler = Join-Path $SetupRoot 'wu-update.ps1'
+            $hTok = $null; $hErr = $null
+            $hAst = [System.Management.Automation.Language.Parser]::ParseFile($handler, [ref]$hTok, [ref]$hErr)
+            $hDef = @($hAst.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Get-PermanentRelay' }, $true))
+            if (@($hErr).Count -gt 0 -or $hDef.Count -ne 1) {
+                throw ("{0} parse error(s) and {1} Get-PermanentRelay definition(s) in {2}{3}" -f @($hErr).Count, $hDef.Count, $handler, $(if (@($hErr).Count) { ' - ' + $hErr[0].Message } else { '' }))
+            }
+            $recorded = [bool](& { . ([scriptblock]::Create($hDef[0].Extent.Text)); Get-PermanentRelay $relayOwner })
+        } catch {
+            $recordNote = "the record test (Get-PermanentRelay in the wu-update.ps1 under '$SetupRoot') could not run: $($_.Exception.Message)"
+            Log ("{0} - pid {1} is not identified by its record" -f $recordNote, $relayOwner)
+        }
+        $relayKind = Get-RelayKindNoTask $relayKind $relayTaskAbsent $relayTaskHow
+        $endAs = ''
+        if ($recorded) { $endAs = 'record' }
+        elseif ($ownerPath -and $exe -and ($ownerPath -ieq $exe)) { $endAs = 'image' }
+        if ($endAs -and $relayKind.outside) {
+            Log ("the listener on 127.0.0.1:8082 is ours ({0}: pid {1}, {2}) and proven NOT a task instance ({3}); it is still listening after the task step (schtasks /end rc={4}) and the wait - ending that pid so this deploy can replace it" -f $endAs, $relayOwner, $who, $relayKind.facts, $endRc)
+            # BY ID, NEVER BY NAME. -Name would match every process called qubes-updates-relay, whoever started it.
             try { Stop-Process -Id $relayOwner -Force -ErrorAction Stop } catch { Log ("could not end pid {0}: {1}" -f $relayOwner, $_.Exception.Message) }
-            $stopWaits = 0
-            while ((Get-RelayPortOwner) -ne 0 -and $stopWaits -lt 40) { Start-Sleep -Milliseconds 500; $stopWaits++ }   # GUARD:orphanstop
+            if ($stopProc) { try { [void]$stopProc.WaitForExit(20000) } catch { } }
             $relayOwner = Get-RelayPortOwner
             if ($relayOwner -eq 0) {
-                Log ("port 127.0.0.1:8082 freed after {0} ms - continuing to compile and replace the relay" -f ($stopWaits * 500))
+                Log 'port 127.0.0.1:8082 freed - continuing to compile and replace the relay'
             } else {
-                Log ("the orphan was ended but 127.0.0.1:8082 is STILL held (owner now {0}) - refusing below rather than compiling over an unknown state" -f $relayOwner)
+                Log ("the listener was ended but 127.0.0.1:8082 is STILL held (owner now {0}) - refusing below rather than compiling over an unknown state" -f $relayOwner)
             }
         }
         # ---- RELAY-ORPHAN-STOP-END
-        $reason = "QWTRELAYBUSY: pid $relayOwner ($who) is still listening on 127.0.0.1:8082 after 20 s while this deploy holds the updater mutex - it is not a running pass's relay (that exits with its pass) and it is NOT killed (nothing is killed by name, ADR-updater 12.4)"
+        $reason = "QWTRELAYBUSY: pid $relayOwner ($who) is still listening on 127.0.0.1:8082 after the relay task step (schtasks /end rc=$endRc) and a 20 s wait, while this deploy holds the updater mutex - it is NOT killed (nothing is killed by name, ADR-updater 12.4)"
+        if ($endAs -and -not $relayKind.outside) {
+            $reason += (": it is our relay (by its {0}) but it is NOT proven to run outside its task ({1}); ending a task instance by its pid is reported to dom0 as a relay death, so it is not stopped" -f $endAs, $relayKind.facts)
+        } elseif (-not $endAs) {
+            if ($recordNote) { $reason += ": $recordNote, and it does not run from $exe" }
+            else { $reason += ": it is not the relay RelayThisBoot records and does not run from $exe" }
+        }
     }
 }
 # THE REFUSAL IS A SEPARATE DECISION FROM THE WAIT, and it has to re-read the state. When the orphan
@@ -550,8 +711,7 @@ if ($relayOwner -ne 0) {
 # version of this fix deleted $exe before compiling, which could strand an upgraded guest
 # with no relay at all - worse than the failure it fixed.
 $exeNew = "$exe.new"
-$cscOut = $null
-# ---- RELAYBYIMAGE-BEGIN  (driven by tools/tests/relay-vouch-test.ps1)
+# ---- RELAYBYIMAGE-BEGIN
 # A STALE RELAY IS IDENTIFIED BY ITS BINARY, NOT BY THE PORT IT HOLDS. Everything above finds a
 # relay through Get-NetTCPConnection -LocalPort 8082, and its comment says so: "found by the PORT,
 # identified by its PID, never by a name". That is exactly what the real orphan defeats. MEASURED on
@@ -576,12 +736,27 @@ $stale = @($allRelay | Where-Object { "$($_.ExecutablePath)" -and ("$($_.Executa
 foreach ($other in @($allRelay | Where-Object { "$($_.ExecutablePath)" -and ("$($_.ExecutablePath)" -ine $exe) })) {
     Log ("a relay is running from a DIFFERENT image (pid {0} at {1}) - left alone; this deploy only ends relays running from {2}" -f $other.ProcessId, $other.ExecutablePath, $exe)
 }
+# Each one is stopped by its pid only when Test-RelayOutsideTask proves it is not a task instance, or the relay task does not exist
+# (NO TASK, NO TASK INSTANCE above). One that is not proven while the task exists may be an
+# instance the task step above is still ending (8082 was free, so there was no handle to wait on there): it is waited on by its own
+# handle for 20 s, and if it is still running the deploy refuses - stopping it by pid could be a false relay death on dom0's screen.
+$stopped = @()
 foreach ($sp in $stale) {
     $spid = [int]$sp.ProcessId
-    Log ("a relay is running from the exe this deploy replaces (pid {0} at {1}) - ending that pid, whatever port it holds" -f $spid, $sp.ExecutablePath)
-    try { Stop-Process -Id $spid -Force -EA Stop } catch { Log ("could not end pid {0}: {1}" -f $spid, $_.Exception.Message) }
+    $kind = Get-RelayKindNoTask (Test-RelayOutsideTask $spid $null) $relayTaskAbsent $relayTaskHow
+    if ($kind.outside) {
+        Log ("a relay is running from the exe this deploy replaces (pid {0} at {1}) and is proven NOT a task instance ({2}) - ending that pid, whatever port it holds" -f $spid, $sp.ExecutablePath, $kind.facts)
+        try { Stop-Process -Id $spid -Force -EA Stop; $stopped += $spid } catch { Log ("could not end pid {0}: {1}" -f $spid, $_.Exception.Message) }
+        continue
+    }
+    $h = $null; $exited = $false
+    try { $h = Get-Process -Id $spid -EA Stop; $exited = $h.WaitForExit(20000) } catch { $exited = -not $h }
+    if ($exited) { Log ("a relay was running from the exe this deploy replaces (pid {0}) and exited within 20 s of the task step - not killed ({1})" -f $spid, $kind.facts); continue }
+    $msg = ("QWTRELAYBUSY: a relay is running from the exe this deploy replaces (pid {0} at {1}), did not exit within 20 s of the relay task step (schtasks /end rc={2}) and is NOT proven to run outside its task ({3}); ending a task instance by its pid is reported to dom0 as a relay death, so it is not stopped and nothing is compiled. Find out what started it, stop it, then rerun this deploy." -f $spid, $sp.ExecutablePath, $endRc, $kind.facts)
+    Log $msg
+    throw $msg
 }
-if ($stale.Count) {
+if ($stopped.Count) {
     # UNKNOWN IS NOT ZERO. This loop used to swallow a failed query into an empty array, break on
     # it, and log "relay processes on our image after the stop: 0" - reporting SUCCESS for a query
     # that never ran, which is the same shape of lie as the deploy that logged "deployed" over a
@@ -591,7 +766,7 @@ if ($stale.Count) {
     for ($w = 0; $w -lt 20; $w++) {
         try {
             $leftCount = @(Get-CimInstance Win32_Process -Filter "Name='qubes-updates-relay.exe'" -EA Stop |
-                           Where-Object { "$($_.ExecutablePath)" -ieq $exe }).Count
+                           Where-Object { "$($_.ExecutablePath)" -ieq $exe -and $stopped -contains [int]$_.ProcessId }).Count
         } catch { $leftCount = -1 }
         if ($leftCount -eq 0) { break }
         Start-Sleep -Milliseconds 500
@@ -600,7 +775,7 @@ if ($stale.Count) {
         Log ("could not confirm the stale relays are gone (the process query failed) - NOT claiming " +
              "zero; if one still holds $exe the move below throws and this deploy fails loudly")
     } else {
-        Log ("relay processes on our image after the stop: {0}" -f $leftCount)
+        Log ("relay processes this deploy stopped that are still running: {0}" -f $leftCount)
     }
 }
 # ---- RELAYBYIMAGE-END
@@ -633,24 +808,16 @@ if ($stale.Count) {
 # ("kept the previous relay exe"), which preserved a stale exe whenever something appeared to hold
 # 8082 - self-perpetuating, because the stale relay held both the port and the file. Removing that
 # branch was right; leaving its braces turned a conditional skip into an unconditional one.
-    for ($cscTry = 1; $cscTry -le 3; $cscTry++) {
-        Remove-Item $exeNew -Force -EA SilentlyContinue
-        $cscOut = & $csc /nologo /optimize /target:exe /out:"$exeNew" "$src" 2>&1
-        if ($LASTEXITCODE -eq 0 -and (Test-Path $exeNew)) { break }
-        Log "relay compile attempt $cscTry failed (rc=$LASTEXITCODE); retrying"
-        Start-Sleep -Seconds 2
-    }
-    if ($LASTEXITCODE -ne 0 -or -not (Test-Path $exeNew)) {
-        throw "relay compile failed (csc rc=$LASTEXITCODE): $((@($cscOut) | Select-Object -First 2) -join ' | ')"
-    }
+    Remove-Item $exeNew -Force -EA SilentlyContinue
+    Copy-Item -LiteralPath $src -Destination $exeNew -Force -EA Stop
     $moved = $false
     for ($mvTry = 1; $mvTry -le 3; $mvTry++) {
         try { Move-Item $exeNew $exe -Force -EA Stop; $moved = $true; break }
         catch { Start-Sleep -Seconds 2 }   # the old exe can still be releasing its handle
     }
-    if (-not $moved) { throw "relay compiled but could not replace $exe (still locked)" }
-    Log "compiled relay -> $exe"
-    # ---- RELAYEXEVOUCH-BEGIN  (driven by tools/tests/relay-vouch-test.ps1)
+    if (-not $moved) { throw "relay placed but could not replace $exe (still locked)" }
+    Log "placed relay -> $exe"
+    # ---- RELAYEXEVOUCH-BEGIN
     # AND THE PLACED BINARY MUST CARRY IT TOO. The source vouch above catches a stale payload; this
     # catches everything else between the source and the file that will actually be launched - a
     # compile that silently used a different input, a move that landed somewhere else, a binary
@@ -671,7 +838,7 @@ if ($stale.Count) {
         catch { $readErr = "$($_.Exception.Message)"; Start-Sleep -Milliseconds 500 }
     }
     if ($null -eq $bytes) {
-        throw ("QWTRELAYUNREADABLE: the relay was compiled and placed at $exe but could not be read " +
+        throw ("QWTRELAYUNREADABLE: the relay was placed at $exe but could not be read " +
                "back to vouch it after 4 attempts ($readErr). This is NOT a stale-binary refusal - " +
                "the file is there and may be fine; something is holding it. Re-run install.cmd " +
                "/updatesonly; if it repeats, find what holds $exe.")
@@ -711,41 +878,50 @@ function Install-LogSink([string]$Dir) {
 Install-LogSink $BinDir
 $agent = Join-Path $BinDir 'qubes-windows-update.ps1'
 Copy-Item (Join-Path $SetupRoot 'qubes-windows-update.ps1') $agent -Force
+# Its Set-ProxyConfiguration dot-sources this from beside it (the machine WinINet proxy, step 9b).
+Copy-Item (Join-Path $SetupRoot 'wininet-machine-proxy.ps1') (Join-Path $BinDir 'wininet-machine-proxy.ps1') -Force
+# Every install pass dom0 starts ends by running this from beside the agent (ADR-updater 20).
+Copy-Item (Join-Path $SetupRoot 'purge-rollback.ps1') (Join-Path $BinDir 'purge-rollback.ps1') -Force
 Log "placed agent -> $agent"
 
-# 3. register the scheduled scan task. Past StartBoundary is fine - the repetition schedules the
-#    next occurrence. Runs as SYSTEM/HighestAvailable so it works with no user logged on.
+# 3. register the scheduled scan task. Runs as SYSTEM/HighestAvailable so it works with no user logged on.
+#    StartBoundary is the NEXT tick of the 03:00 + n*Interval grid, never a past one: with StartWhenAvailable a past
+#    boundary makes the latest past tick "missed" at registration, and the scheduler ran it at once - inside the install
+#    that registers it, whose reboot then cut the scan (SCANCUTBYINSTALLREBOOT, 1791 precheck: 0x8024001E). Ticks missed
+#    while the qube is off still run when it is next up, and the BootTrigger scans 2 min after every boot.
+$tick0 = New-Object DateTime 2026, 1, 1, 3, 0, 0
+$step  = [System.Xml.XmlConvert]::ToTimeSpan($Interval)
+$now   = Get-Date
+$next  = $tick0
+if ($now -gt $tick0) { $next = $tick0.AddTicks([math]::Ceiling(($now - $tick0).Ticks / $step.Ticks) * $step.Ticks) }
+$startBoundary = $next.ToString('yyyy-MM-ddTHH:mm:ss', [Globalization.CultureInfo]::InvariantCulture)
+Log "scan task: time trigger from $startBoundary, every $Interval (the next tick, so registering it runs no missed one)"
 $cmd  = 'powershell.exe'
 # -Scheduled marks this as the AUTOMATIC background refresh: the only pass allowed to be skipped
 # when another has just completed (the debounce in the agent). It belongs to this task alone -
 # QubesWindowsUpdateRun/Download and the rpc handlers must never carry it, or a pass dom0 asked
 # for could be silently dropped.
 $args = "-NoProfile -ExecutionPolicy Bypass -File `"$agent`" -Action scan -Scheduled -RelayExe `"$exe`""
-$xml = @"
-<?xml version="1.0" encoding="UTF-16"?>
-<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
-  <RegistrationInfo><Description>QWT-NG: scan Windows Update over the Qubes proxy and report availability to dom0</Description></RegistrationInfo>
-  <Triggers>
-    <BootTrigger><Enabled>true</Enabled><Delay>PT2M</Delay></BootTrigger>
-    <TimeTrigger><Enabled>true</Enabled><StartBoundary>2026-01-01T03:00:00</StartBoundary><Repetition><Interval>$Interval</Interval></Repetition></TimeTrigger>
-  </Triggers>
-  <Principals><Principal id="Author"><UserId>S-1-5-18</UserId><RunLevel>HighestAvailable</RunLevel></Principal></Principals>
-  <Settings>
-    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
-    <StartWhenAvailable>true</StartWhenAvailable>
-    <ExecutionTimeLimit>$ScanTaskLimit</ExecutionTimeLimit>
-    <AllowHardTerminate>true</AllowHardTerminate>
-    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
-    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
-  </Settings>
-  <Actions Context="Author"><Exec><Command>$cmd</Command><Arguments>$args</Arguments></Exec></Actions>
-</Task>
-"@
+$xml = (Get-Content -LiteralPath (Join-Path $PSScriptRoot 'install-updater-agent.scan-task.xml') -Raw).TrimEnd("`r","`n").Replace('@@STARTBOUNDARY@@', "$($startBoundary)").Replace('@@INTERVAL@@', "$($Interval)").Replace('@@SCANTASKLIMIT@@', "$($ScanTaskLimit)").Replace('@@CMD@@', "$($cmd)").Replace('@@ARGS@@', "$($args)")
 $f = Join-Path $env:TEMP 'qubes-wu-scan.xml'
 [IO.File]::WriteAllText($f, $xml, [Text.Encoding]::Unicode)
 $o = & schtasks /create /tn QubesWindowsUpdateScan /xml "$f" /f 2>&1
 Log ("REGISTER QubesWindowsUpdateScan rc=$LASTEXITCODE : " + ($o -join ' '))
 if ($LASTEXITCODE -ne 0) { throw "schtasks register failed (rc=$LASTEXITCODE)" }
+
+# 3b. THE APPVM'S UPDATE HINT (docs/ADR-updater.md section 1). QubesWindowsUpdateHint runs the agent with -Action hint each time
+#     Windows Update records a finished search (WindowsUpdateClient/Operational 26). It is registered on this root, so it exists
+#     in the template and in every AppVM and DispVM made from it; the agent leaves at once anywhere but an AppVM or a DispVM, and
+#     there it only reads what Windows' own scan found and tells dom0. No -Scheduled: the debounce is the scan task's alone.
+#     IgnoreNew: one read answers for every search that finished before it. PT5M: an offline search and one qrexec call.
+$hintQuery = '<QueryList><Query Id="0" Path="Microsoft-Windows-WindowsUpdateClient/Operational"><Select Path="Microsoft-Windows-WindowsUpdateClient/Operational">*[System[EventID=26]]</Select></Query></QueryList>'
+$hintArgs = "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File `"$agent`" -Action hint"
+$hintXml = (Get-Content -LiteralPath (Join-Path $PSScriptRoot 'install-updater-agent.hint-task.xml') -Raw).TrimEnd("`r","`n").Replace('@@HINTQUERY_ESCAPED@@', "$([Security.SecurityElement]::Escape($hintQuery))").Replace('@@HINTARGS_ESCAPED@@', "$([Security.SecurityElement]::Escape($hintArgs))")
+$fh = Join-Path $env:TEMP 'qubes-wu-hint.xml'
+[IO.File]::WriteAllText($fh, $hintXml, [Text.Encoding]::Unicode)
+$o = & schtasks /create /tn QubesWindowsUpdateHint /xml "$fh" /f 2>&1
+Log ("REGISTER QubesWindowsUpdateHint rc=$LASTEXITCODE : " + ($o -join ' '))
+if ($LASTEXITCODE -ne 0) { throw "schtasks register (hint task) failed (rc=$LASTEXITCODE)" }
 
 # 4. the dom0-DRIVEN update path, Linux-updater style (update runs only when dom0 asks):
 #    - QubesWindowsUpdateRun: on-demand SYSTEM task running `-Action full` (rpc handlers are
@@ -756,23 +932,7 @@ if ($LASTEXITCODE -ne 0) { throw "schtasks register failed (rc=$LASTEXITCODE)" }
 #      protocol (float progress on stderr, exit 100 = no updates). dom0-initiated, no policy.
 # XML with an EMPTY Triggers block: purely on-demand, and no schtasks /st-in-the-past warning
 # (which, on stderr under ErrorActionPreference=Stop, would kill this script mid-deploy).
-$runXml = @"
-<?xml version="1.0" encoding="UTF-16"?>
-<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
-  <RegistrationInfo><Description>QWT-NG: perform a full Windows update pass (dom0-driven via qubes.WindowsUpdate; never fires on its own)</Description></RegistrationInfo>
-  <Triggers />
-  <Principals><Principal id="Author"><UserId>S-1-5-18</UserId><RunLevel>HighestAvailable</RunLevel></Principal></Principals>
-  <Settings>
-    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
-    <StartWhenAvailable>false</StartWhenAvailable>
-    <ExecutionTimeLimit>$PassTaskLimit</ExecutionTimeLimit>
-    <AllowHardTerminate>true</AllowHardTerminate>
-    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
-    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
-  </Settings>
-  <Actions Context="Author"><Exec><Command>powershell.exe</Command><Arguments>-NoProfile -ExecutionPolicy Bypass -File "$agent" -Action full -RelayExe "$exe"</Arguments></Exec></Actions>
-</Task>
-"@
+$runXml = (Get-Content -LiteralPath (Join-Path $PSScriptRoot 'install-updater-agent.run-task.xml') -Raw).TrimEnd("`r","`n").Replace('@@PASSTASKLIMIT@@', "$($PassTaskLimit)").Replace('@@AGENT@@', "$($agent)").Replace('@@EXE@@', "$($exe)")
 $fr = Join-Path $env:TEMP 'qubes-wu-run.xml'
 [IO.File]::WriteAllText($fr, $runXml, [Text.Encoding]::Unicode)
 $o = & schtasks /create /tn QubesWindowsUpdateRun /xml "$fr" /f 2>&1
@@ -847,23 +1007,9 @@ $alPath = Join-Path $handlerDir 'ensure-autologon.ps1'
 # failure, not a skipped step: a task pointing at a script that is not there registers fine,
 # does nothing at every boot, and the installer would still record updater_agent='deployed'.
 if (-not (Test-Path $alPath)) { throw "autologon guard script missing at $alPath (qubes-rpc dirs absent or ensure-autologon.ps1 not in payload) - QubesAutologonGuard not registered" }
-$alXml = @"
-<?xml version="1.0" encoding="UTF-16"?>
-<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
-  <RegistrationInfo><Description>QWT-NG: keep Windows autologon configured, so the qube stays reachable over qrexec after updates</Description></RegistrationInfo>
-  <Triggers><BootTrigger><Enabled>true</Enabled><Delay>PT30S</Delay></BootTrigger></Triggers>
-  <Principals><Principal id="Author"><UserId>S-1-5-18</UserId><RunLevel>HighestAvailable</RunLevel></Principal></Principals>
-  <Settings>
-    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
-    <StartWhenAvailable>true</StartWhenAvailable>
-    <ExecutionTimeLimit>PT5M</ExecutionTimeLimit>
-    <AllowHardTerminate>true</AllowHardTerminate>
-    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
-    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
-  </Settings>
-  <Actions Context="Author"><Exec><Command>powershell.exe</Command><Arguments>-NoProfile -ExecutionPolicy Bypass -File "$alPath"</Arguments></Exec></Actions>
-</Task>
-"@
+# PT2H, the update tasks' bound: the guard's work takes seconds, so only a hang reaches the limit, and its stop
+# (event 329) is what the death reporter tells dom0. PT5M was reached by PowerShell's own start on a slow boot.
+$alXml = (Get-Content -LiteralPath (Join-Path $PSScriptRoot 'install-updater-agent.autologon-guard-task.xml') -Raw).TrimEnd("`r","`n").Replace('@@ALPATH@@', "$($alPath)")
 $fa = Join-Path $env:TEMP 'qubes-autologon-guard.xml'
 [IO.File]::WriteAllText($fa, $alXml, [Text.Encoding]::Unicode)
 $o = & schtasks /create /tn QubesAutologonGuard /xml "$fa" /f 2>&1
@@ -886,19 +1032,18 @@ if (Test-Path $alPath) {
 #    point. (mkdir/rm/tar/python3 all arrive via qubes.VMExec and are handled by the shim.)
 $shimDir = Join-Path $qt 'vmupdate-shim'
 New-Item -ItemType Directory -Force $shimDir | Out-Null
-$catSrc = Join-Path $SetupRoot 'qubes-posix-cat.cs'
+# Shipped built and signed like the relay (qwt-full, guest/qubes-posix-cat.cs); compiled here until 2026-12-07.
+$catSrc = Join-Path $SetupRoot 'qubes-posix-cat.exe'
 $catExe = Join-Path $shimDir 'cat.exe'
-if (Test-Path $catSrc) {
-    & $csc /nologo /optimize /target:exe /out:"$catExe" "$catSrc" | Out-Null
-    if ($LASTEXITCODE -ne 0) { throw "cat.exe compile failed (csc rc=$LASTEXITCODE)" }
-    # Appended, never prepended: if a real POSIX toolset is installed later, it wins.
-    $machinePath = [Environment]::GetEnvironmentVariable('Path', 'Machine')
-    if ($machinePath -notlike "*$shimDir*") {
-        [Environment]::SetEnvironmentVariable('Path', ($machinePath.TrimEnd(';') + ';' + $shimDir), 'Machine')
-        Log "added $shimDir to the machine PATH"
-    }
-    Log "compiled cat -> $catExe"
+if (-not (Test-Path -LiteralPath $catSrc)) { throw "qubes-posix-cat.exe not found at $catSrc - the payload is incomplete" }
+Copy-Item -LiteralPath $catSrc -Destination $catExe -Force -EA Stop
+# Appended, never prepended: if a real POSIX toolset is installed later, it wins.
+$machinePath = [Environment]::GetEnvironmentVariable('Path', 'Machine')
+if ($machinePath -notlike "*$shimDir*") {
+    [Environment]::SetEnvironmentVariable('Path', ($machinePath.TrimEnd(';') + ';' + $shimDir), 'Machine')
+    Log "added $shimDir to the machine PATH"
 }
+Log "placed cat -> $catExe"
 
 # 7. download-only pass, kept separate so `--download-only` can never install.
 $dlXml = $runXml -replace 'QubesWindowsUpdateRun', 'QubesWindowsUpdateDownload' `
@@ -909,6 +1054,21 @@ $fd = Join-Path $env:TEMP 'qubes-wu-dl.xml'
 $o = & schtasks /create /tn QubesWindowsUpdateDownload /xml "$fd" /f 2>&1
 Log ("REGISTER QubesWindowsUpdateDownload rc=$LASTEXITCODE : " + ($o -join ' '))
 if ($LASTEXITCODE -ne 0) { throw "schtasks register (download task) failed (rc=$LASTEXITCODE)" }
+
+# 7b. THE TEMPLATE'S PERMANENT RELAY (ADR-updater 12.4 point 3, §18): a boot task, SYSTEM, no time limit, one instance. It is
+#     registered on every class; the relay reads the class itself and exits on anything but a TemplateVM (12.4 point 4), so an
+#     AppVM or StandaloneVM booting this root starts nothing that listens. Started once here, so the new exe's first launch - the
+#     one Smart App Control checks - happens during the install and not in a user's first winget call.
+$relayXml = (Get-Content -LiteralPath (Join-Path $PSScriptRoot 'install-updater-agent.relay-task.xml') -Raw).TrimEnd("`r","`n").Replace('@@EXE@@', "$($exe)")
+$frl = Join-Path $env:TEMP 'qubes-wu-relay.xml'
+[IO.File]::WriteAllText($frl, $relayXml, [Text.Encoding]::Unicode)
+$o = & schtasks /create /tn QubesUpdatesRelay /xml "$frl" /f 2>&1
+Log ("REGISTER QubesUpdatesRelay rc=$LASTEXITCODE : " + ($o -join ' '))
+if ($LASTEXITCODE -ne 0) { throw "schtasks register (relay task) failed (rc=$LASTEXITCODE)" }
+$prev = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+try { $o = & schtasks /run /tn QubesUpdatesRelay 2>&1 } finally { $ErrorActionPreference = $prev }
+Log ("RUN QubesUpdatesRelay rc=$LASTEXITCODE : " + ($o -join ' '))
+if ($LASTEXITCODE -ne 0) { throw "schtasks /run QubesUpdatesRelay failed (rc=$LASTEXITCODE)" }
 # Relay/proxy/task mutations end here - hand the updater back its mutex (steps 8-9 touch neither).
 if ($haveUpdMutex) { try { $updMutex.ReleaseMutex() } catch { }; $haveUpdMutex = $false }
 
@@ -940,10 +1100,55 @@ Log "prepared updater workdir $workdir (kept even when dom0 asks to remove it - 
 #    is precisely the window in which a live Windows AU would find connectivity and start
 #    installing behind dom0's back. The wuauserv/USO services stay ENABLED: the on-demand path
 #    needs them; only the automatic behaviour is disabled.
+#    The key is created only when it is missing: New-Item -Force on an existing registry key recreates it EMPTY, and that
+#    erased every other value in it on each upgrade - a StandaloneVM's AUOptions/NoAutoRebootWithLoggedOnUsers (section
+#    17) and the pass's UseWUServer (section 1) - until the next pass wrote them again (measured 2026-11-27: the same call
+#    in a probe erased NoAutoUpdate and ExcludeWUDriversInQualityUpdate on win11de-up).
 $au = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU'
-New-Item -Path $au -Force | Out-Null
+if (-not (Test-Path -LiteralPath $au)) { New-Item -Path $au -Force | Out-Null }
 Set-ItemProperty -Path $au -Name NoAutoUpdate -Value 1 -Type DWord
 Log 'set NoAutoUpdate=1 (dom0 owns updates; guest never installs on its own)'
+
+# 9b. ON A TEMPLATE THE UPDATES PROXY IS CONFIGURED FROM THE INSTALL ON (ADR-updater section 18 point 1). Windows Update
+#     takes the proxy for its service-registration lookup from the per-machine policy present at SIGN-IN (section 12.5
+#     row 1), and until now the first update pass was the only writer - mid-session, after that sign-in - so the
+#     first scan of every fresh template failed 0x8024402C and dom0 said "The Windows Update scan task failed".
+#     Measured 2026-11-19 on 4.3.45 installed inside a TemplateVM: first post-install scan 0x8024402C, task result 1;
+#     the next boot, signed in with what that pass left, scanned 6 offers, result 0. A template given these values
+#     before its first boot scanned at first contact. The values are Ensure-Proxy's (qubes-windows-update.ps1);
+#     every other class gets nothing here, and ensure-autologon.ps1 part 7 removes them from a qube made from this root.
+#     Defender's cloud hosts bypass it (section 18 point 6), written here so the first boot after an upgrade already has
+#     it: that boot starts the new binaries, and each one's Smart App Control lookup waited ~8 s on the dead port.
+$qdbRead = Join-Path $SetupRoot 'qubesdb-read.ps1'
+$vmClassNow = $null
+if (Test-Path -LiteralPath $qdbRead) { . $qdbRead; $vmClassNow = Get-QubesVmClass }
+if ($vmClassNow -eq 'TemplateVM') {
+    try {
+        $proxyBypass = '<local>;wdcp.microsoft.com;wdcpalt.microsoft.com'
+        & netsh winhttp set proxy '127.0.0.1:8082' $proxyBypass | Out-Null
+        $polIs = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\CurrentVersion\Internet Settings'
+        $machIs = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Internet Settings'
+        # Create the key only when it is missing: New-Item -Force on an existing key replaces it, deleting its values.
+        if (-not (Test-Path -LiteralPath $polIs)) { New-Item -Path $polIs -Force | Out-Null }
+        Set-ItemProperty -Path $polIs -Name ProxySettingsPerUser -Value 0 -Type DWord
+        Set-ItemProperty -Path $machIs -Name ProxyEnable -Value 1 -Type DWord
+        Set-ItemProperty -Path $machIs -Name ProxyServer -Value '127.0.0.1:8082' -Type String
+        Set-ItemProperty -Path $machIs -Name ProxyOverride -Value $proxyBypass -Type String
+        # THE SETTING WINDOWS UPDATE READS. The legacy values above are not it: a template with only them never reached the
+        # proxy for its service-registration lookup (wininet-machine-proxy.ps1). After the policy, which routes the call to HKLM.
+        . (Join-Path $SetupRoot 'wininet-machine-proxy.ps1')
+        Set-MachineConnectionProxy '127.0.0.1:8082' $proxyBypass
+        Log "TemplateVM: updates proxy configured now (WinHTTP, per-machine policy, machine WinINet connection, machine proxy -> 127.0.0.1:8082, bypass $proxyBypass), so the first boot signs in with it"
+    } catch {
+        Log ("WARN TemplateVM: the updates proxy could not be configured at install ($($_.Exception.Message)) - " +
+             'its update passes fail 0x8024402C until one writes it (each pass tries; the boot after it signs in with it)')
+    }
+} elseif ($vmClassNow) {
+    Log "updates proxy not configured at install: this is a $vmClassNow (template only, ADR-updater section 18 point 4)"
+} else {
+    Log ("WARN the qube class could not be read from qubesdb at install - the updates proxy is not configured now; " +
+         'on a template its first update scan fails 0x8024402C and a restart after it clears that')
+}
 
 # 10. (Retired) The guest-side AppVM guard no longer needs a deploy-time RootIdentity stamp. The
 #     updater classifies the qube LIVE from qubesdb (/type) at every run - a derived AppVM reads

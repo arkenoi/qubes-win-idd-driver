@@ -62,45 +62,56 @@ inline std::wstring StateDir()
     return d;
 }
 
-// The STANDARD QWT log directory (windows-utils LogInitDefault convention, log.c:235-253):
-// HKLM\Software\Invisible Things Lab\Qubes Tools : LogDir if set, else %SYSTEMDRIVE%\Qubes Logs.
+// The STANDARD QWT log directory, by the ONE rule (docs/ADR-logging.md 1). The rule lives in
+// windows-utils' log.c and is ASKED here, never re-derived: LogGetDirectory from windows-utils.dll,
+// which the QWT MSI installs in System32 and every Qubes Tools program already links. Loaded from
+// System32 only, so a copy planted beside the exe is never the one asked; answered once per process.
+// *note gets the fallback line - the first line a writer puts in that directory - or stays empty.
+// A library that cannot be asked lands on the rule's last step, the system drive, and says why.
+// An EMPTY directory means no step could be used, and the caller writes nothing: an empty prefix
+// would make "\bridge.log" a stray at a drive root.
 // etwproxy.exe routes etw-proxy.log HERE (not the bridge's qubes-toast-bridge state dir): the
 // proxy runs as a different, lower-privileged account and must hold write access to its OWN log
 // ONLY - never to the bridge's control surfaces (stop file, heartbeat, banner markers). The
 // proxy-scoped ACE (Modify on this one log) is granted by guest/provision-etwproxy-account.ps1.
-inline std::wstring QwtLogDir()
+inline std::wstring QwtLogDir(std::wstring* note = nullptr)
 {
-    wchar_t buf[MAX_PATH];
-    HKEY k;
-    if (!RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"Software\\Invisible Things Lab\\Qubes Tools",
-                       0, KEY_READ | KEY_WOW64_64KEY, &k))
+    static bool asked = false;
+    static std::wstring dir, why;
+    if (!asked)
     {
-        DWORD cb = sizeof(buf), type = 0;
-        LONG r = RegQueryValueExW(k, L"LogDir", nullptr, &type, (BYTE*)buf, &cb);
-        RegCloseKey(k);
-        if (r == ERROR_SUCCESS && (type == REG_SZ || type == REG_EXPAND_SZ) &&
-            cb >= sizeof(wchar_t) && buf[0])
+        asked = true;
+        typedef DWORD (__cdecl *LogGetDirectoryFn)(const wchar_t*, wchar_t*, DWORD, wchar_t*, DWORD);
+        HMODULE wu = LoadLibraryExW(L"windows-utils.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+        LogGetDirectoryFn get = wu ? (LogGetDirectoryFn)GetProcAddress(wu, "LogGetDirectory") : nullptr;
+        if (!get)
         {
-            buf[cb / sizeof(wchar_t) < RTL_NUMBER_OF(buf) ? cb / sizeof(wchar_t) : RTL_NUMBER_OF(buf) - 1] = 0;
-            std::wstring d(buf);
-            if (type == REG_EXPAND_SZ)
+            // THE LIBRARY COULD NOT ANSWER - a broken install, when a log matters most. The rule's last
+            // step, as log.ps1 takes it, said as such in the line this writer puts first.
+            const DWORD err = GetLastError();
+            wchar_t sys[MAX_PATH];
+            const UINT cch = GetSystemDirectoryW(sys, RTL_NUMBER_OF(sys));
+            if (cch >= 3 && cch < RTL_NUMBER_OF(sys))
             {
-                wchar_t ex[MAX_PATH];
-                if (ExpandEnvironmentStringsW(d.c_str(), ex, RTL_NUMBER_OF(ex))) d = ex;
+                sys[3] = L'\0';
+                dir = std::wstring(sys) + L"Qubes Logs";
+                CreateDirectoryW(dir.c_str(), nullptr);
             }
-            return d;
+            wchar_t m[512];
+            swprintf(m, RTL_NUMBER_OF(m), L"windows-utils.dll LogGetDirectory is unavailable (error %lu) - logging to '%.300s'",
+                     err, dir.c_str());
+            why = m;
+        }
+        else
+        {
+            std::vector<wchar_t> d(32768), n(1024);   // MAX_PATH_LONG, LOG_DIR_NOTE_MAX (winutils log.h)
+            if (get(nullptr, d.data(), (DWORD)d.size(), n.data(), (DWORD)n.size()) == ERROR_SUCCESS)
+                dir = d.data();
+            why = n.data();
         }
     }
-    // Default: %SYSTEMDRIVE%\Qubes Logs (LOG_DEFAULT_DIR). Derive the system drive from the
-    // system directory (e.g. "C:\Windows\System32" -> "C:\").
-    wchar_t sysdir[MAX_PATH];
-    if (GetSystemDirectoryW(sysdir, RTL_NUMBER_OF(sysdir)) && sysdir[1] == L':')
-    {
-        std::wstring d(sysdir, 3);   // "C:\"
-        d += L"Qubes Logs";
-        return d;
-    }
-    return L"C:\\Qubes Logs";
+    if (note) *note = why;
+    return dir;
 }
 
 // --- BLog ---------------------------------------------------------------------------------
@@ -142,19 +153,34 @@ inline std::wstring QwtLogDir()
 // and leaves a zero alone, so handing these their own codes would relaunch a bridge that was
 // deliberately stopped, or push one into a session that is gone - and nothing else relaunches it
 // since 2026-10-07. Jev: it is noise 0.90, the relaunch hazard is real 0.90, and of four ways to
-// separate them, keep-zero-and-record-the-reason 0.92 against distinct-codes 0.00.
+// separate them, keep-zero-and-record-the-reason 0.92 against distinct-codes 0.00. (The premise
+// was measured false on 2026-11-13: an instance that ran is not restarted whatever its code - the
+// agent's main.c HELPER LIFECYCLE. Exit 0 and the recorded reason stay; they cost nothing.)
 //
 // So the reason is RECORDED instead. One line, in a file the bridge itself creates in its state
 // directory and therefore owns - whoever created the DIRECTORY (the installer does, elevated, since
 // 2026-09-05, so what SYSTEM writes there the bridge can read and cannot delete) - as
-//   <pid> <reason>
+//   <pid> <reason> <tick> <life>
 // The PID is what makes it evidence: the agent accepts the reason only from the instance that just
 // exited, so a file left by an earlier bridge can never excuse a later real death. The bridge
-// deletes it at startup for the same reason.
+// deletes it at startup for the same reason. The tick (GetTickCount64 at the write) serves the one
+// departure with no pid to match: a stand-down on an explicit Deny (listener-denied-device or -user,
+// docs/ADR-toasts.md 12) leaves before it publishes one, and the agent accepts it at its 60 s check
+// only when the tick is no earlier than the launch it awaits. An older agent reads the first two fields.
+// The LIFE (the --life token of the agent life that launched this bridge, hex) scopes the 60 s check, which has no pid
+// to match: it takes a record only when the life is its own, so no excuse outlives the life that wrote it (second
+// bridge audit, notifhost-8). The exit path keeps the pid as its scope.
+// ONE RECORD IS NOT A DEPARTURE AT ALL: crash-<code, 8 hex digits>, which notifhost's crash filter writes when the bridge
+// crashes before it publishes its pid (BridgeStartCrashFilter). The agent has no process to see exit then; its 60 s
+// check reports the record as the death it is, with that code (second bridge audit, notifhost-1).
 #define QTB_EXITREASON_FILE   L"\\exit-reason"
+#define QTB_REASON_CRASH_PREFIX L"crash-"
 #define QTB_REASON_AGENT_GONE     L"agent-gone"
 #define QTB_REASON_SESSION_CHANGED L"session-changed"
 #define QTB_REASON_STOP_REQUESTED L"stop-requested"
+// Not a departure asked for: this bridge cannot forward (its dom0 connection is gone or never came up) and shut down
+// rather than stay up serving nothing. The agent logs it at ERROR, once (QGANOTIFCANNOTFORWARD); guest toasts take over.
+#define QTB_REASON_CANNOT_FORWARD L"cannot-forward"
 
 inline const wchar_t* g_logName = L"\\bridge.log";
 inline std::wstring g_logDirOverride;
@@ -178,20 +204,100 @@ inline void BLogW(const wchar_t* fmt, ...)
 inline void BLogE(const wchar_t* fmt, ...)
 { va_list ap; va_start(ap, fmt); BLogV(L"[ERROR] ", fmt, ap); va_end(ap); }
 
+// EVERY [ERROR] LINE ALSO GOES TO dom0, as windows-utils log.c's LogToConsole does for our other programs:
+// xencons_monitor serves the qube's Xen PV console as a message pipe only SYSTEM and Administrators can
+// open, and dom0 logs the console outside the qube. One open attempt, PIPE_NOWAIT, one write well under the
+// pipe's 1024-byte buffer, close - it cannot stall the line it copies, and it logs nothing itself. A copy
+// that does not go through (no console yet, a user token) is counted; the next one that does says how many.
+// Printable ASCII on one line: dom0 terminals render that file.
+inline void QtbConsoleLine(const wchar_t* line)
+{
+    static volatile LONG missed = 0;
+    HANDLE p = CreateFileW(L"\\\\.\\pipe\\ProtectedPrefix\\Administrators\\xencons\\default", GENERIC_WRITE, 0,
+                           nullptr, OPEN_EXISTING, 0, nullptr);
+    if (p == INVALID_HANDLE_VALUE) { InterlockedIncrement(&missed); return; }
+    DWORD mode = PIPE_READMODE_BYTE | PIPE_NOWAIT;
+    if (!SetNamedPipeHandleState(p, &mode, nullptr, nullptr)) { CloseHandle(p); InterlockedIncrement(&missed); return; }
+    LONG lost = InterlockedExchange(&missed, 0);
+    char out[560];
+    int n = _snprintf_s(out, 64, _TRUNCATE, "\r\nQWT %S ", g_logName + (g_logName[0] == L'\\' ? 1 : 0));
+    size_t o = n > 0 ? (size_t)n : strlen(out);
+    for (const wchar_t* c = line; *c && o < 400; c++)
+        out[o++] = (*c == L'\r' || *c == L'\n') ? ' ' : ((*c >= 0x20 && *c <= 0x7e) ? (char)*c : '?');
+    while (o > 0 && out[o - 1] == ' ') o--;
+    if (lost > 0)
+    {
+        _snprintf_s(out + o, sizeof(out) - o - 2, _TRUNCATE, " (%ld earlier error line(s) of this process not copied)", lost);
+        o += strlen(out + o);
+    }
+    out[o++] = '\r'; out[o++] = '\n';
+    DWORD wr = 0;
+    if (!WriteFile(p, out, (DWORD)o, &wr, nullptr) || wr != (DWORD)o) InterlockedExchangeAdd(&missed, lost + 1);
+    CloseHandle(p);
+}
+
 inline void BLogV(const wchar_t* tag, const wchar_t* fmt, va_list ap)
 {
     static std::wstring path;
-    if (path.empty()) path = (g_logDirOverride.empty() ? QwtLogDir() : g_logDirOverride) + g_logName;
+    if (path.empty())
+    {
+        std::wstring note, rule = QwtLogDir(&note);
+        std::wstring dir = g_logDirOverride.empty() ? rule : g_logDirOverride;
+        if (!dir.empty())
+        {
+            path = dir + g_logName;
+            // the writer's first line in the directory it landed in names the step that failed
+            if (dir == rule && !note.empty()) BLogW(L"QWTLOGDIRFALLBACK %s", note.c_str());
+        }
+    }
     wchar_t line[2048];
     SYSTEMTIME st; GetLocalTime(&st);
     int off = swprintf(line, RTL_NUMBER_OF(line), L"%02u:%02u:%02u %s", st.wHour, st.wMinute,
                        st.wSecond, tag ? tag : L"");
     vswprintf(line + off, RTL_NUMBER_OF(line) - off - 2, fmt, ap);
     wcscat_s(line, L"\r\n");
-    // rotate at ~1 MB so a chatty failure can never eat the disk
-    WIN32_FILE_ATTRIBUTE_DATA fad;
-    if (GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &fad) && fad.nFileSizeLow > 1024 * 1024)
-        MoveFileExW(path.c_str(), (path + L".old").c_str(), MOVEFILE_REPLACE_EXISTING);
+    if (tag && wcscmp(tag, L"[ERROR] ") == 0) QtbConsoleLine(line);
+    if (path.empty()) return;   // no directory: the console copy is all this line gets, never a stray file
+    // ONE HANDLE, HELD (2026-12-03). Opening, appending and closing per line cost 120 ms a line at the median (225 ms max)
+    // on win11r-fix's log directory - the HARNESS's FAT log volume (Z:\qwt-logs, LogSafeFlush=1) - against 3.5 ms through a
+    // held writer (slot-probe logcost, 40 lines on a same-size copy of bridge.log): a pass that logs ten lines spent over a
+    // second on its log, on the thread that forwards toasts. The product's own directory (Q:\Qubes Logs, NTFS) measured
+    // 0.2 ms a line at the median on win11r-flush: there the held handle saves little. The rotation and the staleness check run
+    // every 64 lines: another writer (a second notifhost process) may have rotated the file, leaving this handle on the
+    // renamed `.old` - its size then differs from the path's, and the handle is reopened. FILE_SHARE_DELETE lets either
+    // side rename while the other holds a handle.
+    static SRWLOCK s_lock = SRWLOCK_INIT;
+    static HANDLE s_f = INVALID_HANDLE_VALUE;
+    static unsigned s_lines = 0;
+    const std::string u = Utf8(line);
+    AcquireSRWLockExclusive(&s_lock);
+    // WRITE-THROUGH WHEN LogSafeFlush IS SET, decided once, read as log.c's LogStart reads it (windows-utils' CfgReadDword
+    // from System32, root key - where the harness binder sets it). A held handle without it leaves the newest lines in the
+    // guest's cache, which a wedge never flushes (findings/issues.md HELDLOGHOSTREAD). Without LogSafeFlush nothing changes.
+    static DWORD s_flags = 0;
+    if (s_flags == 0)
+    {
+        s_flags = FILE_ATTRIBUTE_NORMAL;
+        HMODULE wu = LoadLibraryExW(L"windows-utils.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+        DWORD (__cdecl *readDword)(const wchar_t*, const wchar_t*, DWORD*, BOOL*) =
+            wu ? (DWORD (__cdecl *)(const wchar_t*, const wchar_t*, DWORD*, BOOL*))GetProcAddress(wu, "CfgReadDword") : nullptr;
+        DWORD safeFlush = 0;
+        if (readDword && readDword(nullptr, L"LogSafeFlush", &safeFlush, nullptr) == ERROR_SUCCESS && safeFlush != 0)
+            s_flags |= FILE_FLAG_WRITE_THROUGH;
+    }
+    if (s_f != INVALID_HANDLE_VALUE && (s_lines++ % 64) == 0)
+    {
+        WIN32_FILE_ATTRIBUTE_DATA fad;
+        LARGE_INTEGER own;
+        const bool atPath = GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &fad) != 0;
+        const ULONGLONG pathSize = atPath ? ((ULONGLONG)fad.nFileSizeHigh << 32) | fad.nFileSizeLow : 0;
+        if (!atPath || !GetFileSizeEx(s_f, &own) || (ULONGLONG)own.QuadPart != pathSize || pathSize > 1024 * 1024)
+        {
+            CloseHandle(s_f); s_f = INVALID_HANDLE_VALUE;
+            // rotate at ~1 MB so a chatty failure can never eat the disk
+            if (pathSize > 1024 * 1024) MoveFileExW(path.c_str(), (path + L".old").c_str(), MOVEFILE_REPLACE_EXISTING);
+        }
+    }
     // FILE_SHARE_WRITE + bounded retry (2026-09-05): with share-READ-only, two concurrent
     // writers (the main loop's SENT vs the shadow worker's CLASSIFY since 5133293, or a
     // second notifhost process: --restore-banners / relay) collide in ERROR_SHARING_VIOLATION
@@ -201,18 +307,21 @@ inline void BLogV(const wchar_t* tag, const wchar_t* fmt, va_list ap)
     // WriteFile an atomic append, so write-sharing is safe; the short retry covers an external
     // reader holding a deny-write handle for a moment. A drop after retries still exits
     // silently - logging cannot be allowed to fail the caller.
-    HANDLE f = INVALID_HANDLE_VALUE;
-    for (int attempt = 0; attempt < 5; attempt++)
+    for (int attempt = 0; s_f == INVALID_HANDLE_VALUE && attempt < 5; attempt++)
     {
-        f = CreateFileW(path.c_str(), FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE,
-                        nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-        if (f != INVALID_HANDLE_VALUE || GetLastError() != ERROR_SHARING_VIOLATION) break;
+        s_f = CreateFileW(path.c_str(), FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                          nullptr, OPEN_ALWAYS, s_flags, nullptr);
+        if (s_f != INVALID_HANDLE_VALUE) { s_lines = 1; break; }
+        if (GetLastError() != ERROR_SHARING_VIOLATION) break;
         Sleep(2);
     }
-    if (f == INVALID_HANDLE_VALUE) return;
-    std::string u = Utf8(line);
-    DWORD wr; WriteFile(f, u.data(), (DWORD)u.size(), &wr, nullptr);
-    CloseHandle(f);
+    if (s_f != INVALID_HANDLE_VALUE)
+    {
+        DWORD wr;
+        // a failed write (the volume went away, the handle went bad) drops this line and reopens on the next
+        if (!WriteFile(s_f, u.data(), (DWORD)u.size(), &wr, nullptr)) { CloseHandle(s_f); s_f = INVALID_HANDLE_VALUE; }
+    }
+    ReleaseSRWLockExclusive(&s_lock);
 }
 
 // EVERY LINE DECLARES, including the routine ones. Leaving INFO untagged kept a vocabulary alive in

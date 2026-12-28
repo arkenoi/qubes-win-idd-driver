@@ -8,6 +8,281 @@
  "note": "normalized SIGNATURE patterns + a reason each; never captured log content. status: expected | benign | known-defect | unsettled. max_per_boot is the rise ceiling (rise = > max(ceiling*rise_factor, ceiling+rise_min_delta)). Newly-seen signatures whose Jev verdict was below the 0.5 floor are deliberately NOT recorded here: they must keep surfacing as new until a human judges them, or the refresh would turn unjudged lines into silent ones. | 2026-10-21: the two A6LEAK signature entries were REPLACED by one level-agnostic pattern. They were keyed at level W while the product has emitted Info since fc94490 (2026-10-10), and one of them carried a wording that exists nowhere in the source - so both matched nothing and the line was judged fresh every campaign.",
  "patterns": [
   {
+   "regex": "^bridge\\|E\\|.*WALWATCH thread threw - the watch is off, retries take the timed fallback",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "ADDED FOR THE PREACCOUNT CENSUS, ARMED. tools/notifhost/notifhost.cpp WalWatchThread (c29428dc): the notification-database watch thread threw; its guard ends the thread, the watch is off and retries take the timed fallback. Written because sweep-census.sh over 357b8fe4..83e895bb refused it as unaccounted; it carries no Jev verdict, and unsettled keeps it alerting whenever it fires."
+  },
+  {
+   "regex": "^bridge\\|E\\|.*SHADOW worker: a job threw outside its classify guard - dropped, the worker goes on",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "ADDED FOR THE PREACCOUNT CENSUS, ARMED. tools/notifhost/notifhost.cpp ShadowWorkerThread (c29428dc): a shadow-classify job threw outside its own guard; the job is dropped and the worker thread goes on. Written because sweep-census.sh over 357b8fe4..83e895bb refused it as unaccounted; it carries no Jev verdict, and unsettled keeps it alerting whenever it fires."
+  },
+  {
+   "regex": "^bridge\\|E\\|.*ACTIVATOR scan threw at its end \\(",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "ADDED FOR THE PREACCOUNT CENSUS, ARMED. tools/notifhost/notifhost.cpp ShortcutScanThread (c29428dc): the toast-activator shortcut scan threw at its end; the line says whether the new map was already swapped in or the old one stands. Written because sweep-census.sh over 357b8fe4..83e895bb refused it as unaccounted; it carries no Jev verdict, and unsettled keeps it alerting whenever it fires."
+  },
+  {
+   "regex": "^bridge\\|E\\|.*NOTIFY defer-drain threw - what it had not sent stays queued for the next bridge start",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "ADDED FOR THE PREACCOUNT CENSUS, ARMED. tools/notifhost/notifhost.cpp DeferDrainThread (c29428dc): the deferred-notice drain threw on its own thread; what it had not sent stays queued for the next bridge start. Written because sweep-census.sh over 357b8fe4..83e895bb refused it as unaccounted; it carries no Jev verdict, and unsettled keeps it alerting whenever it fires."
+  },
+  {
+   "regex": "^bridge\\|E\\|.*BRIDGE cannot forward: no toast-hold section from the agent \\(--hold missing or not opened, see HOLD above\\) - every forwarded toast would show twice; not armed, exiting",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "ADDED FOR THE PREACCOUNT CENSUS, ARMED. tools/notifhost/notifhost.cpp BridgeMain (522f507d): the bridge has no toast-hold section from the agent, so a forwarded toast would show twice; it does not arm and exits - a bridge end. Written because sweep-census.sh over 357b8fe4..83e895bb refused it as unaccounted; it carries no Jev verdict, and unsettled keeps it alerting whenever it fires."
+  },
+  {
+   "regex": "^bridge\\|E\\|.*BRIDGE cannot forward: pid not published, ",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "ADDED FOR THE PREACCOUNT CENSUS, ARMED. tools/notifhost/notifhost.cpp BridgeMain (522f507d): the bridge could not write its heartbeat, so its pid is not published and the agent cannot hold its toasts; it does not arm and exits - a bridge end. Written because sweep-census.sh over 357b8fe4..83e895bb refused it as unaccounted; it carries no Jev verdict, and unsettled keeps it alerting whenever it fires."
+  },
+  {
+   "regex": "^bridge\\|E\\|.*BRIDGE cannot forward: the dom0 connection could not be ",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "ADDED FOR THE PREACCOUNT CENSUS, ARMED. tools/notifhost/notifhost.cpp BridgeMain (6b680299): the bridge's dom0 connection could not be made or re-made while a toast needed dom0; it records cannot-forward and shuts down - a bridge end. Written because sweep-census.sh over 357b8fe4..83e895bb refused it as unaccounted; it carries no Jev verdict, and unsettled keeps it alerting whenever it fires."
+  },
+  {
+   "regex": "^bridge\\|E\\|.*HOLD claim event ",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEVER OBSERVED (new), AND DELIBERATELY NOT SILENCED. tools/notifhost/notifhost.cpp wmain (c270e2fa): with a bare --hold the bridge could not open the agent's <prefix>_claim event, so a toast the agent claims for dom0 is forwarded only at the next push-driven listing. The agent creates the event with the hold section and the verdict event, all or nothing, so on a healthy guest the line cannot appear. Jev unsettled_keep_armed 0.92."
+  },
+  {
+   "regex": "^bridge\\|E\\|.*FATAL consent revoked ",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "ADDED FOR THE PREACCOUNT CENSUS, ARMED. tools/notifhost/notifhost.cpp BridgeMain (522f507d): notification access was revoked while the bridge ran (a Deny read mid-run); it restores banners and exits 2 - a bridge end. Written because sweep-census.sh over 357b8fe4..83e895bb refused it as unaccounted; it carries no Jev verdict, and unsettled keeps it alerting whenever it fires."
+  },
+  {
+   "regex": "^bridge\\|E\\|.*FATAL N consecutive poll errors - cannot forward, exiting \\(the agent reports this exit\\)",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "ADDED FOR THE PREACCOUNT CENSUS, ARMED. tools/notifhost/notifhost.cpp BridgeMain (522f507d): the bridge's notification poll failed 30 times in a row; it exits 3 - a bridge end. Written because sweep-census.sh over 357b8fe4..83e895bb refused it as unaccounted; it carries no Jev verdict, and unsettled keeps it alerting whenever it fires."
+  },
+  {
+   "regex": "^bridge\\|E\\|.*FATAL bridge outside its loop threw \\(not an HRESULT\\) - exiting N",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "ADDED FOR THE PREACCOUNT CENSUS, ARMED. tools/notifhost/notifhost.cpp wmain (c29428dc): the bridge's body threw something that is not an hresult_error outside its loop; wmain's guard catches it and the bridge exits 3 - a bridge end. Written because sweep-census.sh over 357b8fe4..83e895bb refused it as unaccounted; it carries no Jev verdict, and unsettled keeps it alerting whenever it fires."
+  },
+  {
+   "regex": "^bridge\\|E\\|.*FATAL bridge outside its loop threw 0x",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "ADDED FOR THE PREACCOUNT CENSUS, ARMED. tools/notifhost/notifhost.cpp wmain (c29428dc): the bridge's body threw an hresult_error outside its loop; wmain's guard catches it, logs its HRESULT and the bridge exits 3 - a bridge end. Written because sweep-census.sh over 357b8fe4..83e895bb refused it as unaccounted; it carries no Jev verdict, and unsettled keeps it alerting whenever it fires."
+  },
+  {
+   "regex": "^agent\\|E\\|[^|]*: QGANOTIFIPC bridge setup failed: the liveness mutex's or ready event's security descriptor was not built \\(",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "ADDED FOR THE PREACCOUNT CENSUS, ARMED. agent gui-agent/main.c NotifIpcEnsure (f9b403b): the agent could not build the security descriptor for the bridge's liveness mutex or ready event; the bridge is not launched and toasts show as guest windows. Written because sweep-census.sh over 357b8fe4..83e895bb refused it as unaccounted; it carries no Jev verdict, and unsettled keeps it alerting whenever it fires."
+  },
+  {
+   "regex": "^agent\\|W\\|[^|]*: NOTIFBRIDGE schtasks /delete /tn ",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "ADDED FOR THE PREACCOUNT CENSUS, ARMED. agent gui-agent/main.c NotifRunInSession (f9b403b): the bridge task's delete before a launch exited non-zero and the task still exists; an instance it did not end may keep running, and the create replaces the definition. Written because sweep-census.sh over 357b8fe4..83e895bb refused it as unaccounted; it carries no Jev verdict, and unsettled keeps it alerting whenever it fires."
+  },
+  {
+   "regex": "^agent\\|E\\|[^|]*: QGANOTIFAGENTGONE the bridge pid ",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "ADDED FOR THE PREACCOUNT CENSUS, ARMED. agent gui-agent/main.c NotifBridgeSupervise (f9b403b): a watched bridge exited with the agent-gone record while this agent runs (a bridge of an earlier agent life); nothing is relaunched and a later instance is adopted. Written because sweep-census.sh over 357b8fe4..83e895bb refused it as unaccounted; it carries no Jev verdict, and unsettled keeps it alerting whenever it fires."
+  },
+  {
+   "regex": "^agent\\|E\\|[^|]*: QGANOTIFSTANDDOWN the bridge pid ",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "ADDED FOR THE PREACCOUNT CENSUS, ARMED. agent gui-agent/main.c NotifBridgeSupervise (f9b403b): a watched bridge exited 2 with a listener-denied record (notification access denied while it ran); it is not relaunched and its own notice names the setting - a bridge end. Written because sweep-census.sh over 357b8fe4..83e895bb refused it as unaccounted; it carries no Jev verdict, and unsettled keeps it alerting whenever it fires."
+  },
+  {
+   "regex": "^agent\\|E\\|[^|]*: QGANOTIFCANNOTFORWARD the bridge pid ",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "ADDED FOR THE PREACCOUNT CENSUS, ARMED. agent gui-agent/main.c NotifBridgeSupervise (f9b403b): a watched bridge exited with the cannot-forward record (its dom0 connection failed while a toast needed dom0); it is not relaunched - a bridge end. Written because sweep-census.sh over 357b8fe4..83e895bb refused it as unaccounted; it carries no Jev verdict, and unsettled keeps it alerting whenever it fires."
+  },
+  {
+   "regex": "^agent\\|W\\|[^|]*: NOTIFBRIDGE schtasks reported the registration failed, but bridge pid ",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "ADDED FOR THE PREACCOUNT CENSUS, ARMED. agent gui-agent/main.c NotifBridgeSupervise (2fcbc32): schtasks reported the bridge task's registration failed, but an instance published its pid and is watched; the launch is not counted as failed. Written because sweep-census.sh over 357b8fe4..83e895bb refused it as unaccounted; it carries no Jev verdict, and unsettled keeps it alerting whenever it fires."
+  },
+  {
+   "regex": "^agent\\|E\\|[^|]*: QGANOTIFSTANDDOWN the bridge \\(pid ",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "ADDED FOR THE PREACCOUNT CENSUS, ARMED. agent gui-agent/main.c NotifBridgeSupervise (f9b403b): at the 60 s not-ready check, the awaited bridge's record names a notifhost row: it stood down at its start and sent that row's notice itself - a bridge end. Written because sweep-census.sh over 357b8fe4..83e895bb refused it as unaccounted; it carries no Jev verdict, and unsettled keeps it alerting whenever it fires."
+  },
+  {
+   "regex": "^agent\\|E\\|[^|]*: QGANOTIFNOTLAUNCHED the notification bridge is not launched: its ",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "ADDED FOR THE PREACCOUNT CENSUS, ARMED. agent gui-agent/main.c NotifBridgeSupervise (f9b403b): the bridge's IPC objects (liveness mutex and ready event, or toast-hold section and verdict event) were not created at Init, so the bridge is not launched. Written because sweep-census.sh over 357b8fe4..83e895bb refused it as unaccounted; it carries no Jev verdict, and unsettled keeps it alerting whenever it fires."
+  },
+  {
+   "regex": "^agent\\|W\\|PlatLog: QGANOTIFYERR no per-life token \\(HKLM.*\\) at start",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEVER OBSERVED. agent gui-agent/notifyerr.c QerrInit (89ec73a, E3-F2): the agent could not publish its life token (QERR_LIFE_VALUE in the volatile QERR_BOOT_KEY), so notifhost's one-shot cannot tell this agent life's bridge-stopped notice from an earlier life's: it is sent in the past tense and shows no guest window. Once per agent life. Emitted through PlatLog (LogWarning \"%S\"), which tools/sweep-preaccount.py does not see, so this row was added by hand. Anchored on ') at start' (E3-F10): the per-boot row it replaces, whose line is gone, also matched QerrReport's 'QGANOTIFYERR no per-boot token (HKLM...): dedupe and the per-boot cap cannot be honoured' line and gave it this reason."
+  },
+  {
+   "regex": "^bridge\\|W\\|.*NOTIFY one-shot: .* the running life's token \\(QERR_BOOT_KEY .*\\) is unreadable",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEVER OBSERVED. tools/notifhost/notifhost.cpp NotifyOnceMain (c4d124e0, E3-F2/F7): a bridge-stopped copy met an unreadable running-life token (the agent publishes it at every start, notifyerr.c QerrInit), so whether it is of the running agent life cannot be told; it is sent in the past tense, which holds either way, and shows no guest window. Logged where the one-shot reads the running life, right before the guest window or right before the send (second bridge audit, notifhost-2): once by each one-shot that reaches either, so twice for a copy whose first attempt queues it and whose drain sends it, and never by a SYSTEM one-shot that hands its copy off."
+  },
+  {
+   "regex": "^bridge\\|E\\|.*NOTIFY one-shot: .* past-tense line did not render - left queued",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEVER OBSERVED, AND DELIBERATELY NOT SILENCED. tools/notifhost/notifhost.cpp NotifyOnceMain (fbf0e872, E3): the row's static past-tense line with the report's time did not fit QERR_MAX_TEXT - a defect in notifytexts.h, not in the run. The copy stays queued."
+  },
+  {
+   "regex": "^bridge\\|E\\|.*SLOT id=.* not released: RemoveNotification threw",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEVER OBSERVED, AND DELIBERATELY NOT SILENCED. tools/notifhost/notifhost.cpp BridgeMain releaseSlot (2b0dca72, d3671695): RemoveNotification threw for a dom0-routed toast after the dom0 ack, so its guest copy stays and can hold the shell's banner slot (TOASTNOBANNERCLAIMSQUEUED). One regex for both catch branches (with and without the HRESULT)."
+  },
+  {
+   "regex": "^[^|]+\\|E\\|.*QUBESDB-FATAL ",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEVER IN A PASSING RUN, AND DELIBERATELY NOT SILENCED. core-agent common/qube-fatal.c QubesDbFatal (94de6dd, owner E10 «a then b»): a qubesdb read failed; the program tells dom0, then powers the qube off - or the power-off was refused. Driven by hand once on 2026-12-07 (findings QUBESDBFATALNOTICEUNBUILT). Jev per line: unsettled 1.00."
+  },
+  {
+   "regex": "^[^|]+\\|E\\|.*qubesdb-failure notice \\(notifhost pid ",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEVER IN A PASSING RUN, AND DELIBERATELY NOT SILENCED. core-agent common/qube-fatal.c QubesDbFatal (94de6dd): the notice's outcome, or that it was still running at the power-off. Written only inside a QUBESDB-FATAL, even when the notice succeeded. Jev per line: unsettled 1.00."
+  },
+  {
+   "regex": "^[^|]+\\|E\\|.*dom0 is NOT notified of the qubesdb failure",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEVER IN A PASSING RUN, AND DELIBERATELY NOT SILENCED. core-agent common/qube-fatal.c QubesDbFatal (94de6dd): the notice could not be started (CfgReadString(InstallDir), buffer, CreateProcess(notifhost)), so dom0 hears nothing before the power-off. Jev per line: unsettled 1.00."
+  },
+  {
+   "regex": "^[^|]+\\|E\\|.*waiting for the qubesdb-failure notice",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEVER IN A PASSING RUN, AND DELIBERATELY NOT SILENCED. core-agent common/qube-fatal.c QubesDbFatal (94de6dd): the wait on the notice's process failed. Jev per line: unsettled 1.00."
+  },
+  {
+   "regex": "^[^|]+\\|E\\|.*EnablePrivilege\\(SeShutdownPrivilege\\) for the power-off",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEVER IN A PASSING RUN, AND DELIBERATELY NOT SILENCED. core-agent common/qube-fatal.c QubesDbFatal (94de6dd): the power-off after a QUBESDB-FATAL could not get its privilege. Jev per line: unsettled 1.00."
+  },
+  {
+   "regex": "^[^|]+\\|E\\|.*InitiateShutdownW\\(power off\\)",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEVER IN A PASSING RUN, AND DELIBERATELY NOT SILENCED. core-agent common/qube-fatal.c QubesDbFatal (94de6dd): the power-off call after a QUBESDB-FATAL failed. Jev per line: unsettled 1.00."
+  },
+  {
+   "regex": "^bridge\\|W\\|.*QGAERRBOX .* could NOT be shown as an error window \\(error .*\\); the notice is queued",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "tools/notifhost/notifhost.cpp NotifyOnceMain (fbf0e872, E3; c4d124e0): a bridge-stopped notice of the running agent life that dom0 could not be told could not put up the guest error window - WTSSendMessage refused, or no console session. The notice is still queued for a later bridge start; the user saw no window. The window marker is given back, so a later copy of the same life may try again: at most one per copy."
+  },
+  {
+   "regex": "^bridge\\|W\\|.*QGAERRBOX .* window marker not written \\(error .*\\) - the window is shown anyway",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEVER OBSERVED. tools/notifhost/notifhost.cpp NotifyOnceMain (c4d124e0, E3-F7/F8): the once-per-agent-life window marker could not be claimed for a reason other than its existing (the state directory not writable, the descriptor not built), so the window is shown anyway and another copy of that life could show one too. At most one per copy."
+  },
+  {
+   "regex": "^bridge\\|W\\|.*NOTIFY one-shot: .* past-tense marker not written",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEVER OBSERVED. tools/notifhost/notifhost.cpp NotifyOnceMain (fbf0e872, E3; c4d124e0, E3-F8): the once-per-ended-agent-life past-tense marker could not be claimed before the send for a reason other than its existing, so the copy is sent anyway and a second copy of that life, if one is queued, would be sent too."
+  },
+  {
+   "regex": "^bridge\\|W\\|.*BRIDGE the dom0 connection could not be .*and no toast waits for it",
+   "status": "known-defect",
+   "max_per_boot": null,
+   "reason": "tools/notifhost/notifhost.cpp BridgeMain (6b680299, Opus audit F1): an attempt at the dom0 connection failed - the bridge's start attempt, made before any toast asked - with no toast waiting for dom0, so it is NOT 'cannot forward': every toast took the window path and the next toast that needs dom0 decides. The cause measured on old builds (23 of 4671 runs failed their first connect) is guest-side: qrexec-agent's pipe server (core-agent) logs 'pipe has been ended 0x6d' / 'client departed before sending its request header' while qrexec-client-vm exits 0. Known defect until that fix; at most one per agent life by construction (only a need starts the next attempt)."
+  },
+  {
+   "regex": "^bridge\\|W\\|.*BRIDGE connect thread not started \\(",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEVER OBSERVED. tools/notifhost/notifhost.cpp BridgeMain (6b680299): CreateThread for the dom0 connect failed, so no attempt was made; taken like a failed attempt with nothing waiting - the next toast that needs dom0 decides."
+  },
+  {
+   "regex": "^bridge\\|E\\|.*CONNECT thread threw - this attempt failed",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEVER OBSERVED, AND DELIBERATELY NOT SILENCED. tools/notifhost/notifhost.cpp ConnectThread (6b680299, 71fd6d42): a C++ throw on the connect thread; the connection is marked dead and the main thread reaps and judges it."
+  },
+  {
+   "regex": "^bridge\\|W\\|.*HOLD id=.*verdict=window \\(settled at a cannot-forward end, was bridge",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "tools/notifhost/notifhost.cpp HoldBridgeRecords (6b680299): at a cannot-forward end (its one ERROR is the 'BRIDGE cannot forward' line) each record held for dom0 is turned window and named here by id, so a toast the agent claimed after its banner ended - shown nowhere - can be traced. One per such record, only at that end."
+  },
+  {
+   "regex": "^bridge\\|W\\|.*HOLD id=.*not settled at a cannot-forward end",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEVER OBSERVED. tools/notifhost/notifhost.cpp HoldBridgeRecords (71fd6d42, Opus audit N6): a record still read bridge after the settle's retry; the agent's exit-time rule reads it window."
+  },
+  {
+   "regex": "^bridge\\|W\\|.*SINGLETON stop-dir watch failed",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEVER OBSERVED. tools/notifhost/notifhost.cpp BridgeMain (ed9d5b15, Opus audit F4): the wait on a held singleton could not watch the state directory, so a stop file for this instance is not seen while it waits; the agent's task delete still ends it."
+  },
+  {
+   "regex": "^bridge\\|E\\|.*SINGLETON the wait for the previous instance failed \\(",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEVER OBSERVED, AND DELIBERATELY NOT SILENCED. tools/notifhost/notifhost.cpp BridgeMain (ed9d5b15, Opus audit F4): the event wait on the singleton, the agent's liveness mutex and the stop-dir watch failed; this instance cannot forward and exits 4."
+  },
+  {
+   "regex": "^winutils\\|E\\|[A-Za-z0-9_]+: qrexec-client-vm \\(qubes\\.NotifyTools\\) did not return within",
+   "status": "unsettled",
+   "reason": "NEVER OBSERVED. core-agent/src/advertise-tools/advertise-tools.c:194, NotifyDom0's wait on qrexec-client-vm returning anything but WAIT_OBJECT_0. 0 of the 52 advertise-tools logs under /home/user/qwt-accept (2026-11-25) carry it. If it fires, error_lines_undeclared still breaches. Jev never-observed-failure-path 0.98 (scratchpad/jev-advtools-classes-out.json)."
+  },
+  {
+   "regex": "^winutils\\|E\\|[A-Za-z0-9_]+: gui-only advertise refused: gui-agent\\.exe is not installed",
+   "status": "unsettled",
+   "reason": "NEVER OBSERVED. advertise-tools.c:343 (core-agent 8e13e42), the gui-only advertise asked for on a guest without gui-agent.exe. 0 of 52 logs. Jev never-observed-failure-path 0.97."
+  },
+  {
+   "regex": "^winutils\\|E\\|[A-Za-z0-9_]+: qdb_open \\(gui-only advertise\\)",
+   "status": "unsettled",
+   "reason": "NEVER OBSERVED. advertise-tools.c:352 (8e13e42), win_perror after qdb_open failed in the gui-only advertise. 0 of 52 logs. Jev never-observed-failure-path 0.97."
+  },
+  {
+   "regex": "^winutils\\|E\\|[A-Za-z0-9_]+: gui-only advertise: a /qubes-tools write failed",
+   "status": "unsettled",
+   "reason": "NEVER OBSERVED. advertise-tools.c:360 (8e13e42), a /qubes-tools os/gui/gui-emulated write failed, dom0 not notified. 0 of 52 logs. Jev never-observed-failure-path 0.98."
+  },
+  {
+   "regex": "^winutils\\|E\\|[A-Za-z0-9_]+: RegSetValueExW\\(AdvertiseGuiOnly\\\\\\\\Result\\)",
+   "status": "unsettled",
+   "reason": "NEVER OBSERVED. advertise-tools.c:373 (8e13e42), win_perror2 when the gui-only Result value cannot be written for the installer; its success twin `gui-only advertise result 0 recorded` is in all 52 logs, this line in none. NOT A JEV VERDICT: never-observed-failure-path 0.72, conf 0.58."
+  },
+  {
+   "regex": "^winutils\\|E\\|[A-Za-z0-9_]+: RegOpenKeyExW\\(AdvertiseGuiOnly\\)",
+   "status": "unsettled",
+   "reason": "NEVER OBSERVED. advertise-tools.c:421 (8e13e42), the volatile gui-only marker key opened with a status other than success or not-found (fail closed). 0 of 52 logs. Jev never-observed-failure-path 0.96."
+  },
+  {
+   "regex": "^winutils\\|E\\|[A-Za-z0-9_]+: the gui-only marker is unreadable, so nothing is advertised",
+   "status": "unsettled",
+   "reason": "NEVER OBSERVED. advertise-tools.c:422 (8e13e42), the fail-closed line paired with :421. 0 of 52 logs. Jev never-observed-failure-path 0.94."
+  },
+  {
    "issue": "findings/issues.md P1 DESLICECROPFALLSBACKONWIN11",
    "max_per_boot": 2,
    "reason": "A REAL FALLBACK, FILED AND TRACKED - not normal operation. The broker's live-rect derivation refused because the card is outside the captured texture, and it kept the racy inset: `QGACROPFALLBACK hwnd=0x901ce card outside the capture - cropped 0,0 not 4740,1251`. The emitter's own comment (agent/gui-agent/main.c:5735) says that is \"how this surface published 31 frames of one colour while every counter said the capture was healthy. Loud, because the alternative is a wrong rectangle that looks like a dead capture.\" MEASURED on acceptance run 40037710497: once per registration on win11-clean (x2), win11-reinstall (x2) and win11-appvm (x1) - the ONLY breach in each of those three cells, with error_lines_undeclared=0, dom0_loud_failures=0 and death_events=0, while the whole win10 track and win11-upgrade passed. NOT MEASURED AS MATERIALISED: no pixel check in that campaign reported a one-colour surface and the de-slice checks in those cells passed, so what is established is the fallback firing, not a bad frame - Jev named that gap itself (insufficient-evidence 0.24 beside known-defect 0.74). KNOWN-DEFECT, NOT EXPECTED: this entry keeps the line visible and attached to its issue so the gate reports it as a known defect PRESENT instead of an unclassified alert; it does not say the behaviour is acceptable, and it must be removed when the crop is fixed. Jev rated 0.28 that it should block a release cut. DECLARED AS A PATTERN 2026-11-08, after the exact key went BLIND for two weeks: commit 93a1b27 (2026-10-24, ABI 28 CropWinValid) grew the warning prose a (card N,N; window origin N,N) tail, the exact signature key stopped matching, and the first run in which the line fired again - supervision 20261108T211221Z - judged it as NEW and failed SW with signatures_unclassified=1. The regex is anchored on family, level, function and tag only, so a later detail addition cannot blind it again; the level stays W deliberately, because a move to E would be a severity change we want to see.",
@@ -100,17 +375,10 @@
    "status": "expected"
   },
   {
-   "issue": "adr-toasts-10-swap-edge-gating",
-   "max_per_boot": 4,
-   "reason": "The pre-emption narrative, reworded when rule 5's unmap became a frame hold (TOASTPREEMPTLOSESBANNER). It REPLACES the level-W signature keyed on '... unmapped: a bridge-bound or still-pending toast ...', which can no longer be emitted on the normal path: the banner stays mapped. Carried forward at the retired key's verdict, Jev expected 0.77. DECLARED AS A PATTERN, LEVEL-AGNOSTIC, ON PURPOSE - the held line is Info (the design working) and the slot-exhaustion fallback is Warning (an anomaly), and this file's own note records the A6LEAK entries matching nothing for eleven days because they were keyed to a level that moved. The fallback line is deliberately NOT declared: 'no frame-gate slot was free' means the fix degraded to rule 5 and a banner was withdrawn, which must keep surfacing.",
-   "regex": "^agent\\|[IWE]\\|ToastHoldDecide: QGATOASTPREEMPT hwnd=0xH frames (held|resumed after N ms):",
-   "status": "expected"
-  },
-  {
-   "issue": "adr-toasts-10-swap-edge-gating",
+   "issue": "adr-toasts-13-settle-hold",
    "max_per_boot": 8,
-   "reason": "The frame gate's two ends, from the only two places that move it: the tracking pass (reason=preempt, and the resume that forces the repaint) and the swap edge on the hook thread. One line per TRANSITION and never per frame - the frames actually dropped are counted and reported as 'after N held' on the resume line, which is also the measurement of what the gate held back. toast-hold-grade.py's mapped_at reads this pair to tell a gated window from one showing the toast that just repainted it, so these lines are evidence, not noise.",
-   "regex": "^agent\\|[IWE]\\|ToastHold(Decide|NoteChanged): QGATOASTGATE hwnd=0xH frames (gated|resumed)",
+   "reason": "The settle hold's two ends (docs/ADR-toasts.md 13): closed at a shown banner's new frame (ToastHoldNoteFrame), window event (ToastHoldNoteChanged), or a mapped stack's crop finding no run of its cards (ToastHoldGateNoRun), released by the tracking pass (ToastHoldDecide) when a read has named the cards. One line per TRANSITION and never per frame - the frames held are counted and reported as 'after N held' on the resume line. toast-hold-grade.py's mapped_at reads this pair to tell a held window from one showing the toast that just repainted it, so these lines are evidence, not noise. QGATOASTGATELATE (the 3 s bound, or no free slot) is deliberately NOT declared, so it surfaces.",
+   "regex": "^agent\\|[IWE]\\|ToastHold(Decide|NoteChanged|NoteFrame|GateNoRun): QGATOASTGATE hwnd=0xH frames (gated|resumed)",
    "status": "expected"
   },
   {
@@ -236,6 +504,11 @@
    "status": "unsettled",
    "regex": "^agent\\|E\\|[^|]*: QGANOTIFLAUNCHTHREAD the bridge launch had not finished N s into the exit \\(wait ",
    "reason": "NEVER OBSERVED, AND DELIBERATELY NOT SILENCED. The bridge launch had not finished 20 s into the agent's exit, and the task disarm below may race its registration. Row is for the census; unsettled keeps the gate armed. MEASURED 0 across 6 boots. Jev anomaly_keep_armed 1.00."
+  },
+  {
+   "status": "unsettled",
+   "regex": "^agent\\|E\\|[^|]*: QGANOTIFBRIDGEEXIT notification bridge CRASHED before it published its pid \\(pid ",
+   "reason": "NEVER OBSERVED (new), AND DELIBERATELY NOT SILENCED. agent gui-agent/main.c NotifBridgeSupervise (agent 4a6b087, second bridge audit notifhost-1): at the 60 s not-ready check the bridge's exit-reason file held crash-<code>, which notifhost's crash filter writes when the bridge crashes before it publishes its pid (tools/notifhost/notifhost.cpp BridgeStartCrashFilter). A death of ours, reported in place of QGANOTIFNOTREADY with one Event Log death record; helper_deaths counts the same tag. The row stops before the first specifier, so the older 'QGANOTIFBRIDGEEXIT notification bridge pid N EXITED' line keeps no row, as before. Row is for the census; unsettled keeps the gate armed. Jev unsettled_keep_armed 0.90."
   },
   {
    "status": "expected",
@@ -398,6 +671,1211 @@
    "status": "unsettled",
    "max_per_boot": null,
    "reason": "NEVER OBSERVED ON THE RIG, AND DELIBERATELY NOT SILENCED. tools/notifhost/notifhost.cpp RelayMain: the sender's pipe exists and the relay could not open it - the line carries the Windows error code - so the sender gets no connection to dom0 and queues its notice until the next bridge start. The one cause inferred so far, a sender holding the elevated half of a split token while UAC is on (measured on a Windows 11 guest as the sender's 'relay never connected'), is removed by the change that adds this line, and the rig's guests have UAC off. Jev on the canonical log-sweep rubric (floor 0.5): expected 0.65 conf [expected=0.74 insufficient-evidence=0.24 defect=0.02 noise=0.00] as a correct record; keep_armed noul=0.83, so it is armed rather than expected: the first occurrence is flagged and decided with that run's evidence. CEILING UNMEASURED."
+  },
+  {
+   "regex": "^agent\\|W\\|[^|]*: QGABROKERSLOW de-slice broker has not answered slot ",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEVER OBSERVED, AND DELIBERATELY NOT SILENCED. agent/gui-agent/main.c BrokerHangConfirm (agent e0bd28f): the first time a request to the de-slice broker has gone unacknowledged for 2 s with no broker progress and the stage over its budget, the broker is only SUSPECTED - this line, nothing ended - and the existing QGABROKERHUNG verdict follows only if nothing moves for 6 s more. While it is open, a menu, toast or broker-served window waits. The old 2 s verdict never fired in 1349 rig agent logs; the field tester's 4.3.37/4.3.38 logs held three in six broker starts. The supervision test's L3 step (4 s suspension, must not be ended) can produce it on purpose when a request is outstanding. Jev on the canonical log-sweep rubric (floor 0.5): expected 0.69 conf [expected=0.77 defect=0.13 insufficient-evidence=0.10 noise=0.00]; keep_armed noul=0.86, so it is armed rather than expected: the first occurrence is flagged and decided with that run's evidence. CEILING UNMEASURED."
+  },
+  {
+   "regex": "^agent\\|W\\|[^|]*: QGABROKERSLOW de-slice broker seen moving again ",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEVER OBSERVED, AND DELIBERATELY NOT SILENCED. agent/gui-agent/main.c BrokerHangConfirm (agent e0bd28f): written only after the 'has not answered slot' warning, when an acknowledgement, progress or stage change ended the suspicion within 6 s - the broker was slow, not hung, and is kept; it carries the time since the warning. Jev on the canonical log-sweep rubric (floor 0.5): expected 0.84 conf [expected=0.88 defect=0.06 insufficient-evidence=0.06 noise=0.00]; keep_armed noul=0.85, so it is armed rather than expected: the first occurrence is flagged and decided with that run's evidence. CEILING UNMEASURED."
+  },
+  {
+   "regex": "^agent\\|E\\|[^|]*: QGASESSIONEVT session notifications unavailable ",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEVER OBSERVED (0 in 85 agent/watchdog logs of the 2026-11-16 rig runs of this agent), AND DELIBERATELY NOT SILENCED. agent/gui-agent/lifecycle.c LifecycleWindowThread (agent f93d7ef): WTSRegisterSessionNotification failed for the end-session window, so a lock that follows within one secure-desktop episode is not re-read (the verdict still reads at each episode's start). Jev on the canonical log-sweep rubric (floor 0.5): insufficient-evidence 0.27 conf [insufficient-evidence=0.45 expected=0.28 defect=0.25 noise=0.02]; keep_armed noul=0.68, so it is armed: the first occurrence is flagged and decided with that run's evidence. CEILING UNMEASURED."
+  },
+  {
+   "regex": "^agent\\|E\\|[^|]*: QGALIFECYCLE another agent holds( Global\\\\QGA_AGENT_ALIVE |$)",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEVER OBSERVED (0 in 85 agent/watchdog logs of the 2026-11-16 rig runs of this agent), AND DELIBERATELY NOT SILENCED. agent/gui-agent/lifecycle.c LifecycleStart (agent f93d7ef): the agent's liveness mutex was already owned at start - a second agent instance is running beside one that holds the record. Jev on the canonical log-sweep rubric (floor 0.5): expected 0.31 conf [expected=0.48 insufficient-evidence=0.26 defect=0.25 noise=0.01]; keep_armed noul=0.72, so it is armed: the first occurrence is flagged and decided with that run's evidence. CEILING UNMEASURED."
+  },
+  {
+   "regex": "^agent\\|E\\|[^|]*: CreateMutex\\((Global\\\\QGA_AGENT_ALIVE\\) failed with error |$)",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEVER OBSERVED (0 in 85 agent/watchdog logs of the 2026-11-16 rig runs of this agent), AND DELIBERATELY NOT SILENCED. agent/gui-agent/lifecycle.c LifecycleStart (agent f93d7ef), win_perror: the liveness mutex could not be created, so the watchdog service cannot see this agent. Jev on the canonical log-sweep rubric (floor 0.5): insufficient-evidence 0.35 conf [insufficient-evidence=0.51 defect=0.26 expected=0.22 noise=0.01]; keep_armed noul=0.72, so it is armed: the first occurrence is flagged and decided with that run's evidence. CEILING UNMEASURED."
+  },
+  {
+   "regex": "^agent\\|E\\|[^|]*: ConvertStringSecurityDescriptorToSecurityDescriptor\\(agent liveness record\\)( failed with error |$)",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEVER OBSERVED (0 in 85 agent/watchdog logs of the 2026-11-16 rig runs of this agent), AND DELIBERATELY NOT SILENCED. agent/gui-agent/lifecycle.c LifecycleStart (agent f93d7ef), win_perror: the liveness mutex's security descriptor could not be built, so the record is not created. Jev on the canonical log-sweep rubric (floor 0.5): insufficient-evidence 0.39 conf [insufficient-evidence=0.54 defect=0.36 expected=0.09 noise=0.01]; keep_armed noul=0.77, so it is armed: the first occurrence is flagged and decided with that run's evidence. CEILING UNMEASURED."
+  },
+  {
+   "regex": "^watchdog\\|E\\|[^|]*: OpenMutex\\((Global\\\\QGA_AGENT_ALIVE\\) failed with error |$)",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEVER OBSERVED (0 in 85 agent/watchdog logs of the 2026-11-16 rig runs of this agent), AND DELIBERATELY NOT SILENCED. agent/watchdog/watchdog.c WatchdogThread (agent f93d7ef), win_perror: the liveness record exists but cannot be opened; always followed by the QGAWDFOREIGN 'not launched' line, and the service ends with a failure code. Jev on the canonical log-sweep rubric (floor 0.5): insufficient-evidence 0.48 conf [insufficient-evidence=0.61 defect=0.20 expected=0.18 noise=0.01]; keep_armed noul=0.73, so it is armed: the first occurrence is flagged and decided with that run's evidence. CEILING UNMEASURED."
+  },
+  {
+   "regex": "^watchdog\\|E\\|[^|]*: QGAWDFOREIGN '[^']*' not launched: the agent liveness record cannot be opened",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEVER OBSERVED (0 in 85 agent/watchdog logs of the 2026-11-16 rig runs of this agent), AND DELIBERATELY NOT SILENCED. agent/watchdog/watchdog.c WatchdogThread (agent f93d7ef): no agent is launched and the service exits QGA_SVC_EXIT_LAUNCH_FAILED so the SCM's recovery looks again. Jev on the canonical log-sweep rubric (floor 0.5): expected 0.48 conf [expected=0.61 insufficient-evidence=0.22 defect=0.16 noise=0.01]; keep_armed noul=0.74, so it is armed: the first occurrence is flagged and decided with that run's evidence. CEILING UNMEASURED."
+  },
+  {
+   "regex": "^watchdog\\|E\\|[^|]*: QGAWDFOREIGN an agent this service did not start holds( Global\\\\QGA_AGENT_ALIVE |$)",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEVER OBSERVED (0 in 85 agent/watchdog logs of the 2026-11-16 rig runs of this agent), AND DELIBERATELY NOT SILENCED. agent/watchdog/watchdog.c WatchdogThread (agent f93d7ef): an agent the service did not start is alive; reported once per episode, the launch waits for it to end. An agent started by hand outside the service produces it. Jev on the canonical log-sweep rubric (floor 0.5): expected 0.65 conf [expected=0.74 insufficient-evidence=0.19 defect=0.05 noise=0.02]; keep_armed noul=0.76, so it is armed: the first occurrence is flagged and decided with that run's evidence. CEILING UNMEASURED."
+  },
+  {
+   "regex": "^watchdog\\|E\\|[^|]*: QGAWDFOREIGN service stopping while a ",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEVER OBSERVED (0 in 85 agent/watchdog logs of the 2026-11-16 rig runs of this agent), AND DELIBERATELY NOT SILENCED. agent/watchdog/watchdog.c WatchdogThread (agent f93d7ef): written at service stop only while the foreign agent of the 'did not start holds' line is still alive. Jev on the canonical log-sweep rubric (floor 0.5): expected 0.47 conf [expected=0.60 insufficient-evidence=0.24 defect=0.15 noise=0.01]; keep_armed noul=0.77, so it is armed: the first occurrence is flagged and decided with that run's evidence. CEILING UNMEASURED."
+  },
+  {
+   "regex": "^winutils\\|E\\|[^|]*: the notification command line for '([^']*' does not fit its buffer |$)",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEVER OBSERVED (no campaign has run core-agent 1697352; run27, the one rig run of build-4.3.45.1357, never invoked wait-for-logon - qvm-run from the dev qube skips qubes.WaitForSession), AND DELIBERATELY NOT SILENCED. core-agent/src/qubes-rpc-services/wait-for-logon/wait-for-logon.c:85 (GWeck row 54): the dom0 notice of a user mismatch could not be formatted; the warning stays in the log, the notice is lost. Jev on the sweep rubric (scratchpad/jev-preacc1357-out.json): insufficient-evidence 0.35, keep_armed 0.78 - under the floor, so armed, not expected."
+  },
+  {
+   "regex": "^winutils\\|E\\|[^|]*: CfgReadString\\(InstallDir\\) - dom0 is NOT notified of the user mismatch",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEVER OBSERVED (no campaign has run core-agent 1697352; run27, the one rig run of build-4.3.45.1357, never invoked wait-for-logon - qvm-run from the dev qube skips qubes.WaitForSession), AND DELIBERATELY NOT SILENCED. core-agent/src/qubes-rpc-services/wait-for-logon/wait-for-logon.c:93 win_perror2: the tools install dir is unreadable, so the mismatch notifier cannot be located. Jev on the sweep rubric (scratchpad/jev-preacc1357-out.json): insufficient-evidence 0.39, keep_armed 0.69 - under the floor, so armed, not expected."
+  },
+  {
+   "regex": "^winutils\\|E\\|[^|]*: the tools bin directory does not fit a path - dom0 is NOT notified of the user mismatch",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEVER OBSERVED (no campaign has run core-agent 1697352; run27, the one rig run of build-4.3.45.1357, never invoked wait-for-logon - qvm-run from the dev qube skips qubes.WaitForSession), AND DELIBERATELY NOT SILENCED. core-agent/src/qubes-rpc-services/wait-for-logon/wait-for-logon.c:98: the notifier path does not fit MAX_PATH. Jev on the sweep rubric (scratchpad/jev-preacc1357-out.json): insufficient-evidence 0.49, keep_armed 0.69 - under the floor, so armed, not expected."
+  },
+  {
+   "regex": "^winutils\\|E\\|[^|]*: ExpandEnvironmentStrings\\(powershell\\) - dom0 is NOT notified of the user mismatch",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEVER OBSERVED (no campaign has run core-agent 1697352; run27, the one rig run of build-4.3.45.1357, never invoked wait-for-logon - qvm-run from the dev qube skips qubes.WaitForSession), AND DELIBERATELY NOT SILENCED. core-agent/src/qubes-rpc-services/wait-for-logon/wait-for-logon.c:104 win_perror: powershell's path could not be expanded. Jev on the sweep rubric (scratchpad/jev-preacc1357-out.json): insufficient-evidence 0.37, keep_armed 0.72 - under the floor, so armed, not expected."
+  },
+  {
+   "regex": "^winutils\\|E\\|[^|]*: CreateProcess\\(powershell\\) - dom0 is NOT notified of the user mismatch",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEVER OBSERVED (no campaign has run core-agent 1697352; run27, the one rig run of build-4.3.45.1357, never invoked wait-for-logon - qvm-run from the dev qube skips qubes.WaitForSession), AND DELIBERATELY NOT SILENCED. core-agent/src/qubes-rpc-services/wait-for-logon/wait-for-logon.c:109 win_perror: the notifier process could not be started. Jev on the sweep rubric (scratchpad/jev-preacc1357-out.json): insufficient-evidence 0.40, keep_armed 0.76 - under the floor, so armed, not expected."
+  },
+  {
+   "regex": "^winutils\\|W\\|[^|]*: requested user '([^']*' is not the account logged on interactively |$)",
+   "status": "expected",
+   "max_per_boot": null,
+   "reason": "NEVER OBSERVED yet (no campaign has run core-agent 1697352). core-agent/src/qubes-rpc-services/wait-for-logon/wait-for-logon.c:147, once per process: THE row-54 warning - the requested user is not the interactive account, so the wait returns only when that account signs in. A correct record of a real configuration mismatch; on German-account guests with dom0 default_user 'user' it fires on every qubes.WaitForSession. Jev on the sweep rubric (scratchpad/jev-preacc1357-out.json): expected 0.95, keep_armed 0.45 - expected; keep_armed under 0.5."
+  },
+  {
+   "regex": "^winutils\\|E\\|[^|]*: qdb_open failed - qubesdb /default-user is not read; a qubesdb failure is fatal: no wait",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEVER OBSERVED (core-agent 78e4eaf is in no build yet), AND DELIBERATELY NOT SILENCED. core-agent/src/qubes-rpc-services/wait-for-logon/wait-for-logon.c:221 win_perror: qubesdb unreachable from the helper - a qubesdb FAILURE. No fallback: the wait does not run (ADR-windows decision 0 item 4, amended by the owner 2026-11-28). Replaces the 'the wait uses the name the caller sent, or user' line, whose Jev sweep verdict (scratchpad/jev-preacc1357-out.json: insufficient-evidence 0.43, keep_armed 0.70) was for the old text."
+  },
+  {
+   "regex": "^winutils\\|E\\|[^|]*: qubesdb /default-user and /name could not be read - a qubesdb failure is fatal: no wait",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEVER OBSERVED (core-agent 78e4eaf is in no build yet), AND DELIBERATELY NOT SILENCED. core-agent/src/qubes-rpc-services/wait-for-logon/wait-for-logon.c:243: /default-user returned nothing and the /name re-read on the same handle failed too (gui-agent ReadServiceGate's rule) - a qubesdb FAILURE; the wait does not run. Replaces the 'returned nothing: the key is absent or the read failed' line, whose Jev sweep verdict (insufficient-evidence 0.51, keep_armed 0.70) was for the old text."
+  },
+  {
+   "regex": "^winutils\\|E\\|[^|]*: qubesdb answers and holds no /default-user value \\([^)]*\\) - there is no account to wait for: no wait",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEVER OBSERVED (core-agent 78e4eaf is in no build yet), AND DELIBERATELY NOT SILENCED. core-agent/src/qubes-rpc-services/wait-for-logon/wait-for-logon.c:247: /default-user is absent or empty while /name reads - an answer, not a qubesdb failure; it names no account, so the wait does not run. Replaces the 'is empty' line, whose Jev sweep verdict (insufficient-evidence 0.52, keep_armed 0.68) was for the old text."
+  },
+  {
+   "regex": "^winutils\\|E\\|[^|]*: converting qubesdb /default-user to UTFN failed - there is no account to wait for: no wait",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEVER OBSERVED (core-agent 78e4eaf is in no build yet), AND DELIBERATELY NOT SILENCED. core-agent/src/qubes-rpc-services/wait-for-logon/wait-for-logon.c:255 win_perror2: qubesdb answered with a value that is not UTF-8; it names no usable account, so the wait does not run. Replaces the old 'the wait uses the name the caller sent, or user' line, whose Jev sweep verdict (insufficient-evidence 0.47, keep_armed 0.71) was for the old text."
+  },
+  {
+   "regex": "^winutils\\|W\\|[^|]*: the caller sent user '([^']*' but this qube's qubesdb /default-user is |$)",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEVER OBSERVED (no campaign has run core-agent 1697352; run27, the one rig run of build-4.3.45.1357, never invoked wait-for-logon - qvm-run from the dev qube skips qubes.WaitForSession), AND DELIBERATELY NOT SILENCED. core-agent/src/qubes-rpc-services/wait-for-logon/wait-for-logon.c:384: dom0's call named one user and qubesdb another; the helper follows qubesdb, as Linux qubes.WaitForSession does. Jev on the sweep rubric (scratchpad/jev-preacc1357-out.json): expected 0.87, keep_armed 0.59 - expected, but keep_armed over 0.5, so armed."
+  },
+  {
+   "regex": "^agent\\|E\\|WindowEventThreadProc: QGAWINEVTDEAD window event thread died unexpectedly",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEVER OBSERVED (0 in 85 gui-agent logs of 52 rig runs of these agents, 2026-11-20), AND DELIBERATELY NOT SILENCED. agent/gui-agent/main.c WindowEventThreadProc (agent 742cfe1): the window event thread exited without being asked to; in seamless on 25H2+ no desktop frames drive the resync sweep, so window tracking stops and dom0 is told (window-tracking-stopped). Jev on the sweep's rubric (scratchpad/jev-preacc1419-*): expected 0.45; keep_armed 0.85 -> armed."
+  },
+  {
+   "regex": "^agent\\|E\\|BrokerReportDeaf: QGAWGCDEAF hwnd 0x(%llx|H) slot (%d|N): Windows closed the capture item again ",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEVER OBSERVED (0 in 85 gui-agent logs of 52 rig runs of these agents, 2026-11-20), AND DELIBERATELY NOT SILENCED. agent/gui-agent/main.c BrokerReportDeaf (agent 921477f, 95c7096): Windows closed a slot's capture item again before the reopened session delivered a frame; the window keeps its last content until re-registered (WgcDeaf counter). Jev on the sweep's rubric (scratchpad/jev-preacc1419-*): expected 0.64; keep_armed 0.69 -> armed."
+  },
+  {
+   "regex": "^agent\\|W\\|AddWindow: QGADIRECTLEGACY hwnd 0x(%x|H) attach failed ",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEVER OBSERVED (0 in 85 gui-agent logs of 52 rig runs of these agents, 2026-11-20), AND DELIBERATELY NOT SILENCED. agent/gui-agent/main.c AddWindow (agent 91cb7db): on a direct-required guest PwAttachWindow failed for a new window; it is withheld and its fault clock starts (QgaWindowFaultDue). Jev on the sweep's rubric (scratchpad/jev-preacc1419-*): expected 0.77; keep_armed 0.78 -> armed."
+  },
+  {
+   "regex": "^agent\\|E\\|ShouldAcceptWindow: QGAUACHOST 0x(%x|H): prompt window still covers the work area ",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEVER OBSERVED (0 in 85 gui-agent logs of 52 rig runs of these agents, 2026-11-20), AND DELIBERATELY NOT SILENCED. agent/gui-agent/main.c ShouldAcceptWindow (agent ed67f8f, ADR-uac 11): consent.exe's prompt window stayed work-area sized past CONSENT_HOST_HOLD_MS and is announced anyway so the prompt can be answered; once per agent. The informational QGAUACHOST withheld/shown lines are not this row (66 in the same logs). Jev on the sweep's rubric (scratchpad/jev-preacc1419-*): expected 0.60; keep_armed 0.56 -> armed."
+  },
+  {
+   "regex": "^agent\\|W\\|UpdateWindowData: QGADIRECTLEGACY hwnd 0x(%x|H) rebuild failed: ",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEVER OBSERVED (0 in 85 gui-agent logs of 52 rig runs of these agents, 2026-11-20), AND DELIBERATELY NOT SILENCED. agent/gui-agent/main.c UpdateWindowData (agent 91cb7db): the per-window rebuild at a new size failed on a direct-required guest; dom0 keeps what it had. Jev on the sweep's rubric (scratchpad/jev-preacc1419-*): expected 0.31; keep_armed 0.81 -> armed."
+  },
+  {
+   "regex": "^agent\\|E\\|StartFrameProcessing: SetSeamlessMode \\(no desktop duplication\\)( failed with error |$)",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEVER OBSERVED (0 in 85 gui-agent logs of 52 rig runs of these agents, 2026-11-20), AND DELIBERATELY NOT SILENCED. agent/gui-agent/main.c StartFrameProcessing (agent 47810d5): entering seamless mode failed on the start path that creates no desktop duplication (win_perror2). Jev on the sweep's rubric (scratchpad/jev-preacc1419-*): insufficient-evidence 0.55; keep_armed 0.78 -> armed."
+  },
+  {
+   "regex": "^agent\\|E\\|WatchForEvents: QGADESKENGINE the desktop duplication for the non-seamless desktop could not be created \\(0x(%x|H)\\): the guest stays seamless",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEVER OBSERVED (0 in 85 gui-agent logs of 52 rig runs of these agents, 2026-11-20), AND DELIBERATELY NOT SILENCED. agent/gui-agent/main.c WatchForEvents (agent 47810d5): dom0 asked for the non-seamless desktop and DesktopEngineCreate failed; the guest stays seamless and the user is shown the desktop-window-refused notice. Jev on the sweep's rubric (scratchpad/jev-preacc1419-*): expected 0.47; keep_armed 0.80 -> armed."
+  },
+  {
+   "regex": "^agent\\|E\\|PwSetDaemonVersion: per-window capture inactive: daemon protocol 0x(%x|H) < 0x(%x|H), no window can be shown",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEVER OBSERVED (0 in 85 gui-agent logs of 52 rig runs of these agents, 2026-11-20), AND DELIBERATELY NOT SILENCED. agent/gui-agent/perwindow.c PwSetDaemonVersion (agent 91cb7db): dom0's gui-daemon predates WINDOW_DUMP_ACK on a direct-required guest, so no window can be shown. Jev on the sweep's rubric (scratchpad/jev-preacc1419-*): expected 0.60; keep_armed 0.82 -> armed."
+  },
+  {
+   "regex": "^agent\\|W\\|[^|]*: QGAOPENNORMAL 0x(%x|H): opened maximized \\((%u|N)x(%u|N), pid (%lu|N)\\), showing it normal was refused \\(0x(%x|H)\\) - announced maximized",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEVER OBSERVED (0 in the pulled gui-agent logs under qwt-quick-upgrade, 2026-11-21; the INFO form read live 4 times on build-4.3.46.1423/1425), AND DELIBERATELY NOT SILENCED. agent/gui-agent/main.c RestoreWindowOpenedMaximized (agent 070f525): ShowWindowAsync(SW_SHOWNORMAL) refused for a window that opened maximized, which is then announced maximized against ADR-windows 17. Jev on the sweep's rubric (scratchpad/jev-preacc1425-*): expected 0.13 (defect 0.35); keep_armed 0.75 -> armed."
+  },
+  {
+   "regex": "^agent\\|W\\|[^|]*: QGASTARTCLOSE 0x(%x|H): dom0 closed the search window, but its toggle was not posted \\(Start holds the foreground (%d|N), replacement (%d|N), taskbar 0x(%x|H)\\) - it stays open",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEW on branch search-close-second-toggle (agent 9fddd6f..daa8f9e, 2026-12-01), DELIBERATELY NOT SILENCED; it replaces the search view's activation-to-the-shell-desktop warning, which that agent no longer writes. agent/gui-agent/vchan-handlers.c HandleClose: dom0's close button on the search view posts the taskbar's Start toggle only while a Start or Search host holds the foreground and no third-party Start replacement is known present; this line is a close whose toggle was not posted, so the view stays open (ADR-windows 11). Jev on the sweep's rubric (scratchpad/jev-preaccdaa8f9e-*): class under the floor (expected 0.49, conf 0.32); keep_armed 0.80 -> armed."
+  },
+  {
+   "regex": "^agent\\|W\\|[^|]*: QGASTARTCLOSE 0x(%x|H): Start 0x(%x|H) had its card measured (%llu|N) ms after the toggle, past the deferred map's ceiling - no second toggle, Start is shown",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEW on branch search-close-second-toggle (agent 9fddd6f..daa8f9e, 2026-12-01), DELIBERATELY NOT SILENCED. agent/gui-agent/main.c SearchCloseStartMeasured: after dom0's close on the search view, the Start the first toggle brings back had its card measured more than the deferred map's ceiling (700 ms) after that toggle, so no second toggle is posted and Start stays open (cards measured 100-185 ms on Win10 and 256-453 ms on Win11). Jev on the sweep's rubric (scratchpad/jev-preaccdaa8f9e-*): class under the floor (expected 0.43, conf 0.24); keep_armed 0.79 -> armed."
+  },
+  {
+   "regex": "^agent\\|W\\|[^|]*: QGASTARTCLOSE 0x(%x|H): Start 0x(%x|H) is back, but the second toggle was not posted \\(Start holds the foreground (%d|N), replacement (%d|N), taskbar 0x(%x|H)\\) - Start is shown",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEW on branch search-close-second-toggle (agent 9fddd6f..daa8f9e, 2026-12-01), DELIBERATELY NOT SILENCED. agent/gui-agent/main.c SearchCloseStartMeasured: the returning Start's card was measured in time, but no Start or Search host held the foreground, a third-party Start replacement is known present, no taskbar exists, or the post failed; no second toggle, Start stays open. Jev on the sweep's rubric (scratchpad/jev-preaccdaa8f9e-*): class under the floor (expected 0.61, conf 0.48); keep_armed 0.85 -> armed."
+  },
+  {
+   "regex": "^agent\\|W\\|[^|]*: QGASTARTCLOSE 0x(%x|H): Start 0x(%x|H) was mapped (%llu|N) ms after the toggle, before its card was measured - no second toggle, Start is shown",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEW on branch search-close-second-toggle (agent 9fddd6f..daa8f9e, 2026-12-01), DELIBERATELY NOT SILENCED. agent/gui-agent/main.c UpdateWindowData: the returning Start mapped before its card was measured, which the card-first creation order excludes (a card-less Start is rejected; 29/29 attaches came 0-16 ms after the card); no second toggle, Start stays open. Jev on the sweep's rubric (scratchpad/jev-preaccdaa8f9e-*): defect 0.75 (conf 0.67); keep_armed 0.88 -> armed."
+  },
+  {
+   "regex": "^agent\\|E\\|[^|]*: QGASTARTCLOSE Start 0x(%x|H) is still shown (%llu|N) ms after the second toggle - mapped",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEW on branch search-close-second-toggle (agent 9fddd6f..daa8f9e, 2026-12-01), DELIBERATELY NOT SILENCED. agent/gui-agent/main.c StartCloseWithheld: the Start held unmapped after the second toggle is still shown a ceiling (700 ms) later, so the hold ends and Start is mapped - the second toggle did not close it. Jev on the sweep's rubric (scratchpad/jev-preaccdaa8f9e-*): defect 0.67 (conf 0.56); keep_armed 0.82 -> armed."
+  },
+  {
+   "regex": "^agent\\|W\\|[^|]*: QGASTARTCLOSE 0x(%x|H): dom0 closed the Start window, but its toggle was not posted \\(Start holds the foreground (%d|N), replacement (%d|N), taskbar 0x(%x|H)\\)",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEW at agent abd881a (2026-11-30), DELIBERATELY NOT SILENCED. agent/gui-agent/vchan-handlers.c HandleClose: dom0's close button on a Start window posts the taskbar's Start toggle (SC_TASKLIST to Shell_TrayWnd) only while a Start or Search host holds the foreground and no third-party Start replacement is known present; this line is a close that was not posted, so Start may stay open (ADR-windows 11). Jev on the sweep's rubric (scratchpad/jev-preaccabd881-*): class under the floor (expected 0.44, conf 0.25); keep_armed 0.79 -> armed."
+  },
+  {
+   "regex": "^agent\\|W\\|[^|]*: QGAOVERLAYFIT 0x(%x|H): popup 0x(%x|H) moved away again after (%u|N) refits - no longer kept on the client area",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEVER OBSERVED (0 in 156 gui-agent logs dated 2026-11-17 or later under qwt-quick-upgrade and qwt-accept), AND DELIBERATELY NOT SILENCED. agent/gui-agent/main.c OverlayFitApply (agent 29f94b1, ADR-windows 17): a popup kept on its owner's client area moved away again after OVERLAY_FIT_MAX refits and is no longer kept there. Jev on the sweep's rubric (scratchpad/jev-preacc1452-*): insufficient-evidence 0.32; keep_armed 0.64 -> armed."
+  },
+  {
+   "regex": "^agent\\|W\\|[^|]*: QGAOVERLAYFIT 0x(%x|H): moving popup 0x(%x|H) onto the client area was refused \\(0x(%x|H)\\)",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEVER OBSERVED (0 in 156 gui-agent logs dated 2026-11-17 or later under qwt-quick-upgrade and qwt-accept), AND DELIBERATELY NOT SILENCED. agent/gui-agent/main.c OverlayFitApply (agent 29f94b1, ADR-windows 17): moving the popup onto the owner's client area failed, with GetLastError(). Jev on the sweep's rubric (scratchpad/jev-preacc1452-*): insufficient-evidence 0.51; keep_armed 0.72 -> armed."
+  },
+  {
+   "regex": "^agent\\|W\\|[^|]*: QGAPIN could not confine the exit to one CPU \\(error 0x(%x|H)\\) - closing UNPINNED",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEVER OBSERVED (no build carried it before agent a16865a), AND DELIBERATELY NOT SILENCED. agent/gui-agent/main.c WatchForEvents exit: SetProcessAffinityMask on the agent's own process failed, so the vchan close ran unpinned - reinforcement against the pre-existing QWT bug lost for that exit. Jev on the sweep's rubric (scratchpad/jev-preaccpin-*): insufficient-evidence 0.49; keep_armed 0.80 -> armed."
+  },
+  {
+   "regex": "^agent\\|W\\|[^|]*: QGAPIN could not confine the vchan open to one CPU \\(error 0x(%x|H)\\) - opening UNPINNED",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEVER OBSERVED (no build carried it before agent a16865a), AND DELIBERATELY NOT SILENCED. agent/gui-agent/vchan.c VchanInit: SetThreadAffinityMask failed, so the vchan open ran unpinned. Jev on the sweep's rubric (scratchpad/jev-preaccpin-*): expected 0.31 (under the floor); keep_armed 0.81 -> armed."
+  },
+  {
+   "regex": "^watchdog\\|W\\|[^|]*: QGAPIN could not confine '[^']*' \\(PID (%u|N)\\) to one CPU before the kill \\(error 0x(%x|H)\\)",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEVER OBSERVED (no build carried it before agent a16865a), AND DELIBERATELY NOT SILENCED. agent/watchdog/watchdog.c StopOwnAgent: the affinity calls on the handle CreateProcessAsUser returned failed, so a forced agent kill ran its kernel teardown unpinned. Jev on the sweep's rubric (scratchpad/jev-preaccpin-*): insufficient-evidence 0.56; keep_armed 0.79 -> armed."
+  },
+  {
+   "regex": "^[^|]+\\|W\\|[^|]*: SVCPIN service '[^']*' could not be pinned to one CPU \\(error 0x(%x|H)\\) - running UNPINNED",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEVER OBSERVED (no build carried it before winutils 9dfa251), AND DELIBERATELY NOT SILENCED. winutils/src/service.c SvcMain, a library both daemons link (so any family): SetProcessAffinityMask failed and the service runs unpinned. Jev on the sweep's rubric (scratchpad/jev-preaccpin-*): insufficient-evidence 0.40 (under the floor); keep_armed 0.80 -> armed."
+  },
+  {
+   "regex": "^[^|]+\\|W\\|[^|]*: SVCPIN service '[^']*' could not read the affinity masks \\(error 0x(%x|H)\\) - running UNPINNED",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEVER OBSERVED (no build carried it before winutils 9dfa251), AND DELIBERATELY NOT SILENCED. winutils/src/service.c SvcMain: GetProcessAffinityMask failed or reported a zero system mask, and the service runs unpinned. Jev on the sweep's rubric (scratchpad/jev-preaccpin-*): insufficient-evidence 0.63; keep_armed 0.82 -> armed."
+  },
+  {
+   "regex": "^agent\\|W\\|[^|]*: QGAOVERLAYFIT 0x(%x|H): no slot free - its popup over the client area is not kept there",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEVER OBSERVED (0 in 156 gui-agent logs dated 2026-11-17 or later under qwt-quick-upgrade and qwt-accept), AND DELIBERATELY NOT SILENCED. agent/gui-agent/main.c OverlayFitRegister (agent 29f94b1, ADR-windows 17): every fit-tracking slot is in use, so this popup is not kept on the client area. Jev on the sweep's rubric (scratchpad/jev-preacc1452-*): insufficient-evidence 0.52; keep_armed 0.70 -> armed."
+  },
+  {
+   "regex": "^agent\\|E\\|[^|]*: QGAHELPERTASK schtasks /create /xml failed for ",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEVER OBSERVED in this form (0 in 156 gui-agent logs dated 2026-11-17 or later under qwt-quick-upgrade and qwt-accept), AND DELIBERATELY NOT SILENCED. agent/gui-agent/main.c HelperTaskRegister (agent e4bdaa1): schtasks /create /xml failed, so the helper does not start; the line now carries the exit code and schtasks' own text. Jev on the sweep's rubric (scratchpad/jev-preacc1452-*): defect 0.29; keep_armed 0.72 -> armed."
+  },
+  {
+   "regex": "^agent\\|E\\|[^|]*: QGACAPSTRIPWAIT 0x",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEVER OBSERVED (0 in 231 rig logs dated 2026-11-24 or later), AND DELIBERATELY NOT SILENCED. agent/gui-agent/main.c CapHelperAdd (agent 41e0fe9, GWeck post 241 B): the caption helper's exit cannot be waited on (helper table full or RegisterWaitForSingleObject failed), so the window is announced before its strip lands and dom0's placement may compare a changed frame. Jev (scratchpad/jev-preacc1494-*, floor 0.5): insufficient-evidence 0.21; keep_armed 0.83."
+  },
+  {
+   "regex": "^agent\\|W\\|[^|]*: QGACAPSTRIPWAIT 0x",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEVER OBSERVED (0 in 231 rig logs since 2026-11-24), AND DELIBERATELY NOT SILENCED. main.c CapHelperRunning (agent 41e0fe9): the caption-strip helper exited non-zero, so the window is announced with its own caption. Jev: insufficient-evidence 0.21; keep_armed 0.71."
+  },
+  {
+   "regex": "^agent\\|E\\|[^|]*: qdb_open \\(Init\\)",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEVER OBSERVED (0 in 231 rig logs since 2026-11-24), AND DELIBERATELY NOT SILENCED. main.c Init (agent 3c415a5, one qubesdb session for the start): the open failed, Init fails and the watchdog respawns into a readable qubesdb. Jev: expected 0.55; keep_armed 0.71."
+  },
+  {
+   "regex": "^agent\\|E\\|[^|]*: QGATOASTCLAIM hwnd=",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEVER OBSERVED (0 in 231 rig logs since 2026-11-24, incl. two CLEAN toast-hold runs on 54434104), AND DELIBERATELY NOT SILENCED. agent/gui-agent/toasthold.c ThLogEndReport and ToastHoldDecide: a banner ended, was replaced in place or evicted with no verdict, and the agent claimed its record for the bridge - 'the banner-end claim as an ERROR (fail loudly)' (ADR-toasts 13). Jev: expected 0.53 / 0.43; keep_armed 0.78 / 0.80."
+  },
+  {
+   "regex": "^agent\\|W\\|[^|]*: QGATOASTCLAIM hwnd=",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEVER OBSERVED (0 in 231 rig logs since 2026-11-24), AND DELIBERATELY NOT SILENCED. toasthold.c ToastHoldDecide: the bridge is down with the record pending, so the agent claims it for the window. Jev: insufficient-evidence 0.27; keep_armed 0.80."
+  },
+  {
+   "regex": "^agent\\|E\\|[^|]*: QGATOASTUNSHOWN hwnd=",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEVER OBSERVED (0 in 231 rig logs since 2026-11-24), AND DELIBERATELY NOT SILENCED. toasthold.c ThLogEndReport and ToastHoldDecide: a banner ended or left with NO record; its identity is remembered and a later matching record is claimed for the bridge. Jev: insufficient-evidence 0.51 / 0.35; keep_armed 0.85 / 0.84."
+  },
+  {
+   "regex": "^agent\\|W\\|[^|]*: QGATOASTUNSHOWN hwnd=",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEVER OBSERVED (0 in 231 rig logs since 2026-11-24), AND DELIBERATELY NOT SILENCED. toasthold.c ToastHoldDecide: a banner ended with NO identity read - not mapped, nothing to remember. Jev: expected 0.33; keep_armed 0.71."
+  },
+  {
+   "regex": "^agent\\|E\\|[^|]*: QGATOASTNOBANNER id=",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEVER OBSERVED (0 in 231 rig logs since 2026-11-24), AND DELIBERATELY NOT SILENCED. toasthold.c ThLogNoBanner (agent 94cd678/7f03c45): no banner showed a listed toast within its bound and the agent claimed it for dom0 - 'One ERROR per no-banner claim: the log sweep flags every one'. Jev: insufficient-evidence 0.23; keep_armed 0.82."
+  },
+  {
+   "regex": "^agent\\|E\\|[^|]*: QGATOASTGATELATE hwnd=",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEVER OBSERVED (0 in 231 rig logs since 2026-11-24), AND DELIBERATELY NOT SILENCED - 33ac06fa left it undeclared 'so it surfaces'; armed it still surfaces. toasthold.c ToastHoldDecide: no read named a held banner's cards within the settle bound and the hold is KEPT - a newer record pending or dom0's, or a stacked window's crop not current (every kept hold since agent 7cfaf79, owner 2026-11-28 C); dom0 keeps its last frame. Jev: insufficient-evidence 0.21; keep_armed 0.83."
+  },
+  {
+   "regex": "^agent\\|W\\|[^|]*: QGATOASTGATELATE hwnd=",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEVER OBSERVED (0 in 231 rig logs since 2026-11-24), AND DELIBERATELY NOT SILENCED (33ac06fa: 'stays undeclared so it surfaces'). toasthold.c ToastHoldDecide (settle bound passed and the hold RELEASED: no newer bridged or forwarded record claims the change) and ToastHoldNoteFrame (no frame-gate slot free). Jev: insufficient-evidence 0.24 / 0.31; keep_armed 0.78 / 0.75."
+  },
+  {
+   "regex": "^agent\\|E\\|[^|]*: QGATOASTLAYOUTLATE hwnd=",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEW at agent 9b24fdb (2026-11-30), DELIBERATELY NOT SILENCED. toasthold.c ToastHoldDecide: a toast stack dom0 has never shown, with a card kept out of it, waited 3 s unmapped for a read to lay out its cards (a fresh crop for the kept-out set); it stays unmapped, and if its banner ends first its toasts are claimed for the bridge (ADR-toasts 13). Expected 0 in a healthy run."
+  },
+  {
+   "regex": "^agent\\|E\\|[^|]*: QGATOASTFWDLATE hwnd=",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEVER OBSERVED (0 in 231 rig logs since 2026-11-24), AND DELIBERATELY NOT SILENCED. toasthold.c ToastHoldDecide: a bridge-bound toast suppressed past its bound with no dom0 acknowledgement; not mapped, shown only if the bridge turns it window. Jev: insufficient-evidence 0.29; keep_armed 0.85."
+  },
+  {
+   "regex": "^agent\\|E\\|[^|]*: QGATOASTIDENT hwnd=",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEVER OBSERVED (0 in 231 rig logs since 2026-11-24), AND DELIBERATELY NOT SILENCED. toasthold.c ToastHoldApplyIdentity (agent 8c2cfa2): the UI Automation call on a tracked banner FAILED. Owner 2026-11-24: 'classification errors and timeouts should not happen. it is a sign of something going wrong'. Jev: defect 0.39; keep_armed 0.89."
+  },
+  {
+   "regex": "^bridge\\|[^|]*\\|.*ACTIVATOR id=",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEVER OBSERVED (0 in 77 readable bridge logs since 2026-11-24), AND DELIBERATELY NOT SILENCED. tools/notifhost/notifhost.cpp ShadowClassifyWork: the activator shortcut scan did not finish within kToastActRouteLookupBudgetMs, the toast takes the window path (its click is not carried). Jev: insufficient-evidence 0.24; keep_armed 0.78."
+  },
+  {
+   "regex": "^bridge\\|[^|]*\\|.*CLASSIFY id=[^ ]* src=none etw=(probe|enqueue)-threw",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEVER OBSERVED (0 in 77 readable bridge logs since 2026-11-24), AND DELIBERATELY NOT SILENCED. notifhost.cpp ShadowClassifyWork / ShadowClassify catch(...): the classify probe or its enqueue threw; the toast is classed window. Jev: defect 0.17 / 0.20; keep_armed 0.77 / 0.81."
+  },
+  {
+   "regex": "^bridge\\|[^|]*\\|.*NOTIFY deferred: no route yet \\(not handed off: ",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEVER OBSERVED (0 in 77 readable bridge logs since 2026-11-24), AND DELIBERATELY NOT SILENCED. notifhost.cpp NotifyDeferWrite (61eef18c): a notification with no dom0 connection from this process is queued for the session bridge. Jev: expected 0.61; keep_armed 0.72."
+  },
+  {
+   "regex": "^bridge\\|[^|]*\\|.*CLAIM id=",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEVER OBSERVED (0 in 77 readable bridge logs since 2026-11-24), AND DELIBERATELY NOT SILENCED. notifhost.cpp BridgeMain, three ERRORs: a window record no banner showed and the agent did not claim (shown NOWHERE); a record that left the ring before it was claimed (NOT forwarded); the AGENT claimed a record for dom0 (forwarded WITHOUT a plan). Jev: insufficient-evidence 0.27 / 0.28 / 0.23; keep_armed 0.80 / 0.81 / 0.85."
+  },
+  {
+   "regex": "^bridge\\|[^|]*\\|.*skip id=.*no verdict after",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEVER OBSERVED (0 in 77 readable bridge logs since 2026-11-24), AND DELIBERATELY NOT SILENCED. notifhost.cpp BridgeMain: a toast skipped to the window path with no verdict after kVerdictMaxPasses. Jev: insufficient-evidence 0.45; keep_armed 0.78."
+  },
+  {
+   "regex": "^bridge\\|[^|]*\\|.*ALLOWLIST id=",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEVER OBSERVED (0 in 77 readable bridge logs since 2026-11-24), AND DELIBERATELY NOT SILENCED. notifhost.cpp BridgeMain: an allowlisted sender forwarded WITHOUT a verdict; any buttons are lost in dom0. Jev: defect 0.17; keep_armed 0.85."
+  },
+  {
+   "regex": "^bridge\\|[^|]*\\|.*toast\\(s\\) claimed for dom0 while dom0 is unreachable",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEVER OBSERVED (0 in 77 readable bridge logs since 2026-11-24), AND DELIBERATELY NOT SILENCED. notifhost.cpp BridgeMain: claimed toasts held unforwarded while dom0 is unreachable, forwarded when the connection returns. Jev: expected 0.31; keep_armed 0.85."
+  },
+  {
+   "regex": "^agent\\|W\\|[^|]*: QGACROPLATE hwnd 0x(%x|H) \\(class (%s|[^)]*)\\) mapped after (%lu|N) ms with NO slice content",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEVER OBSERVED (agent b3193da, not yet built), AND DELIBERATELY NOT SILENCED. agent/gui-agent/main.c UpdateWindowData: a held window reached CROP_BEFORE_SHOW_TIMEOUT_MS with no slice content and was mapped; the line carries visible/iconic/seen/copies/refused to tell WIN10STARTMAPSAFTERCROPTIMEOUT's three candidate causes apart. Under the old 'mapped uncropped' text the condition fired on every Windows 10 Start opening with a tracked Search window (four runs, 2026-11-25). The old form keeps no row. Jev (scratchpad/jev-preaccb3193-*, floor 0.5): insufficient-evidence 0.48; keep_armed 0.86."
+  },
+  {
+   "regex": "^qrexec\\|E\\|WatchForEvents: trigger pipe not opened: ResumeThread failed \\(error ",
+   "status": "unsettled",
+   "reason": "NEVER OBSERVED. core-agent c2c6316, qrexec-agent.c:1671 at ea2d6c0 (:1694 at fdcb824), WatchForEvents: the trigger pipe's accept thread, created suspended, could not be resumed after the hello, so the pipe never exists and calls made inside the qube keep failing. 0 in the 4729 qrexec logs captured on the rig since 2026-11-27 23:24, where its success sibling 'hello sent to the daemon: the trigger pipe is open' appears 271 times. If it fires, error_lines_undeclared still breaches. Jev defect 0.84 (scratchpad/jev-census1128-out.json)."
+  },
+  {
+   "regex": "^qrexec\\|E\\|WatchForEvents: trigger pipe not opened: its accept loop ended \\(its error is logged above\\)",
+   "status": "unsettled",
+   "reason": "OBSERVED ONCE, UNDER A DELIBERATE SQUAT, NEVER OTHERWISE. core-agent c2c6316, qrexec-agent.c:1684 at ea2d6c0 (:1707 at fdcb824), WatchForEvents: the accept loop ended before the pipe existed (its own error is the line before it), so calls made inside the qube keep failing. The one occurrence in the 4729 qrexec logs captured on the rig since 2026-11-27 23:24 followed QpsServerIsTrusted refusing a pipe name a standard account had created first - a proof that made that squat on purpose and required this ERROR; a run that applies it declares it. Absent from the 271 other agent starts. If it fires, error_lines_undeclared still breaches. Jev defect 0.73."
+  },
+  {
+   "regex": "^qrexec\\|E\\|WatchForEvents: the wait for the trigger pipe failed \\(wait result ",
+   "status": "unsettled",
+   "reason": "NEVER OBSERVED. core-agent c2c6316, qrexec-agent.c:1688 at ea2d6c0 (:1711 at fdcb824), WatchForEvents: the wait for the trigger pipe returned none of its three handles; advertise-tools is started anyway. 0 in the 4729 qrexec logs captured on the rig since 2026-11-27 23:24. If it fires, error_lines_undeclared still breaches. Jev defect 0.76."
+  },
+  {
+   "regex": "^qrexec\\|E\\|[A-Za-z0-9_]+: create trigger pipe event",
+   "status": "unsettled",
+   "reason": "NEVER OBSERVED. core-agent c2c6316, qrexec-agent.c:2208 at ea2d6c0 (:2232 at fdcb824), ServiceExecutionThread: CreateEvent for the trigger pipe's listening event failed; win_perror2 logs it and the service thread returns. Anchored on the function-name class, as the other win_perror rows are; the rendered line goes on ' failed with error 0x...'. 0 in the 4729 qrexec logs captured on the rig since 2026-11-27 23:24. If it fires, error_lines_undeclared still breaches. Jev defect 0.84."
+  },
+  {
+   "regex": "^qrexec\\|E\\|InitVchan: the wait for the data client failed \\(domain ",
+   "status": "unsettled",
+   "reason": "NEVER OBSERVED. core-agent 68af562, qrexec-wrapper.c:2006, InitVchan: the server's wait for its data client returned neither the client nor the stop (AUDIT-qrexec #8), and the call is abandoned. 0 in the 22694 qrexec-wrapper logs captured on the rig, all dates. If it fires, error_lines_undeclared still breaches. Jev defect 0.89."
+  },
+  {
+   "regex": "^qrexec\\|E\\|EventLoop: i/o threads did not finish within ",
+   "status": "unsettled",
+   "reason": "NEVER OBSERVED, IN EITHER WORDING. core-agent ea2d6c0, qrexec-wrapper.c:2378, EventLoop: the post-exit drain expired with no output moving, so the transfer is TRUNCATED (AUDIT-qrexec #4). The row stops at 'within ', so it also matches the wording before ea2d6c0 ('within N ms: the peer will close the vchan'), which no row carried either. Neither wording is in the 22694 qrexec-wrapper logs captured on the rig, all dates. If it fires, error_lines_undeclared still breaches. Jev defect 0.84."
+  },
+  {
+   "regex": "^[^|]+\\|W\\|.*QWTLOGDIRFALLBACK ",
+   "status": "unsettled",
+   "reason": "ARMED BY DECISION; ON A QUBE WITH A PRIVATE VOLUME THIS IS NOT A JEV VERDICT. The first line a writer puts in the directory it landed in, naming every step of the log-directory rule that failed (ADR-logging 1). Three writers carry the one tag, all at WARNING, so one row: tools/notifhost/qtb_shared.h:207 (8e70be5c; bridge.log, etw-proxy.log), winutils log.c LogInitDefault (every native module) and core-agent log.ps1 (scripts). Owner: 'we never log to system volume' (2026-11-27) and 'the fallback to C: exists not for qubes without log dir but for qubes without private volume' (2026-11-28). Decided 2026-11-28 from those two rules: expected only on a qube with no private volume; on a qube that has one, a defect. Every subject this sweep grades has one (Q:\\Qubes Logs is in use on them) and the sweep has no per-qube context for the other case, so the row stays armed: if it fires, signatures_unclassified breaches. Jev: the system-drive form on a qube with no private volume, expected 0.65; the line on a qube with one, expected 0.39, under the 0.5 floor, so no verdict. 0 in the 13815 rig logs captured since 2026-11-27 17:42 - but a line written into the directory a writer fell back to may not reach a capture at all (mgmt/harness/log-sweep-collect.ps1 reads LogDir and a fixed list)."
+  },
+  {
+   "regex": "^qrexec\\|E\\|[^|]*: GetTokenInformation\\(caller user\\)",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEVER OBSERVED (core-agent 3ef685a, fix A + fix B, is in no build yet), AND DELIBERATELY NOT SILENCED: if it fires, error_lines_undeclared still breaches. core-agent/src/qrexec-agent.c:1122 NormalizeUserName: the user of a caller's token cannot be read - the call is not started."
+  },
+  {
+   "regex": "^qrexec\\|E\\|[^|]*: a caller token is LocalSystem's - refused",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEVER OBSERVED (core-agent 3ef685a, fix A + fix B, is in no build yet), AND DELIBERATELY NOT SILENCED: if it fires, error_lines_undeclared still breaches. core-agent/src/qrexec-agent.c:1125 NormalizeUserName: a token handed in as a caller's is LocalSystem's - refused (fix A runs a caller that is not LocalSystem on its own token)."
+  },
+  {
+   "regex": "^qrexec\\|E\\|[^|]*: ConvertSidToStringSid\\(caller\\)",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEVER OBSERVED (core-agent 3ef685a, fix A + fix B, is in no build yet), AND DELIBERATELY NOT SILENCED: if it fires, error_lines_undeclared still breaches. core-agent/src/qrexec-agent.c:1129 NormalizeUserName: a caller's SID does not convert - the call is not started."
+  },
+  {
+   "regex": "^qrexec\\|E\\|[^|]*: No free slot for a call to run as its caller \\(",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEVER OBSERVED (core-agent 3ef685a, fix A + fix B, is in no build yet), AND DELIBERATELY NOT SILENCED: if it fires, error_lines_undeclared still breaches. core-agent/src/qrexec-agent.c:1211 StartChild: the agent's call table is full for a call that runs as its caller - it is not started."
+  },
+  {
+   "regex": "^qrexec\\|E\\|[^|]*: request '.*' has no caller identity - not started",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEVER OBSERVED (core-agent 3ef685a, fix A + fix B, is in no build yet), AND DELIBERATELY NOT SILENCED: if it fires, error_lines_undeclared still breaches. core-agent/src/qrexec-agent.c:1345 HandleServiceConnect: a request made inside the qube reached the agent without its caller's identity - not started."
+  },
+  {
+   "regex": "^qrexec\\|E\\|[^|]*: client .*: the caller's identity could not be taken from its pipe \\(",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEVER OBSERVED (core-agent 3ef685a, fix A + fix B, is in no build yet), AND DELIBERATELY NOT SILENCED: if it fires, error_lines_undeclared still breaches. core-agent/src/qrexec-agent.c:2047 PipeClientThread: the pipe server could not take the caller's identity at its first read (windows-utils df3defb) - the request is refused."
+  },
+  {
+   "regex": "^qrexec\\|E\\|[^|]*: DuplicateTokenEx\\(caller\\)",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEVER OBSERVED (core-agent 3ef685a, fix A + fix B, is in no build yet), AND DELIBERATELY NOT SILENCED: if it fires, error_lines_undeclared still breaches. core-agent/src/qrexec-wrapper.c:506 QwCreateProcessAsSessionUser: the caller's token cannot be duplicated - the child is not started."
+  },
+  {
+   "regex": "^qrexec\\|E\\|[^|]*: the console session holds no signed-in user's token now",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEVER OBSERVED (core-agent 78afe02 is in no build yet), AND DELIBERATELY NOT SILENCED: if it fires, error_lines_undeclared still breaches. core-agent/src/qrexec-wrapper/qrexec-wrapper.c:919 StartChild: qubes.WaitForSession's handler is not started on the wrapper's token because the console session holds no user token - the account signed out after the logon wait; the call fails as a launch on the signed-in account's token failed."
+  },
+  {
+   "regex": "^qrexec\\|E\\|[^|]*: ProcessIdToSessionId",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEVER OBSERVED (core-agent 3ef685a, fix A + fix B, is in no build yet), AND DELIBERATELY NOT SILENCED: if it fires, error_lines_undeclared still breaches. core-agent/src/qrexec-wrapper.c:509 QwCreateProcessAsSessionUser: the wrapper's own session cannot be read - the child is not started."
+  },
+  {
+   "regex": "^qrexec\\|E\\|[^|]*: GetTokenInformation\\(caller session\\)",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEVER OBSERVED (core-agent 3ef685a, fix A + fix B, is in no build yet), AND DELIBERATELY NOT SILENCED: if it fires, error_lines_undeclared still breaches. core-agent/src/qrexec-wrapper.c:514 QwCreateProcessAsSessionUser: the caller token's session cannot be read - the child is not started."
+  },
+  {
+   "regex": "^qrexec\\|E\\|[^|]*: the caller is in session .*, this call's session is .*: not started in another session",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEVER OBSERVED (core-agent 3ef685a, fix A + fix B, is in no build yet), AND DELIBERATELY NOT SILENCED: if it fires, error_lines_undeclared still breaches. core-agent/src/qrexec-wrapper.c:519 QwCreateProcessAsSessionUser: a caller in another session than this call's - refused."
+  },
+  {
+   "regex": "^qrexec\\|E\\|[^|]*: ConvertStringSidToSid\\(caller\\)",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEVER OBSERVED (core-agent 3ef685a, fix A + fix B, is in no build yet), AND DELIBERATELY NOT SILENCED: if it fires, error_lines_undeclared still breaches. core-agent/src/qrexec-wrapper.c:723 the caller's SID from the agent does not convert - the child is not started."
+  },
+  {
+   "regex": "^qrexec\\|E\\|[^|]*: OpenProcess\\(qrexec agent\\)",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEVER OBSERVED (core-agent 3ef685a, fix A + fix B, is in no build yet), AND DELIBERATELY NOT SILENCED: if it fires, error_lines_undeclared still breaches. core-agent/src/qrexec-wrapper.c:728 the agent process cannot be opened to take the caller's token - the child is not started."
+  },
+  {
+   "regex": "^qrexec\\|E\\|[^|]*: DuplicateHandle\\(caller token\\)",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEVER OBSERVED (core-agent 3ef685a, fix A + fix B, is in no build yet), AND DELIBERATELY NOT SILENCED: if it fires, error_lines_undeclared still breaches. core-agent/src/qrexec-wrapper.c:734 the caller's token handle cannot be duplicated from the agent - the child is not started."
+  },
+  {
+   "regex": "^qrexec\\|E\\|[^|]*: GetTokenInformation\\(caller token\\)",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEVER OBSERVED (core-agent 3ef685a, fix A + fix B, is in no build yet), AND DELIBERATELY NOT SILENCED: if it fires, error_lines_undeclared still breaches. core-agent/src/qrexec-wrapper.c:740 the caller token's type or user cannot be read - the child is not started."
+  },
+  {
+   "regex": "^qrexec\\|E\\|[^|]*: the caller's handle is not a primary token - refused",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEVER OBSERVED (core-agent 3ef685a, fix A + fix B, is in no build yet), AND DELIBERATELY NOT SILENCED: if it fires, error_lines_undeclared still breaches. core-agent/src/qrexec-wrapper.c:745 the handle the agent named is not a primary token - refused."
+  },
+  {
+   "regex": "^qrexec\\|E\\|[^|]*: the caller's token is LocalSystem's - refused",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEVER OBSERVED (core-agent 3ef685a, fix A + fix B, is in no build yet), AND DELIBERATELY NOT SILENCED: if it fires, error_lines_undeclared still breaches. core-agent/src/qrexec-wrapper.c:751 the handle the agent named is LocalSystem's token - refused."
+  },
+  {
+   "regex": "^qrexec\\|E\\|[^|]*: the caller's token is not the account the agent named \\(",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEVER OBSERVED (core-agent 3ef685a, fix A + fix B, is in no build yet), AND DELIBERATELY NOT SILENCED: if it fires, error_lines_undeclared still breaches. core-agent/src/qrexec-wrapper.c:757 the token's account is not the SID the agent named - refused."
+  },
+  {
+   "regex": "^qrexec\\|E\\|[^|]*: requested user '.*' is not the account signed in to this qube \\('.*'\\): service '.*' is not started",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEVER OBSERVED (core-agent 3ef685a, fix A + fix B, is in no build yet), AND DELIBERATELY NOT SILENCED: if it fires, error_lines_undeclared still breaches. core-agent/src/qrexec-wrapper.c:952 StartChild: a requested user that is not the account signed in is refused (fix A, ADR-windows decision 0). Every acceptance subject's default_user is its Windows account, so on a graded run it is a defect."
+  },
+  {
+   "regex": "^qrexec\\|E\\|[^|]*: sending exit code \\(status ",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEVER OBSERVED (core-agent 3ef685a, fix A + fix B, is in no build yet), AND DELIBERATELY NOT SILENCED: if it fires, error_lines_undeclared still breaches. core-agent/src/qrexec-wrapper.c:3090 wmain: the exit code of a call that failed before its child could not be sent, and no other line said so (QREXECAUDITOUT)."
+  },
+  {
+   "regex": "^(winutils|qrexec)\\|E\\|[^|]*: ConvertStringSecurityDescriptorToSecurityDescriptor\\(notice mutex\\) - dom0 is NOT notified of the user mismatch",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEVER OBSERVED (core-agent 3ef685a, fix A + fix B, is in no build yet), AND DELIBERATELY NOT SILENCED: if it fires, error_lines_undeclared still breaches. core-agent/src/user-mismatch-notify.c:419 NotifyUserMismatch: the notice mutex's descriptor does not build - no notice. In wait-for-logon's log and in the wrapper's."
+  },
+  {
+   "regex": "^(winutils|qrexec)\\|E\\|[^|]*: the notice mutex name for '.*' does not fit its buffer",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEVER OBSERVED (core-agent 3ef685a, fix A + fix B, is in no build yet), AND DELIBERATELY NOT SILENCED: if it fires, error_lines_undeclared still breaches. core-agent/src/user-mismatch-notify.c:426 NotifyUserMismatch - no notice. In wait-for-logon's log and in the wrapper's."
+  },
+  {
+   "regex": "^(winutils|qrexec)\\|E\\|[^|]*: the notice claim .* cannot be created or opened \\(error ",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEVER OBSERVED (core-agent 3ef685a, fix A + fix B, is in no build yet), AND DELIBERATELY NOT SILENCED: if it fires, error_lines_undeclared still breaches. core-agent/src/user-mismatch-notify.c:432 NotifyUserMismatch: the claim fails closed - no notice. In wait-for-logon's log and in the wrapper's."
+  },
+  {
+   "regex": "^(winutils|qrexec)\\|E\\|[^|]*: the in-flight guard name for '.*' does not fit its buffer",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEVER OBSERVED (core-agent 3ef685a, fix A + fix B, is in no build yet), AND DELIBERATELY NOT SILENCED: if it fires, error_lines_undeclared still breaches. core-agent/src/user-mismatch-notify.c:447 NotifyUserMismatch - no notice. In wait-for-logon's log and in the wrapper's."
+  },
+  {
+   "regex": "^(winutils|qrexec)\\|E\\|[^|]*: the in-flight guard .* cannot be created or opened \\(error ",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEVER OBSERVED (core-agent 3ef685a, fix A + fix B, is in no build yet), AND DELIBERATELY NOT SILENCED: if it fires, error_lines_undeclared still breaches. core-agent/src/user-mismatch-notify.c:455 NotifyUserMismatch: the in-flight guard fails closed - no notice. In wait-for-logon's log and in the wrapper's."
+  },
+  {
+   "regex": "^(winutils|qrexec)\\|E\\|[^|]*: SetEnvironmentVariable\\(QWT_REFUSED_USER\\) - dom0 is NOT notified of the user mismatch",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEVER OBSERVED (core-agent 3ef685a, fix A + fix B, is in no build yet), AND DELIBERATELY NOT SILENCED: if it fires, error_lines_undeclared still breaches. core-agent/src/user-mismatch-notify.c:470 NotifyUserMismatch - no notice. In wait-for-logon's log and in the wrapper's."
+  },
+  {
+   "regex": "^(winutils|qrexec)\\|E\\|[^|]*: the notice process \\(powershell pid .*\\) could not be handed its mutexes or resumed",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEVER OBSERVED (core-agent 3ef685a, fix A + fix B, is in no build yet), AND DELIBERATELY NOT SILENCED: if it fires, error_lines_undeclared still breaches. core-agent/src/user-mismatch-notify.c:492 NotifyUserMismatch: the notice process is terminated - no notice. In wait-for-logon's log and in the wrapper's."
+  },
+  {
+   "regex": "^bridge\\|E\\|[^|]*: STDIO own path unreadable \\(",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEW in hf6 (qrexec pipe failure at start, merged 1316a9b1; build-4.3.48.1657), DELIBERATELY NOT SILENCED: written only on the pipe-failure path or by notifhost as that notice's sender, never by a healthy boot. Source tools/notifhost/notifhost.cpp:3486. Jev failure_path 1.00."
+  },
+  {
+   "regex": "^bridge\\|E\\|[^|]*: STDIO CreateProcess\\(relay\\) failed",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEW in hf6 (qrexec pipe failure at start, merged 1316a9b1; build-4.3.48.1657), DELIBERATELY NOT SILENCED: written only on the pipe-failure path or by notifhost as that notice's sender, never by a healthy boot. Source tools/notifhost/notifhost.cpp:3495. Jev failure_path 1.00."
+  },
+  {
+   "regex": "^bridge\\|E\\|[^|]*: STDIO per-boot key:",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEW in hf6 (qrexec pipe failure at start, merged 1316a9b1; build-4.3.48.1657), DELIBERATELY NOT SILENCED: written only on the pipe-failure path or by notifhost as that notice's sender, never by a healthy boot. Source tools/notifhost/notifhost.cpp:5976, tools/notifhost/notifhost.cpp:5999. Jev insufficient 0.10 (under the floor - not a verdict; unsettled silences nothing)."
+  },
+  {
+   "regex": "^bridge\\|E\\|[^|]*: STDIO state directory not held \\(",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEW in hf6 (qrexec pipe failure at start, merged 1316a9b1; build-4.3.48.1657), DELIBERATELY NOT SILENCED: written only on the pipe-failure path or by notifhost as that notice's sender, never by a healthy boot. Source tools/notifhost/notifhost.cpp:6018. Jev failure_path 0.92."
+  },
+  {
+   "regex": "^bridge\\|E\\|[^|]*: STDIO state directory is not a LocalSystem-owned directory - sent without the record's delete",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEW in hf6 (qrexec pipe failure at start, merged 1316a9b1; build-4.3.48.1657), DELIBERATELY NOT SILENCED: written only on the pipe-failure path or by notifhost as that notice's sender, never by a healthy boot. Source tools/notifhost/notifhost.cpp:6023. Jev failure_path 0.98."
+  },
+  {
+   "regex": "^bridge\\|E\\|[^|]*: STDIO --ack-deletes",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEW in hf6 (qrexec pipe failure at start, merged 1316a9b1; build-4.3.48.1657), DELIBERATELY NOT SILENCED: written only on the pipe-failure path or by notifhost as that notice's sender, never by a healthy boot. Source tools/notifhost/notifhost.cpp:6036. Jev failure_path 0.13 (under the floor - not a verdict; unsettled silences nothing)."
+  },
+  {
+   "regex": "^bridge\\|E\\|[^|]*: STDIO record not opened \\(",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEW in hf6 (qrexec pipe failure at start, merged 1316a9b1; build-4.3.48.1657), DELIBERATELY NOT SILENCED: written only on the pipe-failure path or by notifhost as that notice's sender, never by a healthy boot. Source tools/notifhost/notifhost.cpp:6044. Jev failure_path 1.00."
+  },
+  {
+   "regex": "^bridge\\|E\\|[^|]*: STDIO record is not a plain file owned by LocalSystem - nothing is deleted",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEW in hf6 (qrexec pipe failure at start, merged 1316a9b1; build-4.3.48.1657), DELIBERATELY NOT SILENCED: written only on the pipe-failure path or by notifhost as that notice's sender, never by a healthy boot. Source tools/notifhost/notifhost.cpp:6050. Jev failure_path 1.00."
+  },
+  {
+   "regex": "^bridge\\|E\\|[^|]*: STDIO --attempt missing or not N hex - the per-boot key is not written",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEW in hf6 (qrexec pipe failure at start, merged 1316a9b1; build-4.3.48.1657), DELIBERATELY NOT SILENCED: written only on the pipe-failure path or by notifhost as that notice's sender, never by a healthy boot. Source tools/notifhost/notifhost.cpp:6064. Jev failure_path 0.97."
+  },
+  {
+   "regex": "^bridge\\|E\\|[^|]*: STDIO sender lock failed \\(",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEW in hf6 (qrexec pipe failure at start, merged 1316a9b1; build-4.3.48.1657), DELIBERATELY NOT SILENCED: written only on the pipe-failure path or by notifhost as that notice's sender, never by a healthy boot. Source tools/notifhost/notifhost.cpp:6092. Jev failure_path 1.00."
+  },
+  {
+   "regex": "^bridge\\|E\\|[^|]*: STDIO events not created - the notice is not sent",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEW in hf6 (qrexec pipe failure at start, merged 1316a9b1; build-4.3.48.1657), DELIBERATELY NOT SILENCED: written only on the pipe-failure path or by notifhost as that notice's sender, never by a healthy boot. Source tools/notifhost/notifhost.cpp:6096. Jev failure_path 1.00."
+  },
+  {
+   "regex": "^bridge\\|E\\|[^|]*: STDIO no connection to dom0 - the notice is not sent, summary=",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEW in hf6 (qrexec pipe failure at start, merged 1316a9b1; build-4.3.48.1657), DELIBERATELY NOT SILENCED: written only on the pipe-failure path or by notifhost as that notice's sender, never by a healthy boot. Source tools/notifhost/notifhost.cpp:6099. Jev failure_path 1.00."
+  },
+  {
+   "regex": "^bridge\\|E\\|[^|]*: STDIO dom0 acknowledged the notice and the record was not deleted \\(",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEW in hf6 (qrexec pipe failure at start, merged 1316a9b1; build-4.3.48.1657), DELIBERATELY NOT SILENCED: written only on the pipe-failure path or by notifhost as that notice's sender, never by a healthy boot. Source tools/notifhost/notifhost.cpp:6115. Jev failure_path 0.92."
+  },
+  {
+   "regex": "^bridge\\|E\\|[^|]*: NOTIFY stdio: sent ok=N summary=",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEW in hf6 (qrexec pipe failure at start, merged 1316a9b1; build-4.3.48.1657), DELIBERATELY NOT SILENCED: written only on the pipe-failure path or by notifhost as that notice's sender, never by a healthy boot. Source tools/notifhost/notifhost.cpp:6120. Jev failure_path 0.42 (under the floor - not a verdict; unsettled silences nothing)."
+  },
+  {
+   "regex": "^bridge\\|W\\|[^|]*: NOTIFY stdio: sent ok=N summary=",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEW in hf6 (qrexec pipe failure at start, merged 1316a9b1; build-4.3.48.1657), DELIBERATELY NOT SILENCED: written only on the pipe-failure path or by notifhost as that notice's sender, never by a healthy boot. Source tools/notifhost/notifhost.cpp:6121. Jev failure_path 0.26 (under the floor - not a verdict; unsettled silences nothing)."
+  },
+  {
+   "regex": "^bridge\\|E\\|[^|]*: STDIO dom0 answered error",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEW in hf6 (qrexec pipe failure at start, merged 1316a9b1; build-4.3.48.1657), DELIBERATELY NOT SILENCED: written only on the pipe-failure path or by notifhost as that notice's sender, never by a healthy boot. Source tools/notifhost/notifhost.cpp:6126. Jev failure_path 0.94."
+  },
+  {
+   "regex": "^bridge\\|E\\|[^|]*: STDIO no acknowledgement - the notice may have been shown, summary=",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEW in hf6 (qrexec pipe failure at start, merged 1316a9b1; build-4.3.48.1657), DELIBERATELY NOT SILENCED: written only on the pipe-failure path or by notifhost as that notice's sender, never by a healthy boot. Source tools/notifhost/notifhost.cpp:6130. Jev failure_path 0.94."
+  },
+  {
+   "regex": "^bridge\\|E\\|[^|]*: STDIO without --notify - nothing to send",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEW in hf6 (qrexec pipe failure at start, merged 1316a9b1; build-4.3.48.1657), DELIBERATELY NOT SILENCED: written only on the pipe-failure path or by notifhost as that notice's sender, never by a healthy boot. Source tools/notifhost/notifhost.cpp:6375. Jev failure_path 0.68 (under the floor - not a verdict; unsettled silences nothing)."
+  },
+  {
+   "regex": "^qrexec\\|E\\|[^|]*: qubesdb answered, but this qube's /name is absent or not a qube name: the agent cannot start",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEW in hf6 (qrexec pipe failure at start, merged 1316a9b1; build-4.3.48.1657), DELIBERATELY NOT SILENCED: written only on the pipe-failure path or by notifhost as that notice's sender, never by a healthy boot. Source core-agent/src/qrexec-agent/qrexec-agent.c:364. Jev failure_path 0.98."
+  },
+  {
+   "regex": "^qrexec\\|E\\|[^|]*: CreateMutexW\\(Global\\\\\\\\QubesQrexecPipeFailureSender\\)",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEW in hf6 (qrexec pipe failure at start, merged 1316a9b1; build-4.3.48.1657), DELIBERATELY NOT SILENCED: written only on the pipe-failure path or by notifhost as that notice's sender, never by a healthy boot. Source core-agent/src/qrexec-agent/qrexec-agent.c:1747. Jev failure_path 0.58 (under the floor - not a verdict; unsettled silences nothing)."
+  },
+  {
+   "regex": "^qrexec\\|E\\|[^|]*: the pipe-failure sender lock could not be waited on \\(wait result 0x",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEW in hf6 (qrexec pipe failure at start, merged 1316a9b1; build-4.3.48.1657), DELIBERATELY NOT SILENCED: written only on the pipe-failure path or by notifhost as that notice's sender, never by a healthy boot. Source core-agent/src/qrexec-agent/qrexec-agent.c:1761. Jev failure_path 1.00."
+  },
+  {
+   "regex": "^qrexec\\|E\\|[^|]*: ReleaseMutex\\(pipe-failure sender lock\\)",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEW in hf6 (qrexec pipe failure at start, merged 1316a9b1; build-4.3.48.1657), DELIBERATELY NOT SILENCED: written only on the pipe-failure path or by notifhost as that notice's sender, never by a healthy boot. Source core-agent/src/qrexec-agent/qrexec-agent.c:1770. Jev failure_path 0.68 (under the floor - not a verdict; unsettled silences nothing)."
+  },
+  {
+   "regex": "^qrexec\\|E\\|[^|]*: EnablePrivilege\\(SeShutdownPrivilege\\) for the power-off",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEW in hf6 (qrexec pipe failure at start, merged 1316a9b1; build-4.3.48.1657), DELIBERATELY NOT SILENCED: written only on the pipe-failure path or by notifhost as that notice's sender, never by a healthy boot. Source core-agent/src/qrexec-agent/qrexec-agent.c:1785. Jev failure_path 0.79."
+  },
+  {
+   "regex": "^qrexec\\|E\\|[^|]*: InitiateShutdownW\\(power off\\)",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEW in hf6 (qrexec pipe failure at start, merged 1316a9b1; build-4.3.48.1657), DELIBERATELY NOT SILENCED: written only on the pipe-failure path or by notifhost as that notice's sender, never by a healthy boot. Source core-agent/src/qrexec-agent/qrexec-agent.c:1793. Jev failure_path 0.96."
+  },
+  {
+   "regex": "^qrexec\\|E\\|[^|]*: RegCreateKeyExW\\(QrexecHelloThisBoot\\): a pipe failure at this hello is the hard kind",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEW in hf6 (qrexec pipe failure at start, merged 1316a9b1; build-4.3.48.1657), DELIBERATELY NOT SILENCED: written only on the pipe-failure path or by notifhost as that notice's sender, never by a healthy boot. Source core-agent/src/qrexec-agent/qrexec-agent.c:1819. Jev failure_path 0.96."
+  },
+  {
+   "regex": "^qrexec\\|E\\|[^|]*: RegSetValueExW\\(QrexecHelloThisBoot\\\\\\\\Boot\\)",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEW in hf6 (qrexec pipe failure at start, merged 1316a9b1; build-4.3.48.1657), DELIBERATELY NOT SILENCED: written only on the pipe-failure path or by notifhost as that notice's sender, never by a healthy boot. Source core-agent/src/qrexec-agent/qrexec-agent.c:1829. Jev failure_path 0.88."
+  },
+  {
+   "regex": "^qrexec\\|E\\|[^|]*: RegOpenKeyExW\\(Qubes Tools\\) for the install-resume marker: read as absent",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEW in hf6 (qrexec pipe failure at start, merged 1316a9b1; build-4.3.48.1657), DELIBERATELY NOT SILENCED: written only on the pipe-failure path or by notifhost as that notice's sender, never by a healthy boot. Source core-agent/src/qrexec-agent/qrexec-agent.c:1834. Jev failure_path 0.89."
+  },
+  {
+   "regex": "^qrexec\\|E\\|[^|]*: RegDeleteValueW\\(QrexecInstallResume\\): the next boot's first hello is not at boot either",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEW in hf6 (qrexec pipe failure at start, merged 1316a9b1; build-4.3.48.1657), DELIBERATELY NOT SILENCED: written only on the pipe-failure path or by notifhost as that notice's sender, never by a healthy boot. Source core-agent/src/qrexec-agent/qrexec-agent.c:1844. Jev failure_path 0.85."
+  },
+  {
+   "regex": "^qrexec\\|E\\|[^|]*: RegQueryValueExW\\(QrexecInstallResume\\): read as absent",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEW in hf6 (qrexec pipe failure at start, merged 1316a9b1; build-4.3.48.1657), DELIBERATELY NOT SILENCED: written only on the pipe-failure path or by notifhost as that notice's sender, never by a healthy boot. Source core-agent/src/qrexec-agent/qrexec-agent.c:1847. Jev failure_path 0.92."
+  },
+  {
+   "regex": "^qrexec\\|E\\|[^|]*: GetSecurityInfo\\(owner\\)",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEW in hf6 (qrexec pipe failure at start, merged 1316a9b1; build-4.3.48.1657), DELIBERATELY NOT SILENCED: written only on the pipe-failure path or by notifhost as that notice's sender, never by a healthy boot. Source core-agent/src/qrexec-agent/qrexec-agent.c:1878. Jev failure_path 0.42 (under the floor - not a verdict; unsettled silences nothing)."
+  },
+  {
+   "regex": "^qrexec\\|E\\|[^|]*: ConvertStringSecurityDescriptorToSecurityDescriptorW\\(Qubes State\\)",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEW in hf6 (qrexec pipe failure at start, merged 1316a9b1; build-4.3.48.1657), DELIBERATELY NOT SILENCED: written only on the pipe-failure path or by notifhost as that notice's sender, never by a healthy boot. Source core-agent/src/qrexec-agent/qrexec-agent.c:1896. Jev failure_path 0.70."
+  },
+  {
+   "regex": "^qrexec\\|E\\|[^|]*: CreateDirectoryW\\(Q:\\\\\\\\Qubes State\\): the record is not kept",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEW in hf6 (qrexec pipe failure at start, merged 1316a9b1; build-4.3.48.1657), DELIBERATELY NOT SILENCED: written only on the pipe-failure path or by notifhost as that notice's sender, never by a healthy boot. Source core-agent/src/qrexec-agent/qrexec-agent.c:1898. Jev failure_path 0.98."
+  },
+  {
+   "regex": "^qrexec\\|E\\|[^|]*: CreateFileW\\(Q:\\\\\\\\Qubes State\\): the record is not kept",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEW in hf6 (qrexec pipe failure at start, merged 1316a9b1; build-4.3.48.1657), DELIBERATELY NOT SILENCED: written only on the pipe-failure path or by notifhost as that notice's sender, never by a healthy boot. Source core-agent/src/qrexec-agent/qrexec-agent.c:1907. Jev failure_path 0.98."
+  },
+  {
+   "regex": "^qrexec\\|E\\|[^|]*: GetFileInformationByHandle\\(Q:\\\\\\\\Qubes State\\): the record is not kept",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEW in hf6 (qrexec pipe failure at start, merged 1316a9b1; build-4.3.48.1657), DELIBERATELY NOT SILENCED: written only on the pipe-failure path or by notifhost as that notice's sender, never by a healthy boot. Source core-agent/src/qrexec-agent/qrexec-agent.c:1910. Jev failure_path 0.96."
+  },
+  {
+   "regex": "^qrexec\\|E\\|[^|]*: Q:\\\\\\\\Qubes State is not ours \\(attributes 0x",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEW in hf6 (qrexec pipe failure at start, merged 1316a9b1; build-4.3.48.1657), DELIBERATELY NOT SILENCED: written only on the pipe-failure path or by notifhost as that notice's sender, never by a healthy boot. Source core-agent/src/qrexec-agent/qrexec-agent.c:1917. Jev failure_path 0.98."
+  },
+  {
+   "regex": "^qrexec\\|E\\|[^|]*: GetFileInformationByHandle\\(pipe-failure record\\)",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEW in hf6 (qrexec pipe failure at start, merged 1316a9b1; build-4.3.48.1657), DELIBERATELY NOT SILENCED: written only on the pipe-failure path or by notifhost as that notice's sender, never by a healthy boot. Source core-agent/src/qrexec-agent/qrexec-agent.c:1933. Jev failure_path 0.66 (under the floor - not a verdict; unsettled silences nothing)."
+  },
+  {
+   "regex": "^qrexec\\|E\\|[^|]*: SetFileInformationByHandle\\(delete pipe-failure record\\)",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEW in hf6 (qrexec pipe failure at start, merged 1316a9b1; build-4.3.48.1657), DELIBERATELY NOT SILENCED: written only on the pipe-failure path or by notifhost as that notice's sender, never by a healthy boot. Source core-agent/src/qrexec-agent/qrexec-agent.c:1956. Jev failure_path 0.79."
+  },
+  {
+   "regex": "^qrexec\\|E\\|[^|]*: CreateFileW\\(qrexec-pipe-failure\\.txt\\)",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEW in hf6 (qrexec pipe failure at start, merged 1316a9b1; build-4.3.48.1657), DELIBERATELY NOT SILENCED: written only on the pipe-failure path or by notifhost as that notice's sender, never by a healthy boot. Source core-agent/src/qrexec-agent/qrexec-agent.c:2039. Jev failure_path 0.73."
+  },
+  {
+   "regex": "^qrexec\\|E\\|[^|]*: ReadFile\\(qrexec-pipe-failure\\.txt\\)",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEW in hf6 (qrexec pipe failure at start, merged 1316a9b1; build-4.3.48.1657), DELIBERATELY NOT SILENCED: written only on the pipe-failure path or by notifhost as that notice's sender, never by a healthy boot. Source core-agent/src/qrexec-agent/qrexec-agent.c:2045. Jev failure_path 0.67 (under the floor - not a verdict; unsettled silences nothing)."
+  },
+  {
+   "regex": "^qrexec\\|E\\|[^|]*: the record line is",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEW in hf6 (qrexec pipe failure at start, merged 1316a9b1; build-4.3.48.1657), DELIBERATELY NOT SILENCED: written only on the pipe-failure path or by notifhost as that notice's sender, never by a healthy boot. Source core-agent/src/qrexec-agent/qrexec-agent.c:2071. Jev failure_path 0.56 (under the floor - not a verdict; unsettled silences nothing)."
+  },
+  {
+   "regex": "^qrexec\\|E\\|[^|]*: ConvertStringSecurityDescriptorToSecurityDescriptorW\\(record\\)",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEW in hf6 (qrexec pipe failure at start, merged 1316a9b1; build-4.3.48.1657), DELIBERATELY NOT SILENCED: written only on the pipe-failure path or by notifhost as that notice's sender, never by a healthy boot. Source core-agent/src/qrexec-agent/qrexec-agent.c:2075. Jev failure_path 0.62 (under the floor - not a verdict; unsettled silences nothing)."
+  },
+  {
+   "regex": "^qrexec\\|E\\|[^|]*: CreateFileW\\(qrexec-pipe-failure\\.tmp\\): the record is not kept",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEW in hf6 (qrexec pipe failure at start, merged 1316a9b1; build-4.3.48.1657), DELIBERATELY NOT SILENCED: written only on the pipe-failure path or by notifhost as that notice's sender, never by a healthy boot. Source core-agent/src/qrexec-agent/qrexec-agent.c:2092. Jev failure_path 0.96."
+  },
+  {
+   "regex": "^qrexec\\|E\\|[^|]*: WriteFile\\(qrexec-pipe-failure\\.tmp\\): the record is not kept",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEW in hf6 (qrexec pipe failure at start, merged 1316a9b1; build-4.3.48.1657), DELIBERATELY NOT SILENCED: written only on the pipe-failure path or by notifhost as that notice's sender, never by a healthy boot. Source core-agent/src/qrexec-agent/qrexec-agent.c:2095. Jev failure_path 0.92."
+  },
+  {
+   "regex": "^qrexec\\|E\\|[^|]*: WriteFile\\(qrexec-pipe-failure\\.tmp\\) short: the record is not kept",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEW in hf6 (qrexec pipe failure at start, merged 1316a9b1; build-4.3.48.1657), DELIBERATELY NOT SILENCED: written only on the pipe-failure path or by notifhost as that notice's sender, never by a healthy boot. Source core-agent/src/qrexec-agent/qrexec-agent.c:2097. Jev failure_path 1.00."
+  },
+  {
+   "regex": "^qrexec\\|E\\|[^|]*: FlushFileBuffers\\(qrexec-pipe-failure\\.tmp\\): the record is not kept",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEW in hf6 (qrexec pipe failure at start, merged 1316a9b1; build-4.3.48.1657), DELIBERATELY NOT SILENCED: written only on the pipe-failure path or by notifhost as that notice's sender, never by a healthy boot. Source core-agent/src/qrexec-agent/qrexec-agent.c:2099. Jev failure_path 0.96."
+  },
+  {
+   "regex": "^qrexec\\|E\\|[^|]*: SetFileInformationByHandle\\(delete qrexec-pipe-failure\\.tmp\\)",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEW in hf6 (qrexec pipe failure at start, merged 1316a9b1; build-4.3.48.1657), DELIBERATELY NOT SILENCED: written only on the pipe-failure path or by notifhost as that notice's sender, never by a healthy boot. Source core-agent/src/qrexec-agent/qrexec-agent.c:2103. Jev failure_path 0.79."
+  },
+  {
+   "regex": "^qrexec\\|E\\|[^|]*: MoveFileExW\\(qrexec-pipe-failure\\.tmp, qrexec-pipe-failure\\.txt\\): the record is not kept",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEW in hf6 (qrexec pipe failure at start, merged 1316a9b1; build-4.3.48.1657), DELIBERATELY NOT SILENCED: written only on the pipe-failure path or by notifhost as that notice's sender, never by a healthy boot. Source core-agent/src/qrexec-agent/qrexec-agent.c:2110. Jev failure_path 0.97."
+  },
+  {
+   "regex": "^qrexec\\|E\\|[^|]*: per-boot key:",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEW in hf6 (qrexec pipe failure at start, merged 1316a9b1; build-4.3.48.1657), DELIBERATELY NOT SILENCED: written only on the pipe-failure path or by notifhost as that notice's sender, never by a healthy boot. Source core-agent/src/qrexec-agent/qrexec-agent.c:2164, core-agent/src/qrexec-agent/qrexec-agent.c:2173, core-agent/src/qrexec-agent/qrexec-agent.c:2190, core-agent/src/qrexec-agent/qrexec-agent.c:2201. Jev failure_path 0.44 (under the floor - not a verdict; unsettled silences nothing)."
+  },
+  {
+   "regex": "^qrexec\\|E\\|[^|]*: per-boot key: Restarted unreadable \\(error 0x",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEW in hf6 (qrexec pipe failure at start, merged 1316a9b1; build-4.3.48.1657), DELIBERATELY NOT SILENCED: written only on the pipe-failure path or by notifhost as that notice's sender, never by a healthy boot. Source core-agent/src/qrexec-agent/qrexec-agent.c:2231. Jev failure_path 1.00."
+  },
+  {
+   "regex": "^qrexec\\|E\\|[^|]*: no sender: the agent's own directory could not be read \\(error 0x",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEW in hf6 (qrexec pipe failure at start, merged 1316a9b1; build-4.3.48.1657), DELIBERATELY NOT SILENCED: written only on the pipe-failure path or by notifhost as that notice's sender, never by a healthy boot. Source core-agent/src/qrexec-agent/qrexec-agent.c:2359. Jev failure_path 1.00."
+  },
+  {
+   "regex": "^qrexec\\|E\\|[^|]*: no sender: notifhost\\.exe is not beside the agent \\(",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEW in hf6 (qrexec pipe failure at start, merged 1316a9b1; build-4.3.48.1657), DELIBERATELY NOT SILENCED: written only on the pipe-failure path or by notifhost as that notice's sender, never by a healthy boot. Source core-agent/src/qrexec-agent/qrexec-agent.c:2364. Jev failure_path 1.00."
+  },
+  {
+   "regex": "^qrexec\\|E\\|[^|]*: no sender: the notice's command line could not be built",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEW in hf6 (qrexec pipe failure at start, merged 1316a9b1; build-4.3.48.1657), DELIBERATELY NOT SILENCED: written only on the pipe-failure path or by notifhost as that notice's sender, never by a healthy boot. Source core-agent/src/qrexec-agent/qrexec-agent.c:2375. Jev failure_path 1.00."
+  },
+  {
+   "regex": "^qrexec\\|E\\|[^|]*: the attempt mark could not be written: this notice may be told once more at this boot's restart",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEW in hf6 (qrexec pipe failure at start, merged 1316a9b1; build-4.3.48.1657), DELIBERATELY NOT SILENCED: written only on the pipe-failure path or by notifhost as that notice's sender, never by a healthy boot. Source core-agent/src/qrexec-agent/qrexec-agent.c:2397. Jev failure_path 1.00."
+  },
+  {
+   "regex": "^qrexec\\|E\\|[^|]*: the pipe-failure notice was not sent \\(error 0x",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEW in hf6 (qrexec pipe failure at start, merged 1316a9b1; build-4.3.48.1657), DELIBERATELY NOT SILENCED: written only on the pipe-failure path or by notifhost as that notice's sender, never by a healthy boot. Source core-agent/src/qrexec-agent/qrexec-agent.c:2428. Jev failure_path 1.00."
+  },
+  {
+   "regex": "^qrexec\\|E\\|[^|]*: the trigger pipe is down: the agent ends now so the service manager restarts it \\(once this boot\\)",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEW in hf6 (qrexec pipe failure at start, merged 1316a9b1; build-4.3.48.1657), DELIBERATELY NOT SILENCED: written only on the pipe-failure path or by notifhost as that notice's sender, never by a healthy boot. Source core-agent/src/qrexec-agent/qrexec-agent.c:2458. Jev failure_path 1.00."
+  },
+  {
+   "regex": "^qrexec\\|E\\|[^|]*: the agent stays up with the trigger pipe down: calls from dom0 still work, calls made inside the qube fail; restart the qube",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEW in hf6 (qrexec pipe failure at start, merged 1316a9b1; build-4.3.48.1657), DELIBERATELY NOT SILENCED: written only on the pipe-failure path or by notifhost as that notice's sender, never by a healthy boot. Source core-agent/src/qrexec-agent/qrexec-agent.c:2461. Jev failure_path 1.00."
+  },
+  {
+   "regex": "^qrexec\\|E\\|[^|]*: the pipe failure could not be shown in dom0; it is recorded here only, and the qube powers off",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEW in hf6 (qrexec pipe failure at start, merged 1316a9b1; build-4.3.48.1657), DELIBERATELY NOT SILENCED: written only on the pipe-failure path or by notifhost as that notice's sender, never by a healthy boot. Source core-agent/src/qrexec-agent/qrexec-agent.c:2475. Jev failure_path 1.00."
+  },
+  {
+   "regex": "^qrexec\\|E\\|[^|]*: the pipe failure's notice may have been shown in dom0; the qube powers off",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEW in hf6 (qrexec pipe failure at start, merged 1316a9b1; build-4.3.48.1657), DELIBERATELY NOT SILENCED: written only on the pipe-failure path or by notifhost as that notice's sender, never by a healthy boot. Source core-agent/src/qrexec-agent/qrexec-agent.c:2477. Jev failure_path 0.98."
+  },
+  {
+   "regex": "^qrexec\\|E\\|[^|]*: the power-off was refused: the agent takes the mid-session path",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEW in hf6 (qrexec pipe failure at start, merged 1316a9b1; build-4.3.48.1657), DELIBERATELY NOT SILENCED: written only on the pipe-failure path or by notifhost as that notice's sender, never by a healthy boot. Source core-agent/src/qrexec-agent/qrexec-agent.c:2485. Jev failure_path 1.00."
+  },
+  {
+   "regex": "^qrexec\\|E\\|[^|]*: the episode mark could not be set: an agent restarted by something else may tell this failure once more",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEW in hf6 (qrexec pipe failure at start, merged 1316a9b1; build-4.3.48.1657), DELIBERATELY NOT SILENCED: written only on the pipe-failure path or by notifhost as that notice's sender, never by a healthy boot. Source core-agent/src/qrexec-agent/qrexec-agent.c:2522. Jev failure_path 1.00."
+  },
+  {
+   "regex": "^qrexec\\|E\\|[^|]*: a file that is not ours holds the record's name: this notice is not kept",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEW in hf6 (qrexec pipe failure at start, merged 1316a9b1; build-4.3.48.1657), DELIBERATELY NOT SILENCED: written only on the pipe-failure path or by notifhost as that notice's sender, never by a healthy boot. Source core-agent/src/qrexec-agent/qrexec-agent.c:2563. Jev failure_path 1.00."
+  },
+  {
+   "regex": "^qrexec\\|E\\|[^|]*: a pipe failure record waits, and the per-boot key is unusable: its warning waits for a later start",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEW in hf6 (qrexec pipe failure at start, merged 1316a9b1; build-4.3.48.1657), DELIBERATELY NOT SILENCED: written only on the pipe-failure path or by notifhost as that notice's sender, never by a healthy boot. Source core-agent/src/qrexec-agent/qrexec-agent.c:2675. Jev failure_path 1.00."
+  },
+  {
+   "regex": "^qrexec\\|E\\|[^|]*: the waiting record's warning waits for a start with a sender",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEW in hf6 (qrexec pipe failure at start, merged 1316a9b1; build-4.3.48.1657), DELIBERATELY NOT SILENCED: written only on the pipe-failure path or by notifhost as that notice's sender, never by a healthy boot. Source core-agent/src/qrexec-agent/qrexec-agent.c:2711. Jev failure_path 0.92."
+  },
+  {
+   "regex": "^qrexec\\|E\\|[^|]*: the pipe-failure notice call has not ended after",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEW in hf6 (qrexec pipe failure at start, merged 1316a9b1; build-4.3.48.1657), DELIBERATELY NOT SILENCED: written only on the pipe-failure path or by notifhost as that notice's sender, never by a healthy boot. Source core-agent/src/qrexec-agent/qrexec-agent.c:2728. Jev failure_path 0.97."
+  },
+  {
+   "regex": "^qrexec\\|E\\|[^|]*: the acknowledged record could not be deleted \\(error 0x",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEW in hf6 (qrexec pipe failure at start, merged 1316a9b1; build-4.3.48.1657), DELIBERATELY NOT SILENCED: written only on the pipe-failure path or by notifhost as that notice's sender, never by a healthy boot. Source core-agent/src/qrexec-agent/qrexec-agent.c:2761. Jev failure_path 1.00."
+  },
+  {
+   "regex": "^qrexec\\|W\\|[^|]*: the pipe-failure notice was refused by dom0: not sent again",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEW in hf6 (qrexec pipe failure at start, merged 1316a9b1; build-4.3.48.1657), DELIBERATELY NOT SILENCED: written only on the pipe-failure path or by notifhost as that notice's sender, never by a healthy boot. Source core-agent/src/qrexec-agent/qrexec-agent.c:2778. Jev failure_path 1.00."
+  },
+  {
+   "regex": "^qrexec\\|W\\|[^|]*: the pipe-failure notice was not shown in dom0: sent again in",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEW in hf6 (qrexec pipe failure at start, merged 1316a9b1; build-4.3.48.1657), DELIBERATELY NOT SILENCED: written only on the pipe-failure path or by notifhost as that notice's sender, never by a healthy boot. Source core-agent/src/qrexec-agent/qrexec-agent.c:2783. Jev failure_path 1.00."
+  },
+  {
+   "regex": "^qrexec\\|W\\|[^|]*: the pipe-failure notice is still not shown in dom0: sent again every",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEW in hf6 (qrexec pipe failure at start, merged 1316a9b1; build-4.3.48.1657), DELIBERATELY NOT SILENCED: written only on the pipe-failure path or by notifhost as that notice's sender, never by a healthy boot. Source core-agent/src/qrexec-agent/qrexec-agent.c:2785. Jev failure_path 1.00."
+  },
+  {
+   "regex": "^qrexec\\|E\\|[^|]*: the pipe-failure notice's resend found no sender: not sent again",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEW in hf6 (qrexec pipe failure at start, merged 1316a9b1; build-4.3.48.1657), DELIBERATELY NOT SILENCED: written only on the pipe-failure path or by notifhost as that notice's sender, never by a healthy boot. Source core-agent/src/qrexec-agent/qrexec-agent.c:2805. Jev failure_path 1.00."
+  },
+  {
+   "regex": "^qrexec\\|E\\|[^|]*: trigger pipe not opened: its accept loop ended \\(error 0x",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEW in hf6 (qrexec pipe failure at start, merged 1316a9b1; build-4.3.48.1657), DELIBERATELY NOT SILENCED: written only on the pipe-failure path or by notifhost as that notice's sender, never by a healthy boot. Source core-agent/src/qrexec-agent/qrexec-agent.c:3090. Jev failure_path 1.00."
+  },
+  {
+   "regex": "^qrexec\\|E\\|[^|]*: the trigger pipe's accept loop ended \\(error 0x",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEW in hf6 (qrexec pipe failure at start, merged 1316a9b1; build-4.3.48.1657), DELIBERATELY NOT SILENCED: written only on the pipe-failure path or by notifhost as that notice's sender, never by a healthy boot. Source core-agent/src/qrexec-agent/qrexec-agent.c:3170. Jev failure_path 0.92."
+  },
+  {
+   "regex": "^qrexec\\|E\\|[^|]*: create pipe security descriptor: the trigger pipe is not opened",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEW in hf6 (qrexec pipe failure at start, merged 1316a9b1; build-4.3.48.1657), DELIBERATELY NOT SILENCED: written only on the pipe-failure path or by notifhost as that notice's sender, never by a healthy boot. Source core-agent/src/qrexec-agent/qrexec-agent.c:3646. Jev failure_path 1.00."
+  },
+  {
+   "regex": "^qrexec\\|E\\|[^|]*: the pipe security descriptor came back empty: the trigger pipe is not opened",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEW in hf6 (qrexec pipe failure at start, merged 1316a9b1; build-4.3.48.1657), DELIBERATELY NOT SILENCED: written only on the pipe-failure path or by notifhost as that notice's sender, never by a healthy boot. Source core-agent/src/qrexec-agent/qrexec-agent.c:3653. Jev failure_path 1.00."
+  },
+  {
+   "regex": "^qrexec\\|E\\|[^|]*: create pipe server: the trigger pipe is not opened",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEW in hf6 (qrexec pipe failure at start, merged 1316a9b1; build-4.3.48.1657), DELIBERATELY NOT SILENCED: written only on the pipe-failure path or by notifhost as that notice's sender, never by a healthy boot. Source core-agent/src/qrexec-agent/qrexec-agent.c:3675. Jev failure_path 1.00."
+  },
+  {
+   "regex": "^qrexec\\|E\\|[^|]*: create pipe server thread: the trigger pipe is not opened",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "NEW in hf6 (qrexec pipe failure at start, merged 1316a9b1; build-4.3.48.1657), DELIBERATELY NOT SILENCED: written only on the pipe-failure path or by notifhost as that notice's sender, never by a healthy boot. Source core-agent/src/qrexec-agent/qrexec-agent.c:3704. Jev failure_path 1.00."
+  },
+  {
+   "regex": "^winutils\\|W\\|start menu folder 'StartMenu' not present - skipping$",
+   "status": "expected",
+   "max_per_boot": 5,
+   "reason": "HARNESS STIMULUS, not the user path. mgmt/harness/p5-run.sh SG9 runs core-agent get-appmenus.ps1 inside a `qtest pushrun` script, whose children run as SYSTEM; SYSTEM's profile has no StartMenu folder, so Sweep('StartMenu') (~335) warns and the call lists 41 entries / 4 store apps. Every call made as dom0 makes it (dom0-callers-check, qvm-sync in the cells, run as the user) listed 79 / 33 on Win11, 86 / 32 on Win10, with no warning (acceptance 47458565156). Seen x5 in one boot of its failproof run 1, one per SG9 run - the ceiling, so a user-path occurrence above it still surfaces. Jev 2026-12-06 harness_stimulus_baseline 0.95."
+  },
+  {
+   "regex": "^agent\\|W\\|[^|]*keyboard layout: group .*not delivered to the foreground window",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "L1 :77 the switch could not be posted to the foreground window. NEVER OBSERVED, AND DELIBERATELY NOT SILENCED. agent gui-agent/kbdlayout.c (40d5e74, 0fddba5; dom0 keyboard-layout following, new in 4.3.50.1767): pre-accounted after the census refused cell 2 of run 49189255667 at minute 0. Jev per line: unsettled led 0.64-0.67 at confidence 0.52-0.56, UNDER THE FLOOR - not a Jev verdict; unsettled chosen because it silences nothing."
+  },
+  {
+   "regex": "^agent\\|W\\|[^|]*keyboard layout: .* value of .* bytes is too long",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "L2 :129 dom0 value too long. NEVER OBSERVED, AND DELIBERATELY NOT SILENCED. agent gui-agent/kbdlayout.c (40d5e74, 0fddba5; dom0 keyboard-layout following, new in 4.3.50.1767): pre-accounted after the census refused cell 2 of run 49189255667 at minute 0. Jev per line: unsettled led 0.64-0.67 at confidence 0.52-0.56, UNDER THE FLOOR - not a Jev verdict; unsettled chosen because it silences nothing."
+  },
+  {
+   "regex": "^agent\\|W\\|[^|]*keyboard layout: .* value .* names no layout",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "L3 :141 dom0 value names no layout. NEVER OBSERVED, AND DELIBERATELY NOT SILENCED. agent gui-agent/kbdlayout.c (40d5e74, 0fddba5; dom0 keyboard-layout following, new in 4.3.50.1767): pre-accounted after the census refused cell 2 of run 49189255667 at minute 0. Jev per line: unsettled led 0.64-0.67 at confidence 0.52-0.56, UNDER THE FLOOR - not a Jev verdict; unsettled chosen because it silences nothing."
+  },
+  {
+   "regex": "^agent\\|W\\|[^|]*keyboard layout: dom0 group .* has no Windows equivalent here",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "L4 :152 an XKB layout with no Windows mapping. NEVER OBSERVED, AND DELIBERATELY NOT SILENCED. agent gui-agent/kbdlayout.c (40d5e74, 0fddba5; dom0 keyboard-layout following, new in 4.3.50.1767): pre-accounted after the census refused cell 2 of run 49189255667 at minute 0. Jev per line: unsettled led 0.64-0.67 at confidence 0.52-0.56, UNDER THE FLOOR - not a Jev verdict; unsettled chosen because it silences nothing."
+  },
+  {
+   "regex": "^agent\\|W\\|[^|]*keyboard layout: LoadKeyboardLayout\\(",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "L5 :158 LoadKeyboardLayout failed. NEVER OBSERVED, AND DELIBERATELY NOT SILENCED. agent gui-agent/kbdlayout.c (40d5e74, 0fddba5; dom0 keyboard-layout following, new in 4.3.50.1767): pre-accounted after the census refused cell 2 of run 49189255667 at minute 0. Jev per line: unsettled led 0.64-0.67 at confidence 0.52-0.56, UNDER THE FLOOR - not a Jev verdict; unsettled chosen because it silences nothing."
+  },
+  {
+   "regex": "^agent\\|W\\|[^|]*keyboard layout: qdb_open failed - dom0.s layout is not followed until qubesdb answers",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "L6 :214 qdb_open failed, retried with backoff. NEVER OBSERVED, AND DELIBERATELY NOT SILENCED. agent gui-agent/kbdlayout.c (40d5e74, 0fddba5; dom0 keyboard-layout following, new in 4.3.50.1767): pre-accounted after the census refused cell 2 of run 49189255667 at minute 0. Jev per line: unsettled led 0.64-0.67 at confidence 0.52-0.56, UNDER THE FLOOR - not a Jev verdict; unsettled chosen because it silences nothing. A qubesdb reconnect (the shape of workarea.c WaWatchThread, whose twin rows are unsettled): whether a mid-run qubesdb loss must go to QubesDbFatal instead is the owner's call (findings QUBESDBFATALNOTICEUNBUILT)."
+  },
+  {
+   "regex": "^agent\\|W\\|[^|]*keyboard layout: qdb_watch\\(.*\\) failed - layout changes in dom0 are not followed until reconnect",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "L7 :236 qdb_watch failed. NEVER OBSERVED, AND DELIBERATELY NOT SILENCED. agent gui-agent/kbdlayout.c (40d5e74, 0fddba5; dom0 keyboard-layout following, new in 4.3.50.1767): pre-accounted after the census refused cell 2 of run 49189255667 at minute 0. Jev per line: unsettled led 0.64-0.67 at confidence 0.52-0.56, UNDER THE FLOOR - not a Jev verdict; unsettled chosen because it silences nothing. A qubesdb reconnect (the shape of workarea.c WaWatchThread, whose twin rows are unsettled): whether a mid-run qubesdb loss must go to QubesDbFatal instead is the owner's call (findings QUBESDBFATALNOTICEUNBUILT)."
+  },
+  {
+   "regex": "^agent\\|W\\|[^|]*keyboard layout: qubesdb connection lost, reconnecting in ",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "L8 :240 the watch ended, reconnecting. NEVER OBSERVED, AND DELIBERATELY NOT SILENCED. agent gui-agent/kbdlayout.c (40d5e74, 0fddba5; dom0 keyboard-layout following, new in 4.3.50.1767): pre-accounted after the census refused cell 2 of run 49189255667 at minute 0. Jev per line: unsettled led 0.64-0.67 at confidence 0.52-0.56, UNDER THE FLOOR - not a Jev verdict; unsettled chosen because it silences nothing. A qubesdb reconnect (the shape of workarea.c WaWatchThread, whose twin rows are unsettled): whether a mid-run qubesdb loss must go to QubesDbFatal instead is the owner's call (findings QUBESDBFATALNOTICEUNBUILT)."
+  },
+  {
+   "regex": "^agent\\|W\\|[^|]*keyboard layout: CreateThread failed \\(",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "L9 :252 the watch thread could not start. NEVER OBSERVED, AND DELIBERATELY NOT SILENCED. agent gui-agent/kbdlayout.c (40d5e74, 0fddba5; dom0 keyboard-layout following, new in 4.3.50.1767): pre-accounted after the census refused cell 2 of run 49189255667 at minute 0. Jev per line: unsettled led 0.64-0.67 at confidence 0.52-0.56, UNDER THE FLOOR - not a Jev verdict; unsettled chosen because it silences nothing."
+  },
+  {
+   "regex": "^agent\\|W\\|[^|]*MONLAYOUT stored line '.*' unusable",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "L02 :1071 WARNING, agent gui-agent/resolution.c (7716c6ba..47c7777; one IDD monitor per dom0 monitor from qubes.SetMonitorLayout, new in 4.3.52.1892): NEVER OBSERVED (0 of the 26 agent logs of the 2026-12-18 layout runs), AND DELIBERATELY NOT SILENCED. Pre-accounted after the census refused cell 2 of run 50381670666 at minute 0; Jev per line unsettled 0.72-0.76 (confidence 0.58-0.64)."
+  },
+  {
+   "regex": "^agent\\|W\\|[^|]*MONLAYOUT no monitor at dom0's \\(N,N\\) - not applied",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "L03 :1098 WARNING, agent gui-agent/resolution.c (7716c6ba..47c7777; one IDD monitor per dom0 monitor from qubes.SetMonitorLayout, new in 4.3.52.1892): NEVER OBSERVED (0 of the 26 agent logs of the 2026-12-18 layout runs), AND DELIBERATELY NOT SILENCED. Pre-accounted after the census refused cell 2 of run 50381670666 at minute 0; Jev per line unsettled 0.72-0.76 (confidence 0.58-0.64)."
+  },
+  {
+   "regex": "^agent\\|W\\|[^|]*MONLAYOUT stored layout spans .* - not applied, one monitor",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "L04 :1103 WARNING, agent gui-agent/resolution.c (7716c6ba..47c7777; one IDD monitor per dom0 monitor from qubes.SetMonitorLayout, new in 4.3.52.1892): NEVER OBSERVED (0 of the 26 agent logs of the 2026-12-18 layout runs), AND DELIBERATELY NOT SILENCED. Pre-accounted after the census refused cell 2 of run 50381670666 at minute 0; Jev per line unsettled 0.72-0.76 (confidence 0.58-0.64)."
+  },
+  {
+   "regex": "^agent\\|E\\|[^|]*opening the IDD key for Monitors",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "L05 :1144 ERROR, agent gui-agent/resolution.c (7716c6ba..47c7777; one IDD monitor per dom0 monitor from qubes.SetMonitorLayout, new in 4.3.52.1892): NEVER OBSERVED (0 of the 26 agent logs of the 2026-12-18 layout runs), AND DELIBERATELY NOT SILENCED. Pre-accounted after the census refused cell 2 of run 50381670666 at minute 0; Jev per line unsettled 0.72-0.76 (confidence 0.58-0.64)."
+  },
+  {
+   "regex": "^agent\\|E\\|[^|]*writing the IDD Monitors value",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "L06 :1148 ERROR, agent gui-agent/resolution.c (7716c6ba..47c7777; one IDD monitor per dom0 monitor from qubes.SetMonitorLayout, new in 4.3.52.1892): NEVER OBSERVED (0 of the 26 agent logs of the 2026-12-18 layout runs), AND DELIBERATELY NOT SILENCED. Pre-accounted after the census refused cell 2 of run 50381670666 at minute 0; Jev per line unsettled 0.72-0.76 (confidence 0.58-0.64)."
+  },
+  {
+   "regex": "^agent\\|E\\|[^|]*MONLAYOUT readback: rc=",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "L07 :1193 ERROR, agent gui-agent/resolution.c (7716c6ba..47c7777; one IDD monitor per dom0 monitor from qubes.SetMonitorLayout, new in 4.3.52.1892): NEVER OBSERVED (0 of the 26 agent logs of the 2026-12-18 layout runs), AND DELIBERATELY NOT SILENCED. Pre-accounted after the census refused cell 2 of run 50381670666 at minute 0; Jev per line unsettled 0.72-0.76 (confidence 0.58-0.64)."
+  },
+  {
+   "regex": "^agent\\|E\\|[^|]*MONLAYOUT readback: active path .* is not one of the layout monitors",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "L08 :1204 ERROR, agent gui-agent/resolution.c (7716c6ba..47c7777; one IDD monitor per dom0 monitor from qubes.SetMonitorLayout, new in 4.3.52.1892): NEVER OBSERVED (0 of the 26 agent logs of the 2026-12-18 layout runs), AND DELIBERATELY NOT SILENCED. Pre-accounted after the census refused cell 2 of run 50381670666 at minute 0; Jev per line unsettled 0.72-0.76 (confidence 0.58-0.64)."
+  },
+  {
+   "regex": "^agent\\|E\\|[^|]*MONLAYOUT readback: monitor .* wanted",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "L09 :1213 ERROR, agent gui-agent/resolution.c (7716c6ba..47c7777; one IDD monitor per dom0 monitor from qubes.SetMonitorLayout, new in 4.3.52.1892): NEVER OBSERVED (0 of the 26 agent logs of the 2026-12-18 layout runs), AND DELIBERATELY NOT SILENCED. Pre-accounted after the census refused cell 2 of run 50381670666 at minute 0; Jev per line unsettled 0.72-0.76 (confidence 0.58-0.64)."
+  },
+  {
+   "regex": "^agent\\|E\\|[^|]*MONLAYOUT QueryDisplayConfig\\(all\\)",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "L10 :1243 ERROR, agent gui-agent/resolution.c (7716c6ba..47c7777; one IDD monitor per dom0 monitor from qubes.SetMonitorLayout, new in 4.3.52.1892): NEVER OBSERVED (0 of the 26 agent logs of the 2026-12-18 layout runs), AND DELIBERATELY NOT SILENCED. Pre-accounted after the census refused cell 2 of run 50381670666 at minute 0; Jev per line unsettled 0.72-0.76 (confidence 0.58-0.64)."
+  },
+  {
+   "regex": "^agent\\|E\\|[^|]*MONLAYOUT no display path for monitor",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "L11 :1272 ERROR, agent gui-agent/resolution.c (7716c6ba..47c7777; one IDD monitor per dom0 monitor from qubes.SetMonitorLayout, new in 4.3.52.1892): NEVER OBSERVED (0 of the 26 agent logs of the 2026-12-18 layout runs), AND DELIBERATELY NOT SILENCED. Pre-accounted after the census refused cell 2 of run 50381670666 at minute 0; Jev per line unsettled 0.72-0.76 (confidence 0.58-0.64)."
+  },
+  {
+   "regex": "^agent\\|E\\|[^|]*MONLAYOUT SetDisplayConfig\\(activate\\)",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "L12 :1284 ERROR, agent gui-agent/resolution.c (7716c6ba..47c7777; one IDD monitor per dom0 monitor from qubes.SetMonitorLayout, new in 4.3.52.1892): NEVER OBSERVED (0 of the 26 agent logs of the 2026-12-18 layout runs), AND DELIBERATELY NOT SILENCED. Pre-accounted after the census refused cell 2 of run 50381670666 at minute 0; Jev per line unsettled 0.72-0.76 (confidence 0.58-0.64)."
+  },
+  {
+   "regex": "^agent\\|E\\|[^|]*MONLAYOUT QueryDisplayConfig\\(active\\)",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "L13 :1292 ERROR, agent gui-agent/resolution.c (7716c6ba..47c7777; one IDD monitor per dom0 monitor from qubes.SetMonitorLayout, new in 4.3.52.1892): NEVER OBSERVED (0 of the 26 agent logs of the 2026-12-18 layout runs), AND DELIBERATELY NOT SILENCED. Pre-accounted after the census refused cell 2 of run 50381670666 at minute 0; Jev per line unsettled 0.72-0.76 (confidence 0.58-0.64)."
+  },
+  {
+   "regex": "^agent\\|E\\|[^|]*MONLAYOUT active path .* is not one of the .* layout monitors",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "L14 :1302 ERROR, agent gui-agent/resolution.c (7716c6ba..47c7777; one IDD monitor per dom0 monitor from qubes.SetMonitorLayout, new in 4.3.52.1892): NEVER OBSERVED (0 of the 26 agent logs of the 2026-12-18 layout runs), AND DELIBERATELY NOT SILENCED. Pre-accounted after the census refused cell 2 of run 50381670666 at minute 0; Jev per line unsettled 0.72-0.76 (confidence 0.58-0.64)."
+  },
+  {
+   "regex": "^agent\\|E\\|[^|]*MONLAYOUT SetDisplayConfig\\(place\\)",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "L15 :1314 ERROR, agent gui-agent/resolution.c (7716c6ba..47c7777; one IDD monitor per dom0 monitor from qubes.SetMonitorLayout, new in 4.3.52.1892): NEVER OBSERVED (0 of the 26 agent logs of the 2026-12-18 layout runs), AND DELIBERATELY NOT SILENCED. Pre-accounted after the census refused cell 2 of run 50381670666 at minute 0; Jev per line unsettled 0.72-0.76 (confidence 0.58-0.64)."
+  },
+  {
+   "regex": "^agent\\|W\\|[^|]*MONLAYOUT monitor .* size .* NOT in set",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "L16 :1361 WARNING, agent gui-agent/resolution.c (7716c6ba..47c7777; one IDD monitor per dom0 monitor from qubes.SetMonitorLayout, new in 4.3.52.1892): NEVER OBSERVED (0 of the 26 agent logs of the 2026-12-18 layout runs), AND DELIBERATELY NOT SILENCED. Pre-accounted after the census refused cell 2 of run 50381670666 at minute 0; Jev per line unsettled 0.72-0.76 (confidence 0.58-0.64)."
+  },
+  {
+   "regex": "^agent\\|E\\|[^|]*MONLAYOUT the driver did not offer the .* monitors' sizes",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "L17 :2248 ERROR, agent gui-agent/resolution.c (7716c6ba..47c7777; one IDD monitor per dom0 monitor from qubes.SetMonitorLayout, new in 4.3.52.1892): NEVER OBSERVED (0 of the 26 agent logs of the 2026-12-18 layout runs), AND DELIBERATELY NOT SILENCED. Pre-accounted after the census refused cell 2 of run 50381670666 at minute 0; Jev per line unsettled 0.72-0.76 (confidence 0.58-0.64)."
+  },
+  {
+   "regex": "^agent\\|E\\|[^|]*MONLAYOUT .* monitors NOT applied",
+   "status": "unsettled",
+   "max_per_boot": null,
+   "reason": "L18 :2324 ERROR, agent gui-agent/resolution.c (7716c6ba..47c7777; one IDD monitor per dom0 monitor from qubes.SetMonitorLayout, new in 4.3.52.1892): NEVER OBSERVED (0 of the 26 agent logs of the 2026-12-18 layout runs), AND DELIBERATELY NOT SILENCED. Pre-accounted after the census refused cell 2 of run 50381670666 at minute 0; Jev per line unsettled 0.72-0.76 (confidence 0.58-0.64)."
   }
  ],
  "signatures": {
@@ -896,10 +2374,21 @@
    },
    "level": "W",
    "max_per_boot": 9,
-   "reason": "Jev: insufficient-evidence 0.43 on the corpus (below 0.5) - a human decision is owed [carried from 2026-10-07T06:29:25Z, not seen in these reports]",
+   "reason": "OWNER 2026-12-06: not a bug («none of that are real bugs, retire it»). Windows refuses dom0's focus while another window holds the guest foreground; in acceptance 47458565156 14 of 15 were Start's search view in agents started with Start already open, which is an agent restart (owner: «we do not give a fuck about agent restarts»), 1 a toast banner. [was unsettled since 2026-10-07, Jev insufficient-evidence 0.43]",
+   "status": "expected"
+  },
+  "agent|W|Init: Failed to read 'DisableCursor' config value (0xH), using default (TRUE)": {
+   "family": "agent",
+   "jev": {
+    "choice": "expected",
+    "confidence": 0.31
+   },
+   "level": "W",
+   "max_per_boot": 1,
+   "reason": "Jev: expected 0.31 on the emitter's source (below 0.5) - a human decision is owed; never seen in a capture",
    "status": "unsettled"
   },
-  "agent|W|Init: Failed to read 'StagingGrant' config value, using default (TRUE)": {
+  "agent|W|Init: Failed to read 'StagingGrant' config value (0xH), using default (TRUE)": {
    "family": "agent",
    "level": "W",
    "max_per_boot": 1,
@@ -947,6 +2436,17 @@
    "reason": "Jev: expected 0.83 on the corpus",
    "status": "expected"
   },
+  "agent|W|ObserveInputDesktop: QGADESKSTUCK on the secure desktop 'Winlogon' for N s, nothing shown until it goes away, PATH: LogonUI is up before this agent saw a shell (consent-window=N logonui-window=N PromptOnSecureDesktop=N autologon=armed for 'u": {
+   "family": "agent",
+   "jev": {
+    "choice": "expected",
+    "confidence": 0.65
+   },
+   "level": "W",
+   "max_per_boot": 1,
+   "reason": "the ProcessNewFrame entry below, re-homed by agent 52b9275 (2026-11-15) and never re-declared; first reached 2026-12-18 by supervision-gate on win11r-sup (build 4.3.52.1871): autologon armed, the input desktop went Winlogon -> Default 0.6 s after the 30 s mark",
+   "status": "expected"
+  },
   "agent|W|ProcessNewFrame: QGADESKSTUCK on the secure desktop 'Winlogon' for N s, nothing shown until it goes away, PATH: LogonUI is up before this agent saw a shell (consent.exe=N LogonUI.exe=N PromptOnSecureDesktop=N autologon=armed for 'user' c": {
    "family": "agent",
    "jev": {
@@ -982,7 +2482,7 @@
    "reason": "Jev: expected 0.64 on the corpus [carried from 2026-10-07T06:29:25Z, not seen in these reports]",
    "status": "expected"
   },
-  "agent|W|SecureDesktopLockedNow: QGADESKLOCKREAD lock state unreadable, no lock asserted: wts-query=N wts-err=N level=N wts-flags=0xH shell-seen=N shell-process=unread shell-process-err=N": {
+  "agent|W|SecureDesktopLockedNow: QGADESKLOCKREAD lock state unreadable, no lock asserted: wts-query=N wts-err=N level=N wts-flags=0xH shell-seen=N shell-on-default=unread shell-probe-err=N": {
    "family": "agent",
    "jev": {
     "choice": "expected",
@@ -990,7 +2490,7 @@
    },
    "level": "W",
    "max_per_boot": 1,
-   "reason": "Jev: expected 0.64 on the corpus",
+   "reason": "Jev: expected 0.64 on the corpus. Key renamed with the line: agent 52b9275 changed the fields shell-process=/shell-process-err= to shell-on-default=/shell-probe-err= (same condition, same arm, QGA_LOCK_NO_FACT), so the old key could no longer match and the build-4.3.45.1342 acceptance's win10-appvm cell reported it as unclassified (one occurrence, wts-flags=0xffffffff before any shell, within max_per_boot 1; the sweep's own Jev on that run: insufficient-evidence 0.44).",
    "status": "expected"
   },
   "agent|W|SetVideoModeExact: RESSETTLE N<HEX> applied on attempt N after N ms - first refused <HEX>, the mode set was not live yet": {
@@ -4105,6 +5605,17 @@
    },
    "reason": "the stock qubesdb daemon's CLIENT TEARDOWN path, whose four siblings this baseline already settles (QpsRead: client is disconnected = expected; QpsReaderThread: read failed = benign; pipe_thread_client: QpsRead from client N failed = benign; handle_client_data failed, disconnecting = expected). MEASURED 2026-10-23: the daemon logs `[N] disconnecting, WriterExiting 0, ReaderExiting 1` at INFO and then warns about the read that failed BECAUSE of that disconnect (109 = ERROR_BROKEN_PIPE) - one warning per client teardown, 52 of them across 56 connects in one capture. This line is that same wait giving up and killing the reader thread; it appeared ONCE across 5 boots and an MSI upgrade. qubesdb is in STOCK_FAMILIES and the standing rule is not to chase stock QWT bugs. WHAT IS OURS IS THE VOLUME, not the line: every client site closes in a `finally` (no leak) but we open a fresh connection PER READ - gui-agent pid 800 made NINE in 1.3 s at init, and qrexec-wrapper opens one per qrexec call (58 starts in that capture). That is filed separately as a product finding and is NOT excused by this classification."
   },
+  "qubesdb|W|QpsDisconnectClientInternal: [N] not connected": {
+   "family": "qubesdb",
+   "level": "W",
+   "max_per_boot": 1,
+   "status": "expected",
+   "jev": {
+    "choice": "expected",
+    "confidence": 0.97
+   },
+   "reason": "THE DESIGNED ANSWER OF THE QDBSTOPUAF FIX TO A LATE CALLER AT SERVICE STOP, seen for the first time since the fix. winutils/src/pipe-server.c QpsDestroy disconnects every client from the MAIN thread and then retains the server object marked Destroyed; the stock qubesdb-daemon.exe's never-joined per-client thread returns from QpsRead with 109 and calls QpsDisconnectClient, whose lookup now answers NULL and whose NULL branch is this LogWarning and a return (pipe-server.c:730-733) - the lookup's own comment names this warning as one of the two handled answers. Until 2026-10-26 the same sequence crashed the daemon with ErrUEF c0000005 (findings/issues-closed.md QDBSTOPUAF). MEASURED 2026-11-11, acceptance of build-4.3.41.1270, cell win10-reinstall, qubesdb-daemon pid 3528, one clock: 191912.765 `mainloop: service stopped, exiting` -> 191913.775 main thread `[9] disconnecting, WriterExiting 0, ReaderExiting 0` -> 191913.790 thread 5748 `pipe_thread_client: QpsRead from client 9 failed: 109` -> 191913.790 this line -> 191913.790 `QPSDESTROYED ... after 1 client(s) were disconnected`. Same sweep: crash_lines=0, wer_crashes=0, error_lines_undeclared=0, the only breach. The exact text occurs twice in 352 sweep outputs, both win10-reinstall: rel-38550854756 (before the fix, the late call landing before the free) and this run. Sixth sibling of the client-teardown path settled here. max_per_boot 1 because the destroy disconnected one client; a second late caller in one boot still breaches. The crash form of the race is a different signature (ErrUEF, E) and is untouched by this entry. Jev class expected 0.97 [expected 0.98, our-defect 0.01, level-defect 0.00], max_one_ok 0.74, hides_a_real_failure 0.30: scratchpad/jev-qdbnotconn-out.json. The demotion to LogInfo (owner 2026-11-11: \"demote, too\") is winutils 32bf0ef (8df27061); this row stays for every daemon built before it, which still logs it at W - an upgrade's outgoing daemon stopping is one. The demoted INFO is not graded, and sweep-preaccount accounts it through this row's text."
+  },
   "winutils|W|qwt log: LogDir is unreadable - this log is at C:\\Qubes Logs\\set-time.ps1-H.log, NOT in the configured location": {
    "family": "winutils",
    "level": "W",
@@ -4138,30 +5649,6 @@
    },
    "reason": "A TRANSIENT THAT RECOVERED, and the recovery line is the discriminator. MEASURED on win10-clean of acceptance run 40006931995: 22:17:57.315 `A7RETRY transient capture init failure 0x887a0026, attempt 1` then 22:17:58.359 `A7RETRY capture initialized after 1 retries` at INFO - 1.04 s. 0x887a0026 is DXGI_ERROR_ACCESS_LOST, which is what a desktop switch or a mode change hands a capture that is initialising. THE FAILURE IS A RETRY WITH NO RECOVERY LINE, which is a DIFFERENT signature and is not covered by this entry - this one does not excuse a capture that never initialises. Jev: normal-operation 0.94."
   },
-  "agent|W|ToastHoldDecide: QGATOASTHOLDLATE hwnd=0xH mapped FAIL-OPEN after N ms: reason=verdict-pending ident=H s=H t=H m=H id=N lastRead=ok bridgeUp=N records=N; shown TWICE if the bridge forwarded it": {
-   "family": "agent",
-   "level": "W",
-   "max_per_boot": 2,
-   "status": "known-defect",
-   "issue": "findings/issues.md P1 TOASTBANNERTWINHASNOIDENTITY",
-   "jev": {
-    "choice": "known-defect",
-    "confidence": 0.54
-   },
-   "reason": "THE IDENTITY-LESS TWIN SURFACE, one per bridged toast, in EVERY campaign. The toast hold withholds a banner for up to TH_HOLD_BOUND_MS (3 s) while the bridge classifies it; this line is that bound expiring and the banner being mapped fail-open. MEASURED across 13 recent campaigns: the count of `reason=no-identity` holds EQUALS the count of `state=suppress` forwards in every one of them (6/6, 2/2, 1/1, 6/6, 1/1, 6/6, 4/4, 4/4, 5/5, 5/5, 2/2) - so each bridged toast comes with a SECOND surface whose Title/TitleText block never reads, logged with all-zero identity hashes (toastident.h reserves 0 for absent). With no identity there is nothing to correlate, so the record lookup yields no-record, or a record matches and no verdict arrives, and the hold fail-opens. THE CLASSIFIER IS NOT AT FAULT: ClassifyToastXmlBytes is called at three sites in notifhost.cpp and the paired toast suppresses correctly every run (held_ms=140 in the measured capture). THE LINE IS LOG-ONLY - toasthold.c makes zero QerrReportText calls and it is in no notifytexts row, so dom0 never hears it - BUT THE BEHAVIOUR IT REPORTS IS USER-VISIBLE AND IS A P1. Owner, 2026-10-24: \"the misleading toast that appears instead of intended one is definitely P1.\" A fail-open MAPS this banner, and it is the surface whose text could not be read at all - so the user is shown a text-less banner in the place of the notification that was meant to go to dom0. That is the wrong toast instead of the intended one, and it is a candidate for the black, clickable rectangle the field reporter has filed since 2026-08-27 (see DirectWouldShowBlack's comment and gweck-black-window). What this entry suppresses is only the GATE ALERT on an unclassified line; the defect is filed as a P1 and must not be read as accepted. It began failing acceptance only because signatures_unclassified started gating warnings on 2026-10-23; the behaviour is weeks older. REMOVE THIS ENTRY when the twin surface is identified or excluded from the hold."
-  },
-  "agent|W|ToastHoldDecide: QGATOASTHOLDLATE hwnd=0xH mapped FAIL-OPEN after N ms: reason=no-record ident=H s=H t=H m=H id=N lastRead=ok bridgeUp=N records=N; shown TWICE if the bridge forwarded it": {
-   "family": "agent",
-   "level": "W",
-   "max_per_boot": 2,
-   "status": "known-defect",
-   "issue": "findings/issues.md P1 TOASTBANNERTWINHASNOIDENTITY",
-   "jev": {
-    "choice": "known-defect",
-    "confidence": 0.54
-   },
-   "reason": "THE IDENTITY-LESS TWIN SURFACE, one per bridged toast, in EVERY campaign. The toast hold withholds a banner for up to TH_HOLD_BOUND_MS (3 s) while the bridge classifies it; this line is that bound expiring and the banner being mapped fail-open. MEASURED across 13 recent campaigns: the count of `reason=no-identity` holds EQUALS the count of `state=suppress` forwards in every one of them (6/6, 2/2, 1/1, 6/6, 1/1, 6/6, 4/4, 4/4, 5/5, 5/5, 2/2) - so each bridged toast comes with a SECOND surface whose Title/TitleText block never reads, logged with all-zero identity hashes (toastident.h reserves 0 for absent). With no identity there is nothing to correlate, so the record lookup yields no-record, or a record matches and no verdict arrives, and the hold fail-opens. THE CLASSIFIER IS NOT AT FAULT: ClassifyToastXmlBytes is called at three sites in notifhost.cpp and the paired toast suppresses correctly every run (held_ms=140 in the measured capture). THE LINE IS LOG-ONLY - toasthold.c makes zero QerrReportText calls and it is in no notifytexts row, so dom0 never hears it - BUT THE BEHAVIOUR IT REPORTS IS USER-VISIBLE AND IS A P1. Owner, 2026-10-24: \"the misleading toast that appears instead of intended one is definitely P1.\" A fail-open MAPS this banner, and it is the surface whose text could not be read at all - so the user is shown a text-less banner in the place of the notification that was meant to go to dom0. That is the wrong toast instead of the intended one, and it is a candidate for the black, clickable rectangle the field reporter has filed since 2026-08-27 (see DirectWouldShowBlack's comment and gweck-black-window). What this entry suppresses is only the GATE ALERT on an unclassified line; the defect is filed as a P1 and must not be read as accepted. It began failing acceptance only because signatures_unclassified started gating warnings on 2026-10-23; the behaviour is weeks older. REMOVE THIS ENTRY when the twin surface is identified or excluded from the hold."
-  },
   "qubesdb|W|QpsDisconnectClientInternal: [N] writer thread didn't terminate in time, canceling write": {
    "family": "qubesdb",
    "level": "W",
@@ -4172,6 +5659,17 @@
     "confidence": 0.99
    },
    "reason": "THE DAEMON CANCELLING ITS OWN PENDING WRITE TO A CLIENT THAT HAS ALREADY CLOSED THE PIPE. DIRECTION MEASURED IN THE STOCK SOURCE, not argued: qubes-windows-utils src/pipe-server.c, this same function, waits Server->WriteTimeout for the writer thread and then `CancelIo(client->WritePipe)`. WritePipe is the SERVER->CLIENT pipe, written by QpsWriterThread (pipe-server.c:358, created :499), so the cancelled payload is a response or watch notification TO a client - never a client's write of a value INTO the database. Nothing we store can be lost here, and a write of OURS that did fail says so on its own channel: every qdb_write site checks its return and logs an ERROR (core-agent/src/advertise-tools/advertise-tools.c wraps it as QdbWrite and all six call sites do `if (!QdbWrite(...)) { win_perror(...); goto cleanup; }`), which this sweep grades as error_lines_undeclared and breaches on. MEASURED 2026-10-24 on win11r-sup, run 1024-1731, qubesdb-daemon-20261024.log lines 72-75: `204306.254 I QpsConnectClient: [2] connected (1 total)` -> `204306.280 I QpsDisconnectClientInternal: [2] disconnecting, WriterExiting 0, ReaderExiting 1` -> `204306.295 W pipe_thread_client: QpsRead from client 2 failed: 109` (ERROR_BROKEN_PIPE) -> `204307.281 W QpsDisconnectClientInternal: [2] writer thread didn't terminate in time, canceling write`. The peer was already gone one second before the cancel, and the daemon had announced the disconnect itself at INFO. Same stock teardown path as the five siblings this baseline settles (reader thread didn't terminate in time, killing it; QpsRead: client is disconnected; QpsReaderThread: read failed; pipe_thread_client: QpsRead from client N failed; handle_client_data failed, disconnecting); qubesdb-daemon declares 4.3.1.0 and qubesdb is in STOCK_FAMILIES. ONE occurrence in that capture (5 boots, 4 shutdowns, one MSI upgrade, two agent kills), at guest-local 20:43:07 = 17:43:07Z, INSIDE the package install - install_anchor 20:37:37.810, L1 spanned 17:31:44-17:45:07Z - and not in the clean cycles or the kills, which that run graded clean. It did not recur in the next two runs over the same sequence (1024-1804, 1024-1831, both sweeps CLEAN), so max_per_boot is 1 and a second in any boot still breaches. THE NEXT STEP OF THAT SAME BLOCK IS DELIBERATELY LEFT UNCLASSIFIED: pipe-server.c:577 `writer thread didn't terminate in time, killing it` is a TerminateThread whose own comment says it \"may leak memory or do other nasty things but should never happen\". It has never been observed. If it ever fires it must breach, so do not add it here to match this entry. AND THIS CLASSIFIES THE DAEMON'S LOG LEVEL, NOT THE CHURN that produces the teardowns - clients 2, 3 and 4 connect inside that one second. The churn is OURS and stays open as findings/issues.md QUBESDBCONNECTPERREAD, whose own text says this classification does not excuse it. Jev normal-operation 0.99, hides-a-real-failure 0.14 (0.53 before the source was read): scratchpad/jev-qdbwriter-out2.json."
+  },
+  "qubesdb|W|QpsWriterThread: [N] write failed": {
+   "family": "qubesdb",
+   "level": "W",
+   "max_per_boot": 1,
+   "status": "benign",
+   "jev": {
+    "choice": "normal-operation",
+    "confidence": 0.31
+   },
+   "reason": "THE WRITE-SIDE TWIN OF THE READ-SIDE LINES ABOVE: the daemon's writer thread fails to deliver a REPLY to a client whose end of the pipe is already closing. winutils/src/pipe-server.c:524-528: `if (!QioWriteBuffer(pipe, data, (DWORD)size)) { LogWarning(\"[%lld] write failed\", client->Id); QpsReleaseClient(...); QpsDisconnectClientInternal(...)` - QpsWriterThread writes client->WriteBuffer to the SERVER->CLIENT pipe, so the lost bytes are a response or watch notification TO a client, never a value written INTO the database. QioWriteBuffer logs the paired E first (`WriteFile failed with error 0xe8: The pipe is being closed.`, 0xe8 = ERROR_NO_DATA). MEASURED rel-45608968441-b win11-reinstall, qubesdb-daemon-20261125.log:109-118, during a SYSTEM SHUTDOWN (gui-agent `165744.587 QGAENDSESSION Windows is ending this session (shutdown ...)`, gui-watchdog `165745.790 preshutdown`): `165746.027 I mainloop: service stopped, exiting` -> `165746.082 E QioWriteBuffer ... 0xe8` -> `165746.106 I QpsDisconnectClientInternal: [4] disconnecting` -> `165746.111 W QpsWriterThread: [4] write failed` -> `165746.120 W pipe_thread_client: QpsRead from client 4 failed: 109` -> next boot 28 s later. Client 4 was OUR qwtng-netsetup (pid 3508: `165633.856 waited 0 s for QdbDaemon ... before opening qubesdb`, daemon `165633.884 QpsConnectClient: [4] connected`), whose reconciler holds ONE connection for the service's life and only READS five keys every 2 s (guest/pvnic-selfprime.ps1:654-676) - the undelivered bytes were a read reply to a process being torn down at shutdown. Same condition as OWNER'S CALL 2026-10-23 on QpsReaderThread/pipe_thread_client (a client closing its pipe is normal operation). ONE occurrence in the campaign's first five swept cells; max_per_boot 1, so a second in a boot still breaches. NOT A JEV VERDICT: normal-operation 0.54 / insufficient-evidence 0.24 / defect 0.22, conf 0.31 (scratchpad/jev-qps-writer2-out.json; 0.40/0.40/0.20 before client 4 was identified) - classified on the owner's 2026-10-23 call for the read side, which this line mirrors."
   },
   "plain|None|MODBASE boot=TS base=0xH name=NAME": {
    "family": "plain",
@@ -4411,5 +5909,5 @@
   }
  },
  "version": 1,
- "preaccounted_at": "245756e8034d6c1c1f0700ca3ee300c78c1f16c5"
+ "preaccounted_at": "c255a70183e89ae84e9b97856a0fb60ce63fcaaa"
 }

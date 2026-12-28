@@ -68,7 +68,10 @@ el; echo "deploying the updater agent (current build)"
 ./tools/qtest push guest/install-updater-agent.ps1 guest/qubes-windows-update.ps1 \
     guest/qubes-updates-relay.cs guest/wu-update.ps1 guest/vmupdate-shim.ps1 guest/VMExec.ps1 \
     guest/qubes-posix-cat.cs guest/ps-syntax-check.ps1 guest/wu-verify-installed.ps1 \
-    guest/quiet-desktop.ps1 guest/ensure-autologon.ps1 >/dev/null 2>&1
+    guest/quiet-desktop.ps1 guest/ensure-autologon.ps1 \
+    guest/install-updater-agent.scan-task.xml guest/install-updater-agent.hint-task.xml \
+    guest/install-updater-agent.run-task.xml guest/install-updater-agent.autologon-guard-task.xml \
+    guest/install-updater-agent.relay-task.xml >/dev/null 2>&1
 INC='C:\Users\user\Documents\QubesIncoming\win-idd-mgmt'
 ./tools/qtest run "powershell -NoProfile -ExecutionPolicy Bypass -File \"$INC\\install-updater-agent.ps1\" -SetupRoot \"$INC\"" 2>&1 |
     grep -E 'deployed|prepared|NoAutoUpdate' | sed 's/^/  /'
@@ -82,7 +85,7 @@ BEFORE=$(./tools/qtest pushrun guest/wu-verify-installed.ps1 2>&1 | sed -n '/===
 echo "  $BEFORE"
 
 el; echo "running dom0's update sequence"
-python3 -u tools/replay-dom0-update.py "$TPL" --with-entrypoint 2>&1 | sed 's/^/  /'
+python3 -u tools/replay-dom0-update.py "$TPL" --with-entrypoint --entrypoint-as-system 2>&1 | sed 's/^/  /'
 
 el; echo "waiting for the template to shut ITSELF down"
 for i in $(seq 1 40); do

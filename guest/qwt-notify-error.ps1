@@ -2,28 +2,27 @@
 # (agent/gui-agent/notifyerr.h is the C policy core; docs/DESIGN-error-notify.md is the design).
 #
 # Dot-source it, then:   Send-QwtError -Component 'activate-idd' -Id 'reboot-refused' `
-#                            -Header 'The display driver needs a reboot that was refused' `
-#                            -Next 'The new display driver is not primary until this qube is rebooted by hand.' `
-#                            -Cause 'Cause: Windows refused the reboot request (shutdown.exe exit code 1190).' `
-#                            -Tech (Format-QwtNotifyTechLine -Subject 'activate-idd.ps1' -Count 'reported once per boot' `
-#                                     -Evidence (Join-Path (Get-QwtLogDir) "activate-idd.ps1-$(Get-Date -Format yyyyMMdd).log"))
+#                            -Header 'Display driver reboot refused' `
+#                            -Next 'The new display driver is not active. Restart the qube from dom0.' `
+#                            -Tech (Format-QwtNotifyTechLine -Subject 'activate-idd.ps1' -Code 'shutdown.exe exit 1190' `
+#                                     -Evidence 'qwt-idd-activate.log')
 #
 # It reports a guest error to dom0 as a notification IN ADDITION TO the caller's own log line -
 # never instead of it. The caller logs first, exactly as before, then calls this. The transport
 # is the toast bridge's proven one-shot: `notifhost.exe --notify-file <file>` over
 # qubes.Notifications, started and NOT waited for.
 #
-# THE TEXT - ONE shape for every sender (this file, the agent's notifyerr.h, notifhost; rz39):
+# THE TEXT - ONE shape for every sender (this file, the agent's notifyerr.h, notifhost; rz39), in a
+# system message's style (owner 2026-11-17: "short and precise, no need for long sentences and detailed
+# explanations"):
 #   header   line 1 of the notify file: WHAT happened to WHICH component, in human names - no codes,
-#            no file names, no counts, no product prefix (dom0 shows the source qube); <= ~60 chars
-#   -Next    what it means for the user and what the system does next; what the user can do, only
-#            when there is something
-#   -Cause   the cause in words (optional) - WITHOUT the code: the technical line carries it, and a
-#            fact appears once (owner 2026-10-10, "too much prose": one short clause for the
-#            condition, one for the consequence, then the facts; explanation goes in a source comment)
-#   -Tech    ONE technical line, Format-QwtNotifyTechLine: the executable, pid, code, how long it
-#            ran, "death n this boot" or "reported once per boot", the BUILD that produced it, and
-#            ONE pointer to where the detail is
+#            no file names, no counts, no product prefix (dom0 shows the source qube); a short title
+#   -Next    the effect and the action, in one or two short clauses; no reasons, no reassurance
+#   -Cause   optional, for a recorded fact that does not fit the technical line (the update pass's own
+#            error); never an explanation - that goes in a source comment and the log
+#   -Tech    ONE technical line, Format-QwtNotifyTechLine: the executable, pid, code with its meaning,
+#            how long it ran, "death n this boot" for a death, the BUILD that produced it, and ONE
+#            pointer to the log that has the detail
 # A code's meaning comes from the table of the code's SOURCE (a process exit or exception code, a
 # Windows error the SCM reports, a service-specific code, a task result) - the death reporter holds
 # those tables; never the process table for the others.
@@ -71,6 +70,12 @@
 # prove the test sees that guard fail. Keep each guard on ONE line for that reason.
 
 # --- hooks (script scope; a test or a caller may override after dot-sourcing) ------------------
+# A caller under Set-StrictMode (the installer runs at 1.0) makes every test below a terminating error for a hook it never
+# set, so each unset hook is first defined as $null in the caller's script scope; one the caller set is left as it is.
+foreach ($qwtHook in 'QwtNotifyStateDir', 'QwtNotifyHostExe', 'QwtNotifyGate', 'QwtNotifyBootStamp', 'QwtNotifyLog',
+                     'QwtNotifyLauncher', 'QwtNotifyLogged', 'QwtNotifyBoxShower', 'QwtNotifyBoxWithoutRecord', 'QwtNotifyBuild') {
+    if (-not (Get-Variable -Name $qwtHook -Scope Script -ErrorAction SilentlyContinue)) { Set-Variable -Name $qwtHook -Scope Script -Value $null }
+}
 if (-not $script:QwtNotifyStateDir) {
     if ($env:ProgramData) { $script:QwtNotifyStateDir = Join-Path $env:ProgramData 'Qubes\notify-errors' }
     else { $script:QwtNotifyStateDir = '/tmp/qwt-notify-errors' }
@@ -107,7 +112,8 @@ public static class QwtErrBox {
 '@
         }
         $sid = [QwtErrBox]::WTSGetActiveConsoleSessionId()
-        if ($sid -eq [uint32]0xFFFFFFFF) { return $false }   # no console session: nobody to show it to
+        # [uint32]::MaxValue, never [uint32]0xFFFFFFFF: that literal is Int32 -1 (about_Numeric_Literals), and the cast throws.
+        if ($sid -eq [uint32]::MaxValue) { return $false }   # no console session: nobody to show it to
         $title = $script:QwtNotifyBoxTitlePrefix
         if ($header) { $title = $title + ' - ' + $header }
         $resp = [uint32]0
@@ -139,6 +145,10 @@ $script:QwtNotifyBoxTitlePrefix = 'Qubes Windows Tools'
 # "this boot". Created REG_OPTION_VOLATILE, so the kernel drops it at shutdown.
 $script:QwtNotifyBootKey = 'SOFTWARE\Invisible Things Lab\Qubes Tools\NotifyErrBoot'
 $script:QwtNotifyBootCached = $null
+# THE MINT LOCK, the same object as QERR_BOOT_MINT_MUTEX / QERR_BOOT_MINT_SDDL in agent/gui-agent/notifyerr.h: every
+# minter holds it across the token's read, mint and write (Get-QwtNotifyBootStamp).
+$script:QwtNotifyBootMintMutex = 'Global\QwtNotifyErrBootMint'
+$script:QwtNotifyBootMintSddl = 'D:P(A;;GA;;;SY)(A;;GA;;;BA)'
 
 # --- qubesdb read (inline mirror of guest/qubesdb-read.ps1 Get-QubesDbValue: this file must be
 #     self-contained on the deployed medium, like the installer and the updater) ----------------
@@ -217,10 +227,21 @@ function Get-QwtNotifyRedactReason {
 # so its existence IS the boot, with no clock arithmetic and nothing to drift.
 # Returns $null when no token can be established; the caller turns that into a loud failure rather
 # than guessing, because without a boot identity neither dedupe nor the cap can be honoured.
+# THE MINT LOCK ($script:QwtNotifyBootMintMutex) is held across the read, the mint and the write, so
+# the first minter of a boot writes the one token and every later process reads it. A lock that
+# cannot be created or opened is $null, as a key that cannot be opened is; a holder that died
+# leaves it abandoned, and the wait still acquires it.
 function Get-QwtNotifyBootStamp {
     if ($null -ne $script:QwtNotifyBootStamp) { return [long]$script:QwtNotifyBootStamp }
     if ($null -ne $script:QwtNotifyBootCached) { return [long]$script:QwtNotifyBootCached }
+    $lock = $null; $held = $false
     try {
+        $sec = New-Object System.Security.AccessControl.MutexSecurity
+        $sec.SetSecurityDescriptorSddlForm($script:QwtNotifyBootMintSddl)
+        $made = $false
+        $lock = [System.Threading.Mutex]::new($false, $script:QwtNotifyBootMintMutex, [ref]$made, $sec)
+        try { $held = $lock.WaitOne() } catch [Threading.AbandonedMutexException] { $held = $true }
+        if (-not $held) { return $null }
         # Registry64 pins the NATIVE view. HKLM\SOFTWARE is WOW64-redirected, so under a 32-bit
         # PowerShell host this would land in Wow6432Node while the x64 agent used the native key -
         # two different tokens, and the cross-language dedupe this key exists for would be gone
@@ -238,9 +259,7 @@ function Get-QwtNotifyBootStamp {
         if ($null -eq $k) { return $null }
         $tok = $k.GetValue('Token', $null)
         if ($null -eq $tok -or [long]$tok -eq 0) {
-            # Mint. Only ever needs to differ from the PREVIOUS boot's token. A mint race costs at
-            # most one duplicate notification - the fail-open direction, deliberately: a duplicate
-            # is a nuisance, a suppressed ACTION error is the defect this route exists to prevent.
+            # Mint, under the lock. Only ever needs to differ from the PREVIOUS boot's token.
             $tok = [long]([DateTime]::UtcNow.Ticks -bxor ([long]$PID -shl 48))
             if ($tok -eq 0) { $tok = 1 }
             $k.SetValue('Token', $tok, [Microsoft.Win32.RegistryValueKind]::QWord)
@@ -249,6 +268,10 @@ function Get-QwtNotifyBootStamp {
         $script:QwtNotifyBootCached = [long]$tok
         return [long]$tok
     } catch { return $null }
+    finally {
+        if ($held) { try { $lock.ReleaseMutex() } catch { } }
+        if ($null -ne $lock) { try { $lock.Dispose() } catch { } }
+    }
 }
 
 # EXACT equality. This was |A-B| -le 120 s over an uptime-derived stamp, which made two boots less
@@ -325,29 +348,29 @@ function Get-QwtNotifyBuild {
     return $b
 }
 # The technical line (mirrors QerrFormatTechLine):
-#   "<subject>[ pid <n>][; <code>][; ran <h:mm:ss>]; <count>; build <m.m.p.b>. Evidence: <where>."
-# Subject = the executable, script or task; Code = "exit code 2" / "exception 0xC0000409" / ... already
-# phrased by the source's table; Count = "death 3 this boot" or "reported once per boot"; the build is the
-# installed one (Get-QwtNotifyBuild), "build unknown" when none could be read; Evidence = ONE pointer to
-# where the detail is.
+#   "<subject>[ pid <n>][; <code>][; ran <h:mm:ss>][; <count>]; build <m.m.p.b>; log: <where>"
+# Subject = the executable, script or task; Code = "exit code 2" / "exception 0xC0000409 (access violation)"
+# / ... already phrased by the source's table; Count = "death 3 this boot" for a death, empty otherwise (the
+# once-per-boot rule is the route's, not news to the reader); the build is the installed one
+# (Get-QwtNotifyBuild), "build unknown" when none could be read; Evidence = ONE pointer to the log that has
+# the detail.
 function Format-QwtNotifyTechLine {
     param(
         [Parameter(Mandatory)][string]$Subject,
         [long]$ProcessId = 0,
         [string]$Code = '',
         [string]$Ran = '',
-        [Parameter(Mandatory)][string]$Count,
+        [string]$Count = '',
         [Parameter(Mandatory)][string]$Evidence
     )
     $t = $Subject
     if ($ProcessId -gt 0) { $t += " pid $ProcessId" }
     if ($Code) { $t += "; $Code" }
     if ($Ran) { $t += "; ran $Ran" }
-    $t += "; $Count"
+    if ($Count) { $t += "; $Count" }
     $b = Get-QwtNotifyBuild
     if (-not $b) { $b = 'unknown' }
-    $t += "; build $b"   # GUARD:build
-    return "$t. Evidence: $Evidence."
+    return "$t; build $b; log: $Evidence"
 }
 
 # --- the error window: ONE place it is shown from (mirrors notifyerr.c ShowWindowFallback) -------
@@ -382,8 +405,8 @@ function Send-QwtError {
         [Parameter(Mandatory)][string]$Id,
         [ValidateSet('INFO', 'DEGRADED', 'ACTION')][string]$Severity = 'ACTION',
         [string]$Header = '',    # line 1 of the notify file (see the head of this file)
-        [string]$Next = '',      # line 2: what it means, what happens next
-        [string]$Cause = '',     # line 3: the cause with the code (optional)
+        [string]$Next = '',      # line 2: the effect and the action
+        [string]$Cause = '',     # optional: a recorded fact that does not fit the technical line
         [string]$Tech = ''       # the technical line, Format-QwtNotifyTechLine
     )
     try {

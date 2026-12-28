@@ -41,8 +41,7 @@ plain record. The 35 healthy trailers on record (2026-09-05..14, all ok:true) ca
 error forms - run through this file before it shipped; notably etwproxy_account is
 'skipped:account-create-refused' on green runs, which is why 'skipped:*' is informational there.
 
-Selftest: tools/tests/result-flags-selftest.sh (RESULTFLAGS_DEFECT=1 blanks the table between the
-FLAGS-BEGIN/END markers = the original bug, and must make that test FAIL).
+Selftest: tools/tests/result-flags-selftest.sh.
 """
 from __future__ import annotations
 import json
@@ -103,8 +102,18 @@ def any_value(pred):
     return lambda v: isinstance(v, dict) and any(pred(x) for x in v.values())
 
 
+def signing_level_short(v) -> bool:
+    """'cached N of M[; not cached: <exe>:<rc>, ...]' is the error form unless every executable was cached
+    (and at least one was). Until 2026-12-07 three guest-compiled, unsigned executables were accepted at 0x241;
+    they ship built and signed now (UNSIGNEDNOCACHEWIN10), so an uncached one is a finding again."""
+    m = re.fullmatch(r'cached ([0-9]+) of ([0-9]+)(?:; not cached: (.+))?', _s(v))
+    if not m:
+        return True
+    cached, total = int(m.group(1)), int(m.group(2))
+    return cached < 1 or cached != total or m.group(3) is not None
+
+
 # --------------------------------------------------------------------------- the classification
-# ---- FLAGS-BEGIN  (tools/tests/result-flags-selftest.sh blanks this block under RESULTFLAGS_DEFECT=1)
 ERROR_FLAGS = [
     # (detail key, error-form predicate, installer site - what the flag means when it is in error form)
     # -- display (IddCx activation): the headline capability; failure = guest on the emulated BDA
@@ -114,6 +123,9 @@ ERROR_FLAGS = [
     ('idd_gui_reappeared',      nonempty,                                 'L2689 WARN: the gui-agent came back during stage 2 - the quiesce is not holding'),
     ('idd_bound',               starts('unreadable'),                     'L2902/L2922 WARN: bound driver version unreadable, the version assertion was skipped'),
     ('gui_quiesce_failed',      nonempty,                                 'L2557 ERROR: quiesce did not hold, the live processes by name (reported, never killed)'),
+    # -- privacy defaults (Set-QwtPrivacyDefaults, owner 2026-12-13): a failed readback Fails the run itself; this is the one
+    #    degraded form it records and goes on - the Start/Search block written while Windows Firewall does not enforce it
+    ('privacy',                 lambda v: 'NOT ENFORCED' in _s(v),        'Set-QwtPrivacyDefaults WARN: Start/Search network block written, Windows Firewall not enforcing it'),
     # -- the vchan pre-stop before msiexec (2026-09-27) and the clock-sanity refusal: written by the installer, never classified
     #    until 2026-10-04 (the drift test had been red on them; the gate grades with THIS table)
     ('vchan_prestop_failed',    is_true,                                  'pre-msiexec ERROR: QrexecAgent/QdbDaemon did not stop within 60 s - the Restart Manager tears them down in bulk (the measured stall trigger)'),
@@ -144,10 +156,13 @@ ERROR_FLAGS = [
     # -- PV network / console / NIC priming
     ('pv_xenvif',               starts('failed'),                         'L2609 WARN pnputil rc; L3656 ERROR the unplug latch is refused over it'),
     ('pv_xencons',              starts('failed'),                         'L2646 WARN: DEV_CONS stays at code 28, no out-of-band console'),
+    ('pv_xencons_tty',          starts('failed', 'not shipped', 'deferred: monitor'), 'Set-ConsoleTty WARN: the console keeps upstream xencons_tty (input dies after ~1 KB); deferred: staged-only is the staged arm, not an error'),
     ('pvnic_prime_failed',      is_true,                                  'L3612/L3617 ERROR: PV NIC priming failed or threw'),
     ('pvnic_prime',             starts('FAILED', 'error:'),               'L3611/L3616: narrative of pvnic_prime_failed'),
     ('pvnic_latch',             starts('not-armed', 'unconfirmed', 'error:'), 'L3662 ERROR not armed / L3673 WARN NICS did not read back 1 / L3677 WARN threw'),
     ('net_reapply_task',        starts('failed'),                         'L3736 WARN: schtasks /create QubesNetworkReapply failed'),
+    ('pvdisk_latch',            lambda v: starts('unconfirmed', 'error:')(v) or (starts('not-armed')(v) and 'was not on the PV path' not in _s(v)),
+                                'ADR-boot 6: DISKS did not read back 1 / threw / a PV-booted guest failed a gate (ERROR); not-armed because C: started off the PV path (clean install) is the design'),
     # -- pre-msiexec conditions (the installer Fails on most of these; the WARN forms proceed)
     ('pnp_settle',              starts('timeout', 'unavailable'),         'L1422 WARN timeout (a Fail since L1711/L2188) / L1426 WARN the API would not load = no wait at all'),
     ('private_disk_gate',       starts('WARN', 'FAIL'),                   'L1585/L1598 WARN proceeding under -NoMoveUsers / L1588/L1601 Fail'),
@@ -178,6 +193,7 @@ ERROR_FLAGS = [
     ('session_lock',            helper_failed,                            'L3067 failed>0 / L3068 no trailer / L3071 threw'),
     ('reboot_audit',            helper_failed,                            'L3342 failed>0 / L3343 no trailer / L3346 threw'),
     ('quiet_desktop',           helper_failed,                            'L3428 failed>0 / L3429 no trailer / L3432 threw'),
+    ('appvm_identity',          lambda v: _s(v) != 'rc=0',                'the AppVM identity boot task: schtasks rc != 0 or threw'),
     ('quiet_desktop_guard',     lambda v: _s(v) != 'rc=0',                'L3472 schtasks rc != 0 / L3475 threw'),
     # -- the Windows Update agent deploy (2026-10-04): ERROR, never a WARN - a refused deploy leaves the PREVIOUS updater in place
     #    (measured on the reporter's environment: ok:true with updater_agent='error: QWTUPDMUTEXHELD...' = dom0 shows no updates)
@@ -196,8 +212,11 @@ ERROR_FLAGS = [
     # -- the qrexec hold (docs/ADR-boot.md 2): QrexecAgent is held through the stage-2 device work and started after it
     ('svc_qrexec_start_failed', is_true,                                  'Start-HeldQrexecAgent ERROR: QrexecAgent, held through the device work, did not start / reach RUNNING when the stage released it - the guest has no qrexec until a reboot'),
     ('svc_qrexec_start',        lambda v: any(t in _s(v) for t in ('FAILED', 'TIMEOUT', 'ABSENT', 'NEVER-STARTED')),
-                                                                          'narrative of the hold: "<site>: started running=Ns" (after-device-work / fail-path / main-catch / power-off-refused), "not-started-powering-off: ..." (the -Auto -RebootAtEnd skip, auto-start on the next boot), or the failure'),
+                                                                          'narrative of the hold: "<site>: started running=Ns" (after-device-work / gui-only-before-power-off / fail-path / main-catch / power-off-refused), "held-past-release: ..." (the -Auto -RebootAtEnd release site, before the gui-only start), or the failure'),
     ('svc_qrexec_never_started', is_true,                                 'Emit-Result ERROR: a RESULT was written on a path that does not power off while QrexecAgent was still held - no exit path started it (the invariant of docs/ADR-boot.md 2 broke)'),
+    ('gui_only_advertise_failed', is_true,                                'Start-QrexecAgentForGuiOnlyAdvertise ERROR: dom0 was not told gui=1/gui-emulated=0 before the -Auto -RebootAtEnd power-off, so the next boot gets a stub-domain viewer and its hand-over (docs/ADR-boot.md 2 rule 5, WIN11CLEANSHUTDOWNSPIN)'),
+    ('gui_only_advertise',      lambda v: any(t in _s(v) for t in ('FAILED', 'TIMEOUT', 'marker-failed', 'not-attempted')),
+                                                                          'narrative of gui_only_advertise_failed: "handed-to-agent rc=0 in Ns", or the failure'),
     # -- supervision (docs/ADR-supervision.md 2-3): our Event Log source and the ONE death reporter task
     ('event_source',            lambda v: _s(v) != 'registered',          'Register-QwtEventSource WARN: the source our supervisors write their death events under is not registered (message file absent / reg add failed / threw)'),
     ('death_reporter',          lambda v: _s(v) != 'registered',          'Register-QwtDeathReporter WARN: the event-triggered QwtDeathReporter task is not registered - a death of ours stays in the guest logs only'),
@@ -209,10 +228,13 @@ ERROR_FLAGS = [
     ('clock_sync',              lambda v: _s(v) not in ('unregistered', 'absent'),
                                                                           'the obsolete boot-time clock pull (QwtClockSync) is STILL registered after /Delete - remove it by hand (schtasks /Delete /TN QwtClockSync /F). Success is \'unregistered\' (this install removed it) or \'absent\' (the guest never had it); a guest that keeps stepping its clock at boot is the wedge docs/ADR-clock.md removes.'),
     ('svc_recovery_rearm_failed', nonempty,                               'Resume-QubesServiceRecovery ERROR: "<svc>: NO actions|unreadable (prior: ...)" - the recovery could not be put BACK, so the service would leave the installer with no SCM recovery at all while the log said "re-armed". The readback catches it; sc.exe returning 0 does not.'),
+    ('profile_seed',            lambda v: any(int(rc) >= 8 for rc in re.findall(r':rc(\d+)', _s(v))),
+                                                                          'robocopy rc>=8 copying C:\\Users\\Default or Public into ProgramData\\Qubes\\profile-seed - a standalone made from this template without its private volume gets only the notice, not the repair (ADR-windows section 14)'),
     ('autologon',               lambda v: _s(v) not in ('armed', 'skipped', 'not in payload'),
                                                                           'L1278 not-armed / L1285 error / L3384,L3416 unverified / L3409 no trailer / L3412 verify-error'),
+    ('signing_level_cache',     signing_level_short,
+                                                                          'Initialize-QwtSigningLevelCache: "cached N of M; not cached: <exe>:<rc>" - under Smart App Control evaluation each executable left uncached is checked again on its first start in EVERY AppVM boot (DEFENDERFIRSTSTARTEVERYBOOT); since 2026-12-07 every one ships signed, so none is excused (UNSIGNEDNOCACHEWIN10); "cached 0 of 0" = no executable found under the install root'),
 ]
-# ---- FLAGS-END
 
 # Present-and-harmless, or a plain record. Listed so the drift test can prove every installer key is
 # classified one way or the other - a new detail key that lands in neither list fails the selftest.
@@ -227,10 +249,14 @@ INFORMATIONAL = (
     'svc_msi_started_actor',     # Assert-NoServiceStartedByMsi: WHO started them (the previous install's armed SCM recovery, the MSI, or us); the verdict lives in svc_msi_started
     'svc_msi_started_evidence',  # the same check's evidence: the MSI log's StartServices condition plus the System 7023/7024/7031/7036 lines it read
     'xenbus_monitor',            # L438 'disabled'
+    'kbdlayouts',                # step 'kbdlayouts': '<n> registered, <m> copied' - written only on success; every failure there Fails
     'swept_binaries_restored',   # L770 what the Fail path put back
     'next',                      # L1149/L1942 what the next boot does
     'bin_dir', 'leftovers_targeted', 'existing_qwt', 'upgrade_mode',      # L1741/L1742/L1754-1757/L1853 records
     'pv_boot_disk',              # L1747 probe result; the installer gates on it itself (UNKNOWN = at risk)
+    'pvdisk_latch_disks',        # XEN\Unplug DISKS read back at the not-armed branch (ADR-boot 2 rule 5a): what the next boot's disk path will be; the verdict lives in pvdisk_latch
+    'qwtng_create_in_flight',    # Test-QwtNgCreateInFlight's latch: a qwt-ng create stage 2 keeps QrexecAgent held to the stick power-off (ADR-boot 2 rule 5a)
+    'retry_prestop',             # what the stop before the ADDLOCAL-only retry found; a service that did not stop Fails there
     'pvdisk_driver_installed', 'pvdisk_driver_package',                    # L1828/L1829 versions
     'emulated_storage_rearmed',  # L1970 marker
     'addlocal', 'msiexec_1618_retries',                                    # L2232 what was asked / L2217 bounded retry count
@@ -249,7 +275,9 @@ INFORMATIONAL = (
                                  # pv_xencons, which are error-class above. It is recorded so a run can never
                                  # be read as the arm it was not.
     'svc_serial_start_secs', 'svc_serial_start_after_retry_secs',          # Start-QwtServicesSerially: wall time of each serialized start (the A/B's pacing measure)
-    'svc_qrexec_held_secs',                                                # Start-HeldQrexecAgent / the power-off skip: how long QrexecAgent was held through the device work (docs/ADR-boot.md 2)
+    'svc_qrexec_held_secs',                                                # Start-HeldQrexecAgent / the release-site skip: how long QrexecAgent was held through the device work (docs/ADR-boot.md 2)
+    'defender',                  # /nodefender's record (off-verified / not-running); its refusals and 'still-on' Fail the run themselves
+    'frontend',                  # which front end started the run (window / console); the user-install cell grades it in quick-upgrade.sh
 )
 
 

@@ -93,8 +93,9 @@ static class Relay
     // DEMAND LATCH + CHURN COUNTERS (2026-08-20). Per-channel churn is the suspected trigger of the
     // grant-revoke spin that intermittently wedges the guest, so the filler now warms the pool only
     // while there is DEMAND: an allowed, non-abandoned inbound within PoolIdleSeconds(). The latch
-    // starts at "now" - this relay is only started for an update pass, so startup counts as demand and
-    // the first-request prewarm (the filler start in RunListen) survives. NoteDemand() is called in
+    // starts at "now" for a relay a caller starts for its own use (--parent-pid), so its first request finds
+    // the pool warm. The template's permanent relay (--permanent) starts it at 0: it starts at boot, and
+    // startup is not demand there, or every template boot would warm the pool for nobody. NoteDemand() is called in
     // exactly two places, both strictly AFTER read-first and the allowlist, so abandoned sockets and
     // denied telemetry can never keep the pool warm.
     static long _lastDemandTicks = DateTime.UtcNow.Ticks;
@@ -150,6 +151,9 @@ static class Relay
     // traffic we raised the proxy for, and it is egress we never intended to grant: a qube with
     // no netvm should not be phoning home to Office because an update is running.
     // Suffix match, case-insensitive. Override with QUBES_UPDATES_ALLOW (comma-separated).
+    // ONE PEER SKIPS THIS LIST: command-line winget, identified by image path and package identity (PeerIsWinget,
+    // ADR-updater section 18 point 7, owner 2026-11-21 «yes lets allow any host»). That, not go.microsoft.com below,
+    // is now the widest grant the relay makes.
     static string[] AllowList()
     {
         string env = Environment.GetEnvironmentVariable("QUBES_UPDATES_ALLOW");
@@ -168,9 +172,9 @@ static class Relay
             // NOTE, deliberately: go.microsoft.com is a general REDIRECTOR, so this is the widest
             // entry in the list - it can point the caller at many Microsoft properties, not one file
             // server. Added on the owner's explicit instruction (2026-08-21). The exposure stays
-            // bounded by the two gates that already exist and must NOT be removed: the positional
-            // peer allowlist (only the update process may use the proxy at all) and the temporal
-            // gate (the proxy is torn down when the pass ends).
+            // bounded by the peer allowlist alone (only an update process may use the proxy at all, by
+            // identity - ADR-updater §18 point 2: the process gate is the only gate; the relay is permanent
+            // on a template, so there is no time bound).
             "go.microsoft.com",             // ONLY to resolve the Defender fwlink redirect
         };
     }
@@ -212,8 +216,12 @@ static class Relay
     {
         int mc;
         if (int.TryParse(Environment.GetEnvironmentVariable("QUBES_UPDATES_MAXCONN"), out mc) && mc > 0) return mc;
-        return 32;
+        // The permanent relay is started by its task, with no environment of the pass's: 256 is what the pass set
+        // (QUBES_UPDATES_MAXCONN) for its own relay before the relay became permanent.
+        return _permanent ? 256 : 32;
     }
+    // --permanent: the template's relay, started by its boot task QubesUpdatesRelay (ADR-updater 12.4 point 3).
+    static bool _permanent;
 
     static int Main(string[] args)
     {
@@ -231,7 +239,7 @@ static class Relay
                 return RunListen(args);
             if (args.Length >= 1 && args[0] == "--selftest")
                 return SelfTest();
-            Console.Error.WriteLine("usage: qubes-updates-relay --listen [port] [--target VM] [--user U] [--log DIR] [--log-file PATH] [--parent-pid PID]");
+            Console.Error.WriteLine("usage: qubes-updates-relay --listen [port] [--target VM] [--user U] [--log DIR] [--log-file PATH] [--parent-pid PID | --permanent]");
             Console.Error.WriteLine("       qubes-updates-relay --selftest                      (response-framing contract)");
             Console.Error.WriteLine("       qubes-updates-relay --relay <controlPort> <token>   (internal; spawned via qrexec)");
             return 2;
@@ -411,15 +419,13 @@ static class Relay
     // system proxy and phones home - measured on an "offline" guest as 147 dom0
     // qubes.UpdatesProxy policy hits in one afternoon, still dripping hours after the last scan.
     //
-    // BOTH GATES ARE KEPT, deliberately (user, 2026-08-15). This positional gate does NOT
-    // replace the temporal one - the pass still brings the proxy up only for its own duration and
-    // tears it down afterwards (Ensure-Proxy / Remove-Proxy, "proxy removed, relay stopped").
-    // They fail differently, which is the point: the positional gate depends on our own
-    // process-identity logic being right, and if it is ever wrong - a new svchost split, a
-    // service we did not anticipate, a bug in the TCP-table lookup - the temporal gate still
-    // bounds the exposure to the minutes a pass takes. And if a pass is somehow left open, the
-    // positional gate still refuses everything that is not the update. Neither is sufficient
-    // alone; removing either because the other exists is the mistake to avoid.
+    // THE PROCESS GATE IS THE GATE (ADR-updater §18, owner 2026-11-18: «we want to keep the process gate ... so no time
+    // window», «and that it is not accessible by non-update process (test it)»). On a template both the proxy CONFIGURATION
+    // and this RELAY are permanent (--permanent, started by its boot task; ADR-updater 12.4 point 3), so no time bound is
+    // left at all, which is why the gate decides by IDENTITY - LocalSystem token, image
+    // under the Windows/Defender folders, the pass registered by pid and start time - and not by name: measured on
+    // win11de26-t79 (as shipped: a renamed curl and the signed-in user's powershell were served) and t80 (this code:
+    // both refused, the registered pass and a System32 image served).
     //
     // The relay is the only place that can tell WHO is calling, so it decides. Each accepted
     // connection is mapped back to the owning process through the TCP table, and only processes
@@ -663,19 +669,285 @@ static class Relay
             Process p = Process.GetProcessById(pid);
             why = p.ProcessName + " (pid " + pid + ")";
             if (pid == Process.GetCurrentProcess().Id) return true;
-            foreach (string img in UpdateImages)
-                if (string.Equals(p.ProcessName, img, StringComparison.OrdinalIgnoreCase)) return true;
             // svchost hosts many services, and the socket cannot say which one - so ask the SCM
             // which PIDs host the update services and compare. Cached: this runs per connection.
             string svcName = ServiceHostedBy(pid);
             if (svcName != null) { why = p.ProcessName + " hosting " + svcName + " (pid " + pid + ")"; return true; }
-            // Our own agent: PowerShell running the updater, and whatever it spawns.
-            if (string.Equals(p.ProcessName, "powershell", StringComparison.OrdinalIgnoreCase) ||
-                string.Equals(p.ProcessName, "qubes-updates-relay", StringComparison.OrdinalIgnoreCase))
-                return true;
+            // IDENTITY, NOT NAME (ADR-updater §18 point 2). A NAME is any process with that name: measured
+            // 2026-11-18 on win11de26-t78 with the relay as shipped, a curl copied to C:\ProgramData\run26\dism.exe
+            // was served, and so was the signed-in user's own powershell. That exposure lasted one pass while the
+            // proxy existed only during a pass; with the proxy kept up on a template it would be permanent.
+            bool named = false;
+            foreach (string img in UpdateImages)
+                if (string.Equals(p.ProcessName, img, StringComparison.OrdinalIgnoreCase)) { named = true; break; }
+            bool ps = string.Equals(p.ProcessName, "powershell", StringComparison.OrdinalIgnoreCase);
+            if (!named && !ps) return false;
+            // Every update process runs as LocalSystem; a user's process, elevated or not, never does.
+            if (!ProcessTokenIsSystem(pid)) { why += " - not LocalSystem"; return false; }
+            if (named)
+            {
+                // ...and from where only an administrator can put an executable.
+                string path = ProcessImagePath(pid);
+                if (UnderTrustedRoot(path)) return true;
+                why += " - image " + (path ?? "(unreadable)") + " is outside the Windows and Defender folders";
+                return false;
+            }
+            // powershell: only the update pass itself, which registers its pid and start time before it uses
+            // the relay. Any other LocalSystem powershell is not part of the update.
+            if (IsRegisteredUpdater(pid, p.StartTime)) return true;
+            why += " - not a registered update pass";
+            return false;
         }
         catch (Exception e) { why = "pid " + pid + " (" + e.GetType().Name + ")"; }
         return false;
+    }
+
+    // The peer's identity for PeerIsUpdate: its token's user, its image path, and the pass's registration. Each answers
+    // false on anything it cannot read - an unreadable identity is not an update process.
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern IntPtr OpenProcess(uint access, bool inherit, int pid);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool CloseHandle(IntPtr h);
+    [DllImport("advapi32.dll", SetLastError = true)]
+    static extern bool OpenProcessToken(IntPtr process, uint access, out IntPtr token);
+    [DllImport("advapi32.dll", SetLastError = true)]
+    static extern bool GetTokenInformation(IntPtr token, int cls, IntPtr buf, int len, out int needed);
+    [DllImport("advapi32.dll", SetLastError = true)]
+    static extern bool IsWellKnownSid(IntPtr sid, int type);
+    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    static extern bool QueryFullProcessImageNameW(IntPtr process, int flags, StringBuilder name, ref int size);
+    const uint ProcessQueryLimited = 0x1000;   // PROCESS_QUERY_LIMITED_INFORMATION: also granted on protected processes
+
+    static bool ProcessTokenIsSystem(int pid)
+    {
+        IntPtr h = OpenProcess(ProcessQueryLimited, false, pid);
+        if (h == IntPtr.Zero) return false;
+        IntPtr tok = IntPtr.Zero, buf = IntPtr.Zero;
+        try
+        {
+            if (!OpenProcessToken(h, 0x0008 /*TOKEN_QUERY*/, out tok)) return false;
+            int needed;
+            GetTokenInformation(tok, 1 /*TokenUser*/, IntPtr.Zero, 0, out needed);
+            if (needed <= 0) return false;
+            buf = Marshal.AllocHGlobal(needed);
+            if (!GetTokenInformation(tok, 1, buf, needed, out needed)) return false;
+            return IsWellKnownSid(Marshal.ReadIntPtr(buf), 22 /*WinLocalSystemSid*/);   // TOKEN_USER.User.Sid
+        }
+        finally
+        {
+            if (buf != IntPtr.Zero) Marshal.FreeHGlobal(buf);
+            if (tok != IntPtr.Zero) CloseHandle(tok);
+            CloseHandle(h);
+        }
+    }
+
+    static string ProcessImagePath(int pid)
+    {
+        IntPtr h = OpenProcess(ProcessQueryLimited, false, pid);
+        if (h == IntPtr.Zero) return null;
+        try
+        {
+            StringBuilder sb = new StringBuilder(1024);
+            int size = sb.Capacity;
+            return QueryFullProcessImageNameW(h, 0, sb, ref size) ? sb.ToString(0, size) : null;
+        }
+        finally { CloseHandle(h); }
+    }
+
+    // Folders a standard user cannot write: the Windows directory (TiWorker in WinSxS, TrustedInstaller in servicing,
+    // dism in System32, DismHost under Windows\Temp, which only a LocalSystem process gets past the check above), the
+    // program folders, and Defender's platform folder (MpCmdRun, MsMpEng).
+    static bool UnderTrustedRoot(string path)
+    {
+        if (string.IsNullOrEmpty(path)) return false;
+        string full;
+        try { full = System.IO.Path.GetFullPath(path); } catch { return false; }
+        string pd = Environment.GetEnvironmentVariable("ProgramData");
+        string[] roots = {
+            Environment.GetFolderPath(Environment.SpecialFolder.Windows),
+            Environment.GetEnvironmentVariable("ProgramFiles"),
+            Environment.GetEnvironmentVariable("ProgramFiles(x86)"),
+            string.IsNullOrEmpty(pd) ? null : System.IO.Path.Combine(pd, @"Microsoft\Windows Defender\Platform"),
+        };
+        foreach (string r in roots)
+        {
+            if (string.IsNullOrEmpty(r)) continue;
+            string root = r.TrimEnd('\\') + "\\";
+            if (full.StartsWith(root, StringComparison.OrdinalIgnoreCase)) return true;
+        }
+        return false;
+    }
+
+    // ---- winget, the command line the user runs on a template (ADR-updater section 18 point 3) ----
+    //
+    // The owner, 2026-11-21: «we want the command line winget to run. can we identify it by binary and path, not by
+    // executable name?» and, on which hosts: «yes lets allow any host». So one more identity is served, and only it
+    // reaches hosts outside AllowList(): App Installer's winget.exe, run by whoever runs it. Both halves are required for
+    // a user, because each alone is forgeable; a LocalSystem token with no package identity needs the PATH half only
+    // (dom0's SYSTEM winget, owner 2026-12-16, see PeerIsWinget):
+    //   PATH     QueryFullProcessImageNameW (the real image, never an alias) must be exactly
+    //            %ProgramFiles%\WindowsApps\Microsoft.DesktopAppInstaller_<version>_<arch>__8wekyb3d8bbwe\winget.exe.
+    //            Only the AppX deployment service writes under WindowsApps, and it names a package folder after the
+    //            publisher id its signature proves - 8wekyb3d8bbwe is Microsoft's - so the folder vouches for the binary
+    //            without pinning a hash every App Installer update would break. A renamed curl cannot get there.
+    //   PACKAGE  GetPackageFamilyName on the process must say Microsoft.DesktopAppInstaller_8wekyb3d8bbwe. Windows sets
+    //            that, not the process - but Invoke-CommandInDesktopPackage runs ANY program under a package's identity,
+    //            which is why the path is required as well.
+    // What winget then launches (an installer, msiexec) is a different process and is judged on its own. The section 18
+    // point 2 refusal test (renamed curl, Invoke-CommandInDesktopPackage, a user powershell refused; winget served) ran
+    // on build 1445 (2026-11-21, win11de-p46) and with the LocalSystem branch on 1843 (2026-12-16, win11dn-tq4).
+    const string WingetFamily = "Microsoft.DesktopAppInstaller_8wekyb3d8bbwe";
+
+    // Pure, so it can be argued about without a guest. programFiles is %ProgramFiles%.
+    static bool IsWingetImagePath(string path, string programFiles)
+    {
+        if (string.IsNullOrEmpty(path) || string.IsNullOrEmpty(programFiles)) return false;
+        if (path.IndexOf('/') >= 0 || path.IndexOf("..", StringComparison.Ordinal) >= 0) return false;
+        string root = programFiles.TrimEnd('\\') + @"\WindowsApps\";
+        if (!path.StartsWith(root, StringComparison.OrdinalIgnoreCase)) return false;
+        string[] parts = path.Substring(root.Length).Split('\\');
+        if (parts.Length != 2 || !string.Equals(parts[1], "winget.exe", StringComparison.OrdinalIgnoreCase)) return false;
+        // <name>_<version>_<arch>__<publisher id>: the resource id between arch and publisher is empty for a main package.
+        const string head = "Microsoft.DesktopAppInstaller_", tail = "__8wekyb3d8bbwe";
+        string f = parts[0];
+        if (f.Length <= head.Length + tail.Length) return false;
+        if (!f.StartsWith(head, StringComparison.OrdinalIgnoreCase) || !f.EndsWith(tail, StringComparison.OrdinalIgnoreCase)) return false;
+        string mid = f.Substring(head.Length, f.Length - head.Length - tail.Length);   // e.g. 1.26.509.0_x64
+        int us = mid.IndexOf('_');
+        if (us <= 0 || us != mid.LastIndexOf('_')) return false;
+        string ver = mid.Substring(0, us), arch = mid.Substring(us + 1);
+        foreach (char c in ver) if (!(char.IsDigit(c) || c == '.')) return false;
+        return arch == "x64" || arch == "arm64" || arch == "x86" || arch == "neutral";
+    }
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+    static extern int GetPackageFamilyName(IntPtr process, ref uint length, StringBuilder familyName);
+
+    static string ProcessPackageFamily(int pid)
+    {
+        IntPtr h = OpenProcess(ProcessQueryLimited, false, pid);
+        if (h == IntPtr.Zero) return null;
+        try
+        {
+            uint len = 256;
+            StringBuilder sb = new StringBuilder((int)len);
+            return GetPackageFamilyName(h, ref len, sb) == 0 ? sb.ToString() : null;   // 0 = ERROR_SUCCESS
+        }
+        catch { return null; }   // an OS without the API: not winget
+        finally { CloseHandle(h); }
+    }
+
+    static bool PeerIsWinget(int pid, out string why)
+    {
+        why = "pid " + pid;
+        if (pid <= 0) return false;
+        string path = ProcessImagePath(pid);
+        if (!IsWingetImagePath(path, Environment.GetEnvironmentVariable("ProgramFiles"))) return false;
+        string fam = ProcessPackageFamily(pid);
+        if (!string.Equals(fam, WingetFamily, StringComparison.OrdinalIgnoreCase))
+        {
+            // dom0's `qvm-run -u SYSTEM <template> 'winget ...'` (the installer's machine-Path shim) has no identity to
+            // give: App Installer is registered per user, never for SYSTEM, and Invoke-CommandInDesktopPackage fails from
+            // SYSTEM (measured 2026-12-16). So the genuine image on a LocalSystem token is winget too, as PeerIsUpdate takes
+            // an admin-rooted image on LocalSystem. Owner 2026-12-16: «yes, go 1».
+            if (fam == null && ProcessTokenIsSystem(pid))
+            {
+                why = "winget (pid " + pid + ", LocalSystem, no package identity, any host)";
+                return true;
+            }
+            why = "winget (pid " + pid + ") - image " + path + " but package identity " + (fam ?? "(none)");
+            return false;
+        }
+        why = "winget (pid " + pid + ", " + WingetFamily + ", any host)";
+        return true;
+    }
+
+    // The update pass registers itself here before it uses the relay: REG_MULTI_SZ UpdaterPids under
+    // HKLM\SOFTWARE\Qubes\UpdatesProxy, one "<pid>@<start time, UTC ticks>" per running pass. Only an administrator can
+    // write the key; the start time defeats pid reuse after a pass that died without removing its entry.
+    static bool IsRegisteredUpdater(int pid, DateTime start)
+    {
+        string want = pid + "@" + start.ToUniversalTime().Ticks;
+        foreach (string e in PolicyList("UpdaterPids"))
+            if (string.Equals((e ?? "").Trim(), want, StringComparison.Ordinal)) return true;
+        return false;
+    }
+
+    // QUBESDB, read as the update pass reads it (qubes-windows-update.ps1 Get-QubesDbValue / Get-QubesVmClass): the client
+    // DLL in System32, Cdecl, Ansi, a NULL vmname as IntPtr.Zero. The value is heap memory qubesdb-client owns; it is not
+    // freed (no qdb_free is called), a few bytes per read, and this relay reads only until it knows its class.
+    [DllImport("qubesdb-client.dll", CallingConvention = CallingConvention.Cdecl)]
+    static extern IntPtr qdb_open(IntPtr vmname);
+    [DllImport("qubesdb-client.dll", CallingConvention = CallingConvention.Cdecl, CharSet = CharSet.Ansi)]
+    static extern IntPtr qdb_read(IntPtr h, string path, out uint valueLen);
+    [DllImport("qubesdb-client.dll", CallingConvention = CallingConvention.Cdecl)]
+    static extern void qdb_close(IntPtr h);
+
+    // One key, or null when qubesdb does not answer or the key is absent.
+    static string QdbValue(string path)
+    {
+        IntPtr h = IntPtr.Zero;
+        try
+        {
+            h = qdb_open(IntPtr.Zero);
+            if (h == IntPtr.Zero) return null;
+            uint len;
+            IntPtr p = qdb_read(h, path, out len);
+            if (p == IntPtr.Zero) return null;
+            return Marshal.PtrToStringAnsi(p, (int)len);
+        }
+        catch (Exception) { return null; }
+        finally { if (h != IntPtr.Zero) qdb_close(h); }
+    }
+
+    // The qube's class, or null while qubesdb cannot answer. /type is the exact class name and the only key that separates a
+    // StandaloneVM from an AppVM; /qubes-vm-type collapses both to AppVM, and /qubes-vm-updateable then splits them.
+    static string ReadQubesVmClass()
+    {
+        string t = QdbValue("/type");
+        if (!string.IsNullOrEmpty(t)) return t;
+        string vt = QdbValue("/qubes-vm-type");
+        if (string.IsNullOrEmpty(vt)) return null;
+        if (vt == "TemplateVM") return "TemplateVM";
+        return QdbValue("/qubes-vm-updateable") == "True" ? "StandaloneVM" : "AppVM";
+    }
+
+    // THE ONE LOG DIRECTORY (docs/ADR-logging.md 1), asked of windows-utils' log.c for logName - the same rule, read for
+    // the same module, that LogInit applies when it is given no directory, so a path built on this answer is the file
+    // LogInit opens. null when no step could be used.
+    static string QwtLogDir(string logName)
+    {
+        StringBuilder d = new StringBuilder(32768), n = new StringBuilder(1024);   // MAX_PATH_LONG, LOG_DIR_NOTE_MAX (log.h)
+        return QwtLog.LogGetDirectory(logName, d, (uint)d.Capacity, n, (uint)n.Capacity) == 0 ? d.ToString() : null;
+    }
+
+    // The permanent relay's record, written once it listens (ADR-updater 12.4 point 3): Relay = "<pid>@<start time, UTC
+    // ticks>" (the shape of UpdaterPids) in HKLM\SOFTWARE\Qubes\UpdatesProxy\RelayThisBoot, a VOLATILE key the kernel
+    // discards at shutdown - so the record is this boot's, and an AppVM, booting from its template's root, never finds one.
+    // No path is recorded: the pass derives the log from the common log directory and the start date. The Relay and
+    // RelayLog values earlier builds wrote in the parent key are removed. Only an administrator can write the key.
+    static bool WritePermanentRecord()
+    {
+        try
+        {
+            Process me = Process.GetCurrentProcess();
+            string rec = me.Id + "@" + me.StartTime.ToUniversalTime().Ticks;
+            using (Microsoft.Win32.RegistryKey parent = Microsoft.Win32.Registry.LocalMachine.CreateSubKey(@"SOFTWARE\Qubes\UpdatesProxy"))
+            {
+                using (Microsoft.Win32.RegistryKey k = parent.CreateSubKey("RelayThisBoot",
+                           Microsoft.Win32.RegistryKeyPermissionCheck.ReadWriteSubTree, Microsoft.Win32.RegistryOptions.Volatile))
+                    k.SetValue("Relay", rec, Microsoft.Win32.RegistryValueKind.String);
+                try { parent.DeleteValue("Relay", false); parent.DeleteValue("RelayLog", false); }
+                catch (Exception e) { Log('W', "the parent key's Relay/RelayLog from an earlier build were not removed (" + e.Message + ") - no reader uses them"); }
+            }
+            Log("permanent relay recorded: Relay=" + rec + " in RelayThisBoot (volatile)");
+            return true;
+        }
+        catch (Exception e)
+        {
+            Log('E', "permanent relay NOT recorded (" + e.Message + ") - no pass could identify it, so it does not serve; exiting");
+            return false;
+        }
     }
 
     // SCM directly, not WMI and not System.ServiceProcess: this file is compiled on the guest by
@@ -821,16 +1093,13 @@ static class Relay
         return _svcMap.HostedBy(pid, DateTime.UtcNow);
     }
 
-    // ---- parent watchdog: the relay must not outlive the pass that started it -------------------
-    // Measured 2026-09-17 on the German 25H2 template: the Task Scheduler ended the updater's
-    // PowerShell instance hard 90 s into a pass (LastTaskResult 0x41306), so its
-    // `finally { Remove-Proxy }` never ran and this relay kept serving 127.0.0.1:8082 for hours -
-    // the temporal gate ("the proxy is up ONLY for the duration of a pass", see the updater's
-    // Ensure-Proxy comment) was then held by nothing. The updater passes its own $PID as
-    // --parent-pid; when that process is gone the relay EXITS. No draining, no grace: the proxy
-    // must go DOWN. A pid can be recycled inside the check interval, so the parent's start time
-    // is captured at arming and a different start time under the same pid counts as gone.
-    // Without the argument nothing changes.
+    // ---- parent watchdog: a relay a caller started for its own use does not outlive that caller ----
+    // The template's permanent relay (--permanent) has no parent and never arms this. A caller that starts a relay for
+    // itself (a probe, --parent-pid <its pid>) gets one that EXITS when that process is gone - no draining, no grace. This
+    // was the update pass's relay until the relay became permanent (ADR-updater 12.4 point 3); measured 2026-09-17, a
+    // pass the Task Scheduler ended hard left its relay serving for hours. A pid can be recycled inside the check
+    // interval, so the parent's start time is captured at arming and a different start time under the same pid counts as
+    // gone. Without the argument nothing changes.
     const int ParentCheckMs = 5000;
     internal sealed class ParentWatch
     {
@@ -921,6 +1190,7 @@ static class Relay
             else if (args[i] == "--log" && i + 1 < args.Length) logDir = args[++i];
             else if (args[i] == "--log-file" && i + 1 < args.Length) logFile = args[++i];
             else if (args[i] == "--parent-pid" && i + 1 < args.Length) { if (!int.TryParse(args[++i], out parentPid)) parentPid = 0; }
+            else if (args[i] == "--permanent") _permanent = true;
             // A BARE INTEGER IS THE PORT ONLY IN THE FIRST POSITIONAL SLOT, AND ANYTHING ELSE IS A
             // REFUSAL. The old catch-all was `if (int.TryParse(args[i], out p)) port = p;` for ANY
             // unmatched token, which turned every unknown flag into a silent port change: the flag
@@ -944,19 +1214,61 @@ static class Relay
                 return 2;
             }
         }
+        if (_permanent && parentPid > 0)
+        {
+            Console.Error.WriteLine("qubes-updates-relay: --permanent and --parent-pid together - the permanent relay belongs to no process (ADR-updater 12.4 point 3); refusing");
+            return 2;
+        }
         string self = Process.GetCurrentProcess().MainModule.FileName;
-        // The library opens this relay's log: --log-file as the updater named it, else qubes-updates-relay-<yyyyMMdd>.log in
+        // The permanent relay opens its log through LogInit on the one log directory: <dir>\qubes-updates-relay-<yyyyMMdd>.log
+        // (winutils log.c), the path the pass derives itself (ADR-updater 12.4 point 3). LogInit, NOT LogStart on that
+        // same path: only LogInit writes the QWTBIRTH line, and the log sweep reads a module file without one as a module
+        // whose silence cannot be judged - measured on quick-upgrade win11de-up 2026-11-27, SWEEP-GATE-RESULT INCONCLUSIVE
+        // nobirth=qubes-updates-relay-20261127.log.
+        string permDir = null;
+        if (_permanent && string.IsNullOrEmpty(logFile))
+        {
+            // LogInit with NO directory: it resolves the rule itself and, on a fall-through, writes the line naming the
+            // failed step first - given permDir it would take that as configured and say nothing. permDir is the same
+            // rule's answer, and names the handlers' directory below.
+            permDir = QwtLogDir("qubes-updates-relay");
+            QwtLog.LogInit(null, "qubes-updates-relay");
+        }
+        // Otherwise the library opens this relay's log: --log-file as given, else qubes-updates-relay-<yyyyMMdd>.log in
         // --log, else in the library's own directory (the registry LogDir).
-        if (!string.IsNullOrEmpty(logFile)) QwtLog.LogStart(logFile);
+        else if (!string.IsNullOrEmpty(logFile)) QwtLog.LogStart(logFile);
         else if (!string.IsNullOrEmpty(logDir)) QwtLog.LogInit(logDir, "qubes-updates-relay");
         else QwtLog.LogInitDefault("qubes-updates-relay");
-        // The handlers write into --log, else into the directory of --log-file, else (neither given) into the library's own.
-        _handlerLogDir = !string.IsNullOrEmpty(logDir) ? logDir : (!string.IsNullOrEmpty(logFile) ? Path.GetDirectoryName(logFile) : null);
+        // The handlers write into --log, else into the directory of --log-file, else the permanent relay's directory, else
+        // (none of them) into the library's own.
+        _handlerLogDir = !string.IsNullOrEmpty(logDir) ? logDir : (!string.IsNullOrEmpty(logFile) ? Path.GetDirectoryName(logFile) : permDir);
+        // THE CLASS GATE (ADR-updater 12.4 point 4, §18 point 7; owner 2026-11-26: «preventing relay from starting anywhere
+        // but templateVM is mandatory»). Every start path passes here - the boot task, a caller's --parent-pid, a hand start -
+        // so no starter's own check is relied on. A class qubesdb cannot answer yet (the daemon syncs from dom0 at boot) is
+        // waited out without listening; any class but TemplateVM exits before a socket exists.
+        string vmClass = ReadQubesVmClass();
+        if (vmClass == null)
+        {
+            Stopwatch waited = Stopwatch.StartNew();
+            Log("qubesdb does not answer yet - not listening until it names this qube's class (the relay runs only on a TemplateVM)");
+            while ((vmClass = ReadQubesVmClass()) == null) Thread.Sleep(2000);
+            Log("qubesdb answered after " + waited.ElapsedMilliseconds + " ms: class " + vmClass);
+        }
+        if (vmClass != "TemplateVM")
+        {
+            Log("class " + vmClass + " is not a TemplateVM - the relay runs only on a template (ADR-updater 12.4 point 4); exiting without listening");
+            return 0;
+        }
+        if (_permanent) Interlocked.Exchange(ref _lastDemandTicks, 0);
         Log("listen 127.0.0.1:" + port + " target=" + target + " user=" + user + " self=" + self
-                     + (parentPid > 0 ? " parent=" + parentPid : " parent=none (no watchdog)"));
+                     + (_permanent ? " parent=permanent (the template's relay, started by its task)"
+                                   : parentPid > 0 ? " parent=" + parentPid : " parent=none (no watchdog)"));
 
         TcpListener listener = new TcpListener(IPAddress.Loopback, port);
         listener.Start();
+        // The pass identifies the permanent relay by this record and nothing else: pid and start time read back from the port's
+        // owner (ADR-updater 12.4 point 3). A relay the pass cannot identify is refused, so a record that cannot be written ends it.
+        if (_permanent && !WritePermanentRecord()) return 5;
         if (parentPid > 0)
             StartParentWatchdog(parentPid, ParentCheckMs, delegate { Environment.Exit(3); });
 
@@ -973,12 +1285,20 @@ static class Relay
             int peerPort = 0;
             try { peerPort = ((IPEndPoint)inbound.Client.RemoteEndPoint).Port; } catch { peerPort = 0; }
             string peer = "port " + peerPort;
+            bool anyHost = false;   // true only for the winget identity (PeerIsWinget); every other peer keeps AllowList()
             if (!"off".Equals(Environment.GetEnvironmentVariable("QUBES_UPDATES_PEER_ALLOWLIST"),
                               StringComparison.OrdinalIgnoreCase))
             {
                 int peerPid = PidForLocalPort(peerPort);
                 string who;
                 bool allowed = PeerIsUpdate(peerPid, out who);
+                if (!allowed)
+                {
+                    // Asked only after the update gate said no, so no update process changes path.
+                    string wwho;
+                    if (PeerIsWinget(peerPid, out wwho)) { allowed = true; anyHost = true; who = wwho; }
+                    else if (wwho.StartsWith("winget", StringComparison.Ordinal)) who = wwho;   // names the half that failed
+                }
                 peer = who;
                 if (!allowed)
                 {
@@ -1002,11 +1322,12 @@ static class Relay
             }
             TcpClient captured = inbound;
             string capturedPeer = peer;
-            Task.Run(delegate { HandleInbound(captured, capturedPeer, self, target, user).Wait(); });
+            bool capturedAnyHost = anyHost;
+            Task.Run(delegate { HandleInbound(captured, capturedPeer, self, target, user, capturedAnyHost).Wait(); });
         }
     }
 
-    static async Task HandleInbound(TcpClient inbound, string peer, string self, string target, string user)
+    static async Task HandleInbound(TcpClient inbound, string peer, string self, string target, string user, bool anyHost)
     {
         NetworkStream a = inbound.GetStream();
 
@@ -1037,7 +1358,7 @@ static class Relay
             int e0 = headPeek.IndexOf('\n');
             string line0 = (e0 > 0 ? headPeek.Substring(0, e0) : headPeek).Trim();
             string dest = TargetOf(line0);
-            if (!Allowed(dest))
+            if (!anyHost && !Allowed(dest))
             {
                 try
                 {
@@ -1144,7 +1465,7 @@ static class Relay
                 await Task.WhenAny(Task.WhenAll(t1, t2), Task.Delay(DrainMs()));
             }
         }
-        catch (Exception e) { Log('E', "CONN token=" + token + " error " + e.Message); }
+        catch (Exception e) { Log('E', "CONN token=" + token + " error " + ExCode(e)); }
         finally { _gate.Release(); Log("CONN warm=" + (warm ? 1 : 0) + " up=" + up + " down=" + down + " ttfb=" + ttfb + " ms=" + sw.ElapsedMilliseconds + " eof=" + eofSide + " " + (endReasons != null ? endReasons() : "upEnd=- downEnd=-") + " [" + connHdr + "] req=[" + reqLine + "]"); }
     }
 
@@ -1402,7 +1723,7 @@ static class Relay
                             await ch.Stream.FlushAsync();
                             r = await ReadResponse(ch.Stream, a, isHead);
                         }
-                        catch (Exception e) { Log('W', "PLAIN read error " + e.GetType().Name + ": " + e.Message); }
+                        catch (Exception e) { Log('W', "PLAIN read error " + ExCode(e)); }
                     }
                     // A spilled response is already on the client's wire. It cannot be retried and it
                     // must not be written again - it IS the answer, complete or not, and the log below
@@ -1478,7 +1799,7 @@ static class Relay
                 }
             }
         }
-        catch (Exception e) { Log('W', "PLAIN error " + e.Message); }
+        catch (Exception e) { Log('W', "PLAIN error " + ExCode(e)); }
         finally
         {
             _gate.Release();
@@ -1552,7 +1873,7 @@ static class Relay
         }
         catch (Exception e)
         {
-            Log('W', "CHAN token=" + token + " error " + e.Message);
+            Log('W', "CHAN token=" + token + " error " + ExCode(e));
             // An exception between accept and return used to LEAK the accepted connect-back socket:
             // nothing owned it, so it - and the handler pumping into it - lingered. Close is
             // synchronous, so this is legal in a C# 5 catch (no await here).
@@ -1697,16 +2018,17 @@ static class Relay
             string firstName = (firstDone == t1) ? "request(sock->vchan)" : "response(vchan->sock)";
             Task.WhenAny(Task.WhenAll(t1, t2), Task.Delay(DrainMs())).Wait();
 
-            // THE SMOKING-GUN FIELDS. Leaving this block disposes `sock`, so if the RESPONSE pump
-            // is still running at this point we are about to cut a transfer mid-body - and the
-            // listen side would then observe a perfectly clean EOF with a short body, which is
-            // exactly the symptom under investigation. Record it as a fact rather than inferring
-            // it later: cut_response=True means the truncation is OURS and the fix is teardown
-            // ORDERING; cut_response=False with a short `in` count means the vchan delivered a
-            // short body and the defect is upstream of this process.
+            // THE SMOKING-GUN FIELDS. Leaving this block disposes `sock`, so a RESPONSE pump still
+            // running is cut here. A channel that never carried a request (request_bytes=0: a
+            // pooled channel the listen side discarded unused, or one still idle when the relay
+            // stopped) holds no response anyone asked for, so that cut is a fact, logged at I. On a
+            // channel that carried a request the cut can leave a reader short of its body: a client
+            // that half-closed and is still reading looks, from this side, exactly like a client
+            // that left, because the listen side's drain ends both in order. So that cut is an
+            // anomaly, W. cut_response=False with a short response count means the vchan delivered
+            // a short body and the defect is upstream of this process.
             {
-                // cut_response=True is the truncation being OURS (above): an anomaly, W.
-                Log(!t2.IsCompleted ? 'W' : 'I', "HANDLER token=" + token + " ms=" + hsw.ElapsedMilliseconds
+                Log((!t2.IsCompleted && outBytes > 0) ? 'W' : 'I', "HANDLER token=" + token + " ms=" + hsw.ElapsedMilliseconds
                         + " request_bytes=" + outBytes + " response_bytes=" + inBytes
                         + " first_to_finish=" + firstName
                         + " requestEnd=" + outEnd + " responseEnd=" + inEnd
@@ -1763,6 +2085,19 @@ static class Relay
     // 'I' unless the call site reports a failure (E) or an anomaly (W).
     static void Log(string msg) { QwtLog.Write('I', msg); }
     static void Log(char level, string msg) { QwtLog.Write(level, msg); }
+    // An exception for a log line WITHOUT its Message: Windows localizes that text (a German guest wrote "Ausnahme von
+    // HRESULT" and an IOException sentence the sweep could not reduce - SCANCUTBYINSTALLREBOOT). The type, the HResult and
+    // the first inner SocketException's code are locale-free and say the same thing.
+    static string ExCode(Exception e)
+    {
+        string s = e.GetType().Name + " hr=0x" + e.HResult.ToString("X8");
+        for (Exception i = e.InnerException; i != null; i = i.InnerException)
+        {
+            System.Net.Sockets.SocketException se = i as System.Net.Sockets.SocketException;
+            if (se != null) return s + " socket=" + se.SocketErrorCode + "(" + se.ErrorCode + ")";
+        }
+        return s;
+    }
 }
 
 // THE ONE LOG DIRECTORY AND THE ONE LINE SHAPE (docs/ADR-logging.md, Decision 2026-11-01), written by the windows-utils
@@ -1777,6 +2112,9 @@ static class QwtLog
     public static extern void LogInit(string logDir, string logName);
     [DllImport("windows-utils.dll", CharSet = CharSet.Unicode, CallingConvention = CallingConvention.Cdecl)]
     public static extern uint LogInitDefault(string logName);
+    // The one log-directory rule (docs/ADR-logging.md 1): the directory, and the note naming each step that failed.
+    [DllImport("windows-utils.dll", CharSet = CharSet.Unicode, CallingConvention = CallingConvention.Cdecl)]
+    public static extern uint LogGetDirectory(string logName, StringBuilder dir, uint cchDir, StringBuilder note, uint cchNote);
     // _LogFormat(level, raw, functionName, format, ...). The message is the "%s" argument, never the format.
     [DllImport("windows-utils.dll", CharSet = CharSet.Unicode, CallingConvention = CallingConvention.Cdecl)]
     static extern void _LogFormat(int level, int raw, IntPtr functionName, string format, string arg);

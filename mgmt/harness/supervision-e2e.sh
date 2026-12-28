@@ -137,32 +137,18 @@ done
 # THE CENSUS GATE, AS A PROBE AT MINUTE 0. This harness sweeps (the SW cell) but never ran the
 # preaccount census, so a log line the sweep has never been told about could not be known about
 # here until SW failed ~30 minutes in - which is exactly where it was found on 2026-11-08: SW FAIL
-# on QGAWGCITEMCLOSED, a line agent ff37934 had added on 2026-10-01. The campaign and acceptance
-# entry points have run this check for as long as it has existed; nothing in a supervision run did.
-# Three legs - the parent tree and both submodules - each derived from the STAMPED PARENT COMMIT
-# the way the preflight derives them, so the ranges cannot disagree about which product version is
-# meant; a submodule sha that will not resolve is itself a refusal, because an unchecked tree is
-# not a clean one. BEFORE vm_lock, so a refusal cannot strand the rig lock.
+# on QGAWGCITEMCLOSED, a line agent ff37934 had added on 2026-10-01. The census itself is
+# mgmt/harness/sweep-census.sh, the one copy release acceptance also runs at its step 3.
+# BEFORE vm_lock, so a refusal cannot strand the rig lock.
 SWBASE=mgmt/harness/log-sweep-baseline.json
-_pa=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("preaccounted_at") or "")' "$SWBASE" 2>/dev/null)
-[ -n "$_pa" ] || { echo "FAIL  $SWBASE carries no preaccounted_at, so nothing says which product version it accounts for" >&2; exit 2; }
-_pa_fail=0
-python3 tools/sweep-preaccount.py check --baseline "$SWBASE" --since "$_pa" --head HEAD || _pa_fail=1
-for _sub in agent core-agent; do
-  _b=$(git rev-parse --verify --quiet "$_pa:$_sub"); _h=$(git rev-parse --verify --quiet "HEAD:$_sub")
-  { [ -n "$_b" ] && [ -n "$_h" ]; } \
-    || { echo "FAIL  could not resolve $_sub at ${_pa:0:8} or at HEAD - an unchecked tree is not a clean one" >&2; exit 2; }
-  python3 tools/sweep-preaccount.py check --baseline "$SWBASE" --since "$_b" --head "$_h" \
-          --repo "$_sub" --path-prefix "$_sub/" || _pa_fail=1
-done
-[ "$_pa_fail" = 0 ] \
-  || { echo "FAIL  the sweep has not been told about every log line this tree emits - the lines are named above. Classify each with Jev, write them into $SWBASE, then stamp: tools/sweep-preaccount.py record --baseline $SWBASE --at \$(git rev-parse HEAD)" >&2; exit 2; }
-log "the sweep accounts for every log line in the parent tree and both submodules (stamp ${_pa:0:12})"
+_census=$(bash mgmt/harness/sweep-census.sh) || { printf '%s\n' "$_census"; exit 2; }
+log "$(printf '%s\n' "$_census" | tail -1)"
 
 # qwt_shutdown ASKS and POLLS and never kills - `qvm-shutdown --wait` kills at its timeout, and a killed guest
 # contaminates every later cell (lint rule L9, which caught exactly this in the first draft of this file).
 source mgmt/harness/shutdown-lib.sh
 source mgmt/harness/vmlock.sh; vm_lock "$SUBJ" || { echo "FAIL  the rig lock for $SUBJ is held by a live job" >&2; exit 2; }
+source mgmt/harness/logvol-lib.sh   # logvol_hand_back
 SINCE=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 log "start iso=$(sha256sum "$ISO" | cut -c1-12) golden=$GOLDEN cells='$CELLS' cycles=$CYCLES click=$CLICK out=$OUT"
 
@@ -210,10 +196,8 @@ L 'netvm' ((& "$bin\qubesdb-read.exe" '/netvm' 2>&1 | Out-String).Trim())
 # the boot run's own judgement of the PREVIOUS session - the end-to-end signal, written where a task can finish. Since
 # 2026-11-01 the boot run logs to <LogDir>\pvnic-boot.ps1-<yyyyMMdd>.log (docs/ADR-logging.md): the newest such line
 # across those files in name (= date) order; C:\ProgramData\QubesPvNic.log, where an older payload wrote it, only when
-# they hold none. The directory is log.c's rule: the registry LogDir, else <SystemDrive>\Qubes Logs.
-$ld = $null
-try { $ld = (Get-ItemProperty 'HKLM:\SOFTWARE\Invisible Things Lab\Qubes Tools' -Name LogDir -EA Stop).LogDir } catch { }
-if (-not $ld) { $ld = Join-Path $env:SystemDrive 'Qubes Logs' }
+# they hold none. The directory is log.c's rule: the registry LogDir, else Q:\Qubes Logs, else <SystemDrive>\Qubes Logs.
+$ld = & { . 'C:\Program Files\Qubes Tools\bin\log.ps1'; Get-QwtLogDir }   # the one rule (docs/ADR-logging.md 1), asked of the installed log.ps1
 $bj = @(Get-ChildItem -LiteralPath $ld -Filter 'pvnic-boot.ps1-*.log' -File -EA SilentlyContinue | Sort-Object Name |
         ForEach-Object { Get-Content -LiteralPath $_.FullName -EA SilentlyContinue } |
         Where-Object { $_ -match 'shutdown re-arm:' } | Select-Object -Last 1)
@@ -267,8 +251,11 @@ if has L1; then
        CELLS="L1" ;;
   esac
 fi
-if [ "$(state)" != Running ]; then qvm-start "$SUBJ" >/dev/null 2>&1; fi
-w=$(wait_session 300); [ "$w" = up ] || { verdict L0 INVALID "a session before the cells" "wait_session=$w"; log "no session ($w) - nothing below can run"; CELLS=""; }
+# EVERY START KEEPS ITS OWN OUTPUT beside the cell, and the verdict that grades a guest which never
+# came back quotes its last line: a refused start (the thin pool's volume-creation threshold, for one)
+# returns at once, the guest logs nothing, and "wait_session=halted" alone cannot say why.
+if [ "$(state)" != Running ]; then qvm-start "$SUBJ" > "$OUT/L0-start.out" 2>&1; fi
+w=$(wait_session 300); [ "$w" = up ] || { verdict L0 INVALID "a session before the cells" "wait_session=$w; start: $(tail -1 "$OUT/L0-start.out" 2>/dev/null | cut -c1-120)"; log "no session ($w) - nothing below can run"; CELLS=""; }
 
 # ---- L9 the install's supervision receipts (ADR-supervision 1 and 5: no runner before 2026-10-23) ----------------
 if has L9; then
@@ -373,15 +360,15 @@ if has L2; then
     sleep 30                                   # let the agent reach steady state before the shutdown under test
     qwt_shutdown "$SUBJ" 600 > "$OUT/L2-shutdown-$i.out" 2>&1
     [ "$(state)" = Halted ] || { verdict L2 INVALID "the guest halts on request (never killed)" "cycle $i left it $(state): $(tail -1 "$OUT/L2-shutdown-$i.out" | cut -c1-120)"; ok=0; break; }
-    qvm-start "$SUBJ" >/dev/null 2>&1
-    w=$(wait_session 300); [ "$w" = up ] || { verdict L2 INVALID "a session after cycle $i" "wait_session=$w"; ok=0; break; }
+    qvm-start "$SUBJ" > "$OUT/L2-start-$i.out" 2>&1
+    w=$(wait_session 300); [ "$w" = up ] || { verdict L2 INVALID "a session after cycle $i" "wait_session=$w; start: $(tail -1 "$OUT/L2-start-$i.out" 2>/dev/null | cut -c1-120)"; ok=0; break; }
     log "  cycle $i done"
   done
   if [ "$ok" = 1 ]; then
     # graded from the guest's own logs by the sweep, over this window only
     (cd "$SWEEP" && timeout 1200 bash mgmt/harness/log-sweep.sh "$SUBJ" "$SINCE" "$OUT/L2-sweep" ${BUILD:+--build "$BUILD"} \
   --tolerate-error 'qrexec-wrapper.*(XcStoreRead: IOCTL_XENIFACE_STORE_READ failed: 0x5|libx?envchan_client_init)' 'this routine polls for a session with `qtest run` under a timeout while the guest boots; when that timeout fires the CLIENT goes away and its vchan ring-ref leaves xenstore, so the wrapper already running finds nothing. The lines are this run''s own stimulus, so they are TOLERATED - whether the poll times out at all depends on how fast this boot was, which is why a CAUSED declaration of it breached declared_errors_unmatched=1 on the first guest run even with the cell gate below. matrix.sh:485 records the same call for the same reason. The PRODUCT half - a departed peer reading as four ERRORs of ours - is filed as a P2 and is NOT excused by this' \
-       --tolerate-error '(SetupNetwork: Failed to get qubes-ip|QioWriteBuffer: WriteFile failed with error 0xe8|send_command_to_daemon: write to daemon failed with error 0xe8|wmain: open agent pipe failed with error 0x2)' 'this subject has an EMPTY netvm (CLAUDE.md: only a guest that TESTS PV networking gets one), so /qubes-ip legitimately does not exist and netsetup''s writes to the daemon pipe fail as a consequence. matrix.sh:497 carries this identical declaration for every cell of the campaign (Jev 1.00) - TWO INSTRUMENTS GRADING ONE PRODUCT MUST CARRY THE SAME DISPOSITIONS, and without it this gate failed on error_lines_undeclared=12 for the installer lines every upgrade writes') > "$OUT/L2-sweep.out" 2>&1
+       --tolerate-error-outside 'qrexec-wrapper' '(SetupNetwork: Failed to get qubes-ip|QioWriteBuffer: WriteFile failed with error 0xe8|send_command_to_daemon: write to daemon failed with error 0xe8|wmain: open agent pipe failed with error 0x2)' 'this subject has an EMPTY netvm (CLAUDE.md: only a guest that TESTS PV networking gets one), so /qubes-ip legitimately does not exist and netsetup''s writes to the daemon pipe fail as a consequence. matrix.sh:497 carries this identical declaration for every cell of the campaign (Jev 1.00) - TWO INSTRUMENTS GRADING ONE PRODUCT MUST CARRY THE SAME DISPOSITIONS, and without it this gate failed on error_lines_undeclared=12 for the installer lines every upgrade writes') > "$OUT/L2-sweep.out" 2>&1
     rep="$OUT/L2-sweep/report.json"
     if [ -f "$rep" ]; then
       read -r inst deaths relaunch stop stale < <(python3 -c "
@@ -494,9 +481,7 @@ $dir = 'C:\ProgramData\Qubes'
 # sat beside qwt-deaths.log in the log directory, where a reporter from before the move still keeps it - read second.
 $wm = "$dir\qwt-death-watermark.json"
 if (-not (Test-Path $wm)) {
-    $ld = $null
-    try { $ld = (Get-ItemProperty 'HKLM:\SOFTWARE\Invisible Things Lab\Qubes Tools' -Name LogDir -EA Stop).LogDir } catch { }
-    if (-not $ld) { $ld = Join-Path $env:SystemDrive 'Qubes Logs' }
+    $ld = & { . 'C:\Program Files\Qubes Tools\bin\log.ps1'; Get-QwtLogDir }   # the one rule (docs/ADR-logging.md 1), asked of the installed log.ps1
     if (Test-Path (Join-Path $ld 'qwt-death-watermark.json')) { $wm = Join-Path $ld 'qwt-death-watermark.json' }
 }
 L 'watermark_path' $wm
@@ -673,7 +658,7 @@ if has L7C; then
               "the subject would not halt, so the control cannot run without a second guest up: $(tail -1 "$OUT/L7C-subject-down.out" | cut -c1-110)"
       CELLS="$(printf '%s' "$CELLS" | sed 's/L7C//')"
     fi
-    qvm-start "$CTL" >/dev/null 2>&1
+    qvm-start "$CTL" > "$OUT/L7C-start.out" 2>&1
     # WAIT FOR A LOGGED-ON SESSION, not just for qrexec. `qtest pushrun` runs the script IN a user session and
     # returns nothing but cmd's banner when there is none - which is exactly what happened on 2026-10-07: the
     # control answered `echo UP` as soon as qrexec came up, the probe ran into a session-less guest, and the cell
@@ -688,7 +673,7 @@ if has L7C; then
       fi
       sleep 15
     done
-    log "  control $CTL: $cd_why"
+    log "  control $CTL: $cd_why; start: $(tail -1 "$OUT/L7C-start.out" 2>/dev/null | cut -c1-120)"
     if [ "$cd_ok" = 1 ]; then
       # THE CONTROL IS CAPTURED BY THE SAME HELPER AS THE SUBJECT, never by a hand-rolled copy of
       # it. L7 goes through guest_ps, which strips the guest's CR; this line used to call qtest
@@ -722,8 +707,8 @@ if has L7C; then
   fi
   # and the subject comes back up, because the sweep reads its logs
   if [ "$(state)" != Running ]; then
-    qvm-start "$SUBJ" >/dev/null 2>&1
-    w=$(wait_session 420); [ "$w" = up ] || log "WARNING: the subject did not return after the control (wait_session=$w) - the sweep will say so"
+    qvm-start "$SUBJ" > "$OUT/L7C-return-start.out" 2>&1
+    w=$(wait_session 420); [ "$w" = up ] || log "WARNING: the subject did not return after the control (wait_session=$w; start: $(tail -1 "$OUT/L7C-return-start.out" 2>/dev/null | cut -c1-120)) - the sweep will say so"
   fi
 fi
 
@@ -743,7 +728,7 @@ log "the log sweep over everything this run touched"
 DECL=()
 if has L1 || has L2 || has L8; then
   DECL=(--tolerate-error 'qrexec-wrapper.*(XcStoreRead: IOCTL_XENIFACE_STORE_READ failed: 0x5|libx?envchan_client_init)' 'this routine polls for a session with `qtest run` under a timeout while the guest boots; when that timeout fires the CLIENT goes away and its vchan ring-ref leaves xenstore, so the wrapper already running finds nothing. The lines are this run''s own stimulus, so they are TOLERATED - whether the poll times out at all depends on how fast this boot was, which is why a CAUSED declaration of it breached declared_errors_unmatched=1 on the first guest run even with the cell gate below. matrix.sh:485 records the same call for the same reason. The PRODUCT half - a departed peer reading as four ERRORs of ours - is filed as a P2 and is NOT excused by this' \
-       --tolerate-error '(SetupNetwork: Failed to get qubes-ip|QioWriteBuffer: WriteFile failed with error 0xe8|send_command_to_daemon: write to daemon failed with error 0xe8|wmain: open agent pipe failed with error 0x2)' 'this subject has an EMPTY netvm (CLAUDE.md: only a guest that TESTS PV networking gets one), so /qubes-ip legitimately does not exist and netsetup''s writes to the daemon pipe fail as a consequence. matrix.sh:497 carries this identical declaration for every cell of the campaign (Jev 1.00) - TWO INSTRUMENTS GRADING ONE PRODUCT MUST CARRY THE SAME DISPOSITIONS, and without it this gate failed on error_lines_undeclared=12 for the installer lines every upgrade writes')
+       --tolerate-error-outside 'qrexec-wrapper' '(SetupNetwork: Failed to get qubes-ip|QioWriteBuffer: WriteFile failed with error 0xe8|send_command_to_daemon: write to daemon failed with error 0xe8|wmain: open agent pipe failed with error 0x2)' 'this subject has an EMPTY netvm (CLAUDE.md: only a guest that TESTS PV networking gets one), so /qubes-ip legitimately does not exist and netsetup''s writes to the daemon pipe fail as a consequence. matrix.sh:497 carries this identical declaration for every cell of the campaign (Jev 1.00) - TWO INSTRUMENTS GRADING ONE PRODUCT MUST CARRY THE SAME DISPOSITIONS, and without it this gate failed on error_lines_undeclared=12 for the installer lines every upgrade writes')
 fi
 (cd "$SWEEP" && timeout 1200 bash mgmt/harness/log-sweep.sh "$SUBJ" "$SINCE" "$OUT/sweep" ${BUILD:+--build "$BUILD"} "${DECL[@]}") > "$OUT/sweep.out" 2>&1
 sweepline=$(grep -a 'LOGSWEEP-RESULT' "$OUT/sweep.out" | tail -1)
@@ -906,10 +891,10 @@ PS
     verdict L8 INVALID "a death during a shutdown is reported at the next boot, exactly once" \
             "the stimulus did not reach the broker: pid='$apid' killed='$kil' $(g8 error | cut -c1-110)"
   else
-    qvm-start "$SUBJ" >/dev/null 2>&1
+    qvm-start "$SUBJ" > "$OUT/L8-start.out" 2>&1
     w=$(wait_session 420)
     if [ "$w" != up ]; then
-      verdict L8 INVALID "a death during a shutdown is reported at the next boot, exactly once" "no session after the boot (wait_session=$w)"
+      verdict L8 INVALID "a death during a shutdown is reported at the next boot, exactly once" "no session after the boot (wait_session=$w; start: $(tail -1 "$OUT/L8-start.out" 2>/dev/null | cut -c1-120))"
     else
       cat > "$OUT/L8-read.ps1" <<'PS'
 $ErrorActionPreference = 'Continue'
@@ -1247,12 +1232,12 @@ if has L11; then
       verdict L11 INVALID "the guest halts on request after the injections (never killed)" \
               "state=$_l11state: $(tail -1 "$OUT/L11-shutdown.out" | cut -c1-110) - the two deaths WERE each reported once (suffixes $_s1, $_s2); the no-re-report half is unmeasured"
     else
-      qvm-start "$SUBJ" >/dev/null 2>&1
+      qvm-start "$SUBJ" > "$OUT/L11-start.out" 2>&1
       _w11=$(wait_session 300)
       _l11rows2=$(dom0_rows)
       if [ "$_w11" != up ]; then
         verdict L11 INVALID "a session after the post-injection boot" \
-                "wait_session=$_w11 - the two deaths WERE each reported once; the no-re-report half is unmeasured"
+                "wait_session=$_w11; start: $(tail -1 "$OUT/L11-start.out" 2>/dev/null | cut -c1-120) - the two deaths WERE each reported once; the no-re-report half is unmeasured"
       elif [ -z "${_l11rows:-}" ] || [ -z "${_l11rows2:-}" ]; then
         verdict L11 INVALID "the dom0 row count could not be read across the post-injection cycle" \
                 "rows before='${_l11rows:-}' after='${_l11rows2:-}' - unreadable is not zero"
@@ -1622,11 +1607,11 @@ if has L10; then
                 "7023 ${_b7023:-0} -> ${_w7023:-0} (delta $_delta), 7031=${_w7031:-0}, and the agent logged NO timeout line ($_tol); abandon line: $_abl; last instance: $(printf '%s' "$_lb" | cut -c1-110). The service never failed, so the SCM had nothing to record and the installer's restart actions could not fire - QDBWAITBOUNDISINERTWHILETHEDAEMONISSILENT"
       else
         verdict L10 FAIL "WaitForQdb DID time out and the SCM did not record it" \
-                "7023 ${_b7023:-0} -> ${_w7023:-0} (delta $_delta), 7031=${_w7031:-0}, but the agent logged the timeout: $(printf '%s' "$_tol" | cut -c1-140). The installer's restart actions rest on that record, so this is the exit-code path (svc-exitcode-test asserts the offline half)"
+                "7023 ${_b7023:-0} -> ${_w7023:-0} (delta $_delta), 7031=${_w7031:-0}, but the agent logged the timeout: $(printf '%s' "$_tol" | cut -c1-140). The installer's restart actions rest on that record, so this is the exit-code path"
       fi
     elif [ "$_has1460" != "True" ]; then
       verdict L10 FAIL "the 7023 does not name ERROR_TIMEOUT (1460), so this is a different failure" \
-              "7023 delta=$_delta but no 1460 in its text - WaitForQdb returns 1460 and svc-exitcode-test asserts SvcMainLoop carries it to the SCM; some other cause ended the service"
+              "7023 delta=$_delta but no 1460 in its text - WaitForQdb returns 1460 and winutils service.c SvcMainLoop carries it to the SCM; some other cause ended the service"
     elif [ "$_qare" != "RUNNING" ] || [ "$_qend" != "RUNNING" ]; then
       verdict L10 FAIL "the cell did not leave the guest healthy" \
               "QrexecAgent=$_qare QubesDB=$_qend after-resume=$_cfg - a cell that leaves the subject degraded is a defect of the cell"
@@ -1636,7 +1621,9 @@ if has L10; then
     fi
   done
   # NOTHING INHERITS THIS SUBJECT. It asks and polls - never qvm-shutdown --wait, which kills at its
-  # timeout and contaminates every later use of the guest (lint L9).
+  # timeout and contaminates every later use of the guest (lint L9). This run holds the lock, so quick-upgrade left
+  # the stick bound: hand it back while the subject still answers (logvol_hand_back).
+  logvol_hand_back "$SUBJ" log
   qwt_shutdown "$SUBJ" 900 || log "  [WARN] L10: the subject did not shut down cleanly after the injection"
 fi
 
@@ -1647,4 +1634,6 @@ while IFS=$'\t' read -r c v claim ev; do printf '%-5s %-8s %s\n' "$c" "$v" "$cla
 nf=$(awk -F'\t' '$2=="FAIL"' "$VERDICTS" | wc -l); ni=$(awk -F'\t' '$2=="INVALID"' "$VERDICTS" | wc -l)
 echo "--- $(wc -l < "$VERDICTS") cell(s): $(awk -F'\t' '$2=="PASS"' "$VERDICTS" | wc -l) pass, $nf fail, $ni invalid; evidence in $OUT"
 log "done"
+# A no-op when L10 already handed it back; a failed or invalid run keeps the stick as evidence.
+[ "$nf" = 0 ] && [ "$ni" = 0 ] && logvol_hand_back "$SUBJ" log
 [ "$nf" = 0 ] && [ "$ni" = 0 ] && exit 0 || exit 1

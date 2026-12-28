@@ -1,3 +1,7 @@
+---
+name: rig-logging-sweep
+description: Get the guest's logs out, and judge them. Read before collecting, grading or reporting on a run's logs.
+---
 # rig-logging-sweep — get the guest's logs out, and judge them
 
 Read before collecting, grading or reporting on a run's logs.
@@ -119,10 +123,8 @@ ARTIFACT, not prose (`tools/jev-artifact.sh`).
 
 ```
 tools/tests/log-sweep-selftest.sh          the analyzer, incl. the GUARD knobs
-tools/tests/sweep-gate-selftest.sh         severity, coverage, the ledger
 tools/tests/campaign-state-selftest.sh     plants a failing report and requires it to be reported
 tools/tests/gate-producer-selftest.sh      every suite the gate requires has a producer
-tools/tests/qtest-push-selftest.sh         a copy that delivers nothing must not run the script
 tools/tests/logvol-lib-selftest.sh         the stick, the tag, the bind receipt
 tools/tests/matrix-logsweep-grade-selftest.sh   the harness's own grading
 ```

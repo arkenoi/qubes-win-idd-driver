@@ -11,7 +11,7 @@
 #                scenario 2 LOST, which is this harness's own validation step (every detector seen to FAIL with the
 #                defect present) - and the verdict line says which package it graded.
 #   --os         selects the golden <os>-qwt for quick-upgrade (win11r -> win11r-qwt, the retail 26300 golden the
-#                owner designated). Win10: no win10-qwt golden exists today; quick-upgrade refuses, this exits 1.
+#                owner designated). Win10: win10 -> win10-qwt.
 #   --subject    the churn guest quick-upgrade RECREATES from the golden (default <os>-thold).
 #   --toastfire  toastfire.exe to push (default: the `build` run of the same head sha, artifact gui-agent-package;
 #                the release ISO does not carry it - build.yml "Collect package").
@@ -66,7 +66,10 @@
 #   * the guest's output is DATA: every marker the harness greps for (THC, THF, FIRED method=) is produced by the guest
 #     and never passed on the command line (the a0-lib self-match lesson); patterns travel base64-encoded.
 #   * missing data FAILS: a toast that never FIRED, a bridge that never listed it, a pull whose counts/sha disagree, a
-#     clock probe without its CREATE - each is INSTRUMENT (ungraded, exit 1), never an OK.
+#     clock probe without its CREATE in a log that is not live - each is INSTRUMENT (ungraded, exit 1), never an OK. An
+#     INSTRUMENT exit through finish also writes a ledger row, so the gate files the suite uncovered; an INSTRUMENT verdict
+#     graded at the end (NOT PASSED) does not, and is filed as a product FAIL. A clock probe without its CREATE while
+#     QGAPROTO lines land is the agent's FAIL: the log was live and the agent did not create the window.
 #   * the artefact under test is verified installed: certutil sha256 of the installed gui-agent.exe == the package
 #     MANIFEST's reference_binaries, read AFTER the arming cold boot, before the first fire.
 #   * nothing here lands in the repo: evidence under $TH_OUT (outside the tree), scenario titles are opaque slugs.
@@ -132,20 +135,45 @@ source .claude/skills/win-guest-e2e/e2e-lib.sh      # qrun/_q (rc + stderr kept)
 source mgmt/harness/e2e-wait.sh                       # w_usersession w_alive w_state g_reboot_proven
 source mgmt/harness/shutdown-lib.sh                   # qwt_shutdown (asks and polls, never kills)
 source mgmt/harness/a0-lib.sh                         # raspush blog_len hb_state dismiss_toasts (INCOMING re-pointed below)
+source mgmt/harness/toast-cut-lib.sh                  # popup_cut - the S3iii witness keeps the banner from a popups capture
 
 finish(){ # $1=rc $2...=message; every exit says which exit it took (the EXIT trap tears the tree down)
   local rc=$1; shift
+  # AN INSTRUMENT EXIT IS THIS SUITE SAYING IT COULD NOT MEASURE (header: "INSTRUMENT (ungraded, exit 1)"), so it goes
+  # to the ledger the gate reads, as a refused download does. MEASURED 2026-11-23, build-4.3.46.1455: "INSTRUMENT: no
+  # QGAPROTO CREATE for the probe window 0x60014 within 40 s" wrote no row, suite_class said NONE and the receipt filed
+  # exit 1 as product_fail - over a boot whose log volume failed its writes (STATUS_VERIFY_REQUIRED on the USB stick at
+  # 05:30:00) and whose every boot-started log writer stopped at 05:29:38 (Jev instrument_fail 0.92).
+  case "$1" in INSTRUMENT:*)
+    [ -n "${TH_LEDGER:-}" ] && printf 'TOASTHOLD\tinstrument\tINVALID-INSTRUMENT\t%s\t%s\n' "$(printf '%s' "$*" | tr '\t\n' '  ' | cut -c1-300)" "$OUT" >> "$TH_LEDGER" ;;
+  esac
   log "$*"
   log "evidence: $OUT"
   exit "$rc"
+}
+# A DOWNLOAD THAT GITHUB REFUSED MEASURED NOTHING. tools/gate-remainder.sh grades a suite FAIL (product)
+# unless the ledger it reads, TH_LEDGER, declares INVALID-*, and before this every refusal here exited 1
+# with no ledger. MEASURED 2026-11-11, chain of build-4.3.41.1270: `REFUSED: could not download
+# qwt-improved-iso ... HTTP 502: Server Error` from api.github.com was graded `FAIL toast-hold-test`;
+# twelve of fourteen artifact zips of the two runs answered 502 in the minutes after. The row uses
+# failproof's TSV shape (column 3 is the class). The downloads and the INSTRUMENT exits (finish, above) write a
+# row: every other refusal here is about the package itself and stays ungraded-as-FAIL, as before.
+th_dl_refused(){ # $1=what failed to download, $2=the gh output file
+  local why="could not download $1 ($(tail -1 "$2" 2>/dev/null))"
+  [ -n "${TH_LEDGER:-}" ] && printf 'TOASTHOLD\tdownload\tINVALID-INSTRUMENT\t%s\t%s\n' "$why" "$OUT" >> "$TH_LEDGER"
+  finish 1 "REFUSED: $why"
 }
 b64(){ printf '%s' "$1" | base64 -w0; }
 
 # ---- 0. the package: a green release-package run -> ISO (installed) + setup tree (MANIFEST, reference hash) ------
 log "=== toast-hold acceptance: run=$RID os=$OS subject=$VM out=$OUT runid=$RUNID ==="
-WF=$(gh run view "$RID" --json workflowName --jq .workflowName 2>/dev/null)
-CONCL=$(gh run view "$RID" --json conclusion --jq .conclusion 2>/dev/null)
-HEAD=$(gh run view "$RID" --json headSha --jq .headSha 2>/dev/null)
+# ONE call, its error KEPT: three calls with stderr dropped read an empty workflow name on 2026-12-19 (run 50436862808,
+# build 4.3.52.1901) and the suite REFUSED the package as "workflow 'unreadable'" - a gh failure is this suite not
+# measuring, never a statement about the package.
+RUNINFO=$(gh run view "$RID" --json workflowName,conclusion,headSha \
+  --jq '.workflowName + "\t" + .conclusion + "\t" + .headSha' 2>"$OUT/gh-run-view.err") \
+  || finish 1 "INSTRUMENT: gh run view $RID failed: $(tr '\n' ' ' < "$OUT/gh-run-view.err" | cut -c1-200)"
+IFS=$'\t' read -r WF CONCL HEAD <<< "$RUNINFO"
 log "run $RID: workflow='$WF' conclusion='$CONCL' head=${HEAD:0:12}"
 case "$WF" in *release-package*) ;; *) finish 1 "REFUSED: run $RID is workflow '${WF:-unreadable}', not release-package (only that workflow builds the installable ISO)";; esac
 [ "$CONCL" = success ] || finish 1 "REFUSED: run $RID concluded '${CONCL:-unknown}' - a package from a non-green run is not under test"
@@ -153,12 +181,12 @@ mkdir -p "$DL"
 if [ ! -s "$(ls "$DL"/qwt-improved-iso/*.iso 2>/dev/null | head -1)" ]; then
   log "downloading qwt-improved-iso"
   gh run download "$RID" -n qwt-improved-iso -D "$DL/qwt-improved-iso" >"$OUT/gh-download-iso.out" 2>&1 \
-    || finish 1 "REFUSED: could not download qwt-improved-iso from run $RID ($(tail -1 "$OUT/gh-download-iso.out"))"
+    || th_dl_refused "qwt-improved-iso from run $RID" "$OUT/gh-download-iso.out"
 fi
 if [ ! -f "$DL/qwt-improved-setup/MANIFEST.json" ]; then
   log "downloading qwt-improved-setup"
   gh run download "$RID" -n qwt-improved-setup -D "$DL/qwt-improved-setup" >"$OUT/gh-download-setup.out" 2>&1 \
-    || finish 1 "REFUSED: could not download qwt-improved-setup from run $RID ($(tail -1 "$OUT/gh-download-setup.out"))"
+    || th_dl_refused "qwt-improved-setup from run $RID" "$OUT/gh-download-setup.out"
 fi
 ISO=$(ls "$DL"/qwt-improved-iso/*.iso 2>/dev/null | head -1)
 SETUP="$DL/qwt-improved-setup"
@@ -200,7 +228,7 @@ if [ -z "$TFEXE" ]; then
   [ -n "$BID" ] && [ "$BID" != null ] || finish 1 "REFUSED: no green 'build' run for ${HEAD:0:12} to take toastfire.exe from - pass --toastfire <exe> (gui-agent-package artifact)"
   log "downloading gui-agent-package from build run $BID (toastfire.exe)"
   gh run download "$BID" -n gui-agent-package -D "$DL/gui-agent-package" >"$OUT/gh-download-agentpkg.out" 2>&1 \
-    || finish 1 "REFUSED: could not download gui-agent-package from build run $BID"
+    || th_dl_refused "gui-agent-package from build run $BID" "$OUT/gh-download-agentpkg.out"
   TFEXE=$(find "$DL/gui-agent-package" -iname 'toastfire.exe' | head -1)
 fi
 [ -n "$TFEXE" ] && [ -s "$TFEXE" ] || finish 1 "REFUSED: toastfire.exe not found (and no --toastfire given)"
@@ -351,6 +379,7 @@ done
 
 # ---- 5. instrument proofs on the live guest ----------------------------------------------------------------------
 # (a) the clock probe: charmap's CREATE ties the agent clock to the guest clock and proves ProtoTrace is on
+am0=$(th_amark)       # the agent log's length before charmap opens: whether lines land after it decides the class below
 thc 90 -Mode sync > "$OUT/sync.txt"
 grep -qa 'THC sync t_start=.* t_seen=.* hwnd=0x' "$OUT/sync.txt" || finish 1 "INSTRUMENT: the clock probe found no charmap window ($(cat "$OUT/sync.txt" | head -c 200))"
 PROBE_HWND=$(sed -n 's/.*hwnd=0x\([0-9a-fA-F]*\).*/\1/p' "$OUT/sync.txt" | head -1)
@@ -360,7 +389,16 @@ while :; do
   [ $((SECONDS - t0)) -ge 40 ] && break
   sleep 4
 done
-[ -n "$probe_create" ] || finish 1 "INSTRUMENT: no QGAPROTO CREATE for the probe window 0x$PROBE_HWND within 40 s - ProtoTrace is not on (or $ALOG is not the live log); MAP lines could never be seen"
+if [ -z "$probe_create" ]; then
+  # NO CREATE HAS TWO CAUSES AND ONLY ONE IS THE INSTRUMENT, and an INSTRUMENT exit is now a ledger row (finish) that
+  # files the suite as uncovered. MEASURED 2026-11-23, build-4.3.46.1455: the agent log stopped at boot+8 s while the
+  # log volume failed its writes - not live, nothing after it could land. The other cause is the agent not creating a
+  # window a user opened. QGAPROTO lines landing after charmap opened prove the log live and ProtoTrace on (a passing
+  # run, 2026-11-22: 13 in these 40 s - 5 CREATE, 4 MAP, 4 DESTROY), so the missing CREATE is then the agent's.
+  [ -n "$am0" ] && agent_grep "$am0" 'QGAPROTO,msg=' | grep -qa . \
+    && finish 1 "FAIL: QGAPROTO lines landed in $ALOG after line $am0, so the log is live with ProtoTrace on, and none is a CREATE for the probe window 0x$PROBE_HWND within 40 s - the agent did not create a window the user opened"
+  finish 1 "INSTRUMENT: no QGAPROTO CREATE for the probe window 0x$PROBE_HWND within 40 s, and no QGAPROTO line landed in $ALOG after line ${am0:-unread} ($(th_amark) lines now) - the log is not live, or ProtoTrace is not on; MAP lines could never be seen"
+fi
 log "clock probe: CREATE for 0x$PROBE_HWND present; $(grep -a 'THC sync' "$OUT/sync.txt" | tr '\n' ' ' | head -c 220)"
 
 # (b) toastfire in the USER session: --print-xml yields payload_sha256 (data), a bogus flag yields NO 'FIRED method='
@@ -457,25 +495,87 @@ wait_banner_gone(){ # <deadline s>: 0 none visible / 1 terminal / 2 deadline
     sleep 3
   done
 }
-record_wait(){ # <labels csv> <settled rc> <cycle rc>
-  python3 - "$OUT/waits.jsonl" "$1" "$2" "$3" "$BANNER_SEEN" <<'PY'
+# wait_owed_banners <bridge mark> <agent mark> <deadline s>: on win11r the shell has queued banners in every run - NOT
+# the norm: toasts STACK as several cards in the one banner window, which is normal and required (owner 2026-11-24,
+# docs/ADR-toasts.md 13); why win11r queues is unmeasured. Queued, the toasts
+# of a scenario that fires two wait - the second gets its banner only after the first's closes, 23.85 s after it on
+# 2026-11-22 - and dismiss_toasts clears the notification history, a queued toast with it. A bridged toast holds the
+# slot too: its banner is never mapped but stays alive (S3i, 2026-11-23: id=10's for 37 s). That day id=15 (S3iii) and
+# then id=11 (S3i) never had a banner: cleared while queued, NO-BANNER, the row measured nothing. The caller runs this
+# for a scenario that fired two or more toasts; it waits until the agent logged a show/suppress decision naming each
+# window-path toast. 0 all decided, or none owed / 2 deadline / 1 terminal. Sets OWED_UNDECIDED.
+wait_owed_banners(){
+  local bm=$1 am=$2 dl=$3 t0=$SECONDS owed dec
+  OWED_UNDECIDED=
+  owed=$(bridge_grep "$bm" "skip id=[0-9]+ aumid=[^ ]+ title='THT-[^']*' \(window path" | sed -n 's/.*skip id=\([0-9]*\) .*/\1/p' | sort -un)
+  [ -n "$owed" ] || return 0
+  while :; do
+    dec=$(agent_grep "$am" "QGATOASTHOLD hwnd=0x[0-9a-f]+ state=(show|suppress) ident=[0-9a-f]+ id=[0-9]+ " | sed -n 's/.* ident=[0-9a-f]* id=\([0-9]*\) .*/\1/p' | sort -un)
+    OWED_UNDECIDED=$(grep -vxF -f <(printf '%s\n' $dec) <<<"$owed" | tr '\n' ' '); OWED_UNDECIDED=${OWED_UNDECIDED% }
+    [ -z "$OWED_UNDECIDED" ] && { log "  owed banners: a decision for each window-path toast ($(tr '\n' ' ' <<<"$owed")) at t+$((SECONDS - t0))s"; return 0; }
+    [ -z "$dec" ] && { w_alive "$VM" || { log "  owed-banner wait: TERMINAL - guest deaf"; return 1; }; }
+    [ $((SECONDS - t0)) -ge "$dl" ] && { log "  owed-banner wait: DEADLINE ${dl}s, no banner decision for id(s) $OWED_UNDECIDED"; return 2; }
+    sleep 4
+  done
+}
+record_wait(){ # <labels csv> <settled rc> <cycle rc> <owed rc>
+  python3 - "$OUT/waits.jsonl" "$1" "$2" "$3" "$BANNER_SEEN" "$4" "$OWED_UNDECIDED" <<'PY'
 import json, sys
-p, labels, s, c, seen = sys.argv[1:]
-open(p, "a").write(json.dumps({"labels": labels.split(","), "settled_rc": int(s), "cycle_rc": int(c), "guest_banner_seen": seen == "1"}) + "\n")
+p, labels, s, c, seen, o, und = sys.argv[1:]
+open(p, "a").write(json.dumps({"labels": labels.split(","), "settled_rc": int(s), "cycle_rc": int(c), "guest_banner_seen": seen == "1",
+                               "owed_rc": int(o), "owed_undecided": [int(x) for x in und.split()]}) + "\n")
 PY
+}
+# DOM0 RENDER WITNESS for the in-place swap: the agent's QGATOASTSWAP/QGATOASTREPAINT lines are its own claim that dom0
+# was sent the second toast's pixels; only dom0's pixels show they arrived. The banner is override-redirect, absent from
+# _NET_CLIENT_LIST; `qtest popups` (dom0/19) grabs this qube's override-redirect windows each over its own rectangle.
+# Back to back from before the fire until the banner wait ends; popup_cut keeps the banner and reads dom0's saver and
+# monitor state, and one line per capture goes to <tag>.times: dom0 start/end time, visibility, the cut.
+witness_start(){ # <tag>
+  local d="$OUT/witness"
+  mkdir -p "$d"; rm -f "$d/$1.stop"
+  ( n=0
+    while [ ! -e "$d/$1.stop" ] && [ "$n" -lt 15 ]; do
+      n=$((n + 1)); s=$(date -u +%H:%M:%S.%3N)
+      QTEST_VM=$VM timeout -k 8 45 ./tools/qtest popups "$d/$1-$n.tar" >/dev/null 2>&1; r=$?
+      e=$(date -u +%H:%M:%S.%3N)
+      c=$(popup_cut "$d/$1-$n.tar" "witness/$1-$n")
+      case "$c" in HIDDEN*|UNREADABLE*) v=0 ;; *) v=1 ;; esac
+      printf '%s start=%s end=%s rc=%s visible=%s cut=%s\n' "$n" "$s" "$e" "$r" "$v" "$c" >> "$d/$1.times"
+    done ) >/dev/null 2>&1 &
+  WITNESS_PID=$!
+}
+witness_stop(){ # <tag> <row label>: a cut counts only from a visible desktop (a locked screen is not a witness)
+  local d="$OUT/witness" n shot
+  touch "$d/$1.stop"; wait "$WITNESS_PID" 2>/dev/null
+  shot=$(grep -c ' rc=0 ' "$d/$1.times" 2>/dev/null); n=$(grep -E ' visible=1 cut=[0-9]' "$d/$1.times" 2>/dev/null | wc -l)
+  if [ "${n:-0}" -ge 1 ] && [ "$1" = s3iv ]; then
+    # S3iv's question is not S3iii's swap: the reminder's banner must show ITS card only - a bridged card in it is a DOUBLE
+    # (ADR-toasts 13: a bridged toast is its own dom0 notification, never combined).
+    verdict "$2" "ATTENDED-PENDING dom0 render witness: $n toast cut(s) from ${shot:-0} visible capture(s), witness/$1-*-toast.png (per capture: witness/$1.times) - READ THEM: the banner in dom0 must show the reminder's (first toast's) title only; the bridged second toast's title in it is a DOUBLE"
+  elif [ "${n:-0}" -ge 1 ]; then
+    verdict "$2" "ATTENDED-PENDING dom0 render witness: $n toast cut(s) from ${shot:-0} visible capture(s), witness/$1-*-toast.png (per capture: witness/$1.times) - READ THEM against the agent's QGATOASTSWAP/QGATOASTREPAINT: after the swap the banner in dom0 must show the second toast's title"
+  else
+    verdict "$2" "INSTRUMENT dom0 render witness: no toast cut from a visible screen in ${shot:-0} capture(s) (witness/$1.times) - the swap's pixel half is ungraded"
+  fi
 }
 # scenario <labels csv> <mode> <aumids to dismiss csv> <token template>
 scenario(){
-  local labels=$1 mode=$2 dism=$3 tpl=$4 n bm src crc a
+  local labels=$1 mode=$2 dism=$3 tpl=$4 n bm am src crc orc a wtag=
   n=$(awk -F, '{print NF}' <<<"$labels")
   bm=$(th_bmark); [ -n "$bm" ] || { verdict "$labels" "INSTRUMENT could not read the bridge.log line count before firing"; return; }
+  am=$(th_amark); [ -n "$am" ] || { verdict "$labels" "INSTRUMENT could not read the agent log line count before firing"; return; }
   log "--- $labels ($mode): firing $n toast(s)"
+  case "$labels" in "S3iii-1,S3iii-2") wtag=s3iii ;; "S3iv-1,S3iv-2") wtag=s3iv ;; esac
+  [ -n "$wtag" ] && witness_start "$wtag"
   if ! fire_steps "$labels" "$mode" "$tpl"; then
     verdict "${labels%%,*}-STIM" "INSTRUMENT the stimulus for $labels did not fully fire (see $OUT/fires/) - rows graded on whatever fired"
   fi
   wait_settled "$n" "$bm" 90; src=$?
   wait_banner_cycle 25; crc=$?
-  record_wait "$labels" "$src" "$crc"
+  orc=0; OWED_UNDECIDED=; [ "$n" -ge 2 ] && { wait_owed_banners "$bm" "$am" 60; orc=$?; }
+  [ -n "$wtag" ] && witness_stop "$wtag" "${labels%%-*}-W"
+  record_wait "$labels" "$src" "$crc" "$orc"
   IFS=, read -ra DA <<<"$dism"
   for a in "${DA[@]}"; do dismiss_toasts "$a"; done
   wait_banner_gone 30 || log "  banner still visible after dismissing $dism (recorded; the grade reads the logs)"
@@ -501,7 +601,16 @@ scenario "S3i-1,S3i-2"   seamless "$AUMID_A,$AUMID_SYS" "FIRE:$FA+informational+
 scenario "S3ii-1,S3ii-2" seamless "$AUMID_SYS,$AUMID_A" "FIRE:$FS+informational+--title+@SLUG1@+--tag+@TAG1@ GAP:$GAP_MS FIRE:$FA+informational+--title+@SLUG2@+--tag+@TAG2@"
 # S3iii window-path then window-path in the shared banner window: the hold unmaps the shown banner when the second toast arrives
 #     in place and maps it again for that toast - the re-map dom0 needs the buffer re-announced for (REMAP-DUMP, 2026-10-06)
-scenario "S3iii-1,S3iii-2" seamless "$AUMID_SYS,$AUMID_SYS" "FIRE:$FS+informational+--title+@SLUG1@+--tag+@TAG1@ GAP:$GAP_MS FIRE:$FS+informational+--title+@SLUG2@+--tag+@TAG2@"
+#     LONG, NOT INFORMATIONAL: the same text-only toast with duration="long" (toastfire.cpp: ~25 s, same route), so each
+#     banner outlives one dom0 witness capture. A capture lists the windows ONCE at its start (dom0/19, xwininfo -tree)
+#     and takes ~16 s; MEASURED 2026-12-05, build-4.3.48.1697: the 5.0 s and 5.9 s banners (agent MAP/DESTROY 14:38:07.18-
+#     12.15 and 12.65-18.57) fell between two listings and S3iii-W went ungraded for the third run in a row.
+scenario "S3iii-1,S3iii-2" seamless "$AUMID_SYS,$AUMID_SYS" "FIRE:$FS+long+--title+@SLUG1@+--tag+@TAG1@ GAP:$GAP_MS FIRE:$FS+long+--title+@SLUG2@+--tag+@TAG2@"
+# S3iv a persistent reminder (window path, stays on screen) and, 3 s later, a bridged toast that Windows stacks into the
+#     reminder's banner (ADR-toasts 13, findings/issues.md TOASTSTACKNOTSHOWN). The reminder's card is PriorityToastView, so
+#     the hold classes its banner not-a-banner and shows it. If dom0's copy of that banner then also shows the bridged
+#     card, that is a DOUBLE: the grader reads it from the shown window's CONFIGURE growing after the bridged toast fired.
+scenario "S3iv-1,S3iv-2" seamless "$AUMID_SYS,$AUMID_A" "FIRE:$FS+persistent+--title+@SLUG1@+--tag+@TAG1@ GAP:3000 FIRE:$FA+informational+--title+@SLUG2@+--tag+@TAG2@"
 # S4  an ALLOWLISTED app's first toast (NotifyBridgeAllow): bridge at listing, no classifier wait
 scenario "S4"    seamless "$AUMID_C"            "FIRE:$FC+informational+--title+@SLUG1@+--tag+@TAG1@"
 
@@ -594,9 +703,16 @@ grep -a -E '^(S[0-9][a-z0-9-]*|CLOCK|CLOCK-REF|HOLD-GATE|HOLD-IPC|BRIDGE|BRIDGE-
 thf "tunreg$RUNID" "UNREG:start-shortcut UNREG:start-shortcut:$AUMID_W UNREG:com-activator" > "$OUT/toastfire-unregister.txt" 2>&1
 for a in "$AUMID_A" "$AUMID_W" "$AUMID_C" "$AUMID_SYS"; do dismiss_toasts "$a"; done
 
+# EVERY GRADED ROW GOES TO THE LEDGER THE GATE READS, class text in column 3. Only finish's INSTRUMENT exits and the
+# download refusals wrote there, so a graded run whose sole gap is an INSTRUMENT row (S3iii-W: no toast cut) left no
+# ledger, suite_class said NONE and the gate filed exit 1 as product_fail. MEASURED 2026-12-05, build-4.3.48.1697:
+# "product FAIL=0 ungraded=1", receipt product_fail=['toast-hold-test'].
+[ -n "${TH_LEDGER:-}" ] && awk -F'|' -v o="$OUT" 'NF>=2 { l=$1; sub(/^[^|]*\|/, ""); gsub(/\t/, " "); printf "TOASTHOLD\t%s\t%s\t\t%s\n", l, $0, o }' "$OUT/verdicts.txt" >> "$TH_LEDGER"
 verdict_aggregate "$OUT/verdicts.txt" '^GRADED$'; agg=$?
 verdict_done_line "subject=$VM package=$PV commit=${SHA:0:12} role=$ROLE evidence=$OUT" | tee -a "$R"
 if [ "$agg" -eq 0 ] && [ "$grc" -eq 0 ]; then
+  # This run holds the lock, so quick-upgrade left the stick bound: hand it back before the halt (logvol_hand_back).
+  source mgmt/harness/logvol-lib.sh; logvol_hand_back "$VM" log
   qwt_shutdown "$VM" 300 >/dev/null 2>&1 && log "subject $VM shut down cleanly" || log "subject $VM did not halt within 300 s - left running"
   finish 0 "PASS ($ROLE): $(grep -a '^GRADED|' "$OUT/grade.txt" | sed 's/.*-> //')"
 fi
