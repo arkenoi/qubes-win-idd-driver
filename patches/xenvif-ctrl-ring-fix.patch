@@ -35,12 +35,18 @@ made by the frontend already cope with Connected being clear.
 This is not 4e080f8 "Skip hash update if frontend is not enabled" again,
 which had to be reverted because NDIS queries the hash types before the
 frontend is enabled. The controller is enabled as soon as the frontend is
-connected, so with a control ring every request goes through as it does
-today.
+connected, so with a control ring every request made while connected goes
+through as it does today. The one change there is that turning hashing off
+while the controller is disabled now succeeds, and is remembered for the
+next enable, rather than failing.
 
 Assisted-by: ClaudeCode
 ---
 Applies to xenvif master c042e3b. No Signed-off-by here: `git am -s` adds the sender's.
+
+Not covered: FrontendEnable() replays the saved hash, so a Toeplitz
+configuration made on a backend with a control ring still fails the enable if
+the same frontend then meets one without.
 
  src/xenvif/controller.c | 14 ++++++++++++--
  src/xenvif/controller.h |  7 ++++++-

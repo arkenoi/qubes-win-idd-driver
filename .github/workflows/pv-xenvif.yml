@@ -161,9 +161,10 @@ jobs:
       # CM_PROB_FAILED_POST_START - purely because we could not say "no hashing" to a peer that
       # never offered hashing. Measured against qubes-mirage-firewall; Linux xen-netback
       # advertises feature-ctrl-ring, which is why it is not seen there.
-      # The patch is the general form the xenvif maintainers asked for (2026-11-11), not the
-      # earlier one-spot exemption in __FrontendUpdateHash: the controller is not enabled
-      # without a ring, and the hash path asks ControllerIsEnabled() before using it.
+      # The patch follows the xenvif maintainers' answer (2026-11-11: general adjustments, not
+      # a one-spot exemption in __FrontendUpdateHash): the controller is not enabled without a
+      # ring, and the hash path asks ControllerIsEnabled() before using it. They have not
+      # reviewed it.
       # The file is an am-ready commit on xenvif master - the same file upstream is offered.
       # This MUST NOT be gated on `diagnostic`: without it a release build cannot bring up a
       # Windows PV NIC on any ctrl-ring-less netback.
