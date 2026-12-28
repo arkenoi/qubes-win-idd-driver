@@ -236,9 +236,9 @@ the build if the driver is not confirmed.
 relayed by the owner 2026-11-11, is that xenvif was never tested without a control ring and needs general
 adjustments rather than a specific fix in `__FrontendUpdateHash`. The patch is now our attempt at that (the
 controller is enabled only when it has a ring, and the hash path asks before using it); they have not seen it.
-Since the pin moved to xenvif master the patch file is itself the am-ready commit to offer upstream. It has not
-yet run on a guest; the one-spot form it replaces is what the rig verified (`findings/network.md` carries the
-current state).
+Since the pin moved to xenvif master the patch file is itself the am-ready commit to offer upstream. On the rig
+(2026-12-28) it passed every cell the one-spot form passed, on Linux netbacks with a control ring and on a mirage
+build without one (`findings/network.md`).
 
 ## 8. A netvm's defects are fixed in the netvm, upstream, with the owner's approval of the text
 
