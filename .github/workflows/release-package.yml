@@ -84,8 +84,8 @@ on:
       - 'tools/wgcbroker/**'
       # Shipped as compile-on-guest diagnostic source in tools\.
       - 'tools/winenum.cs'
-      # pv-xenvif builds with these patches (xenvif-ctrl-ring-fix, xenvif-enable-diag - the only
-      # two left since the windows-utils stack became the winutils submodule above); the stock
+      # pv-xenvif builds with these patches (xenvif-ctrl-ring-fix, xenvif-gone-backend, xenvif-gone-backend-tx,
+      # xenvif-enable-diag - the only ones left since the windows-utils stack became the winutils submodule above); the stock
       # MSI + ITL certs come from vendor/.
       - 'patches/**'
       - 'vendor/**'

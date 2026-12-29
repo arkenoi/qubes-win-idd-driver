@@ -1,0 +1,17 @@
+diff --git a/src/xenvif/frontend.c b/src/xenvif/frontend.c
+index 086d0df..c41efd6 100644
+--- a/src/xenvif/frontend.c
++++ b/src/xenvif/frontend.c
+@@ -1570,7 +1570,11 @@ FrontendWaitForBackendXenbusStateChange(
+                               __FrontendGetBackendPath(Frontend),
+                               "state",
+                               &Buffer);
+-        if (status == STATUS_OBJECT_NAME_NOT_FOUND) {
++        /* Once the backend domain is gone its directory is removed, and
++           xenstored answers EACCES, not ENOENT: we may not read the parent
++           directory either. Waiting on would only burn all of TotalTimeout. */
++        if (status == STATUS_OBJECT_NAME_NOT_FOUND ||
++            status == STATUS_ACCESS_DENIED) {
+             *State = XenbusStateUnknown;
+             Trace("%s disappeared\n",
+                   __FrontendGetBackendPath(Frontend));

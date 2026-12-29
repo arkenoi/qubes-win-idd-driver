@@ -1,0 +1,57 @@
+diff --git a/src/xenvif/transmitter.c b/src/xenvif/transmitter.c
+index d8fe885..dd0ca1b 100644
+--- a/src/xenvif/transmitter.c
++++ b/src/xenvif/transmitter.c
+@@ -3328,6 +3328,39 @@ TransmitterRingEvtchnCallback(
+     return TRUE;
+ }
+ 
++_IRQL_requires_(DISPATCH_LEVEL)
++static FORCEINLINE BOOLEAN
++__TransmitterRingIsBackendGone(
++    _In_ PXENVIF_TRANSMITTER_RING   Ring
++    )
++{
++    PXENVIF_TRANSMITTER             Transmitter;
++    PXENVIF_FRONTEND                Frontend;
++    PCHAR                           Buffer;
++    NTSTATUS                        status;
++
++    Transmitter = Ring->Transmitter;
++    Frontend = Transmitter->Frontend;
++
++    status = XENBUS_STORE(Read,
++                          &Transmitter->StoreInterface,
++                          NULL,
++                          FrontendGetBackendPath(Frontend),
++                          "state",
++                          &Buffer);
++    if (NT_SUCCESS(status)) {
++        XENBUS_STORE(Free,
++                     &Transmitter->StoreInterface,
++                     Buffer);
++        return FALSE;
++    }
++
++    // xenstored may deny access, rather than report a missing node, once
++    // the whole backend domain has been destroyed.
++    return (status == STATUS_OBJECT_NAME_NOT_FOUND ||
++            status == STATUS_ACCESS_DENIED) ? TRUE : FALSE;
++}
++
+ #define XENVIF_TRANSMITTER_WATCHDOG_PERIOD  30
+ 
+ _IRQL_requires_(PASSIVE_LEVEL)
+@@ -3390,6 +3423,12 @@ TransmitterRingWatchdog(
+                 // Try to move things along
+                 __TransmitterRingTrigger(Ring);
+                 __TransmitterRingSend(Ring);
++
++                // If the backend is gone then nothing else will respond
++                if (__TransmitterRingIsBackendGone(Ring)) {
++                    __TransmitterRingFakeResponses(Ring);
++                    (VOID) TransmitterRingPoll(Ring);
++                }
+             }
+ 
+             PacketsQueued = Ring->PacketsQueued;
