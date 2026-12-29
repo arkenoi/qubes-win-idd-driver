@@ -21,7 +21,7 @@ and this row is wrong. Explanations for the reader live in `docs/design/DESIGN-g
 | G9 | Chrome fragments are not windows. Popups, tooltips and toasts are override-redirect windows; a contained menu is synthesized onto its owner. | `ADR-windows.md` §6, §7 | ACCEPTED (owner) |
 | G10 | A toast maps as an override-redirect popup at its true position, cropped to its visible card by toastcrop before it is mapped. | `ADR-windows.md` §7 | ACCEPTED (owner) |
 | G11 | A guest notification is dom0's to render; the route is decided per toast; misrouting fails open, never closed; when the classifier cannot trust its inputs it stops classifying; the guest banner is suppressed by not mapping it; a toast's buttons travel to dom0 as actions - all of them or none. | `ADR-toasts.md` §1, §2, §3, §8, §10, §11 | ACCEPTED (§10 and §11: owner) |
-| G12 | A re-created window keeps its guest position; a dom0 resize lands once and settles. | `ADR-gui.md` §1, §2 | ACCEPTED (Jev) |
+| G12 | A re-created window keeps its guest position; a dom0 resize lands once and settles. | `ADR-geometry.md` §1, §2 | ACCEPTED (Jev) |
 | G13 | The secure desktop is handled by mode - never mapped in seamless, shown inside the one bounded window in non-seamless - and UAC prompts are drawn on the normal desktop. | `ADR-windows.md` §4; `ADR-uac.md` §1 | ACCEPTED (owner) |
 | G14 | Non-seamless window 0 is shrunk to 1280x800 on entry and refused at host size unless the size came from dom0; the host size is published in the mode set only while seamless is active. | `ADR-windows.md` §5 | ACCEPTED (owner) |
 | G15 | No composite fallback on a direct-capable guest. | `ADR-windows.md` §8 | ACCEPTED (owner) |

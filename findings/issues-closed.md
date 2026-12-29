@@ -212,7 +212,7 @@ classified entries whose head said OPEN as closed. Full text is in git history i
 - P3 [reprioritized 2026-10-02: was P1; Jev not-open 0.37 - likely resolved by a newer entry or the current build; verify, then move to issues-closed.md] THE UWP FIX, FIRST RIG RESULT (w11-ds, 26100 [verified 2026-09-30]
 - P3 [split 2026-10-06 from the closed TOAST OVERCROP entry (issues-closed.md);  TWO RESIDUALS OF THE TOAST OVERCROP FIX [verified 2026-09-06]
 - P3 [updates, installer; OURS - the dom0 RPM] THE dom0 RPM SHIPPED THREE SCRIPTS AND ITS `%post` RAN TWO OF THEM IN dom0
-- P3 [user-facing, geometry + capture; OURS - the agent's dom0-drive path (ADR-gui 2); FIXED agent 001b525 (build rz23), owner-verified 2026-10-02 01:03 "all perfect"] [verified 2026-10-02] **A DOM0 EDGE-RESIZE REPL
+- P3 [user-facing, geometry + capture; OURS - the agent's dom0-drive path (ADR-geometry 2); FIXED agent 001b525 (build rz23), owner-verified 2026-10-02 01:03 "all perfect"] [verified 2026-10-02] **A DOM0 EDGE-RESIZE REPL
 - P3 goldens/checkpoint restores may carry another lineage's stale `Q:\qwtng-net cfg.txt` L3 cache — never measured. UNVERIFIED
 - P3 legacy lint findings (40) are BASELINED in tools/lint-baseline.txt — not op en work; editing a legacy harness re-exposes its findings (line-anchored), so touched code gets fixed and NEW findings s [verified 2026-09-01]
 - P3 scroll/typing damage-cost attribution vs b299011 baseline recorded closed b ut closing evidence lost — re-derive from tools/bench-stock-vs-ours.sh before any regression claim. UNVERIFIED
