@@ -110,9 +110,9 @@ Where the details live:
 availability to dom0 over `qubes.NotifyUpdates`. A guest with no netvm reaches Windows Update only through
 `qubes.UpdatesProxy`, through the template's relay, which serves update processes and winget only (§18).
 
-`NoAutoUpdate=1` stops automatic installs only. Windows' update orchestrator still scans on its own, and those
-scans are left to Windows. A pass queues behind Windows' own update work: before an agent download or install it
-waits while Windows' installer is busy, and when the agent refuses it as busy it waits for that work to end and
+`NoAutoUpdate=1` stops automatic installs only. Windows' update orchestrator (USO, the Update Session
+Orchestrator) still scans on its own, and those scans are left to Windows. A pass queues behind Windows' own
+update work: before an agent download or install it waits while Windows' installer is busy, and when the agent refuses it as busy it waits for that work to end and
 asks once more, before the refusal becomes a failure the user is told (owner 2026-11-27: «make sure WE wait until
 uso task finishes and we retry before delivering update failure to user»; «reliable coexistence is sufficient»).
 
@@ -122,8 +122,8 @@ with an offline search, counts it as the template's report counts it, and report
 or relay; a result it cannot read is not reported, and never fails as a task (owner 2026-11-27: «we did not want
 appvms to run full update passes and fail but if we have cheap scan that runs by default thats a blessing»).
 
-How it is built: the `QubesWindowsUpdateHint` task, registered on the template's root and so present in every qube
-made from it, runs `qubes-windows-update.ps1 -Action hint` on each WindowsUpdateClient/Operational event 26 (a
+The ADR states this as its own section, §21, since 2026-12-29. How it is built: the
+`QubesWindowsUpdateHint` task, registered on the template's root and so present in every qube made from it, runs `qubes-windows-update.ps1 -Action hint` on each WindowsUpdateClient/Operational event 26 (a
 finished search). The agent leaves at once in a template or a StandaloneVM - before it saves the status, takes the
 mutex or touches its work directory - because those report for themselves. In an AppVM or a DispVM it requires an
 event 26 since the qube started, reads the result with `Online=$false`, leaves out definition updates (§2 point 6)
