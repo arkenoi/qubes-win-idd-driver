@@ -51,6 +51,7 @@ on:
       - '.github/workflows/pv-xenvif.yml'
       - 'patches/xenvif-ctrl-ring-fix.patch'
       - 'patches/xenvif-gone-backend.patch'
+      - 'patches/xenvif-gone-backend-tx.patch'
       - 'patches/xenvif-enable-diag.patch'
 
 env:
@@ -190,14 +191,19 @@ jobs:
       # about 2 minutes: FrontendWaitForBackendXenbusStateChange polls the old backend for 120 s and
       # ends early only on STATUS_OBJECT_NAME_NOT_FOUND, but reading the path of a backend whose
       # domain is gone returns STATUS_ACCESS_DENIED (measured in a guest, 2026-12-29).
-      - name: Apply the gone-backend fix (always)
+      # gone-backend-tx: a packet in flight when the netvm dies is never answered, tcpip waits for it
+      # inside the device removal, and the NIC stays dead until a reboot (read in a guest's memory
+      # dump, 2026-12-29). The transmitter's own 30 s watchdog now completes such packets.
+      - name: Apply the gone-backend fixes (always)
         shell: pwsh
         working-directory: xenvif
         run: |
           $ErrorActionPreference = 'Stop'
-          git apply --verbose ..\repo\patches\xenvif-gone-backend.patch
-          if ($LASTEXITCODE -ne 0) { throw "gone-backend fix did not apply" }
-          Write-Host "::notice title=xenvif::gone-backend fix applied"
+          foreach ($p in 'xenvif-gone-backend.patch', 'xenvif-gone-backend-tx.patch') {
+            git apply --verbose "..\repo\patches\$p"
+            if ($LASTEXITCODE -ne 0) { throw "$p did not apply" }
+            Write-Host "::notice title=xenvif::$p applied"
+          }
 
       # DIAGNOSTIC BUILD, opt-in. On a Qubes host xenvif's Error() output is unreachable:
       # it goes to DbgPrint -> xen.sys -> __outbytestring to port 0xE9 or 0x12, and neither
