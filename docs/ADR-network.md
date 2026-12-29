@@ -232,8 +232,13 @@ Everything else in the MSI except gui-agent and the IDD is staged bit-for-bit fr
 MSI. `install_patched_xenvif()` runs BEFORE priming (a PV INF `AddReg` rewrites `NICS`), and the pipeline fails
 the build if the driver is not confirmed.
 
-**Open.** The ctrl-ring defect is upstream's (win-pv-devel); the report was drafted and is UNSENT as last
-recorded, pending the owner's approval of the text. Re-check before assuming it was sent.
+**Open.** The ctrl-ring defect is upstream's (win-pv-devel) and has been reported. The maintainers' answer,
+relayed by the owner 2026-11-11, is that xenvif was never tested without a control ring and needs general
+adjustments rather than a specific fix in `__FrontendUpdateHash`. The patch is now our attempt at that (the
+controller is enabled only when it has a ring, and the hash path asks before using it); they have not seen it.
+Since the pin moved to xenvif master the patch file is itself the am-ready commit to offer upstream. On the rig
+(2026-12-28) it passed every cell the one-spot form passed, on Linux netbacks with a control ring and on a mirage
+build without one (`findings/network.md`).
 
 ## 8. A netvm's defects are fixed in the netvm, upstream, with the owner's approval of the text
 
@@ -249,8 +254,12 @@ re-segmented copies failed checksum verification and TCP equilibrated at ~0.05 M
 **Decision.** Defects in components that are not ours are fixed there and reported upstream, only with the
 owner's approval of the exact text (`CLAUDE.md`). mirage/mirage-net-xen#121 and mirage/qubes-mirage-firewall#232
 were published 2026-08-24 with the library-first ordering disclosed; the owner's production firewall `fw-net`
-has carried the patched unikernel since. Nothing in the guest works around a netvm defect.
+has carried the patched unikernel since (doubtful as of 2026-12-23: its downloads then showed the GSO defect
+again, `findings/network.md`). Nothing in the guest works around a netvm defect.
 
 **Evidence.** The submitted build measured on the rig: Windows 15-16 MB/s, Linux 15.5-17.7 MB/s on the same
-backend, no Linux-pair regression (the `rx_gso_checksum_fixup` falsifier held). Upstream status after
-2026-08-24 is unknown; re-check before acting.
+backend, no Linux-pair regression (the `rx_gso_checksum_fixup` falsifier held). Upstream status re-checked
+2026-12-28: only the checksum fix is upstream (mirage-net-xen 2.1.9, qubes-mirage-firewall 0.9.6); #121 and
+#232 are open and unmerged. The maintainer's own library half, mirage/mirage-net-xen#129, is open too; tested
+as a branch on 2026-12-07 it no longer wedged Windows but left the NIC dead after a cold boot, because the
+firewall is never told that a vif closed (`findings/network.md`).
