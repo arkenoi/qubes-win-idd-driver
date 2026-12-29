@@ -788,9 +788,11 @@ until the template next reports, even if the offer has been withdrawn meanwhile.
 
 **Evidence.** On an AppVM of a German template the task ran and ended with 0 (2026-11-27, 841ef484). Its log line was lost,
 and the task ends with 0 on every outcome, so that run does not show a count sent, and what started the
-search is not recorded. Owed: an AppVM with a netvm, its template halted with updates pending and its marker clear; after
-Windows' own scan, the hint's log line names the count and dom0's `updates-available` is set on the template, not on the
-AppVM.
+search is not recorded. Measured 2026-12-29 on an AppVM with a netvm, its template halted with updates pending: after
+Windows' own scan the hint's log line named the count, 5 reported of 7 in the result, and dom0's `updates-available` was
+set on the template and not on the AppVM. The AppVM reported in 3 of 3 runs. Only the first began with the template's marker
+clear, so only that one shows it being set. In that run the AppVM was cut off after its report (a crash or a kill, not a clean
+shutdown), for a reason not known; it did not happen in the other two. Details: findings/updates.md.
 
 **Open.** §19 keeps the failure of anything the qube started itself away from dom0. The death reporter treats the scan task
 that way but not the hint task, so a hint that dies before its own error handling still notifies dom0.
