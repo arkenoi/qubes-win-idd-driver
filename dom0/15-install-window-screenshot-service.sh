@@ -25,24 +25,16 @@
 # never the screen around or over it, records which rule matched each capture, and on no-match prints
 # WHICH failure mode occurred instead of returning an empty tar for the next reader to misdiagnose.
 #
-# UNVERIFIED, and deliberately marked as such: the title fallback below covers the case where a
-# qube's window carries no _QUBES_VMNAME at all. That case is plausible but has NOT been observed
-# here — every window actually examined had the property. The fallback is therefore written to be
-# harmless if the case never occurs (it runs only when the trusted rule matched nothing, and only
-# over windows with no owner property), and its use is recorded in the manifest so a reader can
-# see a heuristic match for what it is. Do not cite it as evidence of anything.
-#
 # local.WinFullScreen remains justified for exactly two things and should be used for nothing
 # else: override-redirect windows (menus/tooltips, absent from _NET_CLIENT_LIST) and dom0-side
 # rendering defects that are only visible in the composited desktop.
 #
 # SECURITY
 # Target is the qrexec +argument, gated by the win-idd-testbed tag (dom0-set, unforgeable from a
-# VM) — same gate as 04. Window selection prefers _QUBES_VMNAME, which the gui-daemon sets and
-# the guest cannot influence. The title fallback is used ONLY when _QUBES_VMNAME matched nothing
-# at all, is restricted to windows whose _QUBES_VMNAME is ABSENT (never one owned by a different
-# qube), and every captured window is recorded in a manifest with the rule that matched it, so a
-# reader can tell a trusted match from a heuristic one instead of having to assume.
+# VM) — same gate as 04. Windows are selected by _QUBES_VMNAME alone, which the gui-daemon sets
+# on every qube window and the guest cannot influence. There is no title fallback: a title does
+# not say which qube owns a window, so matching titles would return dom0's own windows. Every
+# captured window is recorded in a manifest.
 #
 # Remove when finished:
 #   sudo rm /etc/qubes-rpc/local.WinWindowShot /etc/qubes/policy.d/30-win-idd-windowshot.policy
@@ -150,30 +142,18 @@ capture() {  # capture <client-id> <rule>
     fi
 }
 
-# Pass 1 — the trusted rule.
+# Select the target's own windows by _QUBES_VMNAME.
 for wid in $clients; do
     scanned=$((scanned+1))
     [ "$(owner_of "$wid")" = "$VM" ] || continue
     capture "$wid" "_QUBES_VMNAME"
 done
 
-# Pass 2 — ONLY if pass 1 found nothing: the agent-less guest (Automatic Repair / boot / wedged).
-# Restricted to windows with NO _QUBES_VMNAME at all, so a window belonging to another qube can
-# never be selected here no matter what its title says.
-if [ "$i" -eq 0 ]; then
-    for wid in $clients; do
-        [ -z "$(owner_of "$wid")" ] || continue
-        case "$(title_of "$wid" | tr '\n' ' ')" in
-            *"$VM"*) capture "$wid" "title-fallback(no _QUBES_VMNAME)" ;;
-        esac
-    done
-fi
-
 if [ "$i" -eq 0 ]; then
     # Distinguish the failure modes instead of returning an empty tar that reads as "no windows".
     echo "no window found for '$VM'." >&2
-    echo "  scanned=$scanned managed windows; none had _QUBES_VMNAME=$VM and none untitled-owner" >&2
-    echo "  window mentioned '$VM'. The qube is probably not running, or is running with no" >&2
+    echo "  scanned=$scanned managed windows; none had _QUBES_VMNAME=$VM." >&2
+    echo "  The qube is probably not running, or is running with no" >&2
     echo "  display at all. This is NOT the same as 'the guest has no gui-agent'." >&2
     exit 1
 fi

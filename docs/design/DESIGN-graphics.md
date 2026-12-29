@@ -49,4 +49,4 @@ Non-seamless window 0 is shrunk to 1280x800 on entry and is refused at host size
 | pixel source, rest-zero, liveness | this file | `ADR-capture.md` |
 | display and modes | this file | `ADR-display.md` |
 | toasts | this file | `ADR-toasts.md` |
-| geometry | this file | `ADR-gui.md` |
+| geometry | this file | `ADR-geometry.md` |

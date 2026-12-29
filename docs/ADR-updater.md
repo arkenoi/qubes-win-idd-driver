@@ -18,12 +18,16 @@ A qube that updates itself, a StandaloneVM with its own internet, keeps Windows 
 never to restart it by itself, and a policy that overrides this is detected and reported. That is built; one
 measurement is still owed.
 
+An AppVM never updates itself, but Windows still looks for updates in it, on its own schedule. When it finds some, the
+AppVM tells dom0, and dom0 marks the AppVM's template as having updates, as it does for a Linux AppVM. So a template that
+is rarely started still gets its marker.
+
 dom0 needs no changes. Its stock updater drives a Windows qube through the same protocol as a Linux qube's update
 agent - progress, messages and exit codes in that agent's format, written so that dom0 can parse them whatever the
 guest's language - and a request to only download runs a pass that cannot install. The two settings a Windows
 qube needs from dom0 are documented for the admin to apply; dom0's package applies and runs nothing.
 
-The whole path, in one picture (§1, §2, §4, §5, §12):
+The whole path, in one picture (§1, §2, §4, §5, §12, §21):
 
 ```mermaid
 flowchart TD
@@ -34,6 +38,8 @@ flowchart TD
     R -->|"a sanctioned host"| X["qubes.UpdatesProxy -> Windows Update, the Update Catalog"]
     R -->|"any other host"| F403["final 403<br/>never a reset, a 5xx or a hang"]
     P -->|"the OFFERED count; the actionable split<br/>rides in update-status.json"| N["qubes.NotifyUpdates<br/>-> dom0's updates-available marker"]
+    U["Windows' own scan (USO) in an AppVM or a DispVM"] -->|"event 26: the search finished"| HT["QubesWindowsUpdateHint:<br/>reads the stored result, searches nothing"]
+    HT -->|"the count, for the template (§21)"| N
     P -->|"reboot_needed=true"| H
     P --> O["each offered update"]
     O --> Q1{"served by the Catalog as an .msu?<br/>(cumulatives and other express content)"}
@@ -80,6 +86,7 @@ flowchart TD
 | 18 | On a template the updates proxy stays up, gated by process, not by time; in an AppVM it is gone; command-line winget is served by identity, to any host | ACCEPTED (owner); points 1-7 built | 2026-11-21 |
 | 19 | Only a pass dom0 started may complain to dom0 | ACCEPTED (owner) | 2026-11-19 |
 | 20 | Every update pass ends by removing what Windows keeps to go back | ACCEPTED (owner); built, not measured after a real feature update | 2026-12-15 |
+| 21 | In an AppVM, Windows' own scan (USO) tells dom0 that the template has updates | ACCEPTED (owner); shipped in 4.3.47, dom0's marker not measured | 2026-11-27 |
 
 Status words and the section format are defined in `docs/ADR-README.md`. Each section below states the essentials.
 `docs/REFERENCE-updater.md` keeps every section in full under the same number: the complete wording, context,
@@ -107,25 +114,19 @@ reasons, measurements, Jev verdicts and history.
 availability to dom0 over `qubes.NotifyUpdates`. A guest with no netvm reaches Windows Update only through
 `qubes.UpdatesProxy`, through the template's relay, which serves update processes and winget only (§18).
 
-`NoAutoUpdate=1` stops automatic installs only. Windows' update orchestrator still scans on its own, and those
-scans are left to Windows. A pass queues behind Windows' own update work: before an agent download or install it
-waits while Windows' installer is busy, and when the agent refuses it as busy it waits for that work to end and
+`NoAutoUpdate=1` stops automatic installs only. Windows' update orchestrator (USO, the Update Session
+Orchestrator) still scans on its own, and those scans are left to Windows. A pass queues behind Windows' own
+update work: before an agent download or install it waits while Windows' installer is busy, and when the agent refuses it as busy it waits for that work to end and
 asks once more, before the refusal becomes a failure the user is told (owner 2026-11-27: «make sure WE wait until
 uso task finishes and we retry before delivering update failure to user»; «reliable coexistence is sufficient»).
 
-An AppVM or a DispVM runs no update pass. Each time Windows' own scan in it finishes, it reads that scan's result
-with an offline search, counts it as the template's report counts it, and reports the count to dom0 over
-`qubes.NotifyUpdates`, as a Linux AppVM reports for its template. It searches nothing itself and starts no proxy
-or relay; a result it cannot read is not reported, and never fails as a task (owner 2026-11-27: «we did not want
-appvms to run full update passes and fail but if we have cheap scan that runs by default thats a blessing»).
+An AppVM or a DispVM runs no update pass. It reports what Windows' own scan in it found, for its template (§21).
 
 **Why.** This is the Qubes model: the admin decides when a template changes, and a template with no netvm
-cannot be left to update itself. An AppVM's report costs no search of ours: Windows' own scan has already fetched
-what it reads.
+cannot be left to update itself.
 
 **Cost.** Windows' own scans reach Windows Update outside dom0's passes. A dom0 update that meets an install
-Windows is already running waits for it, up to about 3 minutes, and tries once more. An AppVM reports only when
-Windows' own scan runs in it, on Windows' schedule.
+Windows is already running waits for it, up to about 3 minutes, and tries once more.
 
 ## 2. The invariant: dom0's reported state must be true
 
@@ -741,3 +742,55 @@ rollback crap"*.
 output as its own line and does not turn the pass's installed updates into a failure. ResetBase's minutes count
 against dom0's two-hour wait for a pass (`wu-update.ps1`); its duration on a template after months of cumulatives is
 not measured.
+
+## 21. In an AppVM, Windows' own scan (USO) tells dom0 that the template has updates
+
+**Status:** ACCEPTED (owner, 2026-11-27). Built in 8a41c4c9, shipped in 4.3.47. Written until 2026-12-29 as part of §1,
+without the name USO. The decision is unchanged; no Jev verdict is recorded for it.
+
+**Context.** USO, the Update Session Orchestrator (`UsoSvc`, the tasks under `\Microsoft\Windows\UpdateOrchestrator\`),
+scans for updates on Windows' own schedule; `NoAutoUpdate=1` stops installs, not scans (§1). Disabling its tasks was tried
+and did not hold: Windows enabled them again within minutes. The owner, 2026-11-27: «drop the uso disabling work and knob,
+reliable coexistence is sufficient». In an AppVM such a scan installs nothing, but its result is news about the template,
+whose root the AppVM runs. A Linux AppVM reports for its template in the same way.
+
+**Decision.** The owner, 2026-11-27: «we did not want appvms to run full update passes and fail but if we have cheap scan
+that runs by default thats a blessing».
+
+1. **Windows' scan is the only trigger.** The `QubesWindowsUpdateHint` task runs `qubes-windows-update.ps1 -Action hint`
+   on each WindowsUpdateClient/Operational event 26 (a finished search). Nothing of ours starts, schedules or forces a USO
+   scan. The trigger is the event and not USO itself, so any other finished search, such as one the user starts in
+   Settings, should report too.
+2. **Only an AppVM or a DispVM reports this way.** The task is registered on the template's root, so every qube made from
+   it has the task. In a TemplateVM or a StandaloneVM it leaves at once, because those report for themselves. When the
+   class cannot be read, nothing is reported.
+3. **It reads and never searches online.** It needs an event 26 since this qube started, because the root carries the template's
+   event log. It reads the stored result with an offline search (`Online=$false`). It starts no pass, no proxy and no
+   relay: Windows' own scan in an AppVM goes direct through the qube's netvm or fails (§18 point 4).
+4. **It counts as the template counts** (§2): definition updates are left out, and so is MRT where Defender is not kept.
+   Offers that the template's last pass recorded satisfied or without a route are left out too. The qube starts with that
+   record on its root, and its own scan task carries it forward.
+5. **It reports over `qubes.NotifyUpdates`, and dom0 decides what the report means.** The guest sends a count and names no
+   template. dom0's stock handler (`qubes_notify_updates`, core-admin `release4.3`, read 2026-12-29) walks up from the
+   caller to the first updateable qube and marks that one. A DispVM therefore reaches the TemplateVM behind its disposable
+   template. dom0 ignores the report when the template is running, when the count is 0, and when the AppVM still runs an
+   older root than its template's.
+6. **So an AppVM can raise the template's marker and never clear it.** A template that reports 0 for
+   itself does clear it (§2).
+7. **A result it cannot read is not reported.** It is a line in the guest's log, and the task still ends with 0.
+
+**Why.** A template is usually off, and its own scan runs only while it is on, so its AppVMs can be the first to see a
+new update. The report costs no search of ours: Windows has already fetched what it reads.
+
+**Cost.** An AppVM reports only when Windows scans in it, on Windows' schedule. One with no route to Windows Update should
+report nothing, since no search finishes there; this is read from the code, not measured. A marker raised by an AppVM stays
+until the template next reports, even if the offer has been withdrawn meanwhile.
+
+**Evidence.** On an AppVM of a German template the task ran and ended with 0 (2026-11-27, 841ef484). Its log line was lost,
+and the task ends with 0 on every outcome, so that run does not show a count sent, and what started the
+search is not recorded. Owed: an AppVM with a netvm, its template halted with updates pending and its marker clear; after
+Windows' own scan, the hint's log line names the count and dom0's `updates-available` is set on the template, not on the
+AppVM.
+
+**Open.** §19 keeps the failure of anything the qube started itself away from dom0. The death reporter treats the scan task
+that way but not the hint task, so a hint that dies before its own error handling still notifies dom0.
