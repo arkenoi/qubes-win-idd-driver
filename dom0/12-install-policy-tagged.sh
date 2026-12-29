@@ -7,7 +7,7 @@
 #
 # Grants <dev-qube> control over every qube tagged `win-idd-testbed`, and lets it
 # TAG qubes itself (admin.vm.tag.Set) so new test qubes need no dom0 round trip.
-# Everything stays scoped to that tag: untagged qubes are unaffected.
+# Everything stays scoped to that tag and to the qubes it created: other qubes are unaffected.
 #
 # Usage: sudo ./12-install-policy-tagged.sh <dev-qube> [qube-to-tag ...]
 #   e.g. sudo ./12-install-policy-tagged.sh win-idd-mgmt win-idd-test win10-fresh win11-fresh
@@ -19,7 +19,8 @@ POLICY=/etc/qubes/policy.d/29-win-idd-testbed.policy   # 29 = before the name-ba
 
 cat > "$POLICY" <<EOF
 # Tag-based testbed access for the qubes-win-idd kit. Installed by
-# dom0/12-install-policy-tagged.sh. Scope: qubes tagged win-idd-testbed only.
+# dom0/12-install-policy-tagged.sh. Scope: qubes tagged win-idd-testbed, plus the tags of the
+# qubes $DEV created.
 qubes.VMShell         *  $DEV  @tag:win-idd-testbed  allow
 qubes.VMExec          *  $DEV  @tag:win-idd-testbed  allow
 qubes.Filecopy        *  $DEV  @tag:win-idd-testbed  allow
@@ -59,12 +60,14 @@ admin.vm.property.Set *  $DEV  @tag:win-idd-testbed  allow target=dom0
 admin.vm.Console      *  @adminvm  @tag:win-idd-testbed  allow target=dom0
 admin.vm.Console      *  $DEV      @tag:win-idd-testbed  allow target=dom0
 
-# Let the dev qube tag/untag qubes itself, so a newly created test qube can be
-# admitted to the testbed without another dom0 visit. Deliberately NOT restricted
-# to the tag (a qube cannot yet carry the tag it is about to be given).
-admin.vm.tag.Set      *  $DEV  @anyvm  allow target=dom0
-admin.vm.tag.Remove   *  $DEV  @anyvm  allow target=dom0
-admin.vm.tag.List     *  $DEV  @anyvm  allow target=dom0
+# Let the dev qube tag/untag the qubes it created, so a newly created test qube can be
+# admitted to the testbed without another dom0 visit. Qubes OS tags each of them
+# created-by-$DEV, which only dom0 can set or remove. Never @anyvm: every rule above is
+# keyed on win-idd-testbed, so tagging any qube would extend all of them to it.
+admin.vm.tag.Set      *  $DEV  @tag:created-by-$DEV  allow target=dom0
+admin.vm.tag.Remove   *  $DEV  @tag:created-by-$DEV  allow target=dom0
+admin.vm.tag.List     *  $DEV  @tag:created-by-$DEV  allow target=dom0
+admin.vm.tag.List     *  $DEV  @tag:win-idd-testbed  allow target=dom0
 
 # dom0 helper services already installed by 04/07/10-install-*.sh. The services
 # themselves resolve their target from the qrexec argument, so a tag-scoped rule
