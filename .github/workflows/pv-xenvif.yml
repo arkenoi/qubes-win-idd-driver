@@ -50,6 +50,7 @@ on:
     paths:
       - '.github/workflows/pv-xenvif.yml'
       - 'patches/xenvif-ctrl-ring-fix.patch'
+      - 'patches/xenvif-gone-backend.patch'
       - 'patches/xenvif-enable-diag.patch'
 
 env:
@@ -164,6 +165,19 @@ jobs:
             throw "ctrl-ring fix marker missing after patch"
           }
           Write-Host "::notice title=xenvif::control-ring fix applied"
+
+      # Always applied. After a netvm restart every running Windows guest was without network for
+      # about 2 minutes: FrontendWaitForBackendXenbusStateChange polls the old backend for 120 s and
+      # ends early only on STATUS_OBJECT_NAME_NOT_FOUND, but reading the path of a backend whose
+      # domain is gone returns STATUS_ACCESS_DENIED (measured in a guest, 2026-12-29).
+      - name: Apply the gone-backend fix (always)
+        shell: pwsh
+        working-directory: xenvif
+        run: |
+          $ErrorActionPreference = 'Stop'
+          git apply --verbose ..\repo\patches\xenvif-gone-backend.patch
+          if ($LASTEXITCODE -ne 0) { throw "gone-backend fix did not apply" }
+          Write-Host "::notice title=xenvif::gone-backend fix applied"
 
       # DIAGNOSTIC BUILD, opt-in. On a Qubes host xenvif's Error() output is unreachable:
       # it goes to DbgPrint -> xen.sys -> __outbytestring to port 0xE9 or 0x12, and neither
