@@ -54,12 +54,17 @@ function Set-Reg {
         $script:changed++
         Write-Output "SET    $What"
     } catch {
+        # Windows shut down while this ran (measured 2026-12-30, a shutdown 60 s after boot): the user logged off, their hive was
+        # unloaded under the write, and the read-back found nothing. The next boot's run sees to it.
+        if ($Path -match '^Registry::HKEY_USERS\\S-1-5-21-[0-9-]+' -and -not (Test-Path $Matches[0])) {
+            Write-Output "SKIP   $What : this user has just logged off"; return
+        }
         $script:failed++
         Write-Output "FAIL   $What : $($_.Exception.Message)"
     }
 }
 
-$POL = 'HKLM:\SOFTWARE\Policies\Microsoft'
+$POL ='HKLM:\SOFTWARE\Policies\Microsoft'
 
 # --- network location / "discoverable" prompt -------------------------------------------------
 # The moment a vif appears, Windows throws the full-height "Do you want to allow your PC to be

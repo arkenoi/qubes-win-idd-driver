@@ -799,6 +799,12 @@
    "reason": "NEVER OBSERVED (no campaign has run core-agent 1697352; run27, the one rig run of build-4.3.45.1357, never invoked wait-for-logon - qvm-run from the dev qube skips qubes.WaitForSession), AND DELIBERATELY NOT SILENCED. core-agent/src/qubes-rpc-services/wait-for-logon/wait-for-logon.c:384: dom0's call named one user and qubesdb another; the helper follows qubesdb, as Linux qubes.WaitForSession does. Jev on the sweep rubric (scratchpad/jev-preacc1357-out.json): expected 0.87, keep_armed 0.59 - expected, but keep_armed over 0.5, so armed."
   },
   {
+   "regex": "^winutils\\|W\\|WARN (News and Interests \\(Win10 taskbar\\)|Widgets \\(news/weather panel\\)) off : not applied, Windows protects this value \\(UCPD driver\\)$",
+   "status": "expected",
+   "max_per_boot": null,
+   "reason": "A LIMIT OF WINDOWS, not a failure. guest/quiet-desktop.ps1 Set-Reg -UcpdGuarded (e15facf3): on Windows 11 build 26300 the UCPD driver drops writes to these two news panel policies, and the script says so once per value and run. Seen x5 each over 5 boots in the smoke cell of build-4.3.53.1920 (2026-12-30). Only these two values can log the line; any other mismatch still logs FAIL."
+  },
+  {
    "regex": "^agent\\|E\\|WindowEventThreadProc: QGAWINEVTDEAD window event thread died unexpectedly",
    "status": "unsettled",
    "max_per_boot": null,
