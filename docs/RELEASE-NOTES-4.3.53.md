@@ -41,6 +41,8 @@ The identifiers: Windows 11, two AppVMs and a disposable of one template, and on
 - With two monitors, the space that a maximized window takes on monitor 2 is still open.
 - A guest can still freeze when dom0 asks it for its application menu in the boot where QWT was just installed.
   `qwt-ng create` does not let that call reach that boot; the cause is not known.
+- The news and weather panel on the taskbar (Widgets) may stay on in Windows 11. QWT turns it off by policy, but newer
+  Windows 11 builds protect that setting and can drop the write. QWT then logs a warning and does not work around it.
 - Not measured: a Microsoft account signed in inside an AppVM with changed identifiers, and Windows 10 with a mirage
   firewall as netvm after this driver change.
 
