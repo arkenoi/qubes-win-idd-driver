@@ -19,98 +19,73 @@ Anywhere this README says "stock", it means unmodified upstream QWT 4.2.2 as shi
 
 ---
 
+## What it does
+
+**Windows on your dom0 desktop**
+* Every Windows window is a dom0 window with its own capture: no tearing, no debris from a window that covered it, no
+  black flash on resize, one mouse cursor, one title bar.
+* A real display driver: any resolution, and one Windows display per dom0 monitor, at dom0's positions and sizes.
+  Maximize fills the monitor the window is on.
+* Fullscreen only where dom0 allows it (`gui-allow-fullscreen`), and the whole Windows desktop in one window when you want
+  it (Qube Manager's seamless toggle), switchable while the qube runs.
+* The Start menu is an entry in the qube's application menu. The keyboard follows dom0's layout.
+* Windows notifications appear as dom0 notifications, with buttons dom0 can press for you; others keep their own window.
+* The login, lock and secure-desktop screens are never shown to dom0.
+
+**Network and storage**
+* Xen PV networking that binds, where stock QWT falls back to an emulated card. Attach a netvm to a running qube without a
+  restart; a qube keeps its network when its netvm restarts (4.3.53).
+* AppVMs work as on Linux: `C:` comes from the template, the user's profile stays on the private volume, and
+  `bind-dirs` keeps the directories you name.
+
+**Updates from dom0**
+* The Qubes Update tool updates a Windows template like any other. The template needs no netvm: only the updater and winget
+  get through the updates proxy. What dom0 shows is what was installed, staged or failed.
+* `winget` works in a template without a network, so dom0 can install programs into it.
+
+**One dom0 command, `qwt-ng`**
+* `create` builds a Windows template with nothing typed into Windows, from Microsoft's media or your ISO, optionally as a
+  stripped but updatable Windows. `appvm`, `upgrade`, `menu` and `purge-rollback` do the rest.
+* Office LTSC 2024 installed and activated from dom0; the Windows qube itself stays offline.
+
+**Privacy by default**
+* Telemetry, the compatibility, feedback and crash uploaders, and web results in Start are off, each with a switch to keep it.
+* AppVMs and disposables get their own machine identifiers instead of the template's (4.3.53).
+
+**When something goes wrong**
+* The guest reports its own errors to dom0 as notifications and on the Xen console, and the package carries a health check.
+
+Clipboard, file copy and `qvm-run` work as in stock QWT. What it does not do is under
+[Known limitations](#known-limitations); every switch is under [Configuration](#configuration).
+
 ## Download
 
-Release **[v4.3.52-agent799784f](https://github.com/arkenoi/qubes-win-idd-driver/releases/tag/v4.3.52-agent799784f)** — agent `799784f`, package `4.3.52`, built from commit `d4427c87` (build 4.3.52.1901). See
-[`docs/RELEASE-NOTES-4.3.52.md`](docs/RELEASE-NOTES-4.3.52.md).
+Release **[v4.3.53-agentbf16fcb](https://github.com/arkenoi/qubes-win-idd-driver/releases/tag/v4.3.53-agentbf16fcb)** — agent `bf16fcb`, package `4.3.53`, built from commit `6fc7d779` (build 4.3.53.1926). See
+[`docs/RELEASE-NOTES-4.3.53.md`](docs/RELEASE-NOTES-4.3.53.md).
 
 > **Published with no override, on a CLEAN acceptance record and a met change-scoped gate.** On these exact bytes:
 > package verification; the eight-cell install matrix (clean install, reinstall, upgrade and AppVM, on Windows 10
-> and Windows 11), 89 checks, no failure; all six feature tests and all remainder suites. The coverage receipt
-> covers 20 suites; this change required 18.
+> and Windows 11), 89 checks, no failure; all six feature tests and all remainder suites, one of them in a repeat. The
+> coverage receipt covers 20 suites; this change required 18.
 
-**New in 4.3.52**
-* **Windows follows dom0's monitor layout:** one display per dom0 monitor, at dom0's positions and sizes, from the
-  stock `qubes.SetMonitorLayout`; back to one display when a monitor goes; Windows at 100 %, not 200 %. `qwt-ng
-  create` and `upgrade` set `no-monitor-layout ''` so dom0 sends the layout.
-* **Maximize is Windows' own** and fills only the monitor the window is on.
-* **One fullscreen setting:** dom0's `gui-allow-fullscreen` for the qube (else the GuiVM's default) decides whether a
-  borderless app goes fullscreen. `service.gui-fullscreen` is retired.
-* `qwt-ng create --iso` puts in the generic key for Windows 10/11 Pro, so Setup no longer stops at its key page.
-* `qwt-ng create` keeps dom0's calls out of the boot where QWT is installed; in 4.3.51 a create froze right after
-  dom0's application-menu call landed there. This avoids the trigger; the freeze itself is not explained.
-* The display driver logs to `qubes-idd-<date>.log` in the Qubes log directory like every other component, and a
-  reinstall no longer meets the installer's Restart Manager error 351.
-* Window shadows apply right after logon.
+**New in 4.3.53**
+* **Restarting a netvm no longer costs a running Windows qube its network.** It recovers by itself, usually within a minute.
+* **AppVMs and disposables get their own machine identifiers** (machine GUID, diagnostic device ID, hardware profile, Edge
+  updater and Windows Update IDs). `KeepTemplateIdentity` turns it off; see *What only your Qubes settings can do* below.
+* **Office:** an activated Office LTSC 2024 stayed licensed in our test, offline and in one short session on the network.
+  What a later online check by Microsoft does is not known. AppVMs of a template with Microsoft 365 or another Office that you
+  sign in to keep the template's identifiers.
+* **More of Windows' reporting is off**, and every privacy value is read back after it is written.
+* A newer Xen network driver, built from current upstream.
 
-**Measured where:** the acceptance campaign has no second monitor. Monitor layout and maximize were measured on
-earlier 4.3.52 development builds, on a one-monitor test dom0 with its layout split in two; **a real two-monitor
-dom0 was not available**, and the work area of a second monitor is still open. The create hold was measured on
-builds 1861 and 1867.
-
-4.3.51 ([notes](docs/RELEASE-NOTES-4.3.51.md)) was a hotfix of 4.3.50: `qwt-ng create` finishes again (the answer
-stick has a partition table). 4.3.50 ([notes](docs/RELEASE-NOTES-4.3.50.md)):
-
-> **Published with no override, on a CLEAN acceptance record and a met change-scoped gate.**
-> - On these exact bytes the full eight-cell matrix ran: clean install, same-version reinstall, in-place
->   upgrade and template→AppVM derivation, on both Windows 10 and Windows 11. **89 checks passed, 0
->   failed**; the two upgrade cells' log sweeps could not measure (a dating defect of our own sweep, fixed) and
->   were re-run on the same package: 31 passed, 0 failed, both sweeps clean.
-> - All six feature tests and all five remainder suites passed.
-> - **All 18 modules this diff requires were covered** (20 ran)
->   ([`docs/ADR-acceptance.md`](docs/ADR-acceptance.md)).
->
-> **Known defects:** `qwt-ng create --iso <your ISO>` of media with several editions needs `--install-key` with
-> the generic key of the edition you name: without it Setup asks for a key and create waits out its `--timeout`
-> (qwt-ng adds the key itself only when it downloads Windows; fixed in 4.3.52). A dom0-driven update pass can lose its channel to the guest (cause not measured). winget's
-> `msstore` source fails on a template (a certificate mismatch through the updates relay); `--source winget` works.
-> A notification's banner can reach dom0 late (about 11 s, seen once on a test build; cause not yet known).
-> A notification queued behind a banner shown in the guest, for which Windows then never shows a banner, still
-> reaches dom0 only after the measured queue bound (about 130 s on a test build), now with its buttons.
-
-**Which fixes were exercised on a guest** (the case the fix is for happened on a guest running the fix):
-
-| fix | exercised? |
-|---|---|
-| winget run as SYSTEM installs a browser into a template with no netvm | **yes, on 4.3.50.1849** (a Windows 11 template upgraded to 1849; both browser lines exit 0, run over qrexec; by hand from dom0 with `qvm-run -u SYSTEM`, Firefox in machine scope, into a serviceable-core template on a 4.3.50 release candidate) |
-| `qwt-ng create`: a template from dom0 | **yes, on 4.3.51.1855, from an ISO**: Windows 10 22H2 and Windows 11 26300 from Microsoft's ISOs with `--iso` and the generic Pro key, each finished through the answer stick (16 and 24 min). On 4.3.50.1849 create did not finish. The default download path (serviceable core) finished by hand on 4.3.50 candidate 1838 only; not run on 4.3.51 |
-| Office LTSC 2024 activated from dom0 with `office-activate-online` | **yes, on 4.3.50.1779** (licence status read back: licensed); activation in a template carries to its AppVMs, checked by hand |
-| A serviceable-core template installs its first update from dom0 | **yes, on a 4.3.50 test build** |
-| An update pass ends by removing what Windows keeps to go back | **yes, once on 4.3.50.1795** (3648 MB); not after a feature update |
-| dom0's keyboard layout followed in the guest | **the layout table maps all 575 XKB variants (4.3.50.1791)**; typing in each layout not measured |
-| Start and Search get no network by default | **yes, Windows 11 25H2** (neither process connected) |
-| The PV console keeps taking error lines after a burst | **yes, on a test build** (0 of 16 console opens accepted by the old monitor after a burst, 16 of 16 by the patched one) |
-
-**dom0: `qwt-ng` in the RPM**
-* `qwt-ng create` makes a Windows template from dom0: Windows fetched from Microsoft (or `--iso`), installed
-  unattended, then QWT; `--office` adds Office LTSC 2024. `appvm`, `upgrade`, `menu`, `repair-aliases`,
-  `purge-rollback` and the Office commands (`office-install`, `office-activate`, `office-confirm`,
-  `office-activate-online`, `office-status`) do the rest from dom0. The RPM replaces legacy `qubes-windows-tools`.
-
-**Installer**
-* `install.cmd` opens a setup window (Default / Custom); `/auto` shows read-only progress; `/nodefender` switches
-  Defender off and stops, changing nothing, while Tamper Protection is on.
-* Privacy by default: DiagTrack, Start and Search network, Bing and Recommended, WER and Office/Edge/inventory uploads
-  off; touch keyboard, handwriting and voice typing off. `/telemetry`, `/startmenuweb`, `/inputpanel`,
-  `/disablestartmenu`; `/defaultprivacy` forgets recorded choices.
-* winget is on the machine Path, so dom0 can run it as SYSTEM; app execution aliases broken by profile relocation
-  are repaired.
-
-**Updates (dom0-driven)**
-* Every pass ends by removing what Windows keeps to go back; the restart has no sign-out window; a template gets
-  the machine proxy Windows Update reads, so a serviceable-core template is updated by dom0; the relay serves
-  dom0's SYSTEM winget on a template.
-
-**Agent**
-* Follows dom0's keyboard layout, including 131 generated layouts for XKB variants Windows lacks.
-* A clicked window frozen on the press settles without waiting for a frame or for the pointer to stop.
-
-**PV console**
-* The console monitor's two unchecked returns are patched, so a burst of log writes no longer stops error lines
-  reaching dom0.
-
-Everything 4.3.49 and earlier brought is carried forward; see the history below.
-Full detail in [`docs/RELEASE-NOTES-4.3.50.md`](docs/RELEASE-NOTES-4.3.50.md).
+**Known defects**
+* With two monitors, the space that a maximized window takes on monitor 2 is still open. Monitor layout was measured on a
+  one-monitor dom0 with its layout split in two; a real two-monitor dom0 was not available.
+* A dom0-driven update pass can lose its channel to the guest (cause not measured).
+* winget's `msstore` source fails on a template; `--source winget` works.
+* A notification can reach dom0 late: about 11 s was seen once, and about 130 s for one that is queued behind a banner and
+  for which Windows then shows none. Both on test builds.
+* The Widgets panel may stay on in newer Windows 11 builds, which protect that setting.
 
 **"Updates available" again right after an update is Windows Defender, not a defect.** Microsoft republishes
 Defender definitions several times a day. Since 4.3.44 definition updates are not counted in the number dom0
@@ -118,16 +93,16 @@ is told; they are still offered, installed and recorded.
 
 | file | use it for |
 |---|---|
-| [`qubes-windows-tools-ng-4.3.52-1901.agent799784fb0046.noarch.rpm`](https://github.com/arkenoi/qubes-win-idd-driver/releases/download/v4.3.52-agent799784f/qubes-windows-tools-ng-4.3.52-1901.agent799784fb0046.noarch.rpm) | **dom0** — installs the ISO at `/usr/lib/qubes/qubes-windows-tools.iso`, auto-patches `qvm-create-windows-qube` to use it, and runs nothing in dom0 |
-| [`qwt-improved-setup.iso`](https://github.com/arkenoi/qubes-win-idd-driver/releases/download/v4.3.52-agent799784f/qwt-improved-setup.iso) | attach to a running Windows qube as a CD and run `install.cmd` elevated |
-| [`qubes-tools-4.3.52.exe`](https://github.com/arkenoi/qubes-win-idd-driver/releases/download/v4.3.52-agent799784f/qubes-tools-4.3.52.exe) | the installer on its own, if you already have a way to get a file into the guest |
-| [`qubes-updates-relay.exe`](https://github.com/arkenoi/qubes-win-idd-driver/releases/download/v4.3.52-agent799784f/qubes-updates-relay.exe), [`qubes-posix-cat.exe`](https://github.com/arkenoi/qubes-win-idd-driver/releases/download/v4.3.52-agent799784f/qubes-posix-cat.exe), [`qwtng-netsetup.exe`](https://github.com/arkenoi/qubes-win-idd-driver/releases/download/v4.3.52-agent799784f/qwtng-netsetup.exe) | the signed guest tools the ISO already carries, published on their own |
-| [`SHA256SUMS.txt`](https://github.com/arkenoi/qubes-win-idd-driver/releases/download/v4.3.52-agent799784f/SHA256SUMS.txt) | checksums for all of them |
+| [`qubes-windows-tools-ng-4.3.53-1926.agentbf16fcb8d864.noarch.rpm`](https://github.com/arkenoi/qubes-win-idd-driver/releases/download/v4.3.53-agentbf16fcb/qubes-windows-tools-ng-4.3.53-1926.agentbf16fcb8d864.noarch.rpm) | **dom0** — installs the ISO at `/usr/lib/qubes/qubes-windows-tools.iso` and `qwt-ng`, auto-patches `qvm-create-windows-qube` to use the ISO, and runs nothing in dom0 |
+| [`qwt-improved-setup.iso`](https://github.com/arkenoi/qubes-win-idd-driver/releases/download/v4.3.53-agentbf16fcb/qwt-improved-setup.iso) | attach to a running Windows qube as a CD and run `install.cmd` elevated |
+| [`qubes-tools-4.3.53.exe`](https://github.com/arkenoi/qubes-win-idd-driver/releases/download/v4.3.53-agentbf16fcb/qubes-tools-4.3.53.exe) | the installer on its own, if you already have a way to get a file into the guest |
+| [`qubes-updates-relay.exe`](https://github.com/arkenoi/qubes-win-idd-driver/releases/download/v4.3.53-agentbf16fcb/qubes-updates-relay.exe), [`qubes-posix-cat.exe`](https://github.com/arkenoi/qubes-win-idd-driver/releases/download/v4.3.53-agentbf16fcb/qubes-posix-cat.exe), [`qwtng-netsetup.exe`](https://github.com/arkenoi/qubes-win-idd-driver/releases/download/v4.3.53-agentbf16fcb/qwtng-netsetup.exe) | the signed guest tools the ISO already carries, published on their own |
+| [`SHA256SUMS.txt`](https://github.com/arkenoi/qubes-win-idd-driver/releases/download/v4.3.53-agentbf16fcb/SHA256SUMS.txt) | checksums for all of them |
 
 The dom0 RPM is unsigned, so `qubes-dom0-update` will refuse it; install it directly:
 
 ```
-sudo rpm -Uvh qubes-windows-tools-ng-4.3.52-1901.agent799784fb0046.noarch.rpm
+sudo rpm -Uvh qubes-windows-tools-ng-4.3.53-1926.agentbf16fcb8d864.noarch.rpm
 ```
 
 It supersedes the legacy `qubes-windows-tools` package in place: if that is installed, the same command removes it
@@ -162,7 +137,7 @@ it needs no netvm. dom0 needs about 8 GiB free for the downloaded serviceable co
 template has been made from dom0 end to end by hand on an earlier 4.3.50 candidate (1838). On 4.3.51, create
 finished from Microsoft's Windows 10 and Windows 11 ISOs given with `--iso`. On 4.3.52, create's install-boot hold
 was measured on development builds 1861 and 1867; create itself was not run on the release build (1901), and this
-default download path has not been run since 1838.
+default download path has not been run since 1838. The acceptance campaign does not cover `create`.
 
 **2. Put a browser into the template.** The template needs no netvm: like a Linux template, it downloads through
 the updates proxy, and Qubes Windows Tools lets winget through it.
@@ -242,9 +217,9 @@ drivers, the inbox WebView, and OneDrive's installer (hard-linked from the compo
 nothing; it never runs at logon). `regular` is Windows as Microsoft ships it. `core` cuts the component store too
 and can never be updated (see `--windows-flavor` below). The full lists are in `mgmt/tiny11sc/README.md`.
 
-### New in 4.3.50: a Windows qube, QWT and Office from dom0 commands
+### `qwt-ng` in detail: a Windows qube, QWT and Office from dom0 commands
 
-The RPM now ships `qwt-ng`, a dom0 command that builds a whole Windows qube with nothing typed in the guest:
+The RPM ships `qwt-ng`, a dom0 command that builds a whole Windows qube with nothing typed in the guest:
 
 ```
 qwt-ng create win11                       # Windows 11 + QWT, unattended; Windows is fetched from Microsoft
@@ -372,6 +347,9 @@ earlier install, or Custom, which shows every option; switches still run it in a
 unattended.
 
 **Earlier releases** (details on the [releases page](https://github.com/arkenoi/qubes-win-idd-driver/releases)):
+* 4.3.52 — Windows follows dom0's monitor layout, Maximize is Windows' own, one fullscreen setting, `create --iso` no longer stops at the key page.
+* 4.3.51 — `qwt-ng create` finishes again (a hotfix of 4.3.50).
+* 4.3.50 — `qwt-ng`: a Windows template, QWT and Office from dom0; a setup window; privacy by default; dom0's keyboard layout in the guest.
 * 4.3.49 — a lost qubesdb ends the qube with a notice to dom0, burst toasts keep their buttons, password-less autologon stops raising false notices, guest tools ship signed.
 * 4.3.48 — dom0's notifications free the guest's banner slot, reminders keep their buttons, a toast's text box takes your typing, a broken qrexec pipe tells dom0.
 * 4.3.47 — stacked notifications in seamless mode, dom0's close on Start and Search, a notification bridge that reports its own ends.
@@ -387,7 +365,7 @@ unattended.
 * 4.3.37 — the Start menu is a window you can move, and three things that failed silently now say so.
 
 **Provenance.** Every asset above is built by GitHub Actions from this repository at the tagged
-commit; the agent is `b50209f` on
+commit; the agent is `bf16fcb` on
 [arkenoi/qubes-gui-agent-windows](https://github.com/arkenoi/qubes-gui-agent-windows). The
 Windows build is not timestamp-reproducible, so binary hashes differ across rebuilds of identical
 source; `MANIFEST.json` inside each asset records the exact source commits the build came from.
@@ -793,7 +771,7 @@ overrides, is [docs/QVM-FEATURES.md](docs/QVM-FEATURES.md). The short version:
 
 | set in dom0 | what it does |
 |---|---|
-| `qvm-features <vm> service.enableWinKey 1` | let the Windows key through, so a third-party start menu (Open-Shell, for example) opens. The Windows Start menu itself is not shown in seamless mode and is closed if opened. Default: blocked in seamless mode |
+| `qvm-features <vm> service.enableWinKey 1` | let the Windows key through, so a third-party start menu (Open-Shell, for example) opens; the qube then has no **Start Menu** entry in dom0's application menu. Default: the key is blocked in seamless mode, and Windows' own Start menu opens from that entry |
 | `qvm-features <vm> gui-allow-fullscreen 1` | the **one fullscreen setting**, dom0's own (Qube Settings, "allow fullscreen"; unset, the GuiVM's `gui-default-allow-fullscreen` applies). A **borderless app window filling the screen** (a game, a video, a presentation) asks dom0 for fullscreen: with this on it is fullscreen, otherwise dom0 maximizes it on its monitor. A maximized app with a title bar is a normal window; the boot/logon/shutdown screen is never shown, whatever the setting. The guest-side `service.gui-fullscreen` is **retired** (ignored) since 4.3.52. The **non-seamless desktop** is not gated by either: dom0 asking for the whole desktop in one window is honoured on any guest |
 | `qvm-features <vm> service.hideGuestTitleBar ""` | keep the guest's own title bars. Stripping them so only dom0's decoration shows is the **default since 4.3.21** — set the feature to an empty value to opt out |
 | `qvm-features <vm> service.notify-bridge 0` | turn **off** the forwarding of guest notifications to dom0. Default: **on** since 4.3.30 |
@@ -820,8 +798,8 @@ the private volume once and re-attached as junctions at every boot, before any s
 See [docs/BIND-DIRS.md](docs/BIND-DIRS.md) for the syntax, the exact differences from the Linux
 feature and what it refuses.
 
-Two settings are required rather than optional, and the dom0 RPM applies them for you
-(apply them yourself in dom0; this package ships no script that does it): the `vmexec` feature, without
+Two settings are required rather than optional. `qwt-ng create` and `qwt-ng appvm` set them; for any other
+Windows qube set them yourself in dom0: the `vmexec` feature, without
 which dom0's update commands arrive at `cmd.exe` as shell text and the run aborts, and a raised
 `qrexec_timeout`, because a Windows boot that is *applying* an update can take minutes to answer
 qrexec against a 60 s default.
@@ -880,8 +858,8 @@ deliberately differs from the Linux script are in [docs/BIND-DIRS.md](docs/BIND-
   `sudo xl console <vm>` can never work on any Qubes HVM: with no `<serial>` in the libvirt
   XML the stubdomain has no serial console for libxl to redirect the default to
   (qubes-issues #3039).
-- **mirage-firewall as netvm hangs Windows HVM domain creation** (dom0/mirage side — the
-  guest never starts). Use `core-net`, or install offline.
+- **A qubes-mirage-firewall older than 0.9.5 as netvm can hang the start of a Windows qube**; fixed upstream
+  (its pull request 219).
 - **Audio is emulated, not paravirtualised.** The guest gets QEMU's Intel HD Audio device
   (`PCI\VEN_8086&DEV_2668&SUBSYS_11001AF4`, i.e. Red Hat/QEMU) driven by an inbox Windows
   driver, with Speakers and Line In endpoints present and `err=0`; Qubes routes it via the
@@ -907,7 +885,7 @@ deliberately differs from the Linux script are in [docs/BIND-DIRS.md](docs/BIND-
 ## Test status
 
 A release is cut only after an acceptance gate has passed against the exact package it ships, on
-Windows 10 22H2 and Windows 11 (build 26300 for 4.3.34). Four cells per platform:
+Windows 10 22H2 and Windows 11. Four cells per platform:
 
 - **clean install** onto a guest that never had Windows Tools (the installer's own marker must
   say it took the clean-install path);
