@@ -68,7 +68,8 @@ Exposure is therefore an AppVM or StandaloneVM with a netvm.
 AppVM or a disposable it replaces `MachineGuid`, the SQM machine ID (diagnostic data's "Device ID"), the hardware
 profile GUID and the Edge updater's ID with values derived one-way from the qube's UUID, and deletes `SusClientId` so
 Windows Update makes its own. A qube keeps its values over reboots. Templates, standalones and machines managed by a domain,
-Entra or MDM are left alone. `KeepTemplateIdentity`=1 (DWORD, `HKLM\SOFTWARE\Invisible Things Lab\Qubes Tools`, set in
+Entra or MDM are left alone, and so are the AppVMs of a template with Microsoft 365 or another retail Click-to-Run Office
+(2026-12-30, below). `KeepTemplateIdentity`=1 (DWORD, `HKLM\SOFTWARE\Invisible Things Lab\Qubes Tools`, set in
 the template) switches it off, for software licensed in the template by machine ID.
 
 Measured on a Windows 11 25H2 template and two AppVMs with a netvm (M):
@@ -87,7 +88,22 @@ Measured on a Windows 11 25H2 template and two AppVMs with a netvm (M):
 - Updates and installs still work with the whole set applied (Windows 11 German): two update passes on a template, driven the
   way dom0 does it, both passed; in an AppVM a winget package and a new Store app installed with exit code 0 (the test
   image had the Store install service disabled before our package; it was set back to Manual for this).
-- Not measurable here: a signed-in Microsoft account, and Office or other software activated in the template.
+- **Office** (M, 2026-12-30, Windows 11, Office LTSC 2024 installed offline without a key; one template and one AppVM, both with
+  no netvm; package of 1c5fb68f). The same AppVM was booted with the identifiers changed (three boots) and kept (two boots).
+  - The installation ID was the same in all five boots, Office's and Windows', also after a restart of the licensing service.
+    It carries the hardware part that a volume (MAK) activation is bound to. It does react to the machine: the template, which
+    has another qube UUID, shows another one.
+  - Office's licence row was the same too: status 2 (grace), reason 0x4004F00C, 3 rearms left, the template's countdown going
+    on. Word started in every boot.
+  - The owner checked by hand, before this task existed, that an Office LTSC activated in a template is activated in its AppVMs.
+    That is the larger change (another installation ID); this task adds none to it (I).
+  - **So AppVMs with volume Office get their own identifiers, and those with Microsoft 365 or retail Office do not:** that
+    licence is issued to a signed-in account on a device, which cannot be tried here without an account. The task reads the
+    installed products from the template's `C:` (`ClickToRun\Configuration`, `ProductReleaseIds`; volume products end in
+    `Volume`), so the answer does not change after a sign-in. Measured with the product name written into the registry, not
+    with a Microsoft 365 installation.
+- Not measured: a signed-in Microsoft account, a volume Office that is really activated, an Office installed from an MSI, and
+  other software activated in the template.
 
 **Left shared, and why:** product ID and activation record (the licence), machine SID (the profile is bound to it),
 Defender's ID (tamper protection), computer name. The name was changed live in an experiment: new processes work,

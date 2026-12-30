@@ -29,6 +29,9 @@
 #
 # NEVER on a template or a standalone (their identity is their own and licences are bound to it), never on a managed machine
 # (domain, Entra or MDM: the directory knows it by these values; privacy and managed accounts are exclusive configurations),
+# never where Office with a sign-in licence is installed in the template (Microsoft 365, retail): whether such a licence survives the
+# change could not be measured, and a qube signed in to Microsoft is known there by its account anyway. Volume Office is not
+# excepted: its installation ID and licence state are the same with and without the change (docs/PLAN-privacy.md 2a);
 # never when KeepTemplateIdentity=1 is under the Qubes Tools key (set in the template, for software licensed there per machine).
 # Emits: === RESULT === changed=N failed=N
 $ErrorActionPreference = 'Continue'
@@ -79,6 +82,13 @@ function Get-ManagedBy {
         if ($e.GetValue('DiscoveryServiceFullURL')) { return 'device management (MDM)' }
     }
     return $null
+}
+
+# Office from the template's C: whose licence comes from a signed-in account (Microsoft 365 and retail products; the volume editions
+# are named ...Volume). Read from C:, so the answer is the same in every boot of the qube, signed in or not.
+function Get-SignedInOffice {
+    $ids = [string](Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Office\ClickToRun\Configuration' -Name ProductReleaseIds -ErrorAction SilentlyContinue).ProductReleaseIds
+    return (@($ids -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ -and $_ -notlike '*Volume' }) -join ', ')
 }
 
 function New-DerivedGuid([string]$Uuid, [string]$Label) {
@@ -154,6 +164,8 @@ function Set-QubeIdentity {
     }
     $by = Get-ManagedBy
     if ($by) { Write-Output "ok     managed by ${by}: identifiers left as they are"; return }
+    $office = Get-SignedInOffice
+    if ($office) { Write-Output "ok     Office with a sign-in licence is installed (${office}): identifiers left as the template's"; return }
     $uuid = [string](Get-CimInstance Win32_ComputerSystemProduct -ErrorAction Stop).UUID
     if ($uuid -notmatch '^[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}$' -or $uuid -match '^[0-]+$' -or $uuid -match '^[Ff-]+$') {
         throw "no usable qube UUID in SMBIOS - nothing was changed, this qube shows its template's identifiers"
