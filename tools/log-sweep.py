@@ -2020,7 +2020,9 @@ def parse_blog(lf, raw_lines, anchor, cap=None):
         i, hh, mi, ss, msg, raw = items[j]
         tod = dt.time(hh, mi, ss)
         if date is not None:
-            if nxt_tod is not None and tod > nxt_tod:
+            # Two notifhost threads can write a second out of order (win10-upgrade, build-4.3.53.1923: 08:53:42 before 08:53:41,
+            # which dated the new build's first line a day early). A step back of up to 5 s is that, not midnight.
+            if nxt_tod is not None and (dt.datetime.combine(date, tod) - dt.datetime.combine(date, nxt_tod)).total_seconds() > 5:
                 date = date - dt.timedelta(days=1)
             dated[j] = dt.datetime.combine(date, tod)
             nxt_tod = tod
