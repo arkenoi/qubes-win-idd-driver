@@ -130,6 +130,9 @@ suite_class() {      # suite_class <label> -> FAIL (product) | INVALID (could no
   fi
   # p3a-etw-gate's ledger is LABEL|TEXT (verdict-lib.sh), in the evidence dir of its last attempt (P3AO).
   [ "$1" = p3a-etw-gate ] && { f="${P3AO:-$WORK/$1}/verdicts.txt"; fs='|'; col=2; }
+  # failproof-gates writes to a directory per attempt too (FPGO). MEASURED build-4.3.53.1926: its only bad row was
+  # PASS-UNPROVEN, no ledger was found at the fixed path, and the receipt filed the suite under product_fail.
+  [ "$1" = failproof-gates ] && f="${FPGO:-$WORK/$1}/verdicts.tsv"
   declare -F verdict_class >/dev/null 2>&1 || { echo NONE; return; }
   [ -s "$f" ] || { echo NONE; return; }
   while IFS= read -r v; do
@@ -638,7 +641,8 @@ if need failproof-gates && [ "$fi_installed" = 1 ]; then
   # $WORK is per BUILD, so a fixed name refused every re-run of this cell on the same build before any work -
   # measured 2026-12-19, build 4.3.52.1901: "contaminated subject: .../work/failproof-gates holds attempt
   # 20261219T082420Z-2728596", the suite filed uncovered with nothing run.
-  run_it failproof-gates bash mgmt/harness/failproof-gates.sh "$VM11" "$WORK/failproof-gates-$(date -u +%Y%m%dT%H%M%SZ)"; fprc=$?
+  FPGO="$WORK/failproof-gates-$(date -u +%Y%m%dT%H%M%SZ)"
+  run_it failproof-gates bash mgmt/harness/failproof-gates.sh "$VM11" "$FPGO"; fprc=$?
   note "$fprc" failproof-gates
 else SKIPPED="$SKIPPED failproof-gates"; fi
 # The lock holder hands the stick back at a clean exit; a subject that failed keeps it as evidence.
