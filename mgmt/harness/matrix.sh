@@ -1990,7 +1990,9 @@ run_install(){ # $1=vm $2=label $3=install-source (drive/dir carrying install.cm
   # transfer and the lost exit code on the previous campaign.
   # Jev, asked whether to demote that ERROR instead: fix-the-callers 0.79, demotion borderline
   # hiding 0.52. So the caller stops creating the condition.
-  QTEST_VM=$vm qrun "powershell -NoProfile -Command \"Start-Process -WindowStyle Minimized -FilePath 'powershell.exe' -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-File','$INC\\reboot-dialog-watch.ps1','-DurationSeconds','2700'\"" >/dev/null 2>&1
+  # -OutFile: the script's default is inside C:\qwt-improved-setup, which the installer deletes and copies anew. A sample written
+  # during that delete made the installer stop with "The directory is not empty" (win10-reinstall, build-4.3.53.1923, 2026-12-30).
+  QTEST_VM=$vm qrun "powershell -NoProfile -Command \"Start-Process -WindowStyle Minimized -FilePath 'powershell.exe' -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-File','$INC\\reboot-dialog-watch.ps1','-OutFile','$INC\\reboot-dialog-watch.jsonl','-DurationSeconds','2700'\"" >/dev/null 2>&1
   say "  $lbl: reboot-dialog watcher armed"
   # Same mechanism as the watcher above, and the same form quick-upgrade.sh has proven on this rig.
   # $extra is empty in every current caller (all four pass three arguments) but is threaded rather
@@ -2415,7 +2417,7 @@ verify_installed(){ # $1=vm $2=label   - the guest must be healthy and carry OUR
     say "        Xen PV Network Class event, so it cannot occur here. NET-6 owns this claim."
     dv=SKIP
   else
-  dv=$(QTEST_VM=$vm timeout -k 5 120 ./tools/qtest run "powershell -NoProfile -ExecutionPolicy Bypass -File $INC\\reboot-dialog-watch.ps1 -Summary" 2>/dev/null | tr -d '\r' | grep -a '=== REBOOTWATCH ===' | tail -1)
+  dv=$(QTEST_VM=$vm timeout -k 5 120 ./tools/qtest run "powershell -NoProfile -ExecutionPolicy Bypass -File $INC\\reboot-dialog-watch.ps1 -OutFile $INC\\reboot-dialog-watch.jsonl -Summary" 2>/dev/null | tr -d '\r' | grep -a '=== REBOOTWATCH ===' | tail -1)
   if [ -z "$dv" ]; then
     no "$lbl: reboot-dialog watcher produced NO summary - 'no dialog' would be vacuous (INVALID)"
   elif echo "$dv" | grep -qai 'NO SAMPLES\|BLIND\|COVERAGE GAP'; then
