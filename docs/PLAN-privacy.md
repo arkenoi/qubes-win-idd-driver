@@ -102,8 +102,18 @@ Measured on a Windows 11 25H2 template and two AppVMs with a netvm (M):
     installed products from the template's `C:` (`ClickToRun\Configuration`, `ProductReleaseIds`; volume products end in
     `Volume`), so the answer does not change after a sign-in. Measured with the product name written into the registry, not
     with a Microsoft 365 installation.
-- Not measured: a signed-in Microsoft account, a volume Office that is really activated, an Office installed from an MSI, and
-  other software activated in the template.
+- **Activated Office** (M, 2026-12-30, Windows 11, Office LTSC 2024 with a MAK activation; one template and one AppVM;
+  package 4.3.53.1926, upgraded from 4.3.50, which has no identity task). No activation was requested.
+  - Before the upgrade: the template and two AppVM boots. After it, with no netvm: the template and five AppVM boots.
+    Office's licence row was the same in all of them: status 1 (licensed), reason 0, no grace countdown, 3 rearms left. The
+    AppVM's installation ID was the same before and after, while the task changed four identifiers at every boot.
+  - Then one AppVM boot with a netvm attached for about three minutes, the update services off, Word open with connections
+    on port 443, the licensing service restarted: still licensed, also after the netvm was removed and at the next boot.
+  - The installation IDs of Office and Windows also depend on the network adapter: with it attached they had other values,
+    without it the values from before. The task's identifiers were the same throughout that boot. The licence held.
+  - This does not show what a later online check by Microsoft would do.
+- Not measured: an activated Windows (that image had none), a signed-in Microsoft account, an Office installed from an MSI,
+  and other software activated in the template.
 
 **Left shared, and why:** product ID and activation record (the licence), machine SID (the profile is bound to it),
 Defender's ID (tamper protection), computer name. The name was changed live in an experiment: new processes work,

@@ -14,9 +14,10 @@
    to 1 under `HKLM\SOFTWARE\Invisible Things Lab\Qubes Tools` in the template.
 4. **Office and that change.** Where Microsoft 365 or another Office that you sign in to is installed in the template,
    its AppVMs keep the template's identifiers, because such a licence could not be tested with the change. AppVMs with
-   volume Office (LTSC) get their own identifiers: in a test without a key, the installation ID that a volume activation is
-   bound to and the licence state were the same with and without the change. An Office that is really activated was not
-   tested. If yours asks for activation in an AppVM after this upgrade, set `KeepTemplateIdentity` and please report it.
+   volume Office (LTSC) get their own identifiers: an Office LTSC 2024 activated with a volume (MAK) key stayed licensed in
+   the template and its AppVM after the upgrade, over several starts and in one short session on the network. That cannot
+   show what a later online check by Microsoft would do. If your Office asks for activation in an AppVM after this
+   upgrade, set `KeepTemplateIdentity` and please report it.
 5. **More of Windows' reporting is off.** The programs that upload the compatibility inventory, device census, feedback
    and crash reports are blocked by the Windows firewall, the related scheduled tasks and policies are off, and every
    privacy value is read back after it is written. `install.cmd /telemetry` gives the blocks and tasks back. Sign-in, the
@@ -27,7 +28,16 @@ section.
 
 ## How it was tested
 
-ACCEPTANCE-RESULT
+The full acceptance campaign, on this exact package (release-package build 4.3.53.1926):
+- package verification: all checks;
+- the install matrix (Windows 10 and Windows 11; clean install, reinstall, upgrade, AppVM): 8 of 8 cells, 89 checks, no
+  failure;
+- the feature tests (the updater component, notification errors, crop-before-map, a Windows Update pass driven from dom0, the
+  supervision gate, UAC on) and the remaining gate suites (preflight, the ETW gate, toast stacking, the log sweep, the
+  fault-injection proofs): all passed. The fault-injection proofs passed in a repeat; their first run could not be judged,
+  because the test's helper windows were no longer on the screen.
+
+The coverage receipt covers 20 suites; this change required 18.
 
 The network fix, with netvms restarted under a running guest that was sending: Windows 11, 9 of 9 restarts recovered in 32 to
 58 seconds; Windows 10, 7 of 7, 27 to 56 seconds for the six that were timed. Without the fix, 2 of 2 got stuck (Windows 11).
@@ -43,10 +53,10 @@ The identifiers: Windows 11, two AppVMs and a disposable of one template, and on
   `qwt-ng create` does not let that call reach that boot; the cause is not known.
 - The news and weather panel on the taskbar (Widgets) may stay on in Windows 11. QWT turns it off by policy, but newer
   Windows 11 builds protect that setting and can drop the write. QWT then logs a warning and does not work around it.
-- Not measured: a Microsoft account signed in inside an AppVM with changed identifiers, and Windows 10 with a mirage
-  firewall as netvm after this driver change.
+- Not measured: an activated Windows in an AppVM with changed identifiers (the test images had none), a Microsoft account
+  signed in inside such an AppVM, and Windows 10 with a mirage firewall as netvm after this driver change.
 
 ## Upgrading
 
 The dom0 RPM is unsigned, so `qubes-dom0-update` will refuse it. Copy it to dom0 and install it directly:
-`sudo rpm -Uvh RPM-NAME`.
+`sudo rpm -Uvh qubes-windows-tools-ng-4.3.53-1926.agentbf16fcb8d864.noarch.rpm`.
