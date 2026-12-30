@@ -156,8 +156,13 @@ function Set-IdValue([string]$Path, [string]$Name, [string]$Guid, [string]$What)
 }
 
 function Set-QubeIdentity {
-    $class = Get-QubeClass
+    # The QubesDB daemon reports running before it answers, and this task can start before either (measured 2026-12-30: five boots in a
+    # row on a Windows 11 qube). Ask again until it answers, for as long as the qrexec agent does (QDB_WAIT_TIMEOUT_MS). A
+    # stopwatch, because the clock is set during boot.
+    $waited = [Diagnostics.Stopwatch]::StartNew(); $again = 0
+    while (-not ($class = Get-QubeClass) -and $waited.Elapsed.TotalSeconds -lt 360) { $again++; Start-Sleep -Milliseconds 250 }
     if (-not $class) { throw 'the qube class is unreadable from QubesDB - nothing was changed, this qube shows its template''s identifiers' }
+    if ($again) { Write-Output "note   QubesDB did not answer at first, asked again: $again" }
     if ($class -notin 'AppVM', 'DispVM') { Write-Output "ok     a $class keeps its own identifiers"; return }
     if ((Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Invisible Things Lab\Qubes Tools' -Name KeepTemplateIdentity -EA SilentlyContinue).KeepTemplateIdentity -eq 1) {
         Write-Output 'ok     identifiers left as the template''s (KeepTemplateIdentity recorded)'; return

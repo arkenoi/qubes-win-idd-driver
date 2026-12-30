@@ -2420,7 +2420,8 @@ verify_installed(){ # $1=vm $2=label   - the guest must be healthy and carry OUR
   dv=$(QTEST_VM=$vm timeout -k 5 120 ./tools/qtest run "powershell -NoProfile -ExecutionPolicy Bypass -File $INC\\reboot-dialog-watch.ps1 -OutFile $INC\\reboot-dialog-watch.jsonl -Summary" 2>/dev/null | tr -d '\r' | grep -a '=== REBOOTWATCH ===' | tail -1)
   if [ -z "$dv" ]; then
     no "$lbl: reboot-dialog watcher produced NO summary - 'no dialog' would be vacuous (INVALID)"
-  elif echo "$dv" | grep -qai 'NO SAMPLES\|BLIND\|COVERAGE GAP'; then
+  # Case matters: every summary has the field "blind_samples", and a clean one says "no blind samples".
+  elif echo "$dv" | grep -qa 'no log at\|NO SAMPLES\|BLIND\|COVERAGE GAP'; then
     no "$lbl: reboot-dialog watch not credible: $(echo "$dv" | cut -c1-160)"
   elif echo "$dv" | grep -qai 'DIALOG OBSERVED'; then
     no "$lbl: a premature reboot DIALOG was observed: $(echo "$dv" | cut -c1-160)"
