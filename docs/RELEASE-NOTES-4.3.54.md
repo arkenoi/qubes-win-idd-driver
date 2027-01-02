@@ -33,7 +33,8 @@ On 2 January 2027, Windows 11 (10.0.26300.9457):
 
 No full acceptance campaign ran on this build.
 
-Not tested: `qwt-ng upgrade` to this version on 4.3, Windows 10 with this version, a template and its AppVMs, a network, sleep.
+Not tested: `qwt-ng upgrade` to this version on 4.3, how maximized windows and small menus (items 3 and 4) look in a 4.3 dom0,
+Windows 10 with this version, a template and its AppVMs, a network, sleep.
 
 ## Known, not changed here
 
