@@ -888,7 +888,13 @@ cmd_upgrade() {   # the tools ISO as the qube's CD, install.cmd /auto started on
     cd=$(holder_loop "$qwtiso" ro) || exit 1
     say "starting $vm with the tools disc ($qwtiso)"
     qvm-start "$vm" --cdrom="$cd" >/dev/null 2>&1 || { holder_unloop "$cd"; die "qvm-start $vm with the tools disc"; }
-    guest_alive "$vm" || { holder_unloop "$cd"; die "$vm does not answer after its start"; }
+    # qvm-start waits for the agent only where dom0 has the qrexec feature, and here it may be about to get it.
+    n=0
+    until guest_alive "$vm"; do
+        n=$((n + 1))
+        [ "$n" -le 40 ] && [ "$(state "$vm")" = Running ] || { holder_unloop "$cd"; die "$vm does not answer after its start"; }
+        sleep 15
+    done
     need_session "$vm"
     # The disc is found by its content, never by an assumed letter.
     d=$(guest_vmshell "$vm" 'for %d in (D E F G H I J K L M N) do @if exist %d:\install.cmd if exist %d:\MANIFEST.json echo QWTDISC=%d:' \
