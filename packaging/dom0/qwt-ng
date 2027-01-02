@@ -486,7 +486,9 @@ cmd_create() {
         || die "could not assign the answer stick $STICK_SPEC"
     # WinPE has no Xen PV drivers: the stick reaches Setup as an emulated USB disk (core-admin's libvirt template
     # passes qemu-extra-args to the stubdomain). Writable, cache=writethrough: a failure marker must reach the image.
-    qvm-features "$vm" qemu-extra-args -- "-drive file=/dev/xvdi,format=host_device,if=none,cache=writethrough,id=qwtans -device nec-usb-xhci,id=qwtusb -device usb-storage,bus=qwtusb.0,drive=qwtans,removable=on,bootindex=99" \
+    # NO bootindex: any value puts the stick BEFORE the CD and the Windows disk, which have none (they come from -boot
+    # order=dc), and its boot sector is empty. SeaBIOS on Qubes 4.4 then runs that and hangs (QWTNGCREATEBOOTHANG).
+    qvm-features "$vm" qemu-extra-args -- "-drive file=/dev/xvdi,format=host_device,if=none,cache=writethrough,id=qwtans -device nec-usb-xhci,id=qwtusb -device usb-storage,bus=qwtusb.0,drive=qwtans,removable=on" \
         || die "qemu-extra-args"
 
     local cd; cd=$(holder_loop "$iso" ro) || exit 1
