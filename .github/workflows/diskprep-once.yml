@@ -6,7 +6,7 @@ jobs:
   race:
     strategy: { fail-fast: false, matrix: { os: [windows-2022, windows-2025] } }
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 25
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
         with: { fetch-depth: 1 }
@@ -30,7 +30,8 @@ jobs:
               'x' | Set-Content C:\xsim\diskprep.log; $h = [IO.File]::Open('C:\xsim\diskprep.log', 'Open', 'Read', 'Read') }
             if ($how -eq 'copied') { $j = Start-Process cmd -PassThru -WindowStyle Hidden -ArgumentList '/c for /l %i in (1,1,1000000) do @copy /y X:\diskprep.log C:\cp\log.txt' }
             if ($how -eq 'readonly') { DP @('select vdisk file=C:\big.vhdx', 'detach vdisk', 'attach vdisk readonly') | Out-Null }
-            $t = Get-Date; cmd /c "C:\$which\diskprep.cmd" 2>&1 | Select-Object -First 4 | ForEach-Object { "      said: $_" } | Out-Host; $rc = $LASTEXITCODE; $s = ((Get-Date) - $t).TotalSeconds
+            $t = Get-Date; $q = Start-Process cmd -PassThru -WindowStyle Hidden -ArgumentList "/c C:\$which\diskprep.cmd > C:\cp\said.txt 2>&1"; $null = $q.Handle; $null = $q.WaitForExit(90000); $rc = $q.ExitCode; $s = ((Get-Date) - $t).TotalSeconds
+            Get-Content C:\cp\said.txt -ErrorAction SilentlyContinue | Select-Object -First 4 | ForEach-Object { "      said: $_" }
             if ($h) { $h.Close() }; if ($j) { taskkill /f /t /pid $j.Id 2>$null | Out-Null }
             $p = Parts; Start-Sleep 7
             $w = Get-Content C:\setuplogs\diskprep.result -ErrorAction SilentlyContinue
