@@ -1,0 +1,48 @@
+# ONE-SHOT, goes again after its run: does diskprep.cmd partition the disk while its log is held open, as the released one doesn't?
+name: diskprep once
+on: { push: { paths: ['.github/workflows/diskprep-once.yml'] } }
+permissions: { contents: read }
+jobs:
+  race:
+    strategy: { fail-fast: false, matrix: { os: [windows-2022, windows-2025] } }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 1 }
+      - shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Continue'; $PSNativeCommandUseErrorActionPreference = $false
+          git config core.autocrlf false; git fetch -q --depth 1 origin refs/tags/v4.3.53-agentbf16fcb
+          New-Item -ItemType Directory -Force C:\xsim, C:\old, C:\new, C:\cp | Out-Null
+          cmd /c "git cat-file blob FETCH_HEAD:mgmt/diskprep.cmd > C:\old\diskprep.cmd"; cmd /c "git cat-file blob HEAD:mgmt/diskprep.cmd > C:\new\diskprep.cmd"
+          subst X: C:\xsim
+          function DP($l) { $l | Set-Content -Encoding ascii C:\cp\dp.txt; diskpart /s C:\cp\dp.txt }
+          DP @('create vdisk file=C:\big.vhdx maximum=1048576 type=expandable', 'attach vdisk') | Select-Object -Last 3
+          $d = Get-Disk | Sort-Object Size -Descending | Select-Object -First 1; "largest disk: $($d.Number) $($d.Size)"
+          if ($d.Size -ne 1TB) { throw 'the largest disk is not the pretend one' }
+          $n = $d.Number
+          function Parts { Update-Disk -Number $n; @(Get-Partition -DiskNumber $n -ErrorAction SilentlyContinue).Count }
+          function Once($which, $how) {
+            DP @("select disk $n", 'clean') | Out-Null; Remove-Item C:\xsim\* -Force -ErrorAction SilentlyContinue; Remove-Item C:\setuplogs -Recurse -Force -ErrorAction SilentlyContinue
+            $h = $null; $j = $null
+            if ($how -eq 'held') { # the log is open for reading all the time, others may only read it, as while a copy runs
+              'x' | Set-Content C:\xsim\diskprep.log; $h = [IO.File]::Open('C:\xsim\diskprep.log', 'Open', 'Read', 'Read') }
+            if ($how -eq 'copied') { $j = Start-Process cmd -PassThru -WindowStyle Hidden -ArgumentList '/c for /l %i in (1,1,1000000) do @copy /y X:\diskprep.log C:\cp\log.txt' }
+            if ($how -eq 'readonly') { DP @('select vdisk file=C:\big.vhdx', 'detach vdisk', 'attach vdisk readonly') | Out-Null }
+            $t = Get-Date; cmd /c "C:\$which\diskprep.cmd" 2>&1 | Select-Object -First 4 | ForEach-Object { "      said: $_" } | Out-Host; $rc = $LASTEXITCODE; $s = ((Get-Date) - $t).TotalSeconds
+            if ($h) { $h.Close() }; if ($j) { taskkill /f /t /pid $j.Id 2>$null | Out-Null }
+            $p = Parts; Start-Sleep 7
+            $w = Get-Content C:\setuplogs\diskprep.result -ErrorAction SilentlyContinue
+            Get-CimInstance Win32_Process -Filter "Name='cmd.exe'" | Where-Object CommandLine -match 'WATCH' | ForEach-Object { taskkill /f /t /pid $_.ProcessId 2>$null | Out-Null }
+            if ($how -eq 'readonly') { DP @('select vdisk file=C:\big.vhdx', 'detach vdisk', 'attach vdisk') | Out-Null; $script:n = (Get-Disk | Sort-Object Size -Descending | Select-Object -First 1).Number }
+            "RESULT $which $how partitions $p exit $rc seconds $([int]$s) result on the stick '$w'" }
+          "--- does cmd's copy keep writers out?"
+          fsutil file createnew C:\cp\big.bin 4000000000 | Out-Null
+          $c = Start-Process cmd -PassThru -WindowStyle Hidden -ArgumentList '/c copy /y C:\cp\big.bin C:\cp\big2.bin'; Start-Sleep -Milliseconds 300
+          cmd /c "echo x >> C:\cp\big.bin" 2>&1 | ForEach-Object { "WRITER $_" }; "copy still running: $(-not $c.HasExited)"; $c.WaitForExit(); Remove-Item C:\cp\big*.bin
+          Once old plain; Once new plain; Once old held; Once new held
+          1..6 | ForEach-Object { Once old copied }; 1..6 | ForEach-Object { Once new copied }
+          Once new readonly; '--- the log of that one'; Get-Content C:\xsim\diskprep.log | Select-Object -Last 45
+          Once new plain; '--- and of a good one'; Get-Content C:\xsim\diskprep.log
+          exit 0
