@@ -483,7 +483,10 @@ cmd_create() {
     CREATE_VM=$vm; trap create_cleanup EXIT
     reboots_hold "$vm"
     local t; for t in "${tags[@]}"; do qvm-tags "$vm" add "$t" || die "tag $t"; done
-    qvm-prefs "$vm" memory "$mem" && qvm-prefs "$vm" maxmem "$mem" && qvm-prefs "$vm" vcpus "$vcpus" \
+    # maxmem 0 (no memory balancing) is what Qubes' Windows extension gives every Windows qube at the tools' first report.
+    # Qubes 4.4 refuses that change while the qube runs, which it always does then, and drops the rest of the report with
+    # it: no qrexec feature, no audio-model. Already 0, there is nothing to change (QWTNG44REPORTDROPPED).
+    qvm-prefs "$vm" memory "$mem" && qvm-prefs "$vm" maxmem 0 && qvm-prefs "$vm" vcpus "$vcpus" \
         && qvm-prefs "$vm" qrexec_timeout 600 && qvm-prefs "$vm" netvm '' || die "qvm-prefs"
     qvm-volume extend "$vm:root" "${root}GiB" || die "root volume"
     # The private volume BEFORE Windows ever starts: QWT moves C:\Users onto it at install and formats it at the size
@@ -782,7 +785,10 @@ cmd_appvm() {   # a Windows AppVM: qvm-create takes the template's volumes and f
     [ -n "$tpl" ] || die "appvm: --template <template> is required"
     [ "$(qvm-prefs "$tpl" klass 2>/dev/null)" = TemplateVM ] || die "$tpl is not a TemplateVM"
     [ "$(qvm-features "$tpl" os 2>/dev/null)" = Windows ] || die "$tpl is not a Windows template (feature os is not Windows)"
-    [ "$(qvm-features "$tpl" qrexec 2>/dev/null)" = 1 ] || die "$tpl has no Qubes Windows Tools - $PROG create installs them"
+    if [ "$(qvm-features "$tpl" qrexec 2>/dev/null)" != 1 ]; then
+        [ "$(qvm-features "$tpl" gui 2>/dev/null)" = 1 ] || die "$tpl has no Qubes Windows Tools - $PROG create installs them"
+        die "dom0 lacks the report of the tools in $tpl - shut it down, run: qvm-prefs $tpl maxmem 0, start it, sign in, shut it down, then run this again"
+    fi
     [ -z "$(qvm-prefs "$vm" klass 2>/dev/null)" ] || die "$vm exists already"
     qvm-create --class AppVM --template "$tpl" --label "$label" "$vm" || die "qvm-create $vm"
     for t in "${tags[@]}"; do qvm-tags "$vm" add "$t" || die "tag $t"; done
@@ -863,13 +869,19 @@ cmd_upgrade() {   # the tools ISO as the qube's CD, install.cmd /auto started on
         AppVM|DispVM) die "$vm is an $cls: its root comes from $(qvm-prefs "$vm" template 2>/dev/null) - upgrade that template" ;;
     esac
     [ "$(qvm-features "$vm" os 2>/dev/null)" = Windows ] || die "$vm is not a Windows qube (feature os is not Windows)"
-    [ "$(qvm-features "$vm" qrexec 2>/dev/null)" = 1 ] || die "$vm has no Qubes Windows Tools to upgrade - $PROG create installs them"
+    # gui without qrexec: the tools are there, but Qubes 4.4 dropped their full report (see maxmem in create).
+    [ "$(qvm-features "$vm" qrexec 2>/dev/null)" = 1 ] || [ "$(qvm-features "$vm" gui 2>/dev/null)" = 1 ] \
+        || die "$vm has no Qubes Windows Tools to upgrade - $PROG create installs them"
     # The disc goes in at start: a CD is not attached to a running Windows qube.
     if [ "$(state "$vm")" != Halted ]; then
         say "shutting $vm down to start it with the tools disc"
         qvm-shutdown "$vm" >/dev/null 2>&1 || die "qvm-shutdown $vm"
         for n in $(seq 1 30); do [ "$(state "$vm")" = Halted ] && break; sleep 10; done
         [ "$(state "$vm")" = Halted ] || die "$vm did not shut down within 5 min - close what holds it, then run this again"
+    fi
+    if [ "$(qvm-features "$vm" qrexec 2>/dev/null)" != 1 ]; then   # at this start the report goes through
+        say "dom0 lacks the full report of the tools in $vm - switching its memory balancing off (maxmem 0), which held it back"
+        qvm-prefs "$vm" maxmem 0 || die "could not set maxmem of $vm"
     fi
     trap reboots_release EXIT; trap 'exit 130' INT TERM
     reboots_hold "$vm"
