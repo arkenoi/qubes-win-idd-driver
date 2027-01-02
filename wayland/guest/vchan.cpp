@@ -6,6 +6,7 @@
 extern "C" {
 #include <libvchan.h>
 #include <xencontrol.h>
+#include <qubesdb-client.h>
 }
 static uint64_t now() { return GetTickCount64(); }
 
@@ -20,8 +21,9 @@ struct Vchan : Pipe {
         for (int i = 0; !(c = libvchan_server_init(0, 6000, 65536, 4 << 20)) && i < 300; i++) Sleep(1000);
         if (old) SetThreadAffinityMask(GetCurrentThread(), old);
         if (!c) return false;
-        if (libvchan_is_open(c) != VCHAN_CONNECTED && libvchan_wait(c) < 0) return false;
-        return libvchan_is_open(c) == VCHAN_CONNECTED;
+        while (libvchan_is_open(c) == VCHAN_WAITING) WaitForSingleObject(event(), 1000);
+        if (libvchan_is_open(c) != VCHAN_CONNECTED) throw Broken("the daemon went away at once");
+        return true;
     }
     void put(const void *p, size_t n) override {
         const char *b = (const char *)p;
@@ -95,5 +97,14 @@ struct Granted : Grants {
     }
     void wrote(const Pages &, size_t, size_t) override { MemoryBarrier(); }
 };
+std::string vchan_layout() {                                     // dom0's keyboard, where gui-agent.exe finds it, too
+    std::string is;
+    if (qdb_handle_t q = qdb_open(nullptr)) {
+        unsigned n = 0;
+        if (char *v = qdb_read(q, (char *)"/keyboard-layout", &n)) { is.assign(v, n); qdb_free(v); }
+        qdb_close(q);
+    }
+    return is;
+}
 Pipe *vchan_pipe() { return new Vchan; }
 Grants *vchan_grants() { static Granted *one = new Granted; return one; }

@@ -523,7 +523,7 @@ public:
         bool same = w == k.w && h == k.h_ && !k.was.empty();
         std::vector<uint32_t> is;
         Box b;
-        if (!(k.feed ? k.feed->take(r, &is) : paint(k.h, r, &is))) { k.due = t + 100; return; }
+        if (!(k.feed && k.feed->take(r, &is)) && !((!k.feed || k.was.empty() || k.force) && paint(k.h, r, &is))) { k.due = t + 50; return; }     // dom0 doesn't wait for a feed
         if (same) {
             for (int y = 0; y < h; y++) {
                 const uint32_t *p = &is[(size_t)y * w], *q = &k.was[(size_t)y * w];
@@ -622,7 +622,7 @@ int main(int n, char **v) {
         Pipe *pipe;
         Grants *grants;
 #ifdef WITH_VCHAN
-        if (!port) { pipe = vchan_pipe(); grants = vchan_grants(); } else
+        if (!port) { pipe = vchan_pipe(); grants = vchan_grants(); if (layout.empty()) layout = vchan_layout(); } else
 #endif
         if (port) { pipe = tcp_pipe(port); grants = tcp_grants(*pipe); }
         else { fprintf(stderr, "wl-agent: built without vchan, so --tcp PORT\n"); return 2; }
