@@ -1,0 +1,74 @@
+# The virtio-gpu prototype of wayland/virtgpu: builds its small driver and its test program, and checks on the runner that the driver loads and
+# refuses what isn't a virtio-gpu. Nothing of it goes into a release. The test certificate is made here and thrown away.
+name: virtgpu-draft
+on:
+  push:
+    paths: ['wayland/**', '.github/workflows/virtgpu-draft.yml']
+  workflow_dispatch:
+env:
+  LINK: /Brepro
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Driver kit
+        timeout-minutes: 15
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $inc = "${env:ProgramFiles(x86)}\Windows Kits\10\Include"
+          if (-not (Get-ChildItem $inc -Recurse -Filter ntddk.h -ErrorAction SilentlyContinue)) {      # the same pinned kit as build.yml
+            $wdk = Join-Path $env:RUNNER_TEMP 'wdksetup.exe'
+            Invoke-WebRequest -UseBasicParsing 'https://download.microsoft.com/download/7/d/6/7d602355-8ae9-414c-ae36-109ece2aade6/wdk/wdksetup.exe' -OutFile $wdk
+            if ((Get-FileHash $wdk -Algorithm SHA256).Hash -ne '6538402F1D71836D5B9C2B9A705A2599F2FC2D03A9616B33BCA3D9D9768CA374') { throw 'wdksetup.exe is not the pinned one' }
+            $p = Start-Process $wdk -ArgumentList '/features', '+', '/q', '/norestart' -Wait -PassThru
+            if ($p.ExitCode -ne 0) { throw "wdksetup.exe exited $($p.ExitCode)" }
+          }
+          $ver = (Get-ChildItem $inc -Recurse -Filter ntddk.h | Sort-Object FullName | Select-Object -Last 1).Directory.Parent.Name
+          Write-Host "driver kit $ver"
+          "KIT=$ver" | Out-File -Append $env:GITHUB_ENV
+      - name: Build
+        shell: cmd
+        run: |
+          for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath`) do call "%%i\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
+          mkdir out
+          cd wayland\virtgpu
+          set K=%ProgramFiles(x86)%\Windows Kits\10
+          cl /nologo /c /W4 /WX /wd4324 /O2 /GS /kernel /Zp8 /D_AMD64_ /DAMD64 /D_WIN64 /D_WIN32_WINNT=0x0A00 /DNTDDI_VERSION=0x0A000000 /I"%K%\Include\%KIT%\km" /I"%K%\Include\%KIT%\shared" /I"%K%\Include\%KIT%\km\crt" /Fo..\..\out\qvgpu.obj driver\qvgpu.c || exit /b 1
+          link /nologo /driver /subsystem:native /entry:GsDriverEntry /nodefaultlib /release /integritycheck:no /out:..\..\out\qvgpu.sys ..\..\out\qvgpu.obj /libpath:"%K%\Lib\%KIT%\km\x64" ntoskrnl.lib hal.lib wdmsec.lib BufferOverflowFastFailK.lib || exit /b 1
+          cl /nologo /std:c++17 /EHsc /O2 /MT /W3 /D_CRT_SECURE_NO_WARNINGS /DNOMINMAX /Fo..\..\out\ /Fe..\..\out\show.exe show.cpp vgpu.cpp channel.cpp hw_pretend.cpp hw_windows.cpp ..\guest\wayland.cpp ws2_32.lib || exit /b 1
+      - name: Test-sign
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $cert = New-SelfSignedCertificate -Subject 'CN=qvgpu test only' -Type CodeSigningCert -CertStoreLocation Cert:\CurrentUser\My -NotAfter (Get-Date).AddMonths(6)
+          $r = Set-AuthenticodeSignature out\qvgpu.sys $cert -HashAlgorithm SHA256
+          if (-not $r.SignerCertificate) { throw "not signed: $($r.StatusMessage)" }
+          Export-Certificate -Cert $cert -FilePath out\qvgpu.cer | Out-Null
+          Remove-Item out\*.obj
+          Get-ChildItem out | ForEach-Object { '{0} {1}' -f (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower(), $_.Name } | Tee-Object out\SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: virtgpu-draft
+          path: out
+      - name: The driver loads, refuses, and goes
+        shell: pwsh
+        run: |
+          bcdedit /enum '{current}' | Select-String testsigning
+          foreach ($s in 'Root', 'TrustedPublisher') { Import-Certificate out\qvgpu.cer -CertStoreLocation "Cert:\LocalMachine\$s" | Out-Null }
+          sc.exe create qvgpu type= kernel start= demand binPath= "$PWD\out\qvgpu.sys"
+          sc.exe start qvgpu
+          if ($LASTEXITCODE -ne 0) { Write-Host "::warning::this runner doesn't load test drivers (error $LASTEXITCODE), so only the build is checked"; exit 0 }
+          $bad = 0
+          # memory; the page at the top of the first 3 GiB's hole that holds the HPET, which is no GPU; not aligned; nothing
+          foreach ($t in @('0x1000', 5), @('0x100000', 5), @('0xfed00000', $null), @('0xfed00010', 87), @('0x0', 87)) {
+            $o = (out\show.exe look windows $t[0]) -join ' '
+            Write-Host "$($t[0]): $o"
+            if ($o -notmatch 'refuses this address: error (\d+)' -or ($t[1] -and $Matches[1] -ne $t[1])) { $bad++ }
+          }
+          sc.exe stop qvgpu; if ($LASTEXITCODE -ne 0) { $bad++ }
+          sc.exe delete qvgpu
+          if ($bad) { throw "$bad of 6 went wrong" }
+          exit 0

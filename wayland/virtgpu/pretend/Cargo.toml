@@ -1,0 +1,14 @@
+[package]
+name = "pretend"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-2.0-or-later"
+description = "A virtio-gpu device for tests: registers and lent pages are pretended, the cross-domain part is the public library rutabaga_gfx"
+
+[dependencies]
+rutabaga_gfx = { git = "https://github.com/magma-gpu/rutabaga_gfx", rev = "481477db08f02c1067011393c43551ee469a5eee" }
+magma-gpu = { git = "https://github.com/magma-gpu/rutabaga_gfx", rev = "481477db08f02c1067011393c43551ee469a5eee" }
+libc = "0.2"
+log = "0.4"
+
+[workspace]
