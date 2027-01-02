@@ -21,7 +21,7 @@
 Name:           qubes-windows-tools-ng
 Version:        %{?_qwtng_version}%{!?_qwtng_version:4.3.0}
 Release:        %{?_qwtng_release}%{!?_qwtng_release:1}%{?dist}
-Summary:        Qubes Windows Tools NG 4.3 - drop-in Windows Tools ISO for Qubes OS 4.3
+Summary:        Qubes Windows Tools NG 4.3 - drop-in Windows Tools ISO for Qubes OS 4.3 and 4.4
 
 License:        GPL-2.0-or-later
 URL:            https://github.com/arkenoi/qubes-win-idd-driver
@@ -62,7 +62,7 @@ Source15:       repair-aliases.ps1
 # The per-qube settings it used to apply are printed for the administrator, which is why %%post is a banner.
 
 %description
-Qubes Windows Tools, next generation, for Qubes OS 4.3.
+Qubes Windows Tools, next generation, for Qubes OS 4.3 and 4.4.
 
 Built from upstream QWT 4.2.2 sources with a reworked GUI agent, a Xen PV network driver
 that actually binds (stock 4.2.2 ships xenvif at VIF revision 0x09000004 while its own
@@ -179,8 +179,9 @@ upgrade repairs the template and the AppVMs made after it; for one made before, 
 UPDATES: with vmexec set, a Windows qube reports available updates to dom0 and is updated from
 the Qubes Update tool like any other qube - no separate command and no script from this package.
 
-Installing an update leaves the qube shut down: Qubes destroys a domain on a guest-initiated
-reboot, and Windows finishes the update during its next boot. That boot happens by itself the
+Installing an update leaves the qube shut down: Qubes stops a qube that asks for a restart (on
+4.4 unless its property allowed_reboots says otherwise), and Windows finishes the update during
+its next boot. That boot happens by itself the
 next time the qube is started or updated - for a template it is the boot that commits the
 update to the template root.
 

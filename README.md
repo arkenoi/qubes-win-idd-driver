@@ -1,6 +1,6 @@
 # QWT-NG 4.3
 
-Qubes Windows Tools, next generation — for Qubes OS 4.3.
+Qubes Windows Tools, next generation — for Qubes OS 4.3 and 4.4.
 
 A reworked GUI agent, a Xen PV network driver that actually binds, an IddCx display driver
 that becomes the guest's real display, and Windows updates that dom0 drives like any other
