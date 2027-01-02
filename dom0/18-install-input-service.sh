@@ -65,6 +65,12 @@ n=0; for x in $VM; do n=$((n+1)); done
 [ "$n" -gt 1 ] && { echo "KEY ok=0 err=multiple_testbed_guests:$VM"; exit 0; }
 
 DOMUSER=$(getent passwd 1000 | cut -d: -f1)
+# A command as the desktop user. Not through sudo: there every command is a login session of its own, for which
+# dom0's power manager asks polkitd several questions, and polkitd 125 keeps memory for each.
+as_user() {
+    if [ "$(id -u)" = "$(id -u "$DOMUSER")" ]; then "$@"
+    else runuser -u "$DOMUSER" -- env HOME="$(getent passwd "$DOMUSER" | cut -d: -f6)" USER="$DOMUSER" LOGNAME="$DOMUSER" "$@"; fi
+}
 DISP="${DISPLAY:-:0}"
 XA=""
 for c in "/run/lightdm/$DOMUSER/xauthority" "/home/$DOMUSER/.Xauthority" \
@@ -72,7 +78,7 @@ for c in "/run/lightdm/$DOMUSER/xauthority" "/home/$DOMUSER/.Xauthority" \
     [ -r "$c" ] && { XA="$c"; break; }
 done
 [ -z "$XA" ] && { echo "KEY ok=0 err=no_x_session"; exit 0; }
-X() { sudo -u "$DOMUSER" env DISPLAY="$DISP" XAUTHORITY="$XA" "$@"; }
+X() { as_user env DISPLAY="$DISP" XAUTHORITY="$XA" "$@"; }
 
 # Largest window belonging to that guest, selected by the unforgeable _QUBES_VMNAME property.
 best=""; besta=0
