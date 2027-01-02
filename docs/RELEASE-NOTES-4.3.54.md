@@ -27,11 +27,10 @@ On 2 January 2027, Windows 11 (10.0.26300.9457):
   same, and there Notepad and its File menu were drawn completely and the agent's log had no error or restart.
 - **Qubes 4.3, this exact build, 4.3.54-1932**: `qwt-ng upgrade` of that qube from build 1931 took 3 minutes, and the health check passed
   again. A maximized Notepad got exactly the size that dom0 gave it (5120x1394).
-- **Qubes 4.4, development release, KDE on Wayland**, build 1931: `create` finished by itself in 24 minutes, and dom0 had the full report
-  of the tools, with the sound card. 77 of 88 checks passed. One of the eleven failures was `qwt-ng upgrade`, corrected in this build; one
-  was the check's own; the rest are under "Known" below.
-- **Qubes 4.4, this exact build, 4.3.54-1932**: `qwt-ng upgrade` of a standalone qube from 4.3.53, 24 of 24 checks. It differs from 1931 only
-  in that `upgrade` waits for the qube to answer.
+- **Qubes 4.4, development release, KDE on Wayland, this exact build, 4.3.54-1932**: one `create` finished by itself in 23 minutes, and dom0
+  had the full report of the tools, with the sound card. `qwt-ng upgrade` of a standalone qube from 4.3.53 passed, twice. 107 of 111 checks
+  passed. Three of the four failures were a window that stayed large after the full screen, see "Known" below; the fourth was one turn
+  of the mouse wheel that didn't arrive, which hasn't happened in the upgraded qube.
 
 No full acceptance campaign ran on this build.
 
@@ -46,8 +45,8 @@ Windows 10 with this version, a template and its AppVMs, a network, sleep.
 - Windows' own taskbar isn't shown in dom0, but still takes the clicks in the lowest 48 rows of the screen. So a window
   that reaches down there can't be clicked in that strip. Seen on 4.4, and by the code the same in every release before.
 - A window that leaves the full screen in several steps often stays as large as the screen. As in 4.3.53. Seen on 4.4.
-- In two test runs on 4.4 a notification's button did nothing. Both were in a newly installed qube, just after the test had
-  clicked on the hidden taskbar. In another qube the button worked six times out of six. Not explained yet.
+- In two test runs on 4.4 a notification's button did nothing, both times just after the test had clicked on the hidden taskbar.
+  In the seven runs without such clicks the button worked. Not explained yet.
 - With wide window frames in dom0 (6 pixels), a maximized Explorer window lost its rightmost 12 columns. Notepad didn't.
 - On 4.3 the lowest 2 rows of a maximized Notepad were black. Whether earlier versions do that too isn't known.
 - With two monitors, the space that a maximized window takes on monitor 2 is still open.
