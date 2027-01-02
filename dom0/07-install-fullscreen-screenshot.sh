@@ -63,16 +63,22 @@ if ! qvm-tags "$VM" list 2>/dev/null | grep -qx win-idd-testbed; then
 fi
 
 DOMUSER=$(getent passwd 1000 | cut -d: -f1)
+# A command as the desktop user. Not through sudo: there every command is a login session of its own, for which
+# dom0's power manager asks polkitd several questions, and polkitd 125 keeps memory for each.
+as_user() {
+    if [ "$(id -u)" = "$(id -u "$DOMUSER")" ]; then "$@"
+    else runuser -u "$DOMUSER" -- env HOME="$(getent passwd "$DOMUSER" | cut -d: -f6)" USER="$DOMUSER" LOGNAME="$DOMUSER" "$@"; fi
+}
 DISP="${DISPLAY:-:0}"
 XA=""
 for c in "/run/lightdm/$DOMUSER/xauthority" "/home/$DOMUSER/.Xauthority" \
          /run/user/$(id -u "$DOMUSER" 2>/dev/null)/xauth_* ; do
     [ -r "$c" ] || continue
-    if sudo -u "$DOMUSER" env DISPLAY="$DISP" XAUTHORITY="$c" \
+    if as_user env DISPLAY="$DISP" XAUTHORITY="$c" \
            xprop -root -notype _NET_SUPPORTED >/dev/null 2>&1; then XA="$c"; break; fi
 done
 [ -n "$XA" ] || { echo "ERROR: no usable X session for $DOMUSER on $DISP" >&2; exit 2; }
-X=(sudo -u "$DOMUSER" env DISPLAY="$DISP" XAUTHORITY="$XA")
+X=(as_user env DISPLAY="$DISP" XAUTHORITY="$XA")
 
 # No desktop leaves dom0 unless dom0/20's guard says every notification that can be on screen came
 # from a qube tagged win-idd-testbed; a guard that is missing or cannot tell refuses the capture.
@@ -84,7 +90,7 @@ done
 [ -n "$BUS" ] || BUS="unix:path=/run/user/$(id -u "$DOMUSER")/bus"
 [ -x /usr/local/libexec/win-idd-notify-guard ] || {
     echo "refused: no notification guard (install dom0/20-install-notify-log-service.sh)" >&2; exit 4; }
-why=$(sudo -u "$DOMUSER" env DBUS_SESSION_BUS_ADDRESS="$BUS" /usr/local/libexec/win-idd-notify-guard 2>&1) || {
+why=$(as_user env DBUS_SESSION_BUS_ADDRESS="$BUS" /usr/local/libexec/win-idd-notify-guard 2>&1) || {
     echo "refused: $why" >&2; exit 4; }
 
 TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
@@ -129,7 +135,7 @@ if [ -z "$captured" ]; then
 fi
 echo "capture method: $captured" >&2
 # Asked again after the grab: a non-testbed notification that arrived meanwhile refuses it.
-why=$(sudo -u "$DOMUSER" env DBUS_SESSION_BUS_ADDRESS="$BUS" /usr/local/libexec/win-idd-notify-guard 2>&1) || {
+why=$(as_user env DBUS_SESSION_BUS_ADDRESS="$BUS" /usr/local/libexec/win-idd-notify-guard 2>&1) || {
     echo "refused after the grab: $why" >&2; exit 4; }
 
 # Geometry is best effort and must never abort the capture: the PNG is the point. It also

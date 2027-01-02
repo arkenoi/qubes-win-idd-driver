@@ -48,12 +48,18 @@ qvm-tags "$VM" list 2>/dev/null | grep -qx win-idd-testbed || {
 # Locate the live graphical session rather than assuming uid 1000 / ~/.Xauthority
 # (lightdm keeps the cookie in /run/lightdm/<user>/xauthority).
 DOMUSER=$(getent passwd 1000 | cut -d: -f1)
+# A command as the desktop user. Not through sudo: there every command is a login session of its own, for which
+# dom0's power manager asks polkitd several questions, and polkitd 125 keeps memory for each.
+as_user() {
+    if [ "$(id -u)" = "$(id -u "$DOMUSER")" ]; then "$@"
+    else runuser -u "$DOMUSER" -- env HOME="$(getent passwd "$DOMUSER" | cut -d: -f6)" USER="$DOMUSER" LOGNAME="$DOMUSER" "$@"; fi
+}
 DISP="${DISPLAY:-:0}"
 XA=""
 for c in "/run/lightdm/$DOMUSER/xauthority" "/home/$DOMUSER/.Xauthority" \
          /run/user/$(id -u "$DOMUSER" 2>/dev/null)/xauth_* ; do
     [ -r "$c" ] || continue
-    if sudo -u "$DOMUSER" env DISPLAY="$DISP" XAUTHORITY="$c" \
+    if as_user env DISPLAY="$DISP" XAUTHORITY="$c" \
            xprop -root -notype _NET_SUPPORTED >/dev/null 2>&1; then XA="$c"; break; fi
 done
 if [ -z "$XA" ]; then
@@ -67,17 +73,17 @@ trap 'rm -rf "$TMP"' EXIT
 chown "$DOMUSER" "$TMP" 2>/dev/null || chmod 0777 "$TMP"
 
 i=0; seen=0
-for wid in $(sudo -u "$DOMUSER" "${XENV[@]}" xprop -root _NET_CLIENT_LIST 2>/dev/null \
+for wid in $(as_user "${XENV[@]}" xprop -root _NET_CLIENT_LIST 2>/dev/null \
               | sed 's/.*# *//' | tr -d ' ' | tr ',' '\n' | grep '^0x'); do
     seen=$((seen+1))
-    owner=$(sudo -u "$DOMUSER" "${XENV[@]}" xprop -id "$wid" _QUBES_VMNAME 2>/dev/null \
+    owner=$(as_user "${XENV[@]}" xprop -id "$wid" _QUBES_VMNAME 2>/dev/null \
             | sed -n 's/^_QUBES_VMNAME(STRING) = "\(.*\)"$/\1/p')
     [ "$owner" = "$VM" ] || continue
     # The window's own pixels. Viewable right before the read, or skipped: a window gone or unmapped
     # would send import into interactive selection. The timeout bounds the gap that leaves: a window
     # closing between the check and the read is killed with import, never left holding the X server.
-    sudo -u "$DOMUSER" "${XENV[@]}" xwininfo -id "$wid" 2>/dev/null | grep -q 'Map State: IsViewable' || continue
-    if sudo -u "$DOMUSER" "${XENV[@]}" timeout -k 2 30 import -window "$wid" "$TMP/win-$i.png" 2>/dev/null; then
+    as_user "${XENV[@]}" xwininfo -id "$wid" 2>/dev/null | grep -q 'Map State: IsViewable' || continue
+    if as_user "${XENV[@]}" timeout -k 2 30 import -window "$wid" "$TMP/win-$i.png" 2>/dev/null; then
         i=$((i+1))
     else
         rm -f "$TMP/win-$i.png"

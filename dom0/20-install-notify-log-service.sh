@@ -99,6 +99,12 @@ qvm-tags "$VM" list 2>/dev/null | grep -qx win-idd-testbed || {
     echo "refused: '$VM' lacks the win-idd-testbed tag" >&2; exit 1; }
 
 DOMUSER=$(getent passwd 1000 | cut -d: -f1)
+# A command as the desktop user. Not through sudo: there every command is a login session of its own, for which
+# dom0's power manager asks polkitd several questions, and polkitd 125 keeps memory for each.
+as_user() {
+    if [ "$(id -u)" = "$(id -u "$DOMUSER")" ]; then "$@"
+    else runuser -u "$DOMUSER" -- env HOME="$(getent passwd "$DOMUSER" | cut -d: -f6)" USER="$DOMUSER" LOGNAME="$DOMUSER" "$@"; fi
+}
 HOMEDIR=$(getent passwd 1000 | cut -d: -f6)
 DB="$HOMEDIR/.cache/xfce4/notifyd/log.sqlite"
 
@@ -109,9 +115,9 @@ for p in $(pgrep -u "$DOMUSER" -x xfce4-session); do
     [ -n "$BUS" ] && break
 done
 [ -n "$BUS" ] || BUS="unix:path=/run/user/$(id -u "$DOMUSER")/bus"
-LOGGING=$(sudo -u "$DOMUSER" env DBUS_SESSION_BUS_ADDRESS="$BUS" \
+LOGGING=$(as_user env DBUS_SESSION_BUS_ADDRESS="$BUS" \
           xfconf-query -c xfce4-notifyd -p /notification-log 2>/dev/null)
-LEVEL=$(sudo -u "$DOMUSER" env DBUS_SESSION_BUS_ADDRESS="$BUS" \
+LEVEL=$(as_user env DBUS_SESSION_BUS_ADDRESS="$BUS" \
           xfconf-query -c xfce4-notifyd -p /log-level 2>/dev/null)
 if [ "${LOGGING:-false}" != true ] || [ "${LEVEL:-unset}" != always ]; then
     echo "notification log not usable in dom0 (/notification-log=${LOGGING:-unset}, /log-level=${LEVEL:-unset}; needs true and always)" >&2
@@ -121,7 +127,7 @@ fi
 
 # Read as the daemon's own user: the database is that user's, and nothing here may leave a file in
 # its directory the daemon cannot write.
-sudo -u "$DOMUSER" python3 - "$DB" "Qube: $VM" <<'PY'
+as_user python3 - "$DB" "Qube: $VM" <<'PY'
 import sqlite3, sys, time
 db, app = sys.argv[1:3]
 con = sqlite3.connect("file:%s?mode=ro" % db, uri=True, timeout=5)

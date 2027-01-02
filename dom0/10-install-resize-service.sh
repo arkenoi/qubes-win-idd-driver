@@ -54,16 +54,22 @@ if [ "\$n" -gt 1 ]; then echo "GEOM ok=0 err=multiple_testbed_guests:\$VM"; exit
 
 # Locate the live graphical session (same bootstrap as local.WinScreenshot).
 DOMUSER=\$(getent passwd 1000 | cut -d: -f1)
+# A command as the desktop user. Not through sudo: there every command is a login session of its own, for which
+# dom0's power manager asks polkitd several questions, and polkitd 125 keeps memory for each.
+as_user() {
+    if [ "\$(id -u)" = "\$(id -u "\$DOMUSER")" ]; then "\$@"
+    else runuser -u "\$DOMUSER" -- env HOME="\$(getent passwd "\$DOMUSER" | cut -d: -f6)" USER="\$DOMUSER" LOGNAME="\$DOMUSER" "\$@"; fi
+}
 DISP="\${DISPLAY:-:0}"
 XA=""
 for c in "/run/lightdm/\$DOMUSER/xauthority" "/home/\$DOMUSER/.Xauthority" \\
          /run/user/\$(id -u "\$DOMUSER" 2>/dev/null)/xauth_* ; do
     [ -r "\$c" ] || continue
-    if sudo -u "\$DOMUSER" env DISPLAY="\$DISP" XAUTHORITY="\$c" \\
+    if as_user env DISPLAY="\$DISP" XAUTHORITY="\$c" \\
            xprop -root -notype _NET_SUPPORTED >/dev/null 2>&1; then XA="\$c"; break; fi
 done
 if [ -z "\$XA" ]; then echo "GEOM ok=0 err=no_x_session"; exit 0; fi
-X() { sudo -u "\$DOMUSER" env DISPLAY="\$DISP" XAUTHORITY="\$XA" "\$@"; }
+X() { as_user env DISPLAY="\$DISP" XAUTHORITY="\$XA" "\$@"; }
 
 geom() {  # \$1 = wid -> sets gx gy gw gh (client-area geometry)
     eval "\$(X xwininfo -id "\$1" 2>/dev/null | awk '
