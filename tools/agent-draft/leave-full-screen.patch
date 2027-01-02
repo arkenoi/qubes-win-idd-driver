@@ -1,0 +1,106 @@
+diff --git a/gui-agent/main.c b/gui-agent/main.c
+index ad90d93..74f369e 100755
+--- a/gui-agent/main.c
++++ b/gui-agent/main.c
+@@ -8894,6 +8894,17 @@ static ULONG SendWindowConfigureIfChanged(IN OUT WINDOW_DATA* entry)
+         entry->Width, entry->Height, entry->IsOverrideRedirect);
+     if (status == ERROR_SUCCESS)
+     {
++        if (entry->CfgSentValid && !(entry->Handle == g_InputDragWindow && g_InputDragOriginValid))
++        {
++            // The window's own change, outside of a drag: what was announced before it is out of date from here on (StaleAnswer).
++            const ULONGLONG resized = GetTickCount64();
++            const RECT last = { entry->LastCfgX, entry->LastCfgY,
++                entry->LastCfgX + entry->LastCfgW, entry->LastCfgY + entry->LastCfgH };
++            entry->OwnEarlier[1] = (resized - entry->OwnResizeTick) < 300 ? entry->OwnEarlier[0] : last;
++            entry->OwnEarlier[0] = last;
++            entry->OwnResizeTick = resized;
++            entry->StaleAnswers = 0;
++        }
+         entry->CfgSentValid = TRUE;
+         entry->LastCfgX = annX;
+         entry->LastCfgY = annY;
+diff --git a/gui-agent/main.h b/gui-agent/main.h
+index dd08f46..af6a67f 100644
+--- a/gui-agent/main.h
++++ b/gui-agent/main.h
+@@ -366,6 +366,11 @@ typedef struct _WINDOW_DATA
+     // Restart placement (P3, owner 2026-10-01): when the window was re-created in dom0 by a bulk enumeration (agent start,
+     // seamless re-entry), the GetTickCount64() of that create; 0 = none pending. See HandleConfigure.
+     ULONGLONG RestartPlacementTick;
++    // Late answers of dom0 (StaleAnswer, vchan-handlers.c): when this window last moved or resized by itself (0 = dom0 has
++    // had its say since), the two geometries announced before that one, and how many late answers it got.
++    ULONGLONG OwnResizeTick;
++    RECT      OwnEarlier[2];
++    int       StaleAnswers;
+     // GetTickCount64() of dom0's last restore-from-minimized request (HandleWindowFlags); 0 = none. A restore dom0
+     // asked for is mapped by dom0 itself, so UpdateWindowData does not UNMAP+MAP it.
+     ULONGLONG Dom0RestoreTick;
+diff --git a/gui-agent/vchan-handlers.c b/gui-agent/vchan-handlers.c
+index e2a4429..fd88025 100644
+--- a/gui-agent/vchan-handlers.c
++++ b/gui-agent/vchan-handlers.c
+@@ -1010,6 +1010,30 @@ DWORD ProcessMotionEvent(IN HWND window, IN int mx, IN int my, IN BOOL isHint)
+     return ERROR_SUCCESS;
+ }
+ 
++// IS THIS dom0's ANSWER TO SOMETHING OLDER THAN WHAT THE WINDOW ANNOUNCED LAST?
++// While dom0's daemon awaits an ACK it drops every other geometry and repeats its own (xside.c handle_configure_from_vm,
++// have_queued_configure). A program that leaves the full screen in steps - first its frame, then its size - loses the last
++// step that way: for one of the steps the window is larger than dom0 can show, dom0's window manager fits it, the daemon
++// reports that, and the final size, announced meanwhile, is dropped. Obeying the report blew the window up again: measured
++// 2027-01-02 on a Qubes 4.4 development machine, 10 of 18 times (v4.3.53 and the draft of 4.3.54).
++// Late is, within half a second of the window's own change: a geometry it had announced before, or one larger than
++// it asked for, which no fitting to the screen gives. The answer is the ACK, which every one of
++// them needs or the daemon goes on dropping, and the window's geometry once more. A dom0 that insists
++// is obeyed after eight of them.
++static BOOL StaleAnswer(IN const WINDOW_DATA* data, IN const struct msg_configure* cfg)
++{
++    if (data->OwnResizeTick == 0 || data->IsOverrideRedirect || data->StaleAnswers >= 8 ||
++        GetTickCount64() - data->OwnResizeTick >= 500)
++        return FALSE;
++    if (!data->CfgSentValid || data->X != data->LastCfgX || data->Y != data->LastCfgY ||
++        (int)data->Width != data->LastCfgW || (int)data->Height != data->LastCfgH)
++        return FALSE;
++    if ((int)cfg->width > data->LastCfgW && (int)cfg->height > data->LastCfgH)
++        return TRUE;
++    const RECT told = { (int)cfg->x, (int)cfg->y, (int)cfg->x + (int)cfg->width, (int)cfg->y + (int)cfg->height };
++    return EqualRect(&told, &data->OwnEarlier[0]) || EqualRect(&told, &data->OwnEarlier[1]);
++}
++
+ static DWORD HandleConfigure(IN HWND window, BOOL replyToMessages)
+ {
+     struct msg_configure configureMsg;
+@@ -1200,6 +1224,15 @@ static DWORD HandleConfigure(IN HWND window, BOOL replyToMessages)
+                     }
+                 }
+ 
++                if (!(noMove && noSize) && replyToMessages && StaleAnswer(data, &configureMsg))
++                {
++                    LogInfo("QGASTALEANSWER hwnd=0x%x: dom0 said (%d,%d) %ux%u, the window has gone on to (%d,%d) %ux%u",
++                        (uint32_t)(ULONG_PTR)window, configureMsg.x, configureMsg.y, configureMsg.width,
++                        configureMsg.height, data->X, data->Y, data->Width, data->Height);
++                    data->StaleAnswers++;
++                    reassertPlacement = TRUE;
++                    noMove = noSize = TRUE;   // nothing below touches the guest window for this configure
++                }
+                 if (noMove && noSize)
+                 {
+                     LogVerbose("0x%x: geometry unchanged", window);
+@@ -1217,6 +1250,7 @@ static DWORD HandleConfigure(IN HWND window, BOOL replyToMessages)
+                     // coords to SetWindowPos space (the old direct call landed every
+                     // move off by the DWM invisible-border delta).
+                     geometryDriven = TRUE;
++                    data->OwnResizeTick = 0;   // dom0's word counts from here
+                     if (noMove && data->DaemonMovePending && !data->DaemonMoveNoMove)
+                     {
+                         // A dictated position is still waiting (in-flight gated, never
+@@ -1338,7 +1372,7 @@ static DWORD HandleConfigure(IN HWND window, BOOL replyToMessages)
+             ULONG ackStatus = SendWindowConfigure(window,
+                 configureMsg.x, configureMsg.y, configureMsg.width, configureMsg.height,
+                 configureMsg.override_redirect);
+-            // Restart placement: the ack cleared the daemon's queued configure, so this one is applied (see above).
++            // Restart placement, or a late answer: the ack cleared the daemon's queued configure, so this one is applied (see above).
+             if (ackStatus == ERROR_SUCCESS && reassertPlacement)
+                 ackStatus = SendWindowConfigure(window, data->X, data->Y, (int)data->Width, (int)data->Height,
+                     data->IsOverrideRedirect);

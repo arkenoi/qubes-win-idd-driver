@@ -16,6 +16,8 @@ REM     two days. If this script cannot do its job it now FAILS OPEN: it logs
 REM     why and exits 0, so Setup continues and stops instead at
 REM     "cannot locate the disk and partition specified in <ImageInstall>",
 REM     which names the actual problem. A legible failure beats an opaque one.
+REM     WHAT CAME OF IT is in X:\diskprep.result, one word: ok, nodisk or
+REM     nopartition. The watcher copies it to the stick, where qwt-ng reads it.
 REM  2. NO LABELS, NO GOTO. This file has LF-only line endings (the repo's
 REM     normal state) and cmd.exe mishandles label lookup in LF-only batch
 REM     files, which can abort the script mid-run with a non-zero code - see
@@ -37,6 +39,15 @@ REM  enough to satisfy Setup - so "partition everything and let
 REM  InstallToAvailablePartition choose" is NOT safe here, and the largest disk
 REM  really does have to be identified.
 REM
+REM  5. NO WORK BEHIND A SHARED LOG. cmd SKIPS a whole command whose output file
+REM     it can't open, also a diskpart that only logs there. The watcher below used to
+REM     run from the start and held diskprep.log open while it copied that to
+REM     the slow stick: on 2027-01-02 (Qubes 4.4, 4.3.54 candidate) partitioning
+REM     was skipped that way, without a trace, and Setup stood at "Select
+REM     location to install Windows 11". So diskpart writes files of its own, the
+REM     watcher starts when everything here is done, and the partition is read
+REM     back, with two more tries if it isn't there.
+REM
 REM  Everything is logged to X:\diskprep.log (WinPE's X: is a ramdisk).
 REM ===========================================================================
 setlocal EnableDelayedExpansion
@@ -46,8 +57,8 @@ REM Windows Setup in WinPE logs to X: (the new 24H2 Setup to X:\$WINDOWS.~BT\
 REM Sources\Panther, the classic one to X:\Windows\Panther) and a failure there
 REM ends at the modal "Windows 11 installation has failed", naming nothing,
 REM while the reason dies with the ramdisk (2026-12-12, the first tiny11sc
-REM install). The normal run below starts this mode DETACHED, so it copies those
-REM logs and diskprep.log onto the drive this script is on (the answer stick)
+REM install). The normal run below starts this mode DETACHED as its LAST act
+REM (rule 5), so it copies those logs and diskprep.log onto the drive this script is on (the answer stick)
 REM every 4 seconds for an hour, then stops. Copy failures are ignored: a
 REM read-only medium simply gets nothing, and rule 1 still holds.
 if /i "%~1"=="WATCH" (
@@ -61,6 +72,7 @@ if /i "%~1"=="WATCH" (
             if exist "%%d:\$WINDOWS.~BT\Sources\Panther\setupact.log" xcopy /y /q /c /i "%%d:\$WINDOWS.~BT\Sources\Panther\*.log" "%~d0\setuplogs\bt-%%d" >nul 2>&1
         )
         copy /y X:\diskprep.log "%~d0\setuplogs\diskprep.log" >nul 2>&1
+        copy /y X:\diskprep.result "%~d0\setuplogs\diskprep.result" >nul 2>&1
         ping -n 5 127.0.0.1 >nul 2>&1
     )
     exit /b 0
@@ -68,7 +80,8 @@ if /i "%~1"=="WATCH" (
 
 set LOG=X:\diskprep.log
 echo === diskprep %DATE% %TIME% === > %LOG%
-if /i not "%~1"=="CHECK0" start "diskprep-watch" /min cmd /c %~f0 WATCH
+set WATCHER=start "diskprep-watch" /min cmd /c %~f0 WATCH
+if /i "%~1"=="CHECK0" set WATCHER=
 
 REM --- ask diskpart what disks exist -----------------------------------------
 echo list disk > X:\dp-list.txt
@@ -105,11 +118,15 @@ for /f "tokens=2,4,5" %%a in (X:\dp-list.out) do (
 if "%BEST%"=="" (
     echo GIVING UP: no disk row recognised in the listing above. >> %LOG%
     echo Exiting 0 on purpose so Setup reports a legible ImageInstall error. >> %LOG%
+    echo nodisk> X:\diskprep.result
+    %WATCHER%
     exit /b 0
 )
 if %BESTMB% LSS 25000 (
     echo GIVING UP: largest disk is %BEST% at %BESTMB% MB, too small for Windows. >> %LOG%
     echo Exiting 0 on purpose so Setup reports a legible ImageInstall error. >> %LOG%
+    echo nodisk> X:\diskprep.result
+    %WATCHER%
     exit /b 0
 )
 echo selected disk %BEST% at %BESTMB% MB >> %LOG%
@@ -145,9 +162,31 @@ echo active                       >> X:\dp-part.txt
 echo format fs=ntfs quick label="Windows" >> X:\dp-part.txt
 echo assign letter=C              >> X:\dp-part.txt
 echo exit                         >> X:\dp-part.txt
-echo --- partitioning disk %BEST% --- >> %LOG%
-diskpart /s X:\dp-part.txt >> %LOG% 2>&1
-echo diskpart returned %ERRORLEVEL% >> %LOG%
+REM Read back with `list partition`; its rows are: the word Partition, number, type, size, unit, offset, unit,
+REM and the type can be more than one word, so the unit is looked for in three places.
+echo select disk %BEST%            > X:\dp-check.txt
+echo list partition               >> X:\dp-check.txt
+set DONE=
+for /l %%t in (1,1,3) do if not defined DONE (
+    echo --- partitioning disk %BEST%, try %%t --- >> %LOG%
+    diskpart /s X:\dp-part.txt > X:\dp-part.out 2>&1
+    REM not zero in a good run, too, when the stick holds C:
+    echo diskpart returned !ERRORLEVEL! >> %LOG%
+    type X:\dp-part.out >> %LOG%
+    diskpart /s X:\dp-check.txt > X:\dp-check.out 2>&1
+    type X:\dp-check.out >> %LOG%
+    for /f "tokens=2,5,6,7" %%a in (X:\dp-check.out) do if "%%a"=="1" (
+        for %%u in (MB GB TB) do (
+            if /i "%%b"=="%%u" set DONE=1
+            if /i "%%c"=="%%u" set DONE=1
+            if /i "%%d"=="%%u" set DONE=1
+        )
+    )
+    if not defined DONE ping -n 6 127.0.0.1 >nul 2>&1
+)
+if defined DONE (echo ok> X:\diskprep.result) else (echo nopartition> X:\diskprep.result)
+if defined DONE (echo the partition is there >> %LOG%) else (echo NO PARTITION on disk %BEST% after 3 tries >> %LOG%)
+%WATCHER%
 
 REM Rule 1: the return code is recorded above, never propagated.
 exit /b 0

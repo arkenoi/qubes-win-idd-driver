@@ -156,6 +156,12 @@ read)
         take_file qwt-install.log || { loop_umount "$dev" "$mp"; die "could not read qwt-install.log on the stick (I/O error)"; }
         grep -aE '\[(ERROR|FATAL)\]|=== RESULT ===' "$work/f.txt" | tail -8 | tr -cd '[:print:]\n' | cut -c1-300 | sed 's/^/LOG /'
     fi
+    # Did diskprep.cmd partition the disk? One word, written when it has finished. "ok" says nothing here.
+    if [ -f "$mp/setuplogs/diskprep.result" ]; then
+        if take_file setuplogs/diskprep.result; then
+            case "$(head -c 32 "$work/f.txt" | tr -cd 'a-z')" in nodisk) echo 'PREP nodisk' ;; nopartition) echo 'PREP nopartition' ;; esac
+        else echo 'TORN setuplogs/diskprep.result'; fi
+    fi
     # Windows Setup's own logs, copied off WinPE's ramdisk by diskprep.cmd's watcher. Setup failed only if a
     # setuperr.log holds its fatal "CSetupHost::Execute(<n>): Result = 0x..." line - code text, not localised;
     # the rest of that file is routine noise on every offline install (OneSettings, hwreqchk). Then the SP

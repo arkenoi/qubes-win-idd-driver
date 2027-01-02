@@ -80,6 +80,25 @@ need_tools() {   # need_tools <cmd>=<package> ...
 # Guest text, made safe for a terminal: printable characters only, bounded lines.
 clean() { tr -cd '[:print:]\n' | cut -c1-300; }
 state() { qvm-ls --raw-data --fields state "$1" 2>/dev/null; }
+# Qubes 4.4 can start a qube again by itself when the guest asks for a restart: property allowed_reboots, default 0 (the
+# qube halts, as on 4.3), settable per qube, on a template and globally (default_allowed_reboots). create and upgrade
+# count the halts between their stages and start each stage themselves, with or without the CD, so it is 0 while they
+# run and put back on every exit. 4.3 has no such property: qvm-prefs refuses, and nothing is changed.
+REBOOTS_VM="" REBOOTS_OLD=""
+reboots_hold() {   # reboots_hold <qube>
+    local v; v=$(qvm-prefs "$1" allowed_reboots 2>/dev/null) || return 0
+    [ -n "$v" ] && [ "$v" != 0 ] || return 0
+    [ "$(qvm-prefs "$1" 2>/dev/null | awk '$1 == "allowed_reboots" { print $2 }')" = D ] && v=D
+    qvm-prefs "$1" allowed_reboots 0 || die "could not switch off the automatic restart (allowed_reboots) of $1"
+    REBOOTS_VM=$1 REBOOTS_OLD=$v
+}
+reboots_release() {
+    [ -n "$REBOOTS_VM" ] || return 0
+    if [ "$REBOOTS_OLD" = D ]; then qvm-prefs --default "$REBOOTS_VM" allowed_reboots
+    else qvm-prefs "$REBOOTS_VM" allowed_reboots "$REBOOTS_OLD"; fi \
+        || say "WARNING: could not put allowed_reboots of $REBOOTS_VM back to $REBOOTS_OLD"
+    REBOOTS_VM=""
+}
 # The qube follows dom0's monitors (owner 2026-12-18 «honor dom0 display configuration», ADR-display point 6): dom0 sends
 # its layout over qubes.SetMonitorLayout unless no-monitor-layout is true, and Qubes' Windows extension sets it true on
 # a Windows qube whose chain has no value. '' is false and is a value, so the extension leaves it alone. Set on the
@@ -241,7 +260,7 @@ STICK_SPEC="" STICK_IMG="" CREATE_VM="" CREATE_DONE=0
 create_cleanup() {
     # A --required claim names a loop device that will not outlive this command: left behind, it makes the qube
     # unstartable with only "libxenlight failed to create new domain". So it goes on EVERY exit.
-    disp_cleanup
+    disp_cleanup; reboots_release
     if [ -z "$CREATE_VM" ]; then rm -f "$STICK_IMG"; return 0; fi   # it holds the password in clear and no qube used it
     if [ -n "$STICK_SPEC" ]; then
         qvm-device block unassign "$CREATE_VM" "$STICK_SPEC" >/dev/null 2>&1
@@ -462,8 +481,12 @@ cmd_create() {
     say "creating $class $vm"
     qvm-create --class "$class" --label "$label" --property virt_mode=hvm --property kernel='' "$vm" || die "qvm-create"
     CREATE_VM=$vm; trap create_cleanup EXIT
+    reboots_hold "$vm"
     local t; for t in "${tags[@]}"; do qvm-tags "$vm" add "$t" || die "tag $t"; done
-    qvm-prefs "$vm" memory "$mem" && qvm-prefs "$vm" maxmem "$mem" && qvm-prefs "$vm" vcpus "$vcpus" \
+    # maxmem 0 (no memory balancing) is what Qubes' Windows extension gives every Windows qube at the tools' first report.
+    # Qubes 4.4 refuses that change while the qube runs, which it always does then, and drops the rest of the report with
+    # it: no qrexec feature, no audio-model. Already 0, there is nothing to change (QWTNG44REPORTDROPPED).
+    qvm-prefs "$vm" memory "$mem" && qvm-prefs "$vm" maxmem 0 && qvm-prefs "$vm" vcpus "$vcpus" \
         && qvm-prefs "$vm" qrexec_timeout 600 && qvm-prefs "$vm" netvm '' || die "qvm-prefs"
     qvm-volume extend "$vm:root" "${root}GiB" || die "root volume"
     # The private volume BEFORE Windows ever starts: QWT moves C:\Users onto it at install and formats it at the size
@@ -486,7 +509,10 @@ cmd_create() {
         || die "could not assign the answer stick $STICK_SPEC"
     # WinPE has no Xen PV drivers: the stick reaches Setup as an emulated USB disk (core-admin's libvirt template
     # passes qemu-extra-args to the stubdomain). Writable, cache=writethrough: a failure marker must reach the image.
-    qvm-features "$vm" qemu-extra-args -- "-drive file=/dev/xvdi,format=host_device,if=none,cache=writethrough,id=qwtans -device nec-usb-xhci,id=qwtusb -device usb-storage,bus=qwtusb.0,drive=qwtans,removable=on,bootindex=99" \
+    # NO bootindex: any value puts the stick BEFORE the CD and the Windows disk, which have none (they come from -boot
+    # order=dc), and its boot sector is empty. SeaBIOS on Qubes 4.4 then runs that and hangs (QWTNGCREATEBOOTHANG).
+    # usb-ehci, NOT nec-usb-xhci: on Qubes 4.4 (QEMU 11.1.3) Windows Setup lost the stick behind xhci (QWTNGSTICKLOSTXHCI).
+    qvm-features "$vm" qemu-extra-args -- "-drive file=/dev/xvdi,format=host_device,if=none,cache=writethrough,id=qwtans -device usb-ehci,id=qwtusb -device usb-storage,bus=qwtusb.0,drive=qwtans,removable=on" \
         || die "qemu-extra-args"
 
     local cd; cd=$(holder_loop "$iso" ro) || exit 1
@@ -561,6 +587,12 @@ cmd_create() {
                     DISP=qwtng-disp-$$-$RANDOM
                     r=$(stick_run read "$STICK_IMG") || { disp_cleanup; DISP=""; say "could not read the answer stick while Setup runs - the next read is in 3 min"; continue; }
                     disp_cleanup; DISP=""
+                    # Without a partition Setup stands at "Select location to install Windows" and waits for a person.
+                    if printf '%s\n' "$r" | grep -q '^PREP no'; then
+                        if printf '%s\n' "$r" | grep -qx 'PREP nodisk'; then say "no disk of 25 GB or more was found in $vm, so Windows can't be installed"
+                        else say "the disk of $vm could not be partitioned in three tries, so Windows can't be installed"; fi
+                        die "$vm stays at Windows Setup's question for a disk: qvm-kill $vm and qvm-remove $vm, then create it again. What happened is in setuplogs/diskprep.log on $STICK_IMG"
+                    fi
                     if printf '%s\n' "$r" | grep -q '^SETUP '; then
                         say "Windows Setup FAILED in $vm, before Windows was installed. From its log, on the stick:"
                         printf '%s\n' "$r" | sed -n 's/^SETUP //p' | clean >&2
@@ -753,7 +785,10 @@ cmd_appvm() {   # a Windows AppVM: qvm-create takes the template's volumes and f
     [ -n "$tpl" ] || die "appvm: --template <template> is required"
     [ "$(qvm-prefs "$tpl" klass 2>/dev/null)" = TemplateVM ] || die "$tpl is not a TemplateVM"
     [ "$(qvm-features "$tpl" os 2>/dev/null)" = Windows ] || die "$tpl is not a Windows template (feature os is not Windows)"
-    [ "$(qvm-features "$tpl" qrexec 2>/dev/null)" = 1 ] || die "$tpl has no Qubes Windows Tools - $PROG create installs them"
+    if [ "$(qvm-features "$tpl" qrexec 2>/dev/null)" != 1 ]; then
+        [ "$(qvm-features "$tpl" gui 2>/dev/null)" = 1 ] || die "$tpl has no Qubes Windows Tools - $PROG create installs them"
+        die "dom0 lacks the report of the tools in $tpl - shut it down, run: qvm-prefs $tpl maxmem 0, start it, sign in, shut it down, then run this again"
+    fi
     [ -z "$(qvm-prefs "$vm" klass 2>/dev/null)" ] || die "$vm exists already"
     qvm-create --class AppVM --template "$tpl" --label "$label" "$vm" || die "qvm-create $vm"
     for t in "${tags[@]}"; do qvm-tags "$vm" add "$t" || die "tag $t"; done
@@ -834,7 +869,9 @@ cmd_upgrade() {   # the tools ISO as the qube's CD, install.cmd /auto started on
         AppVM|DispVM) die "$vm is an $cls: its root comes from $(qvm-prefs "$vm" template 2>/dev/null) - upgrade that template" ;;
     esac
     [ "$(qvm-features "$vm" os 2>/dev/null)" = Windows ] || die "$vm is not a Windows qube (feature os is not Windows)"
-    [ "$(qvm-features "$vm" qrexec 2>/dev/null)" = 1 ] || die "$vm has no Qubes Windows Tools to upgrade - $PROG create installs them"
+    # gui without qrexec: the tools are there, but Qubes 4.4 dropped their full report (see maxmem in create).
+    [ "$(qvm-features "$vm" qrexec 2>/dev/null)" = 1 ] || [ "$(qvm-features "$vm" gui 2>/dev/null)" = 1 ] \
+        || die "$vm has no Qubes Windows Tools to upgrade - $PROG create installs them"
     # The disc goes in at start: a CD is not attached to a running Windows qube.
     if [ "$(state "$vm")" != Halted ]; then
         say "shutting $vm down to start it with the tools disc"
@@ -842,10 +879,22 @@ cmd_upgrade() {   # the tools ISO as the qube's CD, install.cmd /auto started on
         for n in $(seq 1 30); do [ "$(state "$vm")" = Halted ] && break; sleep 10; done
         [ "$(state "$vm")" = Halted ] || die "$vm did not shut down within 5 min - close what holds it, then run this again"
     fi
+    if [ "$(qvm-features "$vm" qrexec 2>/dev/null)" != 1 ]; then   # at this start the report goes through
+        say "dom0 lacks the full report of the tools in $vm - switching its memory balancing off (maxmem 0), which held it back"
+        qvm-prefs "$vm" maxmem 0 || die "could not set maxmem of $vm"
+    fi
+    trap reboots_release EXIT; trap 'exit 130' INT TERM
+    reboots_hold "$vm"
     cd=$(holder_loop "$qwtiso" ro) || exit 1
     say "starting $vm with the tools disc ($qwtiso)"
     qvm-start "$vm" --cdrom="$cd" >/dev/null 2>&1 || { holder_unloop "$cd"; die "qvm-start $vm with the tools disc"; }
-    guest_alive "$vm" || { holder_unloop "$cd"; die "$vm does not answer after its start"; }
+    # qvm-start waits for the agent only where dom0 has the qrexec feature, and here it may be about to get it.
+    n=0
+    until guest_alive "$vm"; do
+        n=$((n + 1))
+        [ "$n" -le 40 ] && [ "$(state "$vm")" = Running ] || { holder_unloop "$cd"; die "$vm does not answer after its start"; }
+        sleep 15
+    done
     need_session "$vm"
     # The disc is found by its content, never by an assumed letter.
     d=$(guest_vmshell "$vm" 'for %d in (D E F G H I J K L M N) do @if exist %d:\install.cmd if exist %d:\MANIFEST.json echo QWTDISC=%d:' \

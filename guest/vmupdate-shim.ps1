@@ -10,7 +10,8 @@
       tar -xzf /run/qubes-update/agent.tar.gz -C /run/qubes-update/
       /usr/bin/python3 /run/qubes-update/agent/entrypoint.py <flags>
       rm -r /run/qubes-update/
-      cat /var/log/qubes/qubes-update/update-agent.log
+      cat /var/log/qubes/qubes-update/update-agent.log      (Qubes 4.3)
+      tail -c <bytes> /var/log/qubes/qubes-update/update-agent.log      (Qubes 4.4, core-admin-linux 5072bfb)
   That design is why any Linux qube is updatable with nothing preinstalled - and exactly why
   Windows can never be: no /usr/bin/python3, no dnf/apt, no Windows branch in get_os_data().
   So we answer the same command shapes ourselves and, where dom0 expects the injected agent to
@@ -108,15 +109,16 @@ switch -Regex ($verb) {
         Done 0 "tar"
     }
 
-    '^cat$' {
-        # dom0 reads the agent log after a run. Emit ours if present; an absent log is not an error.
+    '^(cat|tail)$' {
+        # dom0 reads the agent log after a run: with `cat` on 4.3, with `tail -c <bytes>` on 4.4. The byte count is an
+        # operand that names no file, so it is skipped. Emit ours if present; an absent log is not an error.
         foreach ($o in (Operands $a)) {
             $p = ToWin $o
             if (Test-Path -LiteralPath $p) { Get-Content -LiteralPath $p -EA SilentlyContinue }
         }
         $ours = 'C:\ProgramData\Qubes\update-status.json'
         if (Test-Path $ours) { Write-Output '--- qubes-windows-update status ---'; Get-Content $ours }
-        Done 0 "cat"
+        Done 0 $verb
     }
 
     '^python3?(\.exe)?$' {
