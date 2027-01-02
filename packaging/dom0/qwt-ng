@@ -584,6 +584,12 @@ cmd_create() {
                     DISP=qwtng-disp-$$-$RANDOM
                     r=$(stick_run read "$STICK_IMG") || { disp_cleanup; DISP=""; say "could not read the answer stick while Setup runs - the next read is in 3 min"; continue; }
                     disp_cleanup; DISP=""
+                    # Without a partition Setup stands at "Select location to install Windows" and waits for a person.
+                    if printf '%s\n' "$r" | grep -q '^PREP no'; then
+                        if printf '%s\n' "$r" | grep -qx 'PREP nodisk'; then say "no disk of 25 GB or more was found in $vm, so Windows can't be installed"
+                        else say "the disk of $vm could not be partitioned in three tries, so Windows can't be installed"; fi
+                        die "$vm stays at Windows Setup's question for a disk: qvm-kill $vm and qvm-remove $vm, then create it again. What happened is in setuplogs/diskprep.log on $STICK_IMG"
+                    fi
                     if printf '%s\n' "$r" | grep -q '^SETUP '; then
                         say "Windows Setup FAILED in $vm, before Windows was installed. From its log, on the stick:"
                         printf '%s\n' "$r" | sed -n 's/^SETUP //p' | clean >&2
