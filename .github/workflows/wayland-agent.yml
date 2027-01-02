@@ -202,7 +202,8 @@ jobs:
              /link /SUBSYSTEM:WINDOWS /ENTRY:mainCRTStartup %L% libvchan.lib xencontrol.lib qubesdb-client.lib user32.lib gdi32.lib dwmapi.lib ws2_32.lib advapi32.lib delayimp.lib ^
              /DELAYLOAD:libvchan.dll /DELAYLOAD:xencontrol.dll /DELAYLOAD:qubesdb-client.dll || exit /b 1
           dumpbin /nologo /dependents ..\..\out\wl-agent.exe | findstr /i dll
-          cl /nologo /EHsc /O2 /MT /utf-8 /Fe..\..\out\app.exe ..\test\app.cpp /link /SUBSYSTEM:WINDOWS user32.lib gdi32.lib comctl32.lib || exit /b 1
+          cl /nologo /EHsc /O2 /MT /utf-8 /Fe..\..\out\app.exe ..\test\app.cpp /link /SUBSYSTEM:WINDOWS /ENTRY:mainCRTStartup user32.lib gdi32.lib comctl32.lib || exit /b 1
+          cl /nologo /EHsc /O2 /MT /utf-8 /D_CRT_SECURE_NO_WARNINGS /Fe..\..\out\bench.exe ..\test\bench.cpp /link /SUBSYSTEM:WINDOWS /ENTRY:mainCRTStartup user32.lib gdi32.lib winmm.lib || exit /b 1
       - shell: pwsh
         run: Get-ChildItem out\*.exe | % { "WL FILE $($_.Name) bytes $($_.Length) sha256 $((Get-FileHash $_ -Algorithm SHA256).Hash.ToLower())" }
       - uses: actions/upload-artifact@v4
