@@ -17,8 +17,9 @@ DRAFT. The lines marked TO DO are filled in from the runs before this is publish
 
 ## How it was tested
 
-TO DO: Qubes 4.4 development release, `qwt44` on this exact package.
-TO DO: Qubes 4.3, `qwt43` on this exact package.
+TO DO: Qubes 4.4 development release, the script `on-4.4` on this exact package.
+Qubes 4.3, 2 January 2027, build 4.3.54-1929: one `qwt-ng create` from the English Windows 11 ISO finished by itself in 28 minutes
+(Windows 10.0.26300.9457). The health check passed: 23 of 25 checks, the two about the network don't apply, because that qube had none.
 TO DO: the acceptance campaign, or the reason for going without it.
 
 ## Known, not changed here
