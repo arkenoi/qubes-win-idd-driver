@@ -142,6 +142,6 @@ std::unique_ptr<Feed> Feed::open(HWND h, HANDLE wake) {
     if (!start()) return nullptr;
     auto f = std::make_unique<Wgc>();
     f->h = h; f->wake = wake;
-    try { f->begin(); } catch (hresult_error const &e) { note("no pictures of %p from Windows: %08x", (void *)h, (unsigned)e.code()); return nullptr; }
+    try { f->begin(); } catch (hresult_error const &e) { note("no pictures of %p from Windows yet: %08x", (void *)h, (unsigned)e.code()); return nullptr; }
     return f;
 }

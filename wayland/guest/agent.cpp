@@ -103,7 +103,7 @@ enum Sort { NOTHING, WINDOW, POPUP };
 static Sort sort_of(HWND h, const std::string &cls) {
     static const std::set<std::string> never = {"Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd", "SysShadow", "NotifyIconOverflowWindow", "EdgeUiInputTopWndClass",
                                                 "ApplicationManager_DesktopShellWindow", "Windows.UI.Composition.DesktopWindowContentBridge", "tooltips_class32_never", "MSCTFIME UI", "IME",
-                                                "TopLevelWindowForOverflowXamlIsland", "XamlExplorerHostIslandWindow", "ForegroundStaging", "PseudoConsoleWindow"};
+                                                "TopLevelWindowForOverflowXamlIsland", "XamlExplorerHostIslandWindow", "ForegroundStaging", "PseudoConsoleWindow", "NarratorHelperWindow"};
     static const std::set<std::string> pops = {"#32768", "tooltips_class32", "ComboLBox", "DropDown", "Net UI Tool Window", "Xaml_WindowedPopupClass"};
     if (never.count(cls)) return NOTHING;
     if (pops.count(cls)) return POPUP;
@@ -125,7 +125,9 @@ struct Known {
     std::vector<uint32_t> was;                                  // the last picture
     int w = 0, h_ = 0;
     int asked_w = 0, asked_h = 0, tries = 0;                    // dom0's wish for a maximized window, which has to be met exactly
-    uint64_t due = 0, pause = 0, since = 0;
+    int cut_w = 0, cut_h = 0, want_w = 0, want_h = 0, refused = 0;      // dom0 and Windows both insist on a size: dom0 gets its own, filled with what there is
+    uint64_t due = 0, pause = 0, since = 0, feed_at = 0, asked_at = 0;
+    int feed_tries = 0;
     std::unique_ptr<Feed> feed;                                 // pictures as they come, where Windows has that
 };
 
@@ -223,7 +225,7 @@ public:
             bool can = GetWindowLongW(h, GWL_STYLE) & WS_THICKFRAME;
             if (can != k.resizable || (!can && size)) { k.resizable = can; limits(k); }
         }
-        if (size) soon(k);
+        if (size) { k.cut_w = k.cut_h = k.refused = 0; soon(k); }
         if (k.asked_w && k.resizable && (width(r) != k.asked_w || height(r) != k.asked_h) && k.tries < 4) { k.tries++; fit(k, k.asked_w, k.asked_h); }
     }
     void limits(Known &k) {
@@ -262,7 +264,8 @@ public:
         }
         k.open = true;
         k.dirty = true;
-        k.feed = Feed::open(h, (HANDLE)screen_.event());
+        k.feed_tries = 0;
+        k.feed_at = now();
     }
     void forget(HWND h) {
         std::vector<HWND> on;
@@ -310,7 +313,10 @@ public:
         k->states = states;
         if (k->zoomed && was && !is) { ShowWindowAsync(k->h, SW_SHOWNOACTIVATE); k->zoomed = false; }
         if (is && !k->zoomed && k->resizable) { ShowWindowAsync(k->h, SW_SHOWMAXIMIZED); k->zoomed = true; }        // so that a title bar of its own knows
-        k->asked_w = is ? w : 0; k->asked_h = is ? h : 0; k->tries = 0;
+        bool other = w != width(k->r) || h != height(k->r);
+        if (w != k->want_w || h != k->want_h || !other) { k->want_w = w; k->want_h = h; k->refused = k->cut_w = k->cut_h = 0; }
+        else if (w && h && ++k->refused == 4) { k->cut_w = w; k->cut_h = h; note("%p stays %dx%d, dom0 wants %dx%d", (void *)i, width(k->r), height(k->r), w, h); }
+        k->asked_w = is ? w : 0; k->asked_h = is ? h : 0; k->tries = 0; k->asked_at = now();
         if (w && h && is != was) fit(*k, w, h);
         else if (w && h && (w != width(k->r) || h != height(k->r)) && (k->resizable || is)) fit(*k, w, h);
         k->force = true;                                        // dom0 waits for an answer, also when Windows wants another size
@@ -516,15 +522,26 @@ public:
         Id i = (Id)k.h;
         if (!k.open || !screen_.wants(i)) return;               // hidden or busy: draw() comes when it isn't any more
         uint64_t t = now();
+        if (!k.feed && k.feed_tries < 5 && t >= k.feed_at) {     // a window that has just come isn't always known there yet
+            k.feed = Feed::open(k.h, (HANDLE)screen_.event());
+            k.feed_at = t + (60 << k.feed_tries++);
+        }
         if (k.feed ? !(k.feed->fresh() || k.force || k.dirty) || (k.force && t < k.due) : t < k.due) return;
         RECT r = content(k.h, k.sort == POPUP);
         int w = width(r), h = height(r);
+        if (k.asked_w && k.resizable && k.tries < 4 && (w != k.asked_w || h != k.asked_h) && t < k.asked_at + 500) { k.due = t + 10; rescan = true; return; }      // on its way to dom0's size
         if (w <= 0 || h <= 0 || IsIconic(k.h) || IsHungAppWindow(k.h)) { k.due = t + 250; return; }
-        bool same = w == k.w && h == k.h_ && !k.was.empty();
+        bool same = !k.was.empty();
         std::vector<uint32_t> is;
         Box b;
         if (!(k.feed && k.feed->take(r, &is)) && !((!k.feed || k.was.empty() || k.force) && paint(k.h, r, &is))) { k.due = t + 50; return; }     // dom0 doesn't wait for a feed
-        if (same) {
+        if (k.cut_w) {
+            std::vector<uint32_t> c((size_t)k.cut_w * k.cut_h, 0xff000000);
+            for (int y = 0; y < std::min(h, k.cut_h); y++) memcpy(&c[(size_t)y * k.cut_w], &is[(size_t)y * w], (size_t)std::min(w, k.cut_w) * 4);
+            is.swap(c);
+            w = k.cut_w; h = k.cut_h;
+        }
+        if (same && w == k.w && h == k.h_) {
             for (int y = 0; y < h; y++) {
                 const uint32_t *p = &is[(size_t)y * w], *q = &k.was[(size_t)y * w];
                 if (!memcmp(p, q, (size_t)w * 4)) continue;

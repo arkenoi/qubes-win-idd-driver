@@ -23,7 +23,8 @@ bool paint(HWND h, const RECT &part, std::vector<uint32_t> *out) {
         static bool wine = GetProcAddress(GetModuleHandleW(L"ntdll"), "wine_get_version") != nullptr;
         if (wine) {                                             // in tests: Wine's PrintWindow can't reach other programs, so this is what the screen shows there
             HDC s = GetDC(nullptr);
-            ok = BitBlt(dc, 0, 0, W, H, s, wr.left, wr.top, SRCCOPY);
+            int l = wr.left < 0 ? -wr.left : 0, a = wr.top < 0 ? -wr.top : 0;
+            ok = BitBlt(dc, l, a, W - l, H - a, s, wr.left + l, wr.top + a, SRCCOPY);      // all black with a place outside the screen
             ReleaseDC(nullptr, s);
         } else ok = PrintWindow(h, dc, 2 /* PW_RENDERFULLCONTENT */);
         GdiFlush();
