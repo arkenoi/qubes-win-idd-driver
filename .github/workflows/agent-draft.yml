@@ -36,6 +36,12 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'fetch' }
           git -C agent checkout --quiet FETCH_HEAD
           git -C agent log -1 --format='AGENT %h %s'
+          # On top of it, a change that is in no branch of the agent yet.
+          git fetch --quiet origin $env:GITHUB_SHA
+          cmd /c "git cat-file blob FETCH_HEAD:tools/agent-draft/leave-full-screen.patch > ..\leave-full-screen.patch"
+          git -C agent apply --whitespace=nowarn ..\..\leave-full-screen.patch
+          if ($LASTEXITCODE -ne 0) { throw 'the patch' }
+          git -C agent diff --stat
 
       - name: Locate MSBuild and lib.exe
         id: vs
