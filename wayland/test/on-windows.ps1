@@ -4,7 +4,8 @@ $ErrorActionPreference = 'Continue' ; $Out = (Resolve-Path $Out).Path
 Set-NetFirewallProfile -All -Enabled False ; Get-NetFirewallHyperVVMSetting -PolicyStore ActiveStore -ErrorAction SilentlyContinue | Set-NetFirewallHyperVVMSetting -DefaultInboundAction Allow -ErrorAction SilentlyContinue
 try { Set-DisplayResolution -Width 1600 -Height 1200 -Force -ErrorAction Stop } catch { "resolution: $_" }
 Add-Type -A System.Windows.Forms ; "screen $([Windows.Forms.Screen]::PrimaryScreen.Bounds), session $((Get-Process -Id $PID).SessionId), $([Environment]::OSVersion.Version)"
-$env:WSL_UTF8 = '1' ; wsl --import lab C:\lab "$Out\lab.tar.gz" --version 2 ; if ($LASTEXITCODE) { throw 'WSL takes no lab' }
+"[wsl2]`nguiApplications=false" | Set-Content "$env:USERPROFILE\.wslconfig" # its own screen takes the place of ours
+$env:WSL_UTF8 = '1' ; wsl --shutdown ; wsl --import lab C:\lab "$Out\lab.tar.gz" --version 2 ; if ($LASTEXITCODE) { throw 'WSL takes no lab' }
 wsl -d lab -u root -- bash -c "mkdir -p /run/qubes /var/log/qubes /dev/xen /w/test ; : > /dev/xen/gntdev ; cp /mnt/$($PWD.Path[0].ToString().ToLower())/$($PWD.Path.Substring(3).Replace('\','/'))/wayland/test/{lab,run.sh,bridge.py} /w/test/ ; sed -i 's/\r//' /w/test/* ; chmod +x /w/test/* ; chmod -R a+rwX /run/qubes /var/log/qubes /dev/xen ; chmod 1777 /tmp /dev/shm ; uname -r"
 Start-Process wsl -ArgumentList '-d lab -u dom0 -- sleep 900' -WindowStyle Hidden            # WSL ends with its last command
 $log = "$Out\app.log" ; $wlog = '/mnt/' + $log[0].ToString().ToLower() + $log.Substring(2).Replace('\', '/')

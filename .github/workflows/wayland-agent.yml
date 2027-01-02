@@ -190,7 +190,11 @@ jobs:
               "$ws\deps-src\core-qubesdb\include\qubesdb-client.h") `
             @("$ws\deps-src\core-qubesdb\windows\vs2022\x64\$cfg\qubesdb-client\qubesdb-client.lib")
 
+      - uses: actions/cache@v4
+        id: same
+        with: { path: out, key: "wl-agent-${{ hashFiles('wayland/guest/*', 'wayland/test/*.cpp', '.github/workflows/wayland-agent.yml') }}" }
       - name: Build the agent
+        if: steps.same.outputs.cache-hit != 'true'
         shell: cmd
         run: |
           for /f "delims=" %%i in ('"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath') do call "%%i\VC\Auxiliary\Build\vcvars64.bat" > nul
