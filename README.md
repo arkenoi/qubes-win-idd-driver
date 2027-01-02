@@ -68,6 +68,11 @@ Release **[v4.3.53-agentbf16fcb](https://github.com/arkenoi/qubes-win-idd-driver
 > and Windows 11), 89 checks, no failure; all six feature tests and all remainder suites, one of them in a repeat. The
 > coverage receipt covers 20 suites; this change required 18.
 
+**For Qubes 4.4: pre-release [v4.3.54-agent2080bfc](https://github.com/arkenoi/qubes-win-idd-driver/releases/tag/v4.3.54-agent2080bfc)** (build 4.3.54.1932). `qwt-ng create` of
+4.3.53 can't install Windows on Qubes 4.4, this one can. On 4.3 and 4.4, maximized windows and small menus are no longer cut off.
+It was published without the full acceptance campaign; what was tested and what is known to be missing is in
+[`docs/RELEASE-NOTES-4.3.54.md`](docs/RELEASE-NOTES-4.3.54.md).
+
 **New in 4.3.53**
 * **Restarting a netvm no longer costs a running Windows qube its network.** It recovers by itself, usually within a minute.
 * **AppVMs and disposables get their own machine identifiers** (machine GUID, diagnostic device ID, hardware profile, Edge

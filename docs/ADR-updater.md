@@ -714,7 +714,7 @@ genuinely non-updateable and no dom0 bubbles should complain about the fact."*
 
 ## 20. Every update pass ends by removing what Windows keeps to go back
 
-**Status:** ACCEPTED (owner, 2026-12-15). Built, including the owed purge at the start of the next install pass (point 2). Measurements: findings/issues.md UPDATERROLLBACKACCUMULATES.
+**Status:** ACCEPTED (owner, 2026-12-15). Built, including the owed purge at the start of the next install pass (point 2). Measurements: findings/issues-closed.md UPDATERROLLBACKACCUMULATES.
 
 **Context.** A feature update leaves `Windows.old`, `$Windows.~BT` and `$Windows.~WS`, and every cumulative leaves the
 components it superseded. Windows keeps them to undo an upgrade. On Qubes the way back is dom0's: the root volume's
