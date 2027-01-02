@@ -37,6 +37,7 @@ windows) "$0" js 'for (const w of workspace.stackingOrder) if ((w.pid > 0 || w.c
 shot) import -display :57 -window root "$2" ;;
 pixel) shift ; import -display :57 -window root $R/p.ppm ; while [ $# -gt 1 ]; do magick $R/p.ppm -depth 8 -format "%[hex:p{$1,$2}] " info: | cut -c1-6 | tr '\n' ' ' ; shift 2 ; done ; echo ;;
 x) shift ; xdotool "$@" ;;
+logs) pgrep -a 'kwin|qubes-guid|python3|Xwayland' ; for l in guid bridge kwin; do echo "== $l" ; tail -n 12 $R/$l.log ; done ;;
 log) tail -n "${3:-20}" "$R/$2.log" ;;
 *) echo "lab: what is $1?" ; exit 2 ;;
 esac

@@ -17,7 +17,8 @@ is() { local got ; got=$(lab pixel "$1" "$2" | tr -d '\r ') ; [ "$got" = "$3" ] 
 soon() { for i in $(seq 20); do "$@" && return 0 ; sleep .1 ; done ; return 1 ; }
 SEEN=
 
-soon eval '[ -n "$(geo)" ]' ; where ; l=$(lab windows | tr -d '\r' | grep Hello)
+soon eval '[ -n "$(geo)" ]' || { echo 'BAD  no window of app.exe in dom0' ; lab windows ; echo WAYLAND FAIL ; exit 1 ; }
+where ; l=$(lab windows | tr -d '\r' | grep Hello)
 grep -q '^\[win11\] Hello from Windows|window|.*|red.colors$' <<< "$l" ; ok $? 'a window with its title, the name and the colour that dom0 gives' "$l"
 M=$((H - $(tr -d '\r' < "$LOG" | sed -n 's/^size [0-9]* \([0-9]*\) .*/\1/p' | tail -n 1)))      # the menu bar, above the program's own drawing
 [ "$M" -gt 10 ] && [ "$M" -lt 40 ] ; ok $? 'Windows own frame stays out, its menu bar stays in' "$W $H, $M"
