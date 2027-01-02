@@ -198,7 +198,7 @@ jobs:
           set L=
           cd wayland\guest && mkdir ..\..\out
           for /d %%d in (..\..\qubes-repo\*) do call set "I=%%I%% /I%%d\inc" & call set "L=%%L%% /LIBPATH:%%d\lib"
-          cl /nologo /std:c++17 /EHsc /O2 /MT /W3 /utf-8 /DUNICODE /D_UNICODE /DWITH_VCHAN /DWITH_WGC %I% /Fe..\..\out\wl-agent.exe agent.cpp guid.cpp tcp.cpp vchan.cpp capture.cpp capture-wgc.cpp ^
+          cl /nologo /std:c++17 /EHsc /O2 /MT /W3 /utf-8 /D_CRT_SECURE_NO_WARNINGS /DUNICODE /D_UNICODE /DWITH_VCHAN /DWITH_WGC %I% /Fe..\..\out\wl-agent.exe agent.cpp guid.cpp tcp.cpp vchan.cpp capture.cpp capture-wgc.cpp ^
              /link /SUBSYSTEM:WINDOWS /ENTRY:mainCRTStartup %L% libvchan.lib xencontrol.lib qubesdb-client.lib user32.lib gdi32.lib dwmapi.lib ws2_32.lib advapi32.lib delayimp.lib ^
              /DELAYLOAD:libvchan.dll /DELAYLOAD:xencontrol.dll /DELAYLOAD:qubesdb-client.dll || exit /b 1
           dumpbin /nologo /dependents ..\..\out\wl-agent.exe | findstr /i dll

@@ -110,8 +110,8 @@ void Guid::message(unsigned type, uint32_t window, const uint8_t *p, size_t n) {
         break;
     case WINDOW_FLAGS: {
         uint32_t set = w(0), unset = w(1);
-        if (set & FLAG_MINIMIZE) f->small = true;
-        if (unset & FLAG_MINIMIZE) { f->small = false; agent->draw(id); }
+        if (set & FLAG_MINIMIZE) f->hidden = true;
+        if (unset & FLAG_MINIMIZE) { f->hidden = false; agent->draw(id); }
         unsigned s = (f->states | (set & FLAG_FULLSCREEN ? FULLSCREEN : 0)) & ~(unset & FLAG_FULLSCREEN ? FULLSCREEN : 0);
         if (s != f->states) { f->states = s; agent->sized(id, f->asked ? f->asked_w : f->w, f->asked ? f->asked_h : f->h, s); }
         break;
@@ -365,7 +365,7 @@ void Guid::shape(Shape s) {                                     // in the number
 // ---------------------------------------------------------------- pictures
 bool Guid::wants(Id id) {
     Win *f = win(id);
-    return f && !f->small && !f->unread;
+    return f && !f->hidden && !f->unread;
 }
 void Guid::changed(Id id, Box b) {
     Win *f = win(id);
@@ -447,6 +447,6 @@ std::string Guid::state(Id id) {
     std::string s = std::to_string(f->w) + "x" + std::to_string(f->h) + " at " + std::to_string(f->x) + "," + std::to_string(f->y);
     if (f->asked) s += ", asked " + std::to_string(f->asked_w) + "x" + std::to_string(f->asked_h);
     if (f->unread) s += ", the daemon has to read";
-    if (f->small) s += ", minimized";
+    if (f->hidden) s += ", minimized";
     return s;
 }

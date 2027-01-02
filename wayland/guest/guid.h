@@ -61,7 +61,7 @@ private:
     struct Win {
         Id id = 0, parent = 0;
         uint32_t name = 0;                      // its number for the daemon, never used twice
-        bool pop = false, mapped = false, small = false, asked = false;
+        bool pop = false, mapped = false, hidden = false, asked = false;
         int px = 0, py = 0;                     // of a pop-up, in its parent
         int x = 0, y = 0, w = 0, h = 0;         // in dom0, as the daemon and we agreed
         int asked_x = 0, asked_y = 0, asked_w = 0, asked_h = 0;     // what dom0 wants, answered with the picture
