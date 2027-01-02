@@ -80,6 +80,25 @@ need_tools() {   # need_tools <cmd>=<package> ...
 # Guest text, made safe for a terminal: printable characters only, bounded lines.
 clean() { tr -cd '[:print:]\n' | cut -c1-300; }
 state() { qvm-ls --raw-data --fields state "$1" 2>/dev/null; }
+# Qubes 4.4 can start a qube again by itself when the guest asks for a restart: property allowed_reboots, default 0 (the
+# qube halts, as on 4.3), settable per qube, on a template and globally (default_allowed_reboots). create and upgrade
+# count the halts between their stages and start each stage themselves, with or without the CD, so it is 0 while they
+# run and put back on every exit. 4.3 has no such property: qvm-prefs refuses, and nothing is changed.
+REBOOTS_VM="" REBOOTS_OLD=""
+reboots_hold() {   # reboots_hold <qube>
+    local v; v=$(qvm-prefs "$1" allowed_reboots 2>/dev/null) || return 0
+    [ -n "$v" ] && [ "$v" != 0 ] || return 0
+    [ "$(qvm-prefs "$1" 2>/dev/null | awk '$1 == "allowed_reboots" { print $2 }')" = D ] && v=D
+    qvm-prefs "$1" allowed_reboots 0 || die "could not switch off the automatic restart (allowed_reboots) of $1"
+    REBOOTS_VM=$1 REBOOTS_OLD=$v
+}
+reboots_release() {
+    [ -n "$REBOOTS_VM" ] || return 0
+    if [ "$REBOOTS_OLD" = D ]; then qvm-prefs --default "$REBOOTS_VM" allowed_reboots
+    else qvm-prefs "$REBOOTS_VM" allowed_reboots "$REBOOTS_OLD"; fi \
+        || say "WARNING: could not put allowed_reboots of $REBOOTS_VM back to $REBOOTS_OLD"
+    REBOOTS_VM=""
+}
 # The qube follows dom0's monitors (owner 2026-12-18 «honor dom0 display configuration», ADR-display point 6): dom0 sends
 # its layout over qubes.SetMonitorLayout unless no-monitor-layout is true, and Qubes' Windows extension sets it true on
 # a Windows qube whose chain has no value. '' is false and is a value, so the extension leaves it alone. Set on the
@@ -241,7 +260,7 @@ STICK_SPEC="" STICK_IMG="" CREATE_VM="" CREATE_DONE=0
 create_cleanup() {
     # A --required claim names a loop device that will not outlive this command: left behind, it makes the qube
     # unstartable with only "libxenlight failed to create new domain". So it goes on EVERY exit.
-    disp_cleanup
+    disp_cleanup; reboots_release
     if [ -z "$CREATE_VM" ]; then rm -f "$STICK_IMG"; return 0; fi   # it holds the password in clear and no qube used it
     if [ -n "$STICK_SPEC" ]; then
         qvm-device block unassign "$CREATE_VM" "$STICK_SPEC" >/dev/null 2>&1
@@ -462,6 +481,7 @@ cmd_create() {
     say "creating $class $vm"
     qvm-create --class "$class" --label "$label" --property virt_mode=hvm --property kernel='' "$vm" || die "qvm-create"
     CREATE_VM=$vm; trap create_cleanup EXIT
+    reboots_hold "$vm"
     local t; for t in "${tags[@]}"; do qvm-tags "$vm" add "$t" || die "tag $t"; done
     qvm-prefs "$vm" memory "$mem" && qvm-prefs "$vm" maxmem "$mem" && qvm-prefs "$vm" vcpus "$vcpus" \
         && qvm-prefs "$vm" qrexec_timeout 600 && qvm-prefs "$vm" netvm '' || die "qvm-prefs"
@@ -845,6 +865,8 @@ cmd_upgrade() {   # the tools ISO as the qube's CD, install.cmd /auto started on
         for n in $(seq 1 30); do [ "$(state "$vm")" = Halted ] && break; sleep 10; done
         [ "$(state "$vm")" = Halted ] || die "$vm did not shut down within 5 min - close what holds it, then run this again"
     fi
+    trap reboots_release EXIT; trap 'exit 130' INT TERM
+    reboots_hold "$vm"
     cd=$(holder_loop "$qwtiso" ro) || exit 1
     say "starting $vm with the tools disc ($qwtiso)"
     qvm-start "$vm" --cdrom="$cd" >/dev/null 2>&1 || { holder_unloop "$cd"; die "qvm-start $vm with the tools disc"; }
