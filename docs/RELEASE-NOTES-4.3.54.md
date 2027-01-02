@@ -44,8 +44,8 @@ Windows 10 with this version, a template and its AppVMs, a network, sleep.
 - Windows' own taskbar isn't shown in dom0, but still takes the clicks in the lowest 48 rows of the screen. So a window
   that reaches down there can't be clicked in that strip. Seen on 4.4, and by the code the same in every release before.
 - A window that leaves the full screen in several steps often stays as large as the screen. As in 4.3.53. Seen on 4.4.
-- In two test runs on 4.4 a notification's button did nothing. Both times the test had clicked on the hidden taskbar just
-  before. In the four runs without that the button worked. Whether that is the reason isn't proven yet.
+- In two test runs on 4.4 a notification's button did nothing. Both were in a newly installed qube, just after the test had
+  clicked on the hidden taskbar. In another qube the button worked six times out of six. Not explained yet.
 - With wide window frames in dom0 (6 pixels), a maximized Explorer window lost its rightmost 12 columns. Notepad didn't.
 - With two monitors, the space that a maximized window takes on monitor 2 is still open.
 
