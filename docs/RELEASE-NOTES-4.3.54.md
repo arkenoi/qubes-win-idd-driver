@@ -25,6 +25,8 @@ On 2 January 2027, Windows 11 (10.0.26300.9457):
 - **Qubes 4.3**, build 4.3.54-1931: one `qwt-ng create` from the English Windows 11 ISO finished by itself in 25 minutes, and the health
   check passed: 23 of 25 checks, the two about the network don't apply, because that qube had none. An earlier build, 1929, did the
   same, and there Notepad and its File menu were drawn completely and the agent's log had no error or restart.
+- **Qubes 4.3, this exact build, 4.3.54-1932**: `qwt-ng upgrade` of that qube from build 1931 took 3 minutes, and the health check passed
+  again. A maximized Notepad got exactly the size that dom0 gave it (5120x1394).
 - **Qubes 4.4, development release, KDE on Wayland**, build 1931: `create` finished by itself in 24 minutes, and dom0 had the full report
   of the tools, with the sound card. 77 of 88 checks passed. One of the eleven failures was `qwt-ng upgrade`, corrected in this build; one
   was the check's own; the rest are under "Known" below.
@@ -33,7 +35,7 @@ On 2 January 2027, Windows 11 (10.0.26300.9457):
 
 No full acceptance campaign ran on this build.
 
-Not tested: `qwt-ng upgrade` to this version on 4.3, how maximized windows and small menus (items 3 and 4) look in a 4.3 dom0,
+Not tested: `qwt-ng upgrade` from 4.3.53 on 4.3, the corrections of items 3 and 4 in a 4.3 dom0 (Notepad there didn't need one),
 Windows 10 with this version, a template and its AppVMs, a network, sleep.
 
 ## Known, not changed here
@@ -47,6 +49,7 @@ Windows 10 with this version, a template and its AppVMs, a network, sleep.
 - In two test runs on 4.4 a notification's button did nothing. Both were in a newly installed qube, just after the test had
   clicked on the hidden taskbar. In another qube the button worked six times out of six. Not explained yet.
 - With wide window frames in dom0 (6 pixels), a maximized Explorer window lost its rightmost 12 columns. Notepad didn't.
+- On 4.3 the lowest 2 rows of a maximized Notepad were black. Whether earlier versions do that too isn't known.
 - With two monitors, the space that a maximized window takes on monitor 2 is still open.
 
 ## Upgrading
