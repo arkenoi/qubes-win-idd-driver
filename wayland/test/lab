@@ -1,0 +1,42 @@
+#!/bin/bash
+# lab: a KWin of its own on a pretend screen, with Qubes' real GUI daemon in its Xwayland, for the tests in run.sh. Runs as an ordinary user, in a container or WSL.
+#     lab up HOST PORT         the daemon's qube is wl-agent.exe --tcp PORT, through bridge.py
+#     lab windows              one line each      lab pixel X Y ...     their colours, as RRGGBB
+#     lab js 'CODE'            in KWin; prints what it prints      lab shot FILE      lab x ARGUMENTS   to xdotool      lab down
+set -u
+export XDG_RUNTIME_DIR=/tmp/wl-lab XDG_CONFIG_HOME=/tmp/wl-lab/config DISPLAY=:57 R=/tmp/wl-lab
+[ -s $R/bus ] && export DBUS_SESSION_BUS_ADDRESS="$(cat $R/bus)"
+case "$1" in
+up)
+    "$0" down ; rm -rf $R ; mkdir -p -m 700 $R/config ; cd $R || exit 1
+    unset WAYLAND_DISPLAY DBUS_SESSION_BUS_ADDRESS
+    printf '[General]\nName=red\nColorScheme=red\n[Colors:Header]\nBackgroundNormal=170,0,0\nForegroundNormal=255,255,255\n[Colors:Header][Inactive]\nBackgroundNormal=170,0,0\n[WM]\nactiveBackground=170,0,0\ninactiveBackground=170,0,0\nactiveForeground=255,255,255\n' > red.colors
+    printf '[Layout]\nUse=true\nLayoutList=%s\n' "${LAB_LAYOUT:-us}" > config/kxkbrc
+    setsid Xvfb :57 -screen 0 1400x900x24 > xvfb.log 2>&1 & echo $! > pids
+    setsid dbus-daemon --session --nofork --print-address=5 5> bus > /dev/null 2>&1 & echo $! >> pids
+    for i in $(seq 50); do [ -s bus ] && [ -S /tmp/.X11-unix/X57 ] && break ; sleep .1 ; done
+    export DBUS_SESSION_BUS_ADDRESS="$(cat bus)"
+    export VCHAN_SOCKET_DIR=$R/vchan ; mkdir -p vchan /run/qubes ; rm -f /dev/shm/grants/* /run/qubes/guid-running.* ; truncate -s 20M /run/qubes/shm.id.{0..60}
+    QT_FORCE_STDERR_LOGGING=1 QT_LOGGING_RULES='kwin_scripting.debug=true;js.debug=true' KWIN_FORCE_SW_CURSOR=1 setsid kwin_wayland --xwayland --x11-display :57 \
+        --no-lockscreen --no-global-shortcuts --width 1400 --height 900 --socket wl-lab > kwin.log 2>&1 & echo $! >> pids
+    for i in $(seq 50); do [ -S wl-lab ] && busctl --user status org.kde.KWin > /dev/null 2>&1 && break ; sleep .2 ; done
+for i in $(seq 30); do xdotool search --name 'KDE Wayland' windowfocus > /dev/null 2>&1 && [ "$(xdotool getwindowfocus 2> /dev/null)" -gt 1 ] && break ; sleep .1 ; done     # no window manager gives it the keyboard
+    x= ; for i in $(seq 50); do for k in /tmp/.X11-unix/X*; do [ "$k" = /tmp/.X11-unix/X57 ] || { [ -O "$k" ] && x=:${k##*X} ; } ; done ; [ -n "$x" ] && DISPLAY=$x timeout 5 xdotool getdisplaygeometry > /dev/null 2>&1 && break ; sleep .1 ; done     # KWin's Xwayland, which starts when somebody asks
+    echo "global: { allow_fullscreen = false; }" > guid.conf
+    VCHAN_DOMAIN=5 setsid python3 "$(dirname "$(readlink -f "$0")")/bridge.py" "$2" "$3" > bridge.log 2>&1 & echo $! >> pids
+    sleep .3 ; DISPLAY=$x VCHAN_DOMAIN=0 LD_PRELOAD=/w2/grants.so setsid qubes-guid -f -v -d 5 -t 5 -N win11 -c 0xaa0000 -l 1 -i /w2/icon.png -C $R/guid.conf -T -n -p _KDE_NET_WM_COLOR_SCHEME=s:$R/red.colors > guid.log 2>&1 & echo $! >> pids
+    sleep 1 ; [ -S wl-lab ] && echo up ;;
+down) [ -s $R/pids ] && for p in $(tac $R/pids); do kill -- -"$p" 2> /dev/null ; done ; sleep .3 ; true ;;
+js)
+    n=$(wc -l < $R/kwin.log) ; s=$(mktemp $R/XXXXXX.js) ; echo "$2 ; print('end')" > "$s"
+    i=$(busctl --user call org.kde.KWin /Scripting org.kde.kwin.Scripting loadScript ss "$s" "$s" | cut -d' ' -f2)
+    busctl --user call org.kde.KWin "/Scripting/Script$i" org.kde.kwin.Script run > /dev/null
+    for k in $(seq 40); do tail -n "+$((n + 1))" $R/kwin.log | grep -q 'js: end' && break ; sleep .05 ; done
+    tail -n "+$((n + 1))" $R/kwin.log | sed -n 's/^.*js: //p' | grep -vx end ;;
+windows) "$0" js 'for (const w of workspace.stackingOrder) if ((w.pid > 0 || w.caption) && !w.deleted && w.width > 1) print([w.caption, w.popupWindow || !w.managed ? "popup" : "window", ...[w.clientGeometry.x, w.clientGeometry.y, w.clientGeometry.width, w.clientGeometry.height].map(Math.round), w.active ? "active" : "-", w.minimized ? "min" : "-", w.colorScheme.split("/").pop()].join("|"))' ;;
+shot) import -display :57 -window root "$2" ;;
+pixel) shift ; import -display :57 -window root $R/p.ppm ; while [ $# -gt 1 ]; do magick $R/p.ppm -depth 8 -format "%[hex:p{$1,$2}] " info: | cut -c1-6 | tr '\n' ' ' ; shift 2 ; done ; echo ;;
+x) shift ; xdotool "$@" ;;
+log) tail -n "${3:-20}" "$R/$2.log" ;;
+*) echo "lab: what is $1?" ; exit 2 ;;
+esac
