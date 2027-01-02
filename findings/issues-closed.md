@@ -10,6 +10,8 @@ failed." Status was decided by Jev per entry, not by keyword matching; my own ma
 classified entries whose head said OPEN as closed. Full text is in git history if ever needed.
 
 ## History
+- UPDATERROLLBACKACCUMULATES - RETIRED by the owner 2027-01-02: «we fixed it long ago». The purge at the end of a pass, the owed purge at the next one and the reclaimed download were each measured (2026-12-15 and 16, 4.3.50.1795 to 1843), released since v4.3.50-agentb50209f. Not measured on the rig: a Windows.old of a feature update; the owner saw it free 5 GB on their own qube (2026-12-15).
+- MAXIMIZESPANSMONITORS - FIXED, one Windows display per dom0 monitor, released in v4.3.52-agent799784f; the owner closed GitHub issue 9 with it (2026-12-19). Measured with one monitor split in two. Never seen: a real two-monitor dom0, a HiDPI dom0's scale; monitor 2's work area is Windows' own.
 - QWTNGCREATESTICKINVISIBLE - FIXED ffb96e07 (+ ca0f326d marker, 931623fb --iso locale), measured 2026-12-17 on 4.3.51.1855: qwt-ng create of Windows 10 22H2 (16 min) and Windows 11 26300 (24 min) each finished through the partitioned stick on the PV disk, rc 0; released in v4.3.51-agent3006273 (hotfix).
 - WINGETAPPVMALIASES - FIXED 689dcdfc + 354de946, measured 2026-12-15 (win11r-rtpl AppVM: file aliases, bare `winget --version`), released in v4.3.50-agentb50209f.
 - WINGETSYSTEMDENIEDONTEMPLATE - FIXED 0d39b38a, measured on 4.3.50.1849 (README lines as SYSTEM on a no-netvm template, rc=0), owner installed Firefox from dom0 with -u SYSTEM by hand; released in v4.3.50-agentb50209f.
