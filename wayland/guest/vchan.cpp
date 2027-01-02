@@ -10,18 +10,28 @@ extern "C" {
 }
 static uint64_t now() { return GetTickCount64(); }
 
+static void said(int, const char *function, const wchar_t *format, va_list a) {
+    wchar_t t[512];
+    _vsnwprintf_s(t, 512, _TRUNCATE, format, a);
+    note("%s: %ls", function, t);
+}
 struct Vchan : Pipe {
     libvchan_t *c = nullptr;
     void *event() override { return libvchan_fd_for_select(c); }
     bool connect() override {
-        if (c) libvchan_close(c);
-        // on one processor only, as gui-agent's vchan.c has it: xenbus can hang when a channel is opened on another one than where its events arrive
+        // opened and closed on the lowest processor only, as gui-agent's vchan.c has it: xenbus can hang when that happens on another one than where its events arrive
         DWORD_PTR mine = 0, all = 0, old = 0;
         if (GetProcessAffinityMask(GetCurrentProcess(), &mine, &all) && all) old = SetThreadAffinityMask(GetCurrentThread(), all & (~all + 1));
-        for (int i = 0; !(c = libvchan_server_init(0, 6000, 65536, 4 << 20)) && i < 300; i++) Sleep(1000);
+        if (c) libvchan_close(c);
+        libvchan_register_logger((libvchan_logger_t *)said, XLL_WARNING);
+        for (int i = 0; !(c = libvchan_server_init(0, 6000, 65536, 65536)) && i < 300; i++) {      // at most 1 MB, or it fails
+            if (!i) note("no channel yet, error %lu", GetLastError());
+            Sleep(1000);
+        }
         if (old) SetThreadAffinityMask(GetCurrentThread(), old);
         if (!c) return false;
         while (libvchan_is_open(c) == VCHAN_WAITING) WaitForSingleObject(event(), 1000);
+        libvchan_cleanup(c);                                    // its name in xenstore, so that the next daemon doesn't take this channel for a new one
         if (libvchan_is_open(c) != VCHAN_CONNECTED) throw Broken("the daemon went away at once");
         return true;
     }
