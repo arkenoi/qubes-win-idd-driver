@@ -488,7 +488,8 @@ cmd_create() {
     # passes qemu-extra-args to the stubdomain). Writable, cache=writethrough: a failure marker must reach the image.
     # NO bootindex: any value puts the stick BEFORE the CD and the Windows disk, which have none (they come from -boot
     # order=dc), and its boot sector is empty. SeaBIOS on Qubes 4.4 then runs that and hangs (QWTNGCREATEBOOTHANG).
-    qvm-features "$vm" qemu-extra-args -- "-drive file=/dev/xvdi,format=host_device,if=none,cache=writethrough,id=qwtans -device nec-usb-xhci,id=qwtusb -device usb-storage,bus=qwtusb.0,drive=qwtans,removable=on" \
+    # usb-ehci, NOT nec-usb-xhci: on Qubes 4.4 (QEMU 11.1.3) Windows Setup lost the stick behind xhci (QWTNGSTICKLOSTXHCI).
+    qvm-features "$vm" qemu-extra-args -- "-drive file=/dev/xvdi,format=host_device,if=none,cache=writethrough,id=qwtans -device usb-ehci,id=qwtusb -device usb-storage,bus=qwtusb.0,drive=qwtans,removable=on" \
         || die "qemu-extra-args"
 
     local cd; cd=$(holder_loop "$iso" ro) || exit 1
