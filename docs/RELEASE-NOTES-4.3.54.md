@@ -1,7 +1,5 @@
 # QWT-NG 4.3.54 — installs on Qubes 4.4; maximized windows and small menus are complete
 
-DRAFT. The lines marked TO DO are filled in from the runs before this is published.
-
 ## What changed for you
 
 1. **`qwt-ng create` works on Qubes 4.4.** Before, a new Windows qube hung at its first start there, and once past that,
@@ -23,13 +21,19 @@ DRAFT. The lines marked TO DO are filled in from the runs before this is publish
 
 ## How it was tested
 
-Qubes 4.4 development release, 2 January 2027, build 4.3.54-1930: `qwt-ng create` finished by itself in 24 minutes, and 79 of
-87 checks passed. One failure was item 7, corrected after that build; the others are below.
-TO DO: 4.4 again with the final build: create, sound card, `qwt-ng upgrade`.
-TO DO: again on 4.3 with the final build, item 2 came after this one. Qubes 4.3, 2 January 2027, build 4.3.54-1929: one `qwt-ng create` from the English Windows 11 ISO finished by itself in 28 minutes
-(Windows 10.0.26300.9457). The health check passed: 23 of 25 checks, the two about the network don't apply, because that qube had none. Notepad and its File menu were drawn
-completely, and the agent's log had no error or restart. Checked in the guest's own pictures, not by eye in dom0.
-TO DO: the acceptance campaign, or the reason for going without it.
+On 2 January 2027, Windows 11 (10.0.26300.9457):
+- **Qubes 4.3**, build 4.3.54-1931: one `qwt-ng create` from the English Windows 11 ISO finished by itself in 25 minutes, and the health
+  check passed: 23 of 25 checks, the two about the network don't apply, because that qube had none. An earlier build, 1929, did the
+  same, and there Notepad and its File menu were drawn completely and the agent's log had no error or restart.
+- **Qubes 4.4, development release, KDE on Wayland**, build 1931: `create` finished by itself in 24 minutes, and dom0 had the full report
+  of the tools, with the sound card. 77 of 88 checks passed. One of the eleven failures was `qwt-ng upgrade`, corrected in this build; one
+  was the check's own; the rest are under "Known" below.
+- **Qubes 4.4, this exact build, 4.3.54-1932**: `qwt-ng upgrade` of a standalone qube from 4.3.53, 24 of 24 checks. It differs from 1931 only
+  in that `upgrade` waits for the qube to answer.
+
+No full acceptance campaign ran on this build.
+
+Not tested: `qwt-ng upgrade` to this version on 4.3, Windows 10 with this version, a template and its AppVMs, a network, sleep.
 
 ## Known, not changed here
 
@@ -38,7 +42,9 @@ TO DO: the acceptance campaign, or the reason for going without it.
 - Pictures can not be copied between qubes through a Windows qube yet, which Qubes 4.4 offers for Linux qubes. Text can.
 - Windows' own taskbar isn't shown in dom0, but still takes the clicks in the lowest 48 rows of the screen. So a window
   that reaches down there can't be clicked in that strip. Seen on 4.4, and by the code the same in every release before.
-- A window that leaves the full screen in several steps often stays as large as the screen. As in 4.3.53.
+- A window that leaves the full screen in several steps often stays as large as the screen. As in 4.3.53. Seen on 4.4.
+- In the test on 4.4 the button of a notification twice did nothing, with another window of the qube below it. It had worked in two
+  earlier runs. Not explained yet.
 - With wide window frames in dom0 (6 pixels), a maximized Explorer window lost its rightmost 12 columns. Notepad didn't.
 - With two monitors, the space that a maximized window takes on monitor 2 is still open.
 
